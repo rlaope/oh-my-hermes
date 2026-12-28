@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Mapping
 from functools import lru_cache
+import json
 import re
 from types import MappingProxyType
 import unittest
@@ -1888,6 +1889,14 @@ class DocPins(unittest.TestCase):
                 "session.info": {}, "config.get": {"key": "'service_tier'"},
                 "config.set": {"key": "'fast'", "value": "pick"},
             }[ast.literal_eval(call.args[1])])
+        # Rule 128: phone clients and read-only real-home bridges never reach chat.speed.
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("chat.speed", {op for group in phone_allow["ops"] for op in group["names"]})
+        bridge_text = BRIDGE.read_text(encoding="utf-8")
+        guarded = bridge_text.split("GUARDED_READ_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertNotIn('"chat.speed"', guarded)
+        phone_ops = bridge_text.split("PHONE_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertNotIn('"chat.speed"', phone_ops)
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")

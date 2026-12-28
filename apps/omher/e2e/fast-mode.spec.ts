@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
 
+const MOCK = String(process.env.OMHER_MOCK_PORT || 5308);
+const mockWs = (url: URL) => url.port === MOCK;
+
 async function mock(op: string, params = {}) {
-  const socket = new WebSocket(`ws://127.0.0.1:${process.env.OMHER_MOCK_PORT || 5308}/?token=e2e`);
+  const socket = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
   try {
     return await new Promise<{ threads: string[] }>((resolve, reject) => {
       socket.onerror = () => reject(new Error("mock unavailable"));
@@ -22,7 +25,7 @@ test.beforeEach(async () => { await mock("mock.reset"); });
 test("session speed in the real model picker: explicit only, confirmed both ways", async ({ page }) => {
   let value = "normal";
   const writes: string[] = [];
-  await page.routeWebSocket(/.*/, (ws) => {
+  await page.routeWebSocket(mockWs, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((frame) => {
       const req = JSON.parse(String(frame));
@@ -59,7 +62,7 @@ test("session speed in the real model picker: explicit only, confirmed both ways
 test("a thread keeps its existing tier and a refusal never selects Fast", async ({ page }) => {
   const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Topic", ago: 60 }] });
   const writes: string[] = [];
-  await page.routeWebSocket(/.*/, (ws) => {
+  await page.routeWebSocket(mockWs, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((frame) => {
       const req = JSON.parse(String(frame));
@@ -92,7 +95,7 @@ test("a thread keeps its existing tier and a refusal never selects Fast", async 
 test("late menu from a previous model cannot enable an unsupported route", async ({ page }) => {
   let release: (() => void) | undefined;
   let unsupported = false;
-  await page.routeWebSocket(/.*/, (ws) => {
+  await page.routeWebSocket(mockWs, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((frame) => {
       const req = JSON.parse(String(frame));

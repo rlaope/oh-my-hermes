@@ -21864,6 +21864,7 @@ class Bridge:
         conn.main_id = conn.main_stored = conn.generation = conn.revision = None
         conn.main_pick = None
         conn.pending_model = None
+        conn.speed_offer = None
         conn.lost_turns = {}
         conn.last_answer_id = None
         conn.gap_cut = False
@@ -21881,6 +21882,7 @@ class Bridge:
         folders = list(conn.folders.values())
         conn.folders.clear()
         for f in folders:
+            f.speed_offer = None
             f.replying.clear()
             self._clear_batches(conn, f)
         conn.asked.clear()
@@ -23954,6 +23956,7 @@ class Bridge:
         if target_id and t.last_reset_target == target_id:
             return out
         t.pending_model = None
+        t.speed_offer = None
         if target_id:
             t.last_reset_target = target_id
         if type(res.get("execution_generation")) is int:
@@ -26932,6 +26935,7 @@ class Bridge:
                 return
             target.revision = max(target.revision or 0, revision)
             target.generation = max(target.generation or 0, generation)
+            target.speed_offer = None
             if chat is None:
                 # New threads still require a matching live session.info and the same profile target.
                 profile = pending.profile if pending else (conn.bot["model"], conn.bot["provider"])
@@ -26980,33 +26984,44 @@ class Bridge:
         async def read():
             check()
             data = await self._call(conn, "config.get", session_id=sid, key="service_tier")
+            if not isinstance(data, dict):
+                raise BridgeError("unsupported", "Speed unavailable")
             value, options = data.get("value"), data.get("options")
-            if (value not in words or not isinstance(options, list) or not all(v in words for v in options)
+            if (not isinstance(value, str) or value not in words or not isinstance(options, list)
+                    or not all(isinstance(v, str) and v in words for v in options)
                     or "normal" not in options or "fast" not in options or len(set(options)) != len(options)):
                 raise BridgeError("unsupported", "Speed unavailable")
             check()
             info = await self._call(conn, "session.info", session_id=sid)
             check()
-            if not all(route) or (info.get("model"), info.get("provider")) != route:
+            if (not isinstance(info, dict) or not all(isinstance(x, str) and bool(x) for x in route)
+                    or (info.get("model"), info.get("provider")) != route):
                 raise BridgeError("changed", "Chat changed")
-            return value, options
+            return value, tuple(options)
 
         async with target.model_lock:
+            wrote = False
             try:
                 value, options = await read()
                 if "value" in p or "ticket" in p:
                     pick = p.get("value")
-                    if (not target.speed_offer or pick not in options or pick == value or
+                    if (not target.speed_offer or not isinstance(pick, str) or pick not in options or pick == value or
                             target.speed_offer != (p.get("ticket"), client, sid, route, value, options)):
                         raise BridgeError("changed", "Speed choices changed")
                     target.speed_offer = None  # never retry an ambiguous write
+                    wrote = True
                     receipt = await self._call(conn, "config.set", session_id=sid, key="fast", value=pick)
                     value, options = await read()
-                    if receipt.get("key") != "fast" or receipt.get("value") != pick or value != pick or pick not in options:
+                    if (not isinstance(receipt, dict) or receipt.get("key") != "fast"
+                            or receipt.get("value") != pick or value != pick or pick not in options):
                         raise BridgeError("unconfirmed", "Speed not confirmed")
                 ticket = uuid.uuid4().hex
                 target.speed_offer = (ticket, client, sid, route, value, options)
-                return {"ticket": ticket, "value": value, "options": options}
+                return {"ticket": ticket, "value": value, "options": list(options)}
+            except BridgeError as e:
+                if not wrote and e.code in ("changed", "unsupported"):
+                    raise
+                raise BridgeError("unconfirmed", "Speed not confirmed") from None
             except Exception:
                 # Never forward owner diagnostics (which may describe an endpoint) to the page.
                 raise BridgeError("unconfirmed", "Speed not confirmed") from None
@@ -27142,10 +27157,12 @@ class Bridge:
             if _chat is not None and _chat.kind == "her":
                 raise BridgeError("bad_request", "cannot restore this chat")
             async with target.model_lock:
+                target.speed_offer = None
                 snap, restored = await restore_defaults()
         elif model is not None:
             payload = {"model": model, **({"provider": provider} if provider else {})}
             async with target.model_lock:
+                target.speed_offer = None
                 # One fence for both attempts: the confirm token is bound to this exact revision, so a
                 # second session.resume would bump the revision and stale the token.
                 res, rev, gen = await mutate("model", payload)

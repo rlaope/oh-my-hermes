@@ -178,6 +178,24 @@ class PickedRouteTest(_Routes):
         self.assertEqual((route.get("provider"), route.get("model"), route.get("label")),
                          ("openrouter", "claude-opus-5-6", "omh:capable"))
 
+    def test_empty_or_unknown_session_provider_does_not_mask_pinnable_provider(self) -> None:
+        Path(self.home.omh, "routing", "model-providers.json").unlink()
+        Path(self.home.omh, "routing", "providers.json").write_text(json.dumps({
+            "schema_version": "provider_entitlements/v1",
+            "providers": {"anthropic": "anthropic", "local-box": "unknown"},
+            "subscription_clis": [],
+        }), encoding="utf-8")
+        self.define(dag_tests.node("a", category="capable", scope=("a.py",)))
+        for config_text in (
+            "model:\n  default: claude-opus-5-6\ndelegation:\n  backend: omh\n",
+            "model:\n  provider: local-box\n  default: qwen3-coder\ndelegation:\n  backend: omh\n",
+        ):
+            with self.subTest(config_text=config_text.splitlines()[1]):
+                Path(self.home.hermes, "config.yaml").write_text(config_text, encoding="utf-8")
+                (route,) = self.routes({"goal": "Node a [dag:feat/a]"})
+                self.assertEqual((route.get("provider"), route.get("model"), route.get("label")),
+                                 ("anthropic", "claude-opus-5-6", "omh:capable"))
+
     def test_work_without_a_record_runs_on_the_callers_model(self) -> None:
         self.assertEqual(self.routes({"goal": "Count the lines"}, {"goal": "Node a [dag:feat/a]"}), [{}, {}])
 

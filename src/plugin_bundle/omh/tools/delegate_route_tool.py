@@ -34,13 +34,16 @@ from .. import delegation_fallback_chain as _fallback_chain
 from ..hermes_delegation import (
     HERMES_MIXTURE_CATEGORY_CHAINS,
     MIXTURE_CATEGORY_ALIASES,
+    MULTI_VENDOR_PROVIDER_KINDS,
     PROVIDER_ENTITLEMENT_SOURCE_RECORDED,
+    PROVIDER_KIND_UNKNOWN,
     append_delegation_route_provenance,
     chain_alias_for,
     load_mixture_chain_overrides,
     load_model_provider_routes,
     load_provider_entitlements,
     effective_provider_entitlements,
+    provider_family_for,
     provider_serves_alias,
     settle_gemini_route,
     provider_block_name,
@@ -593,6 +596,7 @@ def reachable_positions(
     configured = _configured_providers(hermes_home, omh_home)
     session = read_session_provider(hermes_home)
     entitlements, _status, rows = effective_provider_entitlements(omh_home, hermes_home)
+    session_relay = provider_family_for(session, entitlements) in (MULTI_VENDOR_PROVIDER_KINDS - {PROVIDER_KIND_UNKNOWN})
     found = []
     for alias, effort in chain:
         wire_model, provider = resolve_provider_model(alias, routes=routes)
@@ -601,7 +605,11 @@ def reachable_positions(
                 hermes_home, omh_home, alias, wire_model, serving=session, on_endpoint=False,
                 entitlements=entitlements, provider_rows=rows,
             )
-            provider = session if serves is not False else pinnable[0] if len(pinnable) == 1 else ""
+            provider = (
+                session if session and (serves or (serves is None and session_relay))
+                else pinnable[0] if len(pinnable) == 1
+                else ""
+            )
         if provider.casefold() in configured and wire_model not in {item[3] for item in found} and not (
                 _always_thinking_claude(alias) and effort.casefold() in _NO_THINKING_EFFORTS):
             found.append((alias, effort, provider, wire_model))

@@ -25,6 +25,7 @@ import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { useBotReady } from "../connect/ready";
 import { OPEN_MODEL_PICKER, type OpenModelPickerDetail } from "../../lib/modelPickerEvent";
+import { phonePage } from "../../app/remote";
 import { threadKey } from "../../threads/types";
 
 export const slot = "modelPicker";
@@ -441,10 +442,10 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
               {threadDefaults && <div className="mp-note">{threadDefaults}</div>}
             </>
           )}
-          {open && !offline && !busy && s.conn === "open" && chat?.loaded && chat.sessionId && !chat.openError &&
-            !chat.turn && !chat.pendingTurn && decision?.status !== "deferred" && (
+          {open && !phonePage() && !offline && !busy && s.conn === "open" && chat?.loaded && chat.sessionId && !chat.openError &&
+            !!model && !!provider && !chat.turn && !chat.pendingTurn && decision?.status !== "deferred" && (
               <SessionSpeed
-                key={JSON.stringify([s.connectionId, key, chat.sessionId, provider, model])}
+                key={JSON.stringify([s.connectionId, key, chat.sessionId, chat.resetSeq ?? 0, provider, model])}
                 bot={bot.name} session={thread} expected={chat.sessionId} model={model} provider={provider}
               />
             )}

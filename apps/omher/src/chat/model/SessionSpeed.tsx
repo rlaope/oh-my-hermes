@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import type { OpMap } from "../../lib/protocol";
 import { useStore } from "../../state/store";
@@ -18,6 +18,7 @@ export function SessionSpeed({ bot, session, expected, model, provider }: OpMap[
   const { speed } = useStore();
   const [offer, setOffer] = useState<Offer>();
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [unknown, setUnknown] = useState(false);
   useEffect(() => {
     let active = true;
@@ -30,7 +31,8 @@ export function SessionSpeed({ bot, session, expected, model, provider }: OpMap[
   if (unknown) return <div role="status" className="mp-note">{t("mp.speedUnknown")}</div>;
   if (!offer) return null;
   const pick = async (value: string) => {
-    if (saving || !offer.options.includes(value)) return;
+    if (savingRef.current || !offer.options.includes(value)) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const next = await speed({ bot, session, expected, model, provider, value, ticket: offer.ticket });
@@ -39,6 +41,7 @@ export function SessionSpeed({ bot, session, expected, model, provider }: OpMap[
     } catch {
       setUnknown(true);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
