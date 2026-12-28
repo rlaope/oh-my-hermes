@@ -446,6 +446,11 @@ def _shared_rail_context_markdown() -> str:
     )
 
 
+@lru_cache(maxsize=1)
+def _canonical_by_label(installed: frozenset[str]) -> dict[str, str]:
+    return {omh_skill_display_name(name): name for name in installed}
+
+
 def translate_sibling_mentions(text: str, *, owner: str = "", path: str = "") -> str:
     """Write each backticked installed skill name that hands work to a sibling as its loadable label.
 
@@ -458,22 +463,21 @@ def translate_sibling_mentions(text: str, *, owner: str = "", path: str = "") ->
     registries stay canonical.
     """
     installed = _installable_skill_names()
-    canonical_by_label = {omh_skill_display_name(name): name for name in installed}
-    owner = canonical_by_label.get(owner, owner)
+    owner = _canonical_by_label(installed).get(owner, owner)
     if owner in _CANONICAL_NAME_OWNERS and (not path or path in _ROUTER_CANONICAL_REFERENCES or path == "SKILL.md"):
         return text
-    out: list[str] = []
+    lines = text.split("\n")
     fenced = False
-    for line in text.split("\n"):
+    for index, line in enumerate(lines):
+        if "`" not in line:
+            continue
         stripped = line.strip()
         if stripped.startswith("```"):
             fenced = not fenced
-            out.append(line)
-        elif fenced or stripped.lower().startswith(_CANONICAL_LINE_PREFIXES) or _UPSTREAM_ATTRIBUTION.search(line):
-            out.append(line)
-        else:
-            out.append(_translate_line(line, installed, owner))
-    return "\n".join(out)
+        elif not fenced and not stripped.lower().startswith(_CANONICAL_LINE_PREFIXES):
+            if "@" not in line or not _UPSTREAM_ATTRIBUTION.search(line):
+                lines[index] = _translate_line(line, installed, owner)
+    return "\n".join(lines)
 
 
 def _translate_line(line: str, installed: frozenset[str], owner: str) -> str:
