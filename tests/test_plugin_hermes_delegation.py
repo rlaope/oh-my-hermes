@@ -2308,11 +2308,11 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 self.assertEqual([node["state"] for node in graph["nodes"][1:]].count("done"), 1)
 
     def test_a_late_notice_of_the_run_before_ends_no_helper_an_older_omh_continued(self):
-        """Mutations: take a good notice for the end of the present run; or drop a failure with it."""
+        """Good or bad, it can be of either run. Mutation: show it."""
         from _delegation_state import PARENT, continued_before_the_update, dispatched, homes, start, stop
         from omh.plugin_bundle.omh import delegation_ledger
 
-        for word, updated, state in (("completed", True, "running"), ("error", True, "failed"), ("completed", False, "done")):
+        for word, updated, state in (("completed", True, "running"), ("error", True, "running"), ("completed", False, "done")):
             with self.subTest(word=word, updated=updated), homes() as home:
                 for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
                     home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
@@ -2330,6 +2330,29 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     record = json.loads(path.read_text(encoding="utf-8"))
                     record["children"][0]["stop"] = record["children"][0].pop("told")  # where the older hook put it
                     path.write_text(json.dumps(record), encoding="utf-8")
+                payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
+                self.assertEqual([row["state"] for row in payload["rows"]], [state])
+
+    def test_a_notice_ends_only_a_helper_whose_run_it_can_name(self):
+        """Mutations: join a notice to a session whose start the ledger lost, or to a helper that was continued."""
+        from _delegation_state import PARENT, dispatched, homes, start, stop
+        from omh.plugin_bundle.omh import delegation_ledger
+
+        for word, continued, lost, state in (("completed", True, True, "running"), ("completed", False, True, "running"), ("error", True, False, "done")):
+            with self.subTest(continued=continued, lost=lost), homes() as home:
+                for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
+                    home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+                home.session(PARENT, "main-model", started=NOW - 90)
+                home.session("first", "m1", parent=PARENT, started=NOW - 80)
+                home.usage("first", "m1", last_seen=NOW - 5)
+                for number in range(1 + continued):
+                    start(home, "first", "sa-1", "Run the suite", turn=f"turn-{number}", now=NOW - 80 + number)
+                    dispatched(home, ["sa-1"], delegation_id=f"deleg-{number}", turn=f"turn-{number}", now=NOW - 80 + number)
+                    home.execute("INSERT INTO async_delegations VALUES (?, ?, 'completed', ?, '{}')", (f"deleg-{number}", PARENT, NOW - 80 + number))
+                if lost:  # 128 newer helpers took its place
+                    path = delegation_ledger.ledger_path(home.omh, PARENT)
+                    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "children": []}), encoding="utf-8")
+                stop(home, "first", word, now=NOW - 10)  # of the first run, told late
                 payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
                 self.assertEqual([row["state"] for row in payload["rows"]], [state])
 
