@@ -1085,6 +1085,12 @@ class EventLaneAggregateTests(AggregateFixture):
 
     def test_workflow_matrix_and_triggers_match_the_expected_lanes(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        plan, jobs = workflow.split("\n  test:\n", 1)
+        tests, aggregate = jobs.split("\n  aggregate:\n", 1)
+        self.assertIn("fetch-depth: 0", plan)
+        self.assertIn("sparse-checkout: |\n            tests\n            tools/test_sharding", plan)
+        self.assertNotIn("sparse-checkout:", tests)
+        self.assertIn("sparse-checkout: tools/test_sharding", aggregate.split("\n  distribution:", 1)[0])
         header = workflow.split("\n\n")[1]
         self.assertTrue(header.startswith("on:\n"), header)
         triggers = {line.strip().rstrip(":") for line in header.splitlines()[1:] if line.startswith("  ") and not line.startswith(("   ", "  #"))}

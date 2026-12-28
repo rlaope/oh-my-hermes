@@ -76,7 +76,10 @@ lanes, so it gets its own plan. The `plan` job writes two files into the
 byte-identical plans. The planner reads the sources, change list, quarantine
 and timing history once. The same invocation writes the Windows assignment
 with `--additional-plan 6 90 shard-plan/plan-windows.json`. The planning job
-needs only the Python standard library.
+needs only the Python standard library. Its sparse checkout includes
+`tests` and `tools/test_sharding` with full commit history for the PR diff.
+The aggregate checks out `tools/test_sharding` and reads the uploaded
+plans and results. Test jobs keep the full checkout and history.
 
 With timing history for the selected tests, `--workers 4` converts the
 serial costs below to worker-seconds before balancing. A module that fits
