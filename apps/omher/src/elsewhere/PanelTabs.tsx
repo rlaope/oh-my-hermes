@@ -21,7 +21,7 @@ import { useServerMode } from "../app/remote";
 import { useLongPress } from "../lib/longPress";
 import { termActs } from "../sessions/termActivity";
 import { getTermShare } from "../sessions/termShare";
-import { parseDiff } from "./diffHunks";
+import { parseDiff, type DiffRow } from "./diffHunks";
 import { addComment, clearComments, commentsKey, commentsOf, diffBundle, diffStamp, removeComment, syncComments, useCommentsVersion } from "./diffComments";
 import { CommentBox, CommentNote, DiffNoteBar, DiffSendMenu, placedLine, termTargets, type TermTarget } from "./DiffNotes";
 import { DiffShip } from "./DiffShip";
@@ -885,6 +885,66 @@ export function DiffTab(props: PanelTarget & { path: string | null; onPick: (p: 
   return <DesktopDiffTab bot={targetObj.bot} path={props.path} onPick={props.onPick} />;
 }
 
+function useDiffReview(ckey: string, diff: { data: WorktreeDiff | ExtendedDiffResult | null }) {
+  const stamp = diffStamp(diff.data);
+  useEffect(() => {
+    if (diff.data) syncComments(ckey, stamp);
+  }, [ckey, stamp, diff.data]);
+  const comments = diff.data ? commentsOf(ckey, stamp) : [];
+  const [boxAt, setBoxAt] = useState<number | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
+  const sess = useSessions();
+  useEffect(() => {
+    setBoxAt(null);
+    setMenuOpen(false);
+    setNote(null);
+  }, [ckey, stamp]);
+
+  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
+  const commentBox = (i: number, row: Extract<DiffRow, { kind: "line" }>, where: string) => (
+    <CommentBox
+      where={where}
+      onCancel={() => {
+        setBoxAt(null);
+        lineEl(i)?.focus();
+      }}
+      onSave={(body) => {
+        addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
+        setBoxAt(null);
+        setNote(null);
+        lineEl(i)?.focus();
+      }}
+    />
+  );
+
+  const toTerm = async (x: TermTarget, ref: string) => {
+    setMenuOpen(false);
+    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
+    const line = placedLine(x.title, st);
+    setNote(line);
+    if (line.placed) clearComments(ckey);
+  };
+
+  return { comments, boxAt, setBoxAt, menuOpen, setMenuOpen, note, setNote, sess, commentBox, toTerm };
+}
+
+function untrackedFiles(fresh: WorktreeDiff["files"]) {
+  return (
+    <div className="pn-new" data-testid="panel-diff-untracked">
+      <div className="df-f">
+        {t("pn.untracked")}
+        <span>{fresh.length}</span>
+      </div>
+      {fresh.map((f) => (
+        <div key={f.path} className="df-l a mono">
+          {f.path}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarget; path: string | null; onPick: (p: string) => void }) {
   const narrow = useNarrow();
   const bot = targetObj.kind === "bot" ? targetObj.bot : undefined;
@@ -1034,20 +1094,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
   }, [focusReq, diff.data]);
 
   useCommentsVersion();
-  const stamp = diffStamp(diff.data);
-  useEffect(() => {
-    if (diff.data) syncComments(ckey, stamp);
-  }, [ckey, stamp, diff.data]);
-  const comments = diff.data ? commentsOf(ckey, stamp) : [];
-  const [boxAt, setBoxAt] = useState<number | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
-  const sess = useSessions();
-  useEffect(() => {
-    setBoxAt(null);
-    setMenuOpen(false);
-    setNote(null);
-  }, [ckey, stamp]);
+  const { comments, boxAt, setBoxAt, menuOpen, setMenuOpen, note, setNote, sess, commentBox, toTerm } = useDiffReview(ckey, diff);
 
   if (!trees.data) return <Loading error={trees.error} onRetry={reloadTrees} />;
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: label })}</div>;
@@ -1055,7 +1102,6 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
   const tree = trees.data.worktrees.find((w) => w.path === target);
   const ref = d?.branch || tree?.branch || (tree?.head ? tree.head.slice(0, 7) : "");
   const terms = bot?.host ? [] : termTargets(sess.list, sess.agents, target, (id) => termActs.get(id).cwd);
-  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
   const toBot = async () => {
     setMenuOpen(false);
     if (!bot) return;
@@ -1068,13 +1114,6 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
     const added = appendTextToDraft(targetObj.session.draftKey, diffBundle(ref, comments)) !== null;
     if (added) clearComments(ckey);
     setNote({ placed: added, text: t(added ? "diff.draftInserted" : "diff.reviewFull") });
-  };
-  const toTerm = async (x: TermTarget) => {
-    setMenuOpen(false);
-    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
-    const line = placedLine(x.title, st);
-    setNote(line);
-    if (line.placed) clearComments(ckey);
   };
   const jumpToFile = (fp: string) => {
     requestAnimationFrame(() => {
@@ -1128,19 +1167,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
       ) : (
         <>
           {shownFileCount === 0 && <div className="pn-empty">{t("pn.nothing")}</div>}
-          {!extData && fresh.length > 0 && (
-            <div className="pn-new" data-testid="panel-diff-untracked">
-              <div className="df-f">
-                {t("pn.untracked")}
-                <span>{fresh.length}</span>
-              </div>
-              {fresh.map((f) => (
-                <div key={f.path} className="df-l a mono">
-                  {f.path}
-                </div>
-              ))}
-            </div>
-          )}
+          {!extData && fresh.length > 0 && untrackedFiles(fresh)}
           {comments.length > 0 && (
             <DiffNoteBar
               n={comments.length}
@@ -1158,7 +1185,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
                   terms={terms}
                   onBot={bot ? () => void toBot() : undefined}
                   onSessionDraft={targetObj.kind === "session" ? toSessionDraft : undefined}
-                  onTerm={(x) => void toTerm(x)}
+                  onTerm={(x) => void toTerm(x, ref)}
                   onClose={() => setMenuOpen(false)}
                 />
               }
@@ -1228,21 +1255,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
                       {mine.map((c) => (
                         <CommentNote key={c.id} c={c} onRemove={() => removeComment(ckey, c.id)} />
                       ))}
-                      {boxAt === i && (
-                        <CommentBox
-                          where={where}
-                          onCancel={() => {
-                            setBoxAt(null);
-                            lineEl(i)?.focus();
-                          }}
-                          onSave={(body) => {
-                            addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
-                            setBoxAt(null);
-                            setNote(null);
-                            lineEl(i)?.focus();
-                          }}
-                        />
-                      )}
+                      {boxAt === i && commentBox(i, row, where)}
                     </div>
                   );
                 }
@@ -1306,20 +1319,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
   // review comments (diffComments.ts, BOUNDARY.md rule 81): this bot's, on this worktree, on this very diff
   useCommentsVersion();
   const ckey = commentsKey(bot.name, target ?? "");
-  const stamp = diffStamp(diff.data);
-  useEffect(() => {
-    if (diff.data) syncComments(ckey, stamp);
-  }, [ckey, stamp, diff.data]);
-  const comments = diff.data ? commentsOf(ckey, stamp) : [];
-  const [boxAt, setBoxAt] = useState<number | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
-  const sess = useSessions();
-  useEffect(() => {
-    setBoxAt(null);
-    setMenuOpen(false);
-    setNote(null);
-  }, [ckey, stamp]);
+  const { comments, boxAt, setBoxAt, menuOpen, setMenuOpen, note, setNote, sess, commentBox, toTerm } = useDiffReview(ckey, diff);
   if (!trees.data) return <Loading error={trees.error} onRetry={reloadTrees} />;
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: bot.display_name })}</div>;
   const d = diff.data;
@@ -1328,18 +1328,10 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
   const ref = d?.scope === "branch" && d.base && d.head ? `${baseRef || d.head.slice(0, 7)} (${d.base.slice(0, 7)}..${d.head.slice(0, 7)})` : baseRef;
   // a bot on another computer lists folders there: no terminal of this computer is in them
   const terms = bot.host ? [] : termTargets(sess.list, sess.agents, target, (id) => termActs.get(id).cwd);
-  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
   const toBot = async () => {
     setMenuOpen(false);
     await act().draftTo(bot.name, diffBundle(ref, comments));
     clearComments(ckey);
-  };
-  const toTerm = async (x: TermTarget) => {
-    setMenuOpen(false);
-    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
-    const line = placedLine(x.title, st);
-    setNote(line);
-    if (line.placed) clearComments(ckey);
   };
   const scopeItems: readonly { id: "uncommitted" | "branch"; label: Key; testId: string }[] = [
     { id: "uncommitted", label: "pn.scopeUncommitted", testId: "panel-diff-scope-uncommitted" },
@@ -1434,19 +1426,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
           )}
           {uncommittedNotice}
           {d.files.length === 0 && <div className="pn-empty">{t("pn.nothing")}</div>}
-          {fresh.length > 0 && (
-            <div className="pn-new" data-testid="panel-diff-untracked">
-              <div className="df-f">
-                {t("pn.untracked")}
-                <span>{fresh.length}</span>
-              </div>
-              {fresh.map((f) => (
-                <div key={f.path} className="df-l a mono">
-                  {f.path}
-                </div>
-              ))}
-            </div>
-          )}
+          {fresh.length > 0 && untrackedFiles(fresh)}
           {comments.length > 0 && (
             <DiffNoteBar
               n={comments.length}
@@ -1457,7 +1437,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
                 setNote(null);
                 clearComments(ckey);
               }}
-              menu={<DiffSendMenu botName={bot.display_name} terms={terms} onBot={() => void toBot()} onTerm={(x) => void toTerm(x)} onClose={() => setMenuOpen(false)} />}
+              menu={<DiffSendMenu botName={bot.display_name} terms={terms} onBot={() => void toBot()} onTerm={(x) => void toTerm(x, ref)} onClose={() => setMenuOpen(false)} />}
             />
           )}
           {note && (
@@ -1505,21 +1485,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
                     {mine.map((c) => (
                       <CommentNote key={c.id} c={c} onRemove={() => removeComment(ckey, c.id)} />
                     ))}
-                    {boxAt === i && (
-                      <CommentBox
-                        where={where}
-                        onCancel={() => {
-                          setBoxAt(null);
-                          lineEl(i)?.focus();
-                        }}
-                        onSave={(body) => {
-                          addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
-                          setBoxAt(null);
-                          setNote(null);
-                          lineEl(i)?.focus();
-                        }}
-                      />
-                    )}
+                    {boxAt === i && commentBox(i, row, where)}
                   </div>
                 );
               }

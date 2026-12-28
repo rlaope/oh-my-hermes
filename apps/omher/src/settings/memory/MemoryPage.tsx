@@ -1,6 +1,6 @@
 // Settings › Memory: 1-click memory organization (Reflect), Obsidian wiki export,
 // Discord Star Codex application emoji sync, and Slack icon export.
-import { useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorLine } from "../../pages/kit";
 import { getSessions } from "../../sessions/sessions";
@@ -11,6 +11,24 @@ import "./memory.css";
 
 export type ActionNote = { ok: boolean; text: string };
 type BusyKey = "reflect" | "wiki" | "discord" | "slack" | null;
+
+const ACTION_ROWS = {
+  reflect: {
+    button: "mem.reflectBtn",
+    pending: "mem.reflecting",
+    testId: "memory-reflect-btn",
+  },
+  wiki: {
+    button: "mem.wikiBtn",
+    pending: "mem.wikiExporting",
+    testId: "memory-wiki-btn",
+  },
+  slack: {
+    button: "mem.slackBtn",
+    pending: "mem.slackSaving",
+    testId: "memory-slack-export-btn",
+  },
+} as const;
 
 export interface MemoryPageProps {
   /** Tests: inject a mock MemoryApi instead of opening a bridge WebSocket. */
@@ -165,64 +183,65 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
     return picker(s.hello?.hermes.home ?? "");
   };
 
-  const onReflect = async () => {
+  const onAction = async (kind: NonNullable<BusyKey>) => {
+    if (kind === "wiki" || kind === "slack") {
+      const targetBot = activeBotRef.current;
+      const run = kind === "wiki" ? runWikiExportAction : runSlackIconsAction;
+      await runGuardedFolderExport({
+        kind,
+        targetBot,
+        getBusy: () => busyRef.current,
+        setBusy,
+        chooseFolder,
+        run: (folder, b) => run(api, folder, b),
+        isStillActive: () => alive.current && targetBot === activeBotRef.current,
+        onNote: kind === "wiki" ? setWikiNote : setSlackNote,
+        onPickError: (e) => ({ ok: false, text: t(kind === "wiki" ? "mem.wikiFailed" : "mem.slackFailed", { error: errorLine(e, "OMH") }) }),
+      });
+      return;
+    }
+
     if (busyRef.current !== null) return;
     const targetBot = activeBotRef.current;
-    setBusy("reflect");
-    setReflectNote(null);
+    const run = kind === "reflect" ? runReflectAction : runDiscordSyncAction;
+    const setNote = kind === "reflect" ? setReflectNote : setDiscordNote;
+    setBusy(kind);
+    setNote(null);
     try {
-      const note = await runReflectAction(api, targetBot);
+      const note = await run(api, targetBot);
       if (!alive.current || targetBot !== activeBotRef.current) return;
-      setReflectNote(note);
+      setNote(note);
       if (note.ok) await refresh(targetBot);
     } finally {
       setBusy(null);
     }
   };
 
-  const onExportWiki = async () => {
-    const targetBot = activeBotRef.current;
-    await runGuardedFolderExport({
-      kind: "wiki",
-      targetBot,
-      getBusy: () => busyRef.current,
-      setBusy,
-      chooseFolder,
-      run: (folder, b) => runWikiExportAction(api, folder, b),
-      isStillActive: () => alive.current && targetBot === activeBotRef.current,
-      onNote: setWikiNote,
-      onPickError: (e) => ({ ok: false, text: t("mem.wikiFailed", { error: errorLine(e, "OMH") }) }),
-    });
-  };
-
-  const onSyncDiscord = async () => {
-    if (busyRef.current !== null) return;
-    const targetBot = activeBotRef.current;
-    setBusy("discord");
-    setDiscordNote(null);
-    try {
-      const note = await runDiscordSyncAction(api, targetBot);
-      if (!alive.current || targetBot !== activeBotRef.current) return;
-      setDiscordNote(note);
-      if (note.ok) await refresh(targetBot);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const onExportIcons = async () => {
-    const targetBot = activeBotRef.current;
-    await runGuardedFolderExport({
-      kind: "slack",
-      targetBot,
-      getBusy: () => busyRef.current,
-      setBusy,
-      chooseFolder,
-      run: (folder, b) => runSlackIconsAction(api, folder, b),
-      isStillActive: () => alive.current && targetBot === activeBotRef.current,
-      onNote: setSlackNote,
-      onPickError: (e) => ({ ok: false, text: t("mem.slackFailed", { error: errorLine(e, "OMH") }) }),
-    });
+  const actionRow = (kind: keyof typeof ACTION_ROWS, note: ActionNote | null, label: ReactElement) => {
+    const row = ACTION_ROWS[kind];
+    return (
+      <div className="mem-row-wrap" data-testid={`memory-row-${kind}`}>
+        <div className="st-row">
+          {label}
+          <div className="st-v">
+            <button
+              type="button"
+              className="st-btn"
+              disabled={busy !== null}
+              onClick={() => void onAction(kind)}
+              data-testid={row.testId}
+            >
+              {busy === kind ? t(row.pending) : t(row.button)}
+            </button>
+          </div>
+        </div>
+        {note && (
+          <p className={`mem-status ${note.ok ? "ok" : "err"}`} role={note.ok ? "status" : "alert"} data-testid={`memory-${kind}-status`}>
+            {note.text}
+          </p>
+        )}
+      </div>
+    );
   };
 
   const discordSynced = !!summary?.discord_emoji_synced;
@@ -287,55 +306,18 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
 
       <div className="st-gh">{t("mem.sectionStore")}</div>
       <div className="st-grp">
-        <div className="mem-row-wrap" data-testid="memory-row-reflect">
-          <div className="st-row">
-            <div className="st-k">
-              <b>{t("mem.reflectTitle")}</b>
-              <span>{t("mem.reflectHint")}</span>
-            </div>
-            <div className="st-v">
-              <button
-                type="button"
-                className="st-btn"
-                disabled={busy !== null}
-                onClick={() => void onReflect()}
-                data-testid="memory-reflect-btn"
-              >
-                {busy === "reflect" ? t("mem.reflecting") : t("mem.reflectBtn")}
-              </button>
-            </div>
-          </div>
-          {reflectNote && (
-            <p className={`mem-status ${reflectNote.ok ? "ok" : "err"}`} role={reflectNote.ok ? "status" : "alert"} data-testid="memory-reflect-status">
-              {reflectNote.text}
-            </p>
-          )}
-        </div>
-
-        <div className="mem-row-wrap" data-testid="memory-row-wiki">
-          <div className="st-row">
-            <div className="st-k">
-              <b>{t("mem.wikiTitle")}</b>
-              <span>{t("mem.wikiHint")}</span>
-            </div>
-            <div className="st-v">
-              <button
-                type="button"
-                className="st-btn"
-                disabled={busy !== null}
-                onClick={() => void onExportWiki()}
-                data-testid="memory-wiki-btn"
-              >
-                {busy === "wiki" ? t("mem.wikiExporting") : t("mem.wikiBtn")}
-              </button>
-            </div>
-          </div>
-          {wikiNote && (
-            <p className={`mem-status ${wikiNote.ok ? "ok" : "err"}`} role={wikiNote.ok ? "status" : "alert"} data-testid="memory-wiki-status">
-              {wikiNote.text}
-            </p>
-          )}
-        </div>
+        {actionRow("reflect", reflectNote,
+          <div className="st-k">
+            <b>{t("mem.reflectTitle")}</b>
+            <span>{t("mem.reflectHint")}</span>
+          </div>,
+        )}
+        {actionRow("wiki", wikiNote,
+          <div className="st-k">
+            <b>{t("mem.wikiTitle")}</b>
+            <span>{t("mem.wikiHint")}</span>
+          </div>,
+        )}
       </div>
 
       <div className="st-gh">{t("mem.sectionIcons")}</div>
@@ -362,7 +344,7 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
                   type="button"
                   className="st-btn"
                   disabled={busy !== null || !discordConnected}
-                  onClick={() => void onSyncDiscord()}
+                  onClick={() => void onAction("discord")}
                   data-testid="memory-discord-sync-btn"
                 >
                   {busy === "discord" ? t("mem.discordSyncing") : t("mem.discordSyncBtn")}
@@ -377,30 +359,12 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
           )}
         </div>
 
-        <div className="mem-row-wrap" data-testid="memory-row-slack">
-          <div className="st-row">
-            <div className="st-k">
-              <b>{t("mem.slackTitle")}</b>
-              <span>{t("mem.slackHint")}</span>
-            </div>
-            <div className="st-v">
-              <button
-                type="button"
-                className="st-btn"
-                disabled={busy !== null}
-                onClick={() => void onExportIcons()}
-                data-testid="memory-slack-export-btn"
-              >
-                {busy === "slack" ? t("mem.slackSaving") : t("mem.slackBtn")}
-              </button>
-            </div>
-          </div>
-          {slackNote && (
-            <p className={`mem-status ${slackNote.ok ? "ok" : "err"}`} role={slackNote.ok ? "status" : "alert"} data-testid="memory-slack-status">
-              {slackNote.text}
-            </p>
-          )}
-        </div>
+        {actionRow("slack", slackNote,
+          <div className="st-k">
+            <b>{t("mem.slackTitle")}</b>
+            <span>{t("mem.slackHint")}</span>
+          </div>,
+        )}
       </div>
     </div>
   );
