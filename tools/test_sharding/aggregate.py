@@ -316,6 +316,7 @@ def _parser() -> argparse.ArgumentParser:
     lanes.add_argument("--event", help="GitHub event name; requires that event's EXPECTED_LANES")
     parser.add_argument("--lane-plan", action="append", default=[], help="LANE=PATH: a lane that ran its own plan (repeatable)")
     parser.add_argument("--timings-out", type=Path)
+    parser.add_argument("--primary-timings-out", type=Path, help="timings from lanes running the default plan")
     return parser
 
 
@@ -338,8 +339,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ShardingError(f"no shard results found in {args.results_dir}")
         results, superseded = newest_attempts([load_result(path) for path in paths])
         lines = reconcile(plans, results) + superseded
-        if args.timings_out is not None:
-            write_timings(args.timings_out, results, {test_id for plan in plans.values() for tests in plan.values() for test_id in tests})
+        if args.timings_out is not None or args.primary_timings_out is not None:
+            # Reconciliation has already established the same inventory on every lane.
+            live = {test_id for tests in plans[lanes[0]].values() for test_id in tests}
+            if args.timings_out is not None:
+                if args.primary_timings_out and args.primary_timings_out.resolve() == args.timings_out.resolve():
+                    raise ShardingError("timing histories need distinct output paths")
+                write_timings(args.timings_out, results, live)
+            if args.primary_timings_out is not None:
+                write_timings(args.primary_timings_out, [r for r in results if r.lane not in overrides], live)
     except ShardingError as exc:
         print(f"test sharding aggregate: {exc}", file=sys.stderr)
         return 2

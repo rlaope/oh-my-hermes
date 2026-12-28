@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import collections
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -261,9 +261,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--workers", type=int, default=1, help="parallel test workers per shard")
     parser.add_argument(
         "--additional-plan", nargs=3, action="append", default=[], metavar=("SHARDS", "SHARD0_OFFSET", "OUT"),
-        help="reuse the same discovery, scope and timing history for another lane",
+        help="reuse discovery, scope and --durations for another lane",
     )
     parser.add_argument("--durations", type=Path, required=True)
+    parser.add_argument("--primary-durations", type=Path, help="optional timing history for the primary plan only")
     parser.add_argument("--quarantine", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--start-dir", type=Path, default=Path("tests"))
@@ -317,7 +318,13 @@ def main(argv: list[str] | None = None) -> int:
                 raise ShardingError(f"changed-paths file is not readable: {args.changed_paths}") from exc
             scope, inputs = scoped_inputs(inputs, changed, args.start_dir)
         # Check every assignment before publishing any lane's plan.
-        plans = {out: build_plan(inputs, count, offset, workers=args.workers) for count, offset, out in lanes}
+        primary = inputs
+        if args.primary_durations is not None and args.primary_durations.exists():
+            primary = replace(inputs, durations=load_timings(args.primary_durations))
+        plans = {
+            out: build_plan(primary if out == args.out else inputs, count, offset, workers=args.workers)
+            for count, offset, out in lanes
+        }
         for out, plan in plans.items():
             write_plan(plan, out)
     except ShardingError as exc:

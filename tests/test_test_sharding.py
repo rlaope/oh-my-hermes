@@ -261,6 +261,34 @@ class PlanFailureTests(unittest.TestCase):
                 {"test_static.StaticTests.test_visible_to_static_inventory"},
             )
 
+    def test_primary_history_only_changes_its_own_assignment(self) -> None:
+        with temporary_root() as root:
+            ids = make_fixture(root)
+            make_quarantine(root / "q.json")
+            common, primary = root / "timings.json", root / "linux.json"
+            out, other = root / "plan.json", root / "other.json"
+            times = dict.fromkeys(ids, 1.0)
+            write_json(common, {"version": 1, "durations": times})
+
+            def plan() -> subprocess.CompletedProcess[str]:
+                return run_tool(
+                    PLAN_PY, "--shards", "2", "--start-dir", str(root), "--quarantine", str(root / "q.json"),
+                    "--out", str(out), "--additional-plan", "2", "0", str(other),
+                    "--durations", str(common), "--primary-durations", str(primary),
+                )
+
+            result = plan()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            original = other.read_bytes()
+            self.assertEqual(out.read_bytes(), original)
+            write_json(primary, {"version": 1, "durations": {**times, ids[0]: 10.0}})
+            result = plan()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(other.read_bytes(), original)
+            self.assertNotEqual(out.read_bytes(), original)
+            write_json(primary, {"version": 1, "durations": {ids[0]: True}})
+            self.assertNotEqual(plan().returncode, 0)
+
     def test_invalid_additional_lane_cannot_publish_a_partial_plan(self) -> None:
         with temporary_root() as root:
             make_fixture(root)
@@ -787,6 +815,23 @@ class AggregateTests(AggregateFixture):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(plan_mod.load_timings(history), {"a.A.t1": 0.1, "a.A.t2": 0.1, "a.A.t3": 0.1})
+
+    def test_primary_history_excludes_only_overridden_lanes(self) -> None:
+        history, primary = self.results.parent / "timings.json", self.results.parent / "linux.json"
+        for lane, seconds in zip(self.LANES, (1.0, 2.0, 5.0), strict=True):
+            first = self.results / f"{lane}-s0.json"
+            row = json.loads(first.read_text(encoding="utf-8"))
+            row["durations"]["a.A.t1"] = seconds
+            write_json(first, row)
+        result = run_tool(
+            AGGREGATE_PY, "--plan", str(self.plan_path), "--quarantine", str(self.quarantine_path),
+            "--results-dir", str(self.results), "--lanes", ",".join(self.LANES),
+            "--lane-plan", f"windows-3.12={self.plan_path}", "--timings-out", str(history),
+            "--primary-timings-out", str(primary),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(plan_mod.load_timings(history), {"a.A.t1": 5.0, "a.A.t2": 0.1, "a.A.t3": 0.1})
+        self.assertEqual(plan_mod.load_timings(primary), {"a.A.t1": 2.0, "a.A.t2": 0.1, "a.A.t3": 0.1})
 
     def test_missing_plan_assignment_fails(self) -> None:
         plan = json.loads(self.plan_path.read_text(encoding="utf-8"))

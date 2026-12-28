@@ -70,11 +70,17 @@ plan.
 
 The Windows lane runs the same suite more than twice as slowly as the Linux
 lanes, so it gets its own plan. The `plan` job writes two files into the
-`shard-plan` artifact from the same inventory, timing history, and quarantine:
+`shard-plan` artifact from the same inventory and quarantine. It writes
 `plan.json` with 3 shards for each Linux lane, and `plan-windows.json` with
 6 shards for `windows-3.12`. Both are deterministic, so identical inputs give
-byte-identical plans. The planner reads the sources, change list, quarantine
-and timing history once. The same invocation writes the Windows assignment
+byte-identical plans. The planner reads the sources, change list and
+quarantine once. Linux uses the maximum time per test across Linux versions
+so Windows-only costs do not skew its plan. Windows retains the conservative
+maximum across all lanes. Both histories use the same 50,000-entry cap per
+file. If the Linux file is absent, including restores of older caches, both
+plans use the combined history. A malformed file fails planning.
+
+The same invocation writes the Windows assignment
 with `--additional-plan 6 90 shard-plan/plan-windows.json`. The planning job
 needs only the Python standard library. Its sparse checkout includes
 `tests` and `tools/test_sharding` with full commit history for the PR diff.

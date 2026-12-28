@@ -34,7 +34,6 @@ import tempfile
 import threading
 import time
 from typing import BinaryIO, Concatenate, ParamSpec, TypeVar, TypedDict
-from unittest.mock import patch
 import uuid
 
 
@@ -109,6 +108,8 @@ def fixture_executable_transport(commands: Sequence[Sequence[str]]) -> Generator
     if not paths:
         yield
         return
+    from unittest.mock import patch
+
     with _transport_lock:
         if not _transport_paths:
             _ = _transport_scope.enter_context(patch.object(subprocess, 'Popen', _interpreter_popen(subprocess.Popen)))

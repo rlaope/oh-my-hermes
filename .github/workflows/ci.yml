@@ -80,6 +80,7 @@ jobs:
         run: |
           out="$(python tools/test_sharding/plan.py --shards 3 --shard0-offset 25 \
             --durations timings-history/timings.json \
+            --primary-durations timings-history/linux.json \
             --quarantine tools/test_sharding/quarantine.json \
             --out shard-plan/plan.json --workers 4 \
             --additional-plan 6 90 shard-plan/plan-windows.json $SCOPE_ARGS)"
@@ -609,15 +610,9 @@ jobs:
           --results-dir results
           --event ${{ github.event_name }}
           --lane-plan windows-3.12=shard-plan/plan-windows.json
-          --timings-out timings-merged/timings.json
-      # Timing history is performance data only. Successful main runs save a
-      # bounded immutable cache entry; the next plan restores it over the
-      # committed empty-or-reviewed fallback without writing repository state.
-      - name: Stage bounded timing history
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          mkdir -p timings-history
-          cp timings-merged/timings.json timings-history/timings.json
+          --timings-out timings-history/timings.json
+          --primary-timings-out timings-history/linux.json
+      # Save both bounded histories together only after a successful main run.
       - name: Save bounded timing history
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

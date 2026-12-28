@@ -79,6 +79,9 @@ class CiOfflineBenchmarkTests(unittest.TestCase):
         self.assertEqual(workflow.count("python tools/test_sharding/plan.py"), 1)
         self.assertIn("python tools/test_sharding/plan.py --shards 3 --shard0-offset 25", planner)
         self.assertIn("--out shard-plan/plan.json --workers 4", planner)
+        self.assertIn("--primary-durations timings-history/linux.json", planner)
+        self.assertIn("--primary-timings-out timings-history/linux.json", workflow)
+        self.assertIn("--timings-out timings-history/timings.json", workflow)
         # Each lane runs its shard list and, in its last shard's job, the
         # serial quarantine -- both from the plan that lane was given.
         self.assertEqual(
