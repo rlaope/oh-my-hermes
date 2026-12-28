@@ -10,7 +10,8 @@ from omh.mission_control import build_mission_control
 from omh.wrapper.mission_control import _journey_state
 from omh.adapter_quality import link_adapter_quality_session
 from omh.paths import resolve_paths
-from omh.runtime_artifacts import write_ci_record, write_merge_record, write_review_record, write_runtime_observation
+from omh.runtime_artifacts import write_ci_record, write_merge_record, write_review_record
+from _runtime_test_records import record_session_event
 from _wrapper_session_fixtures import prepare_session
 from omh.wrapper_sessions import create_or_resume_wrapper_session
 
@@ -140,28 +141,16 @@ class MissionControlTests(unittest.TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             session_id, _ = prepare_session(paths, "coordinate a safe coding team for a risky refactor", "hermes")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "hermes",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "Hermes coding path started",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "hermes", "runtime_start", status="observed",
+                summary="Hermes coding path started",
             )
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "hermes",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "summary": "Hermes assigned a worker lane",
-                    "worker_ref": "hermes-lane-1",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "hermes", "worker_dispatch", status="observed",
+                summary="Hermes assigned a worker lane",
+                worker_ref="hermes-lane-1",
             )
 
             mission_control = build_mission_control(paths, session_id)
@@ -191,17 +180,11 @@ class MissionControlTests(unittest.TestCase):
             session_id, _ = prepare_session(paths, "coordinate a safe coding team for a risky refactor", "hermes")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
             for event_type in ("runtime_start", "worker_dispatch", "worker_result"):
-                write_runtime_observation(
-                    session_dir,
-                    {
-                        "target_type": "wrapper_session",
-                        "target_id": session_id,
-                        "runtime_profile": "hermes",
-                        "event_type": event_type,
-                        "status": "observed",
-                        "summary": f"Observed {event_type}",
-                        "worker_ref": "hermes-lane-1" if event_type != "runtime_start" else "",
-                    },
+                record_session_event(
+                    session_dir, session_id,
+                    "hermes", event_type, status="observed",
+                    summary=f"Observed {event_type}",
+                    worker_ref="hermes-lane-1" if event_type != "runtime_start" else "",
                 )
 
             mission_control = build_mission_control(paths, session_id)

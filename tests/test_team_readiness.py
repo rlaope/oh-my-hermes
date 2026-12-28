@@ -7,7 +7,7 @@ from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 
 from omh.paths import resolve_paths
-from omh.runtime_artifacts import write_runtime_observation
+from _runtime_test_records import record_session_event
 from omh.team_readiness import build_team_worker_readiness
 from omh.wrapper_sessions import (
     create_or_resume_wrapper_session,
@@ -23,15 +23,9 @@ class TeamReadinessTests(unittest.TestCase):
             session_id = _runtime_session(paths, source_event_id="not-observed")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
 
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "not_observed",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "omx-runtime", "runtime_start", status="not_observed",
             )
 
             readiness = build_team_worker_readiness(paths, target_limit=None)
@@ -48,31 +42,19 @@ class TeamReadinessTests(unittest.TestCase):
             new_session_id = _runtime_session(paths, source_event_id="new")
             old_session_id = _runtime_session(paths, source_event_id="old")
 
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / new_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": new_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "worker_ref": "new-worker",
-                    "summary": "newer worker dispatch",
-                    "updated_at": "2026-06-20T10:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / new_session_id, new_session_id,
+                "omx-runtime", "worker_dispatch", status="observed",
+                worker_ref="new-worker",
+                summary="newer worker dispatch",
+                updated_at="2026-06-20T10:00:00Z",
             )
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / old_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": old_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "worker_ref": "old-worker",
-                    "summary": "older worker dispatch written later",
-                    "updated_at": "2026-06-19T10:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / old_session_id, old_session_id,
+                "omx-runtime", "worker_dispatch", status="observed",
+                worker_ref="old-worker",
+                summary="older worker dispatch written later",
+                updated_at="2026-06-19T10:00:00Z",
             )
 
             readiness = build_team_worker_readiness(paths, target_limit=None)
@@ -87,29 +69,17 @@ class TeamReadinessTests(unittest.TestCase):
             old_session_id = _runtime_session(paths, source_event_id="old-observed")
             new_session_id = _runtime_session(paths, source_event_id="new-not-observed")
 
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / old_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": old_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "older observed runtime start",
-                    "updated_at": "2026-06-20T10:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / old_session_id, old_session_id,
+                "omx-runtime", "runtime_start", status="observed",
+                summary="older observed runtime start",
+                updated_at="2026-06-20T10:00:00Z",
             )
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / new_session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": new_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "not_observed",
-                    "summary": "newer check found no runtime start yet",
-                    "updated_at": "2026-06-20T11:00:00Z",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / new_session_id, new_session_id,
+                "omx-runtime", "runtime_start", status="not_observed",
+                summary="newer check found no runtime start yet",
+                updated_at="2026-06-20T11:00:00Z",
             )
 
             readiness = build_team_worker_readiness(paths, target_limit=None)
@@ -124,18 +94,12 @@ class TeamReadinessTests(unittest.TestCase):
             old_session_id = _runtime_session(paths, source_event_id="old-target")
             old_session_dir = paths.runtime_wrapper_sessions_dir / old_session_id
             old_session_json = old_session_dir / "session.json"
-            write_runtime_observation(
-                old_session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": old_session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "worker_ref": "recent-worker",
-                    "summary": "recent observation on an old target",
-                    "updated_at": "2026-06-20T12:00:00Z",
-                },
+            record_session_event(
+                old_session_dir, old_session_id,
+                "omx-runtime", "worker_dispatch", status="observed",
+                worker_ref="recent-worker",
+                summary="recent observation on an old target",
+                updated_at="2026-06-20T12:00:00Z",
             )
 
             old_metadata_time = 1_766_000_000_000_000_000

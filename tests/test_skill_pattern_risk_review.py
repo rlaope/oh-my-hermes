@@ -96,6 +96,14 @@ def audit_payload(*, categories: tuple[str, ...] = ("network_request", "process_
     }
 
 
+def _native_constraint(category: str, constraint: str) -> dict[str, str]:
+    return {"category": category, "resolution": "native_constraint", "native_constraint": constraint}
+
+
+def _rejected_behavior(category: str, behavior: str) -> dict[str, str]:
+    return {"category": category, "resolution": "rejected", "prohibited_behavior": behavior}
+
+
 def review_kwargs(**overrides: Any) -> dict[str, Any]:
     """A complete, valid review's arguments, minimally overridable."""
     base: dict[str, Any] = {
@@ -114,16 +122,8 @@ def review_kwargs(**overrides: Any) -> dict[str, Any]:
         "required_data": ["repository_source"],
         "side_effects": ["sends_network_requests", "spawns_processes"],
         "risk_resolutions": [
-            {
-                "category": "network_request",
-                "resolution": "rejected",
-                "prohibited_behavior": "reach_a_remote_endpoint",
-            },
-            {
-                "category": "process_execution",
-                "resolution": "native_constraint",
-                "native_constraint": "no_subprocess_execution",
-            },
+            _rejected_behavior("network_request", "reach_a_remote_endpoint"),
+            _native_constraint("process_execution", "no_subprocess_execution"),
         ],
         "confidence_level": "medium",
         "confidence_basis": ["cited_static_scan"],
@@ -396,59 +396,23 @@ class SkillPatternRiskReviewRiskResolutionTests(unittest.TestCase):
                 audit=audit_payload(categories=AUDITED_RISK_CATEGORIES),
                 side_effects=["sends_network_requests", "spawns_processes", "installs_dependencies"],
                 risk_resolutions=[
-                    {
-                        "category": "declared_dependency",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_runtime_dependencies",
-                    },
-                    {
-                        "category": "dynamic_code_execution",
-                        "resolution": "rejected",
-                        "prohibited_behavior": "execute_evaluated_source",
-                    },
-                    {
-                        "category": "hermes_hook_capability",
-                        "resolution": "native_constraint",
-                        "native_constraint": "explicit_user_invocation_only",
-                    },
-                    {
-                        "category": "network_request",
-                        "resolution": "rejected",
-                        "prohibited_behavior": "reach_a_remote_endpoint",
-                    },
-                    {
-                        "category": "potential_committed_secret",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_credential_material_retained",
-                    },
-                    {
-                        "category": "process_execution",
-                        "resolution": "rejected",
-                        "prohibited_behavior": "spawn_a_host_process",
-                    },
-                    {
-                        # The composed self-update finding resolves through the
-                        # leg the native version cannot have: with no network
-                        # access there is no replacement code to install.
-                        "category": "self_update_or_code_replacement",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_network_access",
-                    },
-                    {
-                        # Whatever the audit failed to establish about the
-                        # plugin's hooks, the native version registers none.
-                        "category": "undetermined_hook_contract",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_host_hook_registration",
-                    },
-                    {
-                        # The unsettled half is retrieval beside dynamic
-                        # execution; the native version evaluates no source at
-                        # all, so the ambiguity cannot be inherited.
-                        "category": "undetermined_self_update_path",
-                        "resolution": "native_constraint",
-                        "native_constraint": "no_dynamic_code_execution",
-                    },
+                    _native_constraint("declared_dependency", "no_runtime_dependencies"),
+                    _rejected_behavior("dynamic_code_execution", "execute_evaluated_source"),
+                    _native_constraint("hermes_hook_capability", "explicit_user_invocation_only"),
+                    _rejected_behavior("network_request", "reach_a_remote_endpoint"),
+                    _native_constraint("potential_committed_secret", "no_credential_material_retained"),
+                    _rejected_behavior("process_execution", "spawn_a_host_process"),
+                    # The composed self-update finding resolves through the
+                    # leg the native version cannot have: with no network
+                    # access there is no replacement code to install.
+                    _native_constraint("self_update_or_code_replacement", "no_network_access"),
+                    # Whatever the audit failed to establish about the
+                    # plugin's hooks, the native version registers none.
+                    _native_constraint("undetermined_hook_contract", "no_host_hook_registration"),
+                    # The unsettled half is retrieval beside dynamic
+                    # execution; the native version evaluates no source at
+                    # all, so the ambiguity cannot be inherited.
+                    _native_constraint("undetermined_self_update_path", "no_dynamic_code_execution"),
                 ],
                 native_constraints=[
                     "no_runtime_dependencies",
@@ -483,11 +447,7 @@ class SkillPatternRiskReviewRiskResolutionTests(unittest.TestCase):
             build_skill_pattern_risk_review(
                 **review_kwargs(
                     risk_resolutions=[
-                        {
-                            "category": "network_request",
-                            "resolution": "rejected",
-                            "prohibited_behavior": "reach_a_remote_endpoint",
-                        }
+                        _rejected_behavior("network_request", "reach_a_remote_endpoint")
                     ],
                     native_constraints=["no_network_access"],
                 )
@@ -520,11 +480,7 @@ class SkillPatternRiskReviewRiskResolutionTests(unittest.TestCase):
                 **review_kwargs(
                     risk_resolutions=[
                         *review_kwargs()["risk_resolutions"],
-                        {
-                            "category": "dynamic_code_execution",
-                            "resolution": "rejected",
-                            "prohibited_behavior": "execute_evaluated_source",
-                        },
+                        _rejected_behavior("dynamic_code_execution", "execute_evaluated_source"),
                     ],
                     prohibited_behaviors=["reach_a_remote_endpoint", "execute_evaluated_source"],
                 )
@@ -656,18 +612,10 @@ class SkillPatternRiskReviewCitationTests(unittest.TestCase):
                     audit=audit,
                     side_effects=["sends_network_requests"],
                     risk_resolutions=[
-                        {
-                            "category": "network_request",
-                            "resolution": "rejected",
-                            "prohibited_behavior": "reach_a_remote_endpoint",
-                        },
-                        {
-                            # This fixture ships no plugin.yaml, so the audit
-                            # reports the hook contract as never established.
-                            "category": "undetermined_hook_contract",
-                            "resolution": "native_constraint",
-                            "native_constraint": "no_host_hook_registration",
-                        },
+                        _rejected_behavior("network_request", "reach_a_remote_endpoint"),
+                        # This fixture ships no plugin.yaml, so the audit
+                        # reports the hook contract as never established.
+                        _native_constraint("undetermined_hook_contract", "no_host_hook_registration"),
                     ],
                     native_constraints=["no_network_access", "no_host_hook_registration"],
                 )
@@ -813,11 +761,7 @@ class SkillPatternRiskReviewDeterminismTests(unittest.TestCase):
                         audit=audit_payload(categories=(category,)),
                         side_effects=["side_effects_unclear"],
                         risk_resolutions=[
-                            {
-                                "category": category,
-                                "resolution": "native_constraint",
-                                "native_constraint": "deterministic_offline_behavior",
-                            }
+                            _native_constraint(category, "deterministic_offline_behavior")
                         ],
                         native_constraints=["deterministic_offline_behavior"],
                         prohibited_behaviors=[],

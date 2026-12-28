@@ -16,11 +16,10 @@ from omh.runtime_artifacts import (
     create_prepared_coding_delegation_run,
     write_ci_record,
     write_coding_delegation,
-    write_delegation,
     write_merge_record,
     write_review_record,
-    write_wrapper_contract,
 )
+from _runtime_test_records import record_completed_delegation
 
 
 class ConformanceTests(unittest.TestCase):
@@ -208,16 +207,7 @@ def _prepared_delegation_run(paths: OmhPaths) -> str:
 def _verified_run(paths: OmhPaths) -> tuple[str, Path]:
     run_id = _prepared_delegation_run(paths)
     run_dir = paths.runtime_runs_dir / run_id
-    write_wrapper_contract(
-        run_dir,
-        {
-            "prompt_dispatched": True,
-            "hermes_response_observed": True,
-            "verification_observed": True,
-            "completion_status": "completed",
-        },
-    )
-    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+    record_completed_delegation(run_dir)
     write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
     write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
     return run_id, run_dir

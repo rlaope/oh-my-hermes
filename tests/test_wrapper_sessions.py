@@ -37,6 +37,7 @@ from omh.runtime_artifacts import (
     write_review_record,
     write_runtime_observation,
 )
+from _runtime_test_records import record_session_event
 from omh.record_revision import StaleRecordMutation
 from omh.runtime_records import validate_wrapper_session_record
 from omh.wrapper.executor_sessions import (
@@ -969,28 +970,16 @@ class WrapperSessionTests(unittest.TestCase):
             session_id, _ = prepare_session(paths, "coordinate a safe coding team for a risky refactor", "hermes")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
 
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "hermes",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "Hermes coding skill path started",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "hermes", "runtime_start", status="observed",
+                summary="Hermes coding skill path started",
             )
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "hermes",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "summary": "Hermes assigned worker lane 1",
-                    "worker_ref": "hermes-lane-1",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "hermes", "worker_dispatch", status="observed",
+                summary="Hermes assigned worker lane 1",
+                worker_ref="hermes-lane-1",
             )
 
             status = build_wrapper_session_status(paths, session_id)
@@ -1878,16 +1867,10 @@ class WrapperSessionTests(unittest.TestCase):
 
             assert_fields(self, status, "runtime_observation", applicable=False, next_action="not_applicable")
 
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "incorrectly attached runtime observation",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / session_id, session_id,
+                "omx-runtime", "runtime_start", status="observed",
+                summary="incorrectly attached runtime observation",
             )
 
             validation = validate_runtime(paths)

@@ -90,11 +90,10 @@ from omh.runtime_artifacts import (
     validate_runtime,
     write_ci_record,
     write_coding_delegation,
-    write_delegation,
     write_merge_record,
     write_review_record,
-    write_wrapper_contract,
 )
+from _runtime_test_records import record_completed_delegation
 
 
 _ci_receipt = partial(build_external_effect_receipt, action="ci_run", acting_surface="runtime_ci_record")
@@ -112,16 +111,7 @@ def _prepared_run(paths: OmhPaths) -> str:
 def _executed_run(paths: OmhPaths) -> str:
     run_id = _prepared_run(paths)
     run_dir = paths.runtime_runs_dir / run_id
-    write_wrapper_contract(
-        run_dir,
-        {
-            "prompt_dispatched": True,
-            "hermes_response_observed": True,
-            "verification_observed": True,
-            "completion_status": "completed",
-        },
-    )
-    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+    record_completed_delegation(run_dir)
     write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review-comment"]})
     return run_id
 

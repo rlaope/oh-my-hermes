@@ -10,7 +10,7 @@ from _assertions import assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_domain_intelligence_store
-from _domain_candidates import capture_payment_org, capture_sales_project, capture_user_support
+from _domain_candidates import capture_payment_org, capture_sales_project, capture_term, capture_user_support
 from omh.paths import resolve_paths
 from omh.workflows.domain_intelligence import (
     approve_domain_candidate,
@@ -185,12 +185,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_retired_profile_requires_complete_multirevision_approved_chain(self) -> None:
         with temporary_omh_workspace(resolve_paths) as (root, paths):
             for phrase in ("pipeline", "forecast"):
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="organization",
-                    scope_ref="org-retired-chain",
-                    domain_id="sales",
-                    mappings=[(phrase, phrase)],
+                candidate = capture_term(
+                    paths, scope=("organization", "org-retired-chain"), domain_id="sales",
+                    mapping=(phrase, phrase),
                 )["candidate"]
                 approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
             retired = retire_domain_profile(
@@ -334,12 +331,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_domain_ids_and_nested_values_must_be_canonical_typed_values(self) -> None:
         with temporary_omh_workspace(resolve_paths) as (root, paths):
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-canonical",
-                domain_id="sales",
-                mappings=[("QBR", "qbr")],
+            candidate = capture_term(
+                paths, scope=("project", "repo-canonical"), domain_id="sales",
+                mapping=("QBR", "qbr"),
             )["candidate"]
             candidate_path = _files(root, "candidates")[0]
             for mutation in (
@@ -361,12 +355,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_confidence_count_is_bounded_and_matches_provenance(self) -> None:
         with temporary_omh_workspace(resolve_paths) as (root, paths):
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="user-count",
-                domain_id="support",
-                mappings=[("sla", "sla")],
+            candidate = capture_term(
+                paths, scope=("user", "user-count"), domain_id="support",
+                mapping=("sla", "sla"),
                 observation_count=2,
             )["candidate"]
             candidate_path = _files(root, "candidates")[0]
@@ -419,12 +410,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                 with self.subTest(phrase=phrase):
                     before = list((root / ".omh").rglob("*.json"))
                     with self.assertRaisesRegex(ValueError, "unsafe_domain_vocabulary"):
-                        capture_domain_candidate(
-                            paths,
-                            scope_kind="user",
-                            scope_ref=f"user-security-{index}",
-                            domain_id="security",
-                            mappings=[(phrase, "security_event")],
+                        capture_term(
+                            paths, scope=("user", f"user-security-{index}"), domain_id="security",
+                            mapping=(phrase, "security_event"),
                         )
                     after = list((root / ".omh").rglob("*.json"))
                     self.assertEqual(after, before)
@@ -541,12 +529,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
                 with self.assertRaises(ValueError):
-                    capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="user:123",
-                        domain_id="sales:triage",
-                        mappings=[(probe, "security-event")],
+                    capture_term(
+                        paths, scope=("user", "user:123"), domain_id="sales:triage",
+                        mapping=(probe, "security-event"),
                     )
                 self.assertEqual(list((root / ".omh").rglob("*.json")), [])
 

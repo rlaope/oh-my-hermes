@@ -33,6 +33,7 @@ from omh.coding.executor_capability_snapshots import (  # noqa: E402
     executor_capability_snapshot_path,
     write_executor_capability_snapshot,
 )
+from _executor_snapshot_fixtures import observed_codex_snapshot, unknown_patch_snapshot
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import write_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import fanout_dispatch_summary_path  # noqa: E402
@@ -2020,18 +2021,7 @@ class FanoutDispatchTelemetryTests(_CustomUnitsProjectMixin, unittest.TestCase):
 
     def test_spawned_unit_carries_the_recorded_capability_snapshot_for_its_owner(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            expected = build_executor_capability_snapshot(
-                executor="codex",
-                capabilities={
-                    "edit_format_patch": {
-                        "status": "host_observed",
-                        "scope": {"surface": "local_cli"},
-                        "evidence_ref": "probe:patch-edit",
-                        "observed_at": "2026-08-13T12:00:00Z",
-                    }
-                },
-                recorded_at="2026-08-13T12:01:00Z",
-            )
+            expected = observed_codex_snapshot("edit_format_patch", "probe:patch-edit")
             write_executor_capability_snapshot(
                 executor_capability_snapshot_path(
                     paths.executor_capability_snapshots_dir,
@@ -2068,11 +2058,7 @@ class FanoutDispatchTelemetryTests(_CustomUnitsProjectMixin, unittest.TestCase):
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             core = _units_by_id(contract)["core"]
             core["handoff"]["executor_capability_snapshot"] = {
-                **build_executor_capability_snapshot(
-                    executor="claude-code",
-                    capabilities={"edit_format_patch": {"status": "unknown"}},
-                    recorded_at="2026-08-13T12:01:00Z",
-                ),
+                **unknown_patch_snapshot("claude-code"),
             }
 
             summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
@@ -2279,18 +2265,7 @@ class FanoutDispatchTelemetryTests(_CustomUnitsProjectMixin, unittest.TestCase):
 
     def test_legacy_handoff_without_snapshot_requires_migration(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            recorded = build_executor_capability_snapshot(
-                executor="codex",
-                capabilities={
-                    "edit_format_patch": {
-                        "status": "host_observed",
-                        "scope": {"surface": "local_cli"},
-                        "evidence_ref": "probe:legacy-patch",
-                        "observed_at": "2026-08-13T12:00:00Z",
-                    }
-                },
-                recorded_at="2026-08-13T12:01:00Z",
-            )
+            recorded = observed_codex_snapshot("edit_format_patch", "probe:legacy-patch")
             write_executor_capability_snapshot(
                 executor_capability_snapshot_path(
                     paths.executor_capability_snapshots_dir,

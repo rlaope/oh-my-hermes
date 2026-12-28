@@ -52,6 +52,7 @@ from omh.runtime_artifacts import (
     write_runtime_observation,
     write_wrapper_contract,
 )
+from _runtime_test_records import record_completed_delegation
 from omh.runtime import records as runtime_records
 from omh.runtime.records import (
     OPTIONAL_RUNTIME_STORE_VALIDATORS,
@@ -1757,16 +1758,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 run_dir,
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
             )
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+            record_completed_delegation(run_dir)
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
 
@@ -1804,16 +1796,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 run_dir,
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
             )
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+            record_completed_delegation(run_dir)
             (run_dir / "review.json").write_text(
                 json.dumps(
                     {
@@ -1894,16 +1877,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(states["executor_dispatch_observed"], "pending")
             self.assertEqual(states["review_ci_merge_recorded_when_required"], "pending")
 
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+            record_completed_delegation(run_dir)
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["ci"], "summary": "ready"})
