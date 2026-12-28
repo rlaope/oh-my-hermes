@@ -69,6 +69,17 @@ def _working_linux_bwrap() -> bool:
     return completed.returncode == 0
 
 
+def _run_confined(confinement, argv, worktree: Path):
+    return subprocess.run(
+        confinement.command(argv), cwd=worktree, env=confinement.command_environment(),
+        text=True, capture_output=True, check=False,
+    )
+
+
+def _shell_confinement(worktree: Path):
+    return prepare_fanout_filesystem_confinement(worktree, {}, (("/bin/sh", "-c", "exit 0"),))
+
+
 class _ConfinedSpawnContract:
     """Real-sandbox checks every enforcing backend must pass on its own host."""
 
@@ -78,11 +89,7 @@ class _ConfinedSpawnContract:
         with temporary_path("worktree") as worktree:
             worktree.mkdir()
 
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree,
-                {},
-                (("/bin/sh", "-c", "exit 0"),),
-            )
+            confinement = _shell_confinement(worktree)
 
             self.assertEqual(confinement.receipt["status"], "observed")
             self.assertTrue(confinement.receipt["enforced"])
@@ -122,11 +129,7 @@ class _ConfinedSpawnContract:
             worktree.mkdir()
             inside = worktree / "inside"
             outside = worktree.parent / "outside"
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree,
-                {},
-                (("/bin/sh", "-c", "exit 0"),),
-            )
+            confinement = _shell_confinement(worktree)
             argv = (
                 "/bin/sh",
                 "-c",
@@ -160,31 +163,10 @@ class _ConfinedSpawnContract:
                 (("/usr/bin/git", "--version"), ("/usr/bin/python3", "-c", "print('python-ok')")),
             )
 
-            git = subprocess.run(
-                confinement.command(("/usr/bin/git", "--version")),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            python = subprocess.run(
-                confinement.command(("/usr/bin/python3", "-c", "print('python-ok')")),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            git = _run_confined(confinement, ("/usr/bin/git", "--version"), worktree)
+            python = _run_confined(confinement, ("/usr/bin/python3", "-c", "print('python-ok')"), worktree)
 
-            status = subprocess.run(
-                confinement.command(("/usr/bin/git", "status", "--porcelain")),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            status = _run_confined(confinement, ("/usr/bin/git", "status", "--porcelain"), worktree)
 
             self.assertEqual(git.returncode, 0, git.stderr)
             self.assertEqual(python.returncode, 0, python.stderr)
@@ -193,9 +175,7 @@ class _ConfinedSpawnContract:
     def test_passed_confinement_preserves_verification_environment_overrides(self) -> None:
         with temporary_path("worktree") as worktree:
             worktree.mkdir()
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree, {}, (("/bin/sh", "-c", "exit 0"),)
-            )
+            confinement = _shell_confinement(worktree)
 
             status, _detail, _truncation = _run_verification_command(
                 'OMH_MARK=present /bin/sh -c \'test "$OMH_MARK" = present\'',
@@ -217,9 +197,7 @@ class _ConfinedSpawnContract:
                 check=True,
             ).stdout.strip()
             command = 'OMH_MARK=present /bin/sh -c \'test "$OMH_MARK" = present\''
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree, {}, (("/bin/sh", "-c", "exit 0"),)
-            )
+            confinement = _shell_confinement(worktree)
             unit = {
                 "unit_id": "core",
                 "verification_commands": [command],
@@ -270,11 +248,7 @@ class _ConfinedSpawnContract:
         with temporary_path("worktree") as worktree:
             worktree.mkdir()
             with mock.patch("omh.coding.fanout_confinement.preflight", return_value=(False, "test-digest")):
-                confinement = prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                confinement = _shell_confinement(worktree)
 
             self.assertEqual(confinement.receipt["status"], "prepared_not_observed")
             self.assertFalse(confinement.receipt["enforced"])
@@ -518,11 +492,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                 mock.patch("omh.coding.fanout_confinement.trusted_bwrap", return_value=None),
                 mock.patch("omh.coding.fanout_confinement.preflight") as preflight_call,
             ):
-                confinement = prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                confinement = _shell_confinement(worktree)
 
             self.assertEqual(confinement.receipt["status"], "prepared_not_observed")
             self.assertFalse(confinement.receipt["enforced"])
@@ -550,11 +520,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                     return_value=subprocess.CompletedProcess((), 1, "", "refused"),
                 ),
             ):
-                confinement = prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                confinement = _shell_confinement(worktree)
 
             self.assertEqual(
                 preflight_call.call_args.kwargs,
@@ -585,11 +551,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                     return_value=subprocess.CompletedProcess((), 1, "", "refused"),
                 ),
             ):
-                prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                _shell_confinement(worktree)
 
             self.assertEqual(
                 preflight_call.call_args.kwargs,
@@ -795,10 +757,7 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             }
             for name, script in attacks.items():
                 with self.subTest(attack=name):
-                    completed = subprocess.run(
-                        confinement.command(("/bin/sh", "-c", script)), cwd=worktree,
-                        env=confinement.command_environment(), text=True, capture_output=True, check=False,
-                    )
+                    completed = _run_confined(confinement, ("/bin/sh", "-c", script), worktree)
                     self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(subprocess.run((str(program),), capture_output=True, text=True, check=True).stdout, "REAL\n")
             # The state the CLI writes on every run stays writable.
@@ -842,13 +801,9 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             self.assertIn('(allow mach-lookup (global-name "com.apple.SecurityServer"))', policy)
             self.assertEqual(confinement.receipt["probe"]["owner_state_write_exit_code"], 0)
             self.assertEqual(confinement.receipt["probe"]["owner_state_write_exit_codes"], [0])
-            write_state = subprocess.run(
-                confinement.command(("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state"))),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
+            write_state = _run_confined(
+                confinement, ("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state")),
+                worktree,
             )
             self.assertEqual(write_state.returncode, 0, write_state.stderr)
             self.assertTrue((state / "state").is_file())
@@ -863,13 +818,9 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             }
             for name, (script, arguments) in escapes.items():
                 with self.subTest(escape=name):
-                    completed = subprocess.run(
-                        confinement.command(("/bin/sh", "-c", script, name, *(str(path) for path in arguments))),
-                        cwd=worktree,
-                        env=confinement.command_environment(),
-                        text=True,
-                        capture_output=True,
-                        check=False,
+                    completed = _run_confined(
+                        confinement, ("/bin/sh", "-c", script, name, *(str(path) for path in arguments)),
+                        worktree,
                     )
                     self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertFalse(outside.exists())
@@ -1035,13 +986,9 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
                 ("--bind-try", str(state), str(state), "--bind-try", str(state / ".claude.json"), str(state / ".claude.json")),
             )
             self.assertNotIn("--clearenv", command)
-            write_state = subprocess.run(
-                confinement.command(("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state"))),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
+            write_state = _run_confined(
+                confinement, ("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state")),
+                worktree,
             )
             self.assertEqual(write_state.returncode, 0, write_state.stderr)
             self.assertTrue((state / "state").is_file())
@@ -1059,13 +1006,9 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             }
             for name, (script, arguments) in escapes.items():
                 with self.subTest(escape=name):
-                    completed = subprocess.run(
-                        confinement.command(("/bin/sh", "-c", script, name, *(str(path) for path in arguments))),
-                        cwd=worktree,
-                        env=confinement.command_environment(),
-                        text=True,
-                        capture_output=True,
-                        check=False,
+                    completed = _run_confined(
+                        confinement, ("/bin/sh", "-c", script, name, *(str(path) for path in arguments)),
+                        worktree,
                     )
                     self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertFalse(outside.exists())
@@ -1113,11 +1056,7 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
         with temporary_path("worktree", resolve=True) as worktree:
             worktree.mkdir()
             marker = runtime_directory / f"omh-confinement-runtime-probe-{os.getpid()}"
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree,
-                {},
-                (("/bin/sh", "-c", "exit 0"),),
-            )
+            confinement = _shell_confinement(worktree)
 
             completed = subprocess.run(
                 confinement.command(
@@ -1150,10 +1089,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
 
     def _run(self, confinement: FanoutFilesystemConfinement, worktree: Path, script: str) -> subprocess.CompletedProcess[str]:
         argv = ("/bin/sh", "-c", script)
-        return subprocess.run(
-            confinement.command(argv), cwd=worktree, env=confinement.command_environment(),
-            text=True, capture_output=True, check=False,
-        )
+        return _run_confined(confinement, argv, worktree)
 
     _repo: Path | None = None
 

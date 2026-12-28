@@ -94,15 +94,17 @@ def _row(payload: dict[str, object], owner: str) -> dict[str, object]:
     return rows[0]
 
 
+def _check_guidance(text: str):
+    return build_executor_guidance_compatibility(
+        guidance_ref=GUIDANCE_REF, guidance_text=text, required_sections=DECLARED_SECTIONS,
+    )
+
+
 class HostSpecificLeakageTests(unittest.TestCase):
     """AC1: host-specific leakage is detected before handoff."""
 
     def test_leaked_host_mechanics_are_named_with_the_host_they_belong_to(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(LEAKY_GUIDANCE)
 
         self.assertEqual(payload["leakage"]["status"], "detected")
         findings = {finding["token"]: finding for finding in payload["leakage"]["findings"]}
@@ -127,11 +129,7 @@ class HostSpecificLeakageTests(unittest.TestCase):
     def test_leakage_flags_the_owning_host_even_when_that_host_is_the_audited_owner(self) -> None:
         claude_only = "Goal\n- Track every step with TodoWrite.\n\nTest\n- none\n\nTask:\n{message}\n"
 
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=claude_only,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(claude_only)
 
         claude_axis = _row(payload, "claude-code")["axes"]["semantic_equivalence"]
         codex_axis = _row(payload, "codex")["axes"]["semantic_equivalence"]
@@ -170,11 +168,7 @@ class HostSpecificLeakageTests(unittest.TestCase):
         )
 
         self.assertEqual(guidance_leakage_findings(near_miss), ())
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=near_miss,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(near_miss)
         self.assertEqual(payload["leakage"]["status"], "clean")
 
     def test_declared_vocabulary_is_the_only_detector(self) -> None:
@@ -239,11 +233,7 @@ class OwnerCoverageTests(unittest.TestCase):
         self.assertEqual(validate_executor_guidance_compatibility(payload), [])
 
     def test_a_record_missing_an_owner_fails_validation(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(NEUTRAL_GUIDANCE)
 
         truncated = deepcopy(payload)
         truncated["owners"] = [row for row in truncated["owners"] if row["owner"] != "hermes"]
@@ -262,11 +252,7 @@ class OwnerCoverageTests(unittest.TestCase):
         )
 
     def test_a_row_without_a_fallback_fails_validation(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(NEUTRAL_GUIDANCE)
 
         stripped = deepcopy(payload)
         del _row(stripped, "codex")["fallback"]
@@ -397,11 +383,7 @@ class OwnerDifferentialTests(unittest.TestCase):
 
 class RecordContractTests(unittest.TestCase):
     def test_the_key_set_is_closed_in_both_directions(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=NEUTRAL_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance(NEUTRAL_GUIDANCE)
         self.assertEqual(validate_executor_guidance_compatibility(payload), [])
 
         widened = deepcopy(payload)
@@ -423,16 +405,8 @@ class RecordContractTests(unittest.TestCase):
         )
 
     def test_the_payload_is_deterministic_and_carries_no_guidance_body(self) -> None:
-        first = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
-        second = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text=LEAKY_GUIDANCE,
-            required_sections=DECLARED_SECTIONS,
-        )
+        first = _check_guidance(LEAKY_GUIDANCE)
+        second = _check_guidance(LEAKY_GUIDANCE)
         self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True))
 
         serialized = json.dumps(first, sort_keys=True)
@@ -452,11 +426,7 @@ class RecordContractTests(unittest.TestCase):
         )
 
     def test_a_missing_declared_section_is_a_syntax_failure_for_every_owner(self) -> None:
-        payload = build_executor_guidance_compatibility(
-            guidance_ref=GUIDANCE_REF,
-            guidance_text="Goal\n- Deliver the change.\n\nTask:\n{message}\n",
-            required_sections=DECLARED_SECTIONS,
-        )
+        payload = _check_guidance("Goal\n- Deliver the change.\n\nTask:\n{message}\n")
 
         for owner in SUPPORTED_GUIDANCE_OWNERS:
             with self.subTest(owner=owner):

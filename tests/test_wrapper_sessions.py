@@ -132,6 +132,10 @@ class DomainContextSessionBindingTests(unittest.TestCase):
             )
 
 
+def _discord_session(paths, message: str, metadata):
+    return create_or_resume_wrapper_session(paths, message, source="discord", source_metadata=metadata)
+
+
 class WrapperSessionTests(unittest.TestCase):
     def test_session_delegate_mode_uses_setup_default_codex_executor_when_available(self) -> None:
         with temporary_memory_paths() as paths:
@@ -197,22 +201,12 @@ class WrapperSessionTests(unittest.TestCase):
             message = "$ultrawork parallel team refactor with private-token-123"
             source_metadata = {"source_event_id": "continuity-1", "channel_ref": "qa"}
 
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata=source_metadata,
-            )
+            started = _discord_session(paths, message, source_metadata)
             session_id = str(started["session"]["session_id"])
             started_revision = started["session"]["record_revision"]
             self.assertIn("continuity_briefing", started["status"]["chat_response"])
             started_continuity = started["status"]["chat_response"]["continuity_briefing"]
-            resumed = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata=source_metadata,
-            )
+            resumed = _discord_session(paths, message, source_metadata)
 
             self.assertFalse(started["resumed"])
             self.assertTrue(resumed["resumed"])
@@ -252,11 +246,8 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertNotIn("safe", completed_continuity["resume"])
 
             blocked_message = "risky refactor of src/parser.py with focused regression tests"
-            blocked_started = create_or_resume_wrapper_session(
-                paths,
-                blocked_message,
-                source="discord",
-                source_metadata={"source_event_id": "continuity-blocked", "channel_ref": "qa"},
+            blocked_started = _discord_session(
+                paths, blocked_message, {"source_event_id": "continuity-blocked", "channel_ref": "qa"},
             )
             blocked_id = str(blocked_started["session"]["session_id"])
             record_plan_decision(paths, blocked_id, "accept")
@@ -359,12 +350,7 @@ class WrapperSessionTests(unittest.TestCase):
         with temporary_memory_paths() as paths:
             message = "prepare weekly ops review from customer feedback and release risks"
 
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={"source_event_id": "m1", "channel_ref": "ops"},
-            )
+            started = _discord_session(paths, message, {"source_event_id": "m1", "channel_ref": "ops"})
 
             session = started["session"]
             self.assertEqual(session["status"], "routed")
@@ -375,12 +361,7 @@ class WrapperSessionTests(unittest.TestCase):
     def test_plan_acceptance_gates_handoff_and_links_run_ledger(self) -> None:
         with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={"source_event_id": "m1", "channel_ref": "c1"},
-            )
+            started = _discord_session(paths, message, {"source_event_id": "m1", "channel_ref": "c1"})
             session_id = str(started["session"]["session_id"])
 
             with self.assertRaises(WrapperSessionError):
@@ -415,12 +396,7 @@ class WrapperSessionTests(unittest.TestCase):
     def test_coding_briefing_is_metadata_only_and_keeps_cards_compact(self) -> None:
         with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={"source_event_id": "m1", "channel_ref": "c1"},
-            )
+            started = _discord_session(paths, message, {"source_event_id": "m1", "channel_ref": "c1"})
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
             select_wrapper_session_executor(paths, session_id, "codex")
@@ -1066,7 +1042,7 @@ class WrapperSessionTests(unittest.TestCase):
         with temporary_memory_paths() as paths:
             message = "risky refactor"
             source_metadata = {"source_event_id": "m1", "channel_ref": "c1"}
-            started = create_or_resume_wrapper_session(paths, message, source="discord", source_metadata=source_metadata)
+            started = _discord_session(paths, message, source_metadata)
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
             select_wrapper_session_executor(paths, session_id, "codex")
@@ -1092,7 +1068,7 @@ class WrapperSessionTests(unittest.TestCase):
         with temporary_memory_paths() as paths:
             message = "risky refactor"
             source_metadata = {"source_event_id": "m1", "channel_ref": "c1"}
-            started = create_or_resume_wrapper_session(paths, message, source="discord", source_metadata=source_metadata)
+            started = _discord_session(paths, message, source_metadata)
             first_session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, first_session_id, "accept")
             select_wrapper_session_executor(paths, first_session_id, "codex")
@@ -1915,11 +1891,9 @@ class WrapperSessionTests(unittest.TestCase):
     def test_export_runtime_run_scope_includes_only_linked_wrapper_sessions(self) -> None:
         with temporary_memory_paths() as paths:
 
-            first = create_or_resume_wrapper_session(
-                paths,
-                "risky refactor first scoped runtime fix in src/omh/runtime/artifacts.py",
-                source="discord",
-                source_metadata={"channel_ref": "c1", "source_event_id": "thread-one"},
+            first = _discord_session(
+                paths, "risky refactor first scoped runtime fix in src/omh/runtime/artifacts.py",
+                {"channel_ref": "c1", "source_event_id": "thread-one"},
             )
             first_id = str(first["session"]["session_id"])
             record_plan_decision(paths, first_id, "accept")
@@ -1931,11 +1905,9 @@ class WrapperSessionTests(unittest.TestCase):
             )
             first_run_id = str(first_handoff["session"]["current_run_id"])
 
-            second = create_or_resume_wrapper_session(
-                paths,
-                "risky refactor second unrelated runtime fix in src/omh/runtime/artifacts.py",
-                source="discord",
-                source_metadata={"channel_ref": "c2", "source_event_id": "thread-two"},
+            second = _discord_session(
+                paths, "risky refactor second unrelated runtime fix in src/omh/runtime/artifacts.py",
+                {"channel_ref": "c2", "source_event_id": "thread-two"},
             )
             second_id = str(second["session"]["session_id"])
             record_plan_decision(paths, second_id, "accept")

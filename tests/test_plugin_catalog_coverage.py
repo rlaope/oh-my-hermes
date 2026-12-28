@@ -151,6 +151,10 @@ class SnapshotIdentityTests(unittest.TestCase):
         self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True))
 
 
+def _entry_coverage(plugin_id: str, **options):
+    return build_plugin_catalog_coverage(snapshot([entry(plugin_id, **options)]), now=NOW)
+
+
 class ChangeClassificationTests(unittest.TestCase):
     """AC2 and AC3: a rediscovered entry is not a new one."""
 
@@ -209,7 +213,7 @@ class ChangeClassificationTests(unittest.TestCase):
         assert_fields(self, row, previous_content_revision="rev-1", content_revision="")
 
     def test_without_a_prior_snapshot_every_row_is_a_first_sighting(self) -> None:
-        payload = build_plugin_catalog_coverage(snapshot([entry("alpha-provider")]), now=NOW)
+        payload = _entry_coverage("alpha-provider")
 
         self.assertIsNone(payload["previous_snapshot"])
         self.assertEqual(payload["summary"]["change_class_counts"]["added"], 1)
@@ -220,10 +224,7 @@ class RemovalAndCompatibilityHoldTests(unittest.TestCase):
     """AC4 and AC5: withdrawal and incompatibility are held, never ready."""
 
     def test_a_removed_entry_is_held_and_routed_to_review(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("alpha-provider", removal_status="removed")]),
-            now=NOW,
-        )
+        payload = _entry_coverage("alpha-provider", removal_status="removed")
         row = rows_by_id(payload)["alpha-provider"]
 
         assert_fields(self, row, coverage_class="removed", adoption_guidance="held")
@@ -232,10 +233,7 @@ class RemovalAndCompatibilityHoldTests(unittest.TestCase):
         self.assertEqual(payload["held_entries"], ["alpha-provider"])
 
     def test_a_removal_hold_never_claims_an_installed_copy_changed(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("alpha-provider", removal_status="removed")]),
-            now=NOW,
-        )
+        payload = _entry_coverage("alpha-provider", removal_status="removed")
         row = rows_by_id(payload)["alpha-provider"]
 
         self.assertIn("installed_copy_state", row["unavailable_evidence"])
@@ -245,17 +243,8 @@ class RemovalAndCompatibilityHoldTests(unittest.TestCase):
             self.assertNotIn(forbidden, boundary)
 
     def test_an_unmet_host_version_constraint_is_incompatible_and_held(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot(
-                [
-                    entry(
-                        "alpha-provider",
-                        host_version_constraint=">=0.14",
-                        host_version_status="unsatisfied",
-                    )
-                ]
-            ),
-            now=NOW,
+        payload = _entry_coverage(
+            "alpha-provider", host_version_constraint=">=0.14", host_version_status="unsatisfied",
         )
         row = rows_by_id(payload)["alpha-provider"]
 
@@ -282,10 +271,7 @@ class RemovalAndCompatibilityHoldTests(unittest.TestCase):
                 self.assertIn("host_permission_grant", row["unavailable_evidence"])
 
     def test_an_unknown_host_version_status_names_the_missing_evaluation(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("alpha-provider", host_version_constraint=">=0.13", host_version_status="unknown")]),
-            now=NOW,
-        )
+        payload = _entry_coverage("alpha-provider", host_version_constraint=">=0.13", host_version_status="unknown")
         row = rows_by_id(payload)["alpha-provider"]
 
         self.assertEqual(row["coverage_class"], "mapped")
@@ -321,22 +307,14 @@ class OutcomeRoutingTests(unittest.TestCase):
                 assert_fields(self, row, owner_boundary="omh", adoption_guidance="route_to_owner")
 
     def test_a_multi_capability_entry_takes_one_primary_route_and_lists_the_rest(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("wide-plugin", declared_capabilities=("connector", "memory", "provider"))]),
-            now=NOW,
-        )
+        payload = _entry_coverage("wide-plugin", declared_capabilities=("connector", "memory", "provider"))
         row = rows_by_id(payload)["wide-plugin"]
 
         self.assertEqual(row["route"], "provider-profile-posture")
         self.assertEqual(row["additional_routes"], ["external-connector-readiness", "memory-sync"])
 
     def test_a_desktop_only_entry_keeps_its_owner_and_names_the_platform_gap(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot(
-                [entry("desktop-media", declared_capabilities=("media",), platform_limits=("desktop",))]
-            ),
-            now=NOW,
-        )
+        payload = _entry_coverage("desktop-media", declared_capabilities=("media",), platform_limits=("desktop",))
         row = rows_by_id(payload)["desktop-media"]
 
         assert_fields(self, row, coverage_class="mapped", route="media-input-operator", platform_limits=["desktop"])
@@ -344,10 +322,7 @@ class OutcomeRoutingTests(unittest.TestCase):
         self.assertIn("host_platform_match", row["unavailable_evidence"])
 
     def test_a_host_core_only_entry_stays_on_the_host_side_of_the_boundary(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("loader-core", declared_capabilities=("host_core",))]),
-            now=NOW,
-        )
+        payload = _entry_coverage("loader-core", declared_capabilities=("host_core",))
         row = rows_by_id(payload)["loader-core"]
 
         assert_fields(self, row, owner_boundary="hermes_host", adoption_guidance="host_owned")
@@ -355,10 +330,7 @@ class OutcomeRoutingTests(unittest.TestCase):
         self.assertIn("host_owned_mechanics", row["advisories"])
 
     def test_an_unmapped_capability_combination_reaches_generic_review(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("odd-plugin", declared_capabilities=("bus-daemon", "shell-rewrite"))]),
-            now=NOW,
-        )
+        payload = _entry_coverage("odd-plugin", declared_capabilities=("bus-daemon", "shell-rewrite"))
         row = rows_by_id(payload)["odd-plugin"]
 
         self.assertEqual(row["coverage_class"], "generic_review")
@@ -366,10 +338,7 @@ class OutcomeRoutingTests(unittest.TestCase):
         self.assertEqual(payload["unresolved_entries"], ["odd-plugin"])
 
     def test_an_entry_that_declares_nothing_is_unknown_rather_than_absent(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("silent-plugin", declared_capabilities=())]),
-            now=NOW,
-        )
+        payload = _entry_coverage("silent-plugin", declared_capabilities=())
         row = rows_by_id(payload)["silent-plugin"]
 
         self.assertEqual(row["coverage_class"], "unknown")
@@ -398,20 +367,14 @@ class OutcomeRoutingTests(unittest.TestCase):
                 self.assertTrue(row["route"])
 
     def test_a_deprecated_entry_still_routes_but_carries_the_advisory(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("fading-provider", removal_status="deprecated")]),
-            now=NOW,
-        )
+        payload = _entry_coverage("fading-provider", removal_status="deprecated")
         row = rows_by_id(payload)["fading-provider"]
 
         self.assertEqual(row["coverage_class"], "mapped")
         self.assertIn("catalog_deprecation", row["advisories"])
 
     def test_a_declared_capability_is_recorded_as_a_claim_not_as_behavior(self) -> None:
-        payload = build_plugin_catalog_coverage(
-            snapshot([entry("alpha-provider", declared_capabilities=("provider",))]),
-            now=NOW,
-        )
+        payload = _entry_coverage("alpha-provider", declared_capabilities=("provider",))
         row = rows_by_id(payload)["alpha-provider"]
 
         self.assertEqual(row["declared_capabilities"], ["provider"])

@@ -38,6 +38,14 @@ from _route_owner import dispatched_or_asked, route_owner, route_owner_harness, 
 from omh.coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_USER_PHRASE
 
 
+def _forbid_route_call(method: str, message: str):
+    return mock.patch.object(chat_router_impl, method, side_effect=AssertionError(message))
+
+
+def _discord_route(message: str, **options):
+    return route_chat_message(message, source="discord", **options)
+
+
 class AiJobSearchActorRoutingTests(unittest.TestCase):
     def test_modified_search_purposes_exclude_career_consumers(self):
         from omh.wrapper.contract import build_chat_interaction_payload
@@ -54,7 +62,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
                 message = f"{prefix}Help the company run a job search {purpose}."
                 with self.subTest(message=message):
                     self.assertNotIn("ai-job-search", [row["skill"] for row in recommend_skills(message)])
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
                     self.assertNotEqual((decision["action"], decision["selected_skill"]),
                                         ("dispatch", "ai-job-search"))
                     interaction = build_chat_interaction_payload(message, source="discord")
@@ -75,7 +83,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 self.assertIn("ai-job-search", [row["skill"] for row in recommend_skills(message)])
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual((decision["action"], decision["selected_skill"]), ("dispatch", "ai-job-search"))
                 interaction = build_chat_interaction_payload(message, source="discord")
                 self.assertEqual(interaction["chat_response"]["kind"], "ai_job_search")
@@ -89,7 +97,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
             'Explain this quotation: "Use ai-job-search to run a job search to discreetly hire conservators."',
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertNotEqual((decision["action"], decision["selected_skill"]), ("dispatch", "ai-job-search"))
                 interaction = build_chat_interaction_payload(message, source="discord")
                 self.assertNotEqual(interaction["chat_response"]["kind"], "ai_job_search")
@@ -111,7 +119,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
             "We need to recruit nurses; organize a job search campaign.",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertTrue(decision["action"] == "clarify" or
                                 (decision["action"], decision["selected_skill"]) == ("dispatch", "people-ops"),
                                 decision)
@@ -133,7 +141,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
             "Our hospital is hiring nurses; help with my job search for my next role.",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual((decision["action"], decision["selected_skill"]), ("dispatch", "ai-job-search"))
                 interaction = build_chat_interaction_payload(message, source="discord")
                 self.assertEqual(interaction["chat_response"]["kind"], "ai_job_search")
@@ -148,7 +156,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
             "I am hiring; help with my job search campaign to find candidates.",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertNotEqual((decision["action"], decision["selected_skill"]), ("dispatch", "ai-job-search"))
                 interaction = build_chat_interaction_payload(message, source="discord")
                 self.assertNotEqual(interaction["chat_response"]["kind"], "ai_job_search")
@@ -182,7 +190,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
             "I am hiring; help with my job search campaign to find candidates.",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertTrue(decision["action"] == "clarify" or
                                 (decision["action"], decision["selected_skill"]) == ("dispatch", "people-ops"),
                                 decision)
@@ -209,7 +217,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
             "Help a recruiter with a job search.",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual((decision["action"], decision["selected_skill"]), ("dispatch", "ai-job-search"))
                 interaction = build_chat_interaction_payload(message, source="discord")
                 self.assertEqual(interaction["chat_response"]["kind"], "ai_job_search")
@@ -227,7 +235,7 @@ class AiJobSearchActorRoutingTests(unittest.TestCase):
             'Do not use ai-job-search; explain what a recruiter does.',
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertNotEqual(decision["action"], "dispatch")
                 interaction = build_chat_interaction_payload(message, source="discord")
                 self.assertNotEqual(interaction["chat_response"]["kind"], "ai_job_search")
@@ -337,15 +345,9 @@ def _clear_route_caches() -> None:
 
 @contextmanager
 def _require_fast_path(subject: str):
-    with mock.patch.object(
-        chat_router_impl,
-        "recommend_skills",
-        side_effect=AssertionError(f"{subject} should skip full recommendation scoring"),
-    ), mock.patch.object(
-        chat_router_impl,
-        "build_workflow_route_plan",
-        side_effect=AssertionError(f"{subject} should not build workflow route plans"),
-    ):
+    with _forbid_route_call(
+        "recommend_skills", f"{subject} should skip full recommendation scoring",
+    ), _forbid_route_call("build_workflow_route_plan", f"{subject} should not build workflow route plans"):
         yield
 
 
@@ -425,7 +427,7 @@ class ChatRouterTests(unittest.TestCase):
 
         for message, expected_skill in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual(decision["selected_skill"], expected_skill)
 
     def test_router_contract_scrubs_pasted_omh_status_blocks_across_surfaces(self) -> None:
@@ -448,7 +450,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 """
 
         recommendations = recommend_skills(message, limit=3)
-        route = route_chat_message(message, source="discord")
+        route = _discord_route(message)
 
         self.assertEqual(recommendations[0]["skill"], "workflow-learning")
         self.assertIn("guard:workflow_learning", recommendations[0]["matched"])
@@ -459,7 +461,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         message = "wrong route: payment failure feedback should have gone to OMH workflow learning"
 
         recommendations = recommend_skills(message, limit=3)
-        route = route_chat_message(message, source="discord")
+        route = _discord_route(message)
 
         self.assertEqual(recommendations[0]["skill"], "workflow-learning")
         self.assertEqual(route["selected_skill"], "workflow-learning")
@@ -473,7 +475,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
 
         recommendations = recommend_skills(message, limit=5)
-        route = route_chat_message(message, source="discord", limit=5)
+        route = _discord_route(message, limit=5)
         route_hint = awareness_route_hint(message)
 
         self.assertEqual(recommendations[0]["skill"], "workflow-learning")
@@ -484,7 +486,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(route_hint["primary_next_action"], "record_missed_route")
 
     def test_high_confidence_chat_dispatches_to_workflow(self) -> None:
-        decision = route_chat_message("risky refactor", source="discord")
+        decision = _discord_route("risky refactor")
 
         assert_fields(self, decision,
             action="dispatch", selected_skill="ralplan", selected_harness="planning", confidence="high",
@@ -505,7 +507,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, locale_match in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "ralplan", "planning")
                 self.assertIn("guard:safe_feature_change", decision["recommendations"][0]["matched"])
@@ -631,7 +633,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for selected_skill, hint_action, task_type, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
                     hint = awareness_route_hint(message)
 
                     self.assertTrue(dispatched_or_asked(decision, allow_clarify=message in _REPINNED_CHAT_ROUTE_HINTS_ALIGN_WITH_OPERATOR_STATUS_AND_PLANNING_PHR))
@@ -661,7 +663,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
 
                 self.assertEqual(decision["selected_skill"], "img-summary")
@@ -679,7 +681,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
 
                 self.assertEqual(decision["selected_skill"], "media-input-operator")
@@ -698,7 +700,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
                 hook_context = awareness_route_hint_context(message)
 
@@ -708,10 +710,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_media_input_ocr_boundary_names_extraction_evidence(self) -> None:
         message = "OCR this receipt image into a table with totals and confidence notes"
-        decision = route_chat_message(
-            message,
-            source="discord",
-        )
+        decision = _discord_route(message)
         hint = awareness_route_hint(message)
         hook_context = awareness_route_hint_context(message)
 
@@ -740,7 +739,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
 
                 self.assertEqual(decision["selected_skill"], "materials-package")
@@ -757,7 +756,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
 
                 assert_dispatch_target(self, decision, "data-analysis", "data-analysis")
@@ -778,7 +777,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in package_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
 
                 self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_DATA_ANALYSIS_DOES_NOT_STEAL_DATASET_PACKAGES_OR_SOURCE_ACQU), "materials-package")
@@ -787,7 +786,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in source_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
 
                 self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_DATA_ANALYSIS_DOES_NOT_STEAL_DATASET_PACKAGES_OR_SOURCE_ACQU), "source-finder")
@@ -801,7 +800,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "what is a Word document?",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
 
                 assert_fields(self, decision, action="fallback", selected_skill="oh-my-hermes")
@@ -817,7 +816,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in generic_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertNotEqual(decision["selected_skill"], "codegraph-refresh")
 
@@ -829,19 +828,19 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in codegraph_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_CODEGRAPH_REFRESH_DOES_NOT_STEAL_GENERIC_INDEX_REFRESH), "codegraph-refresh")
                 self.assertEqual(decision["recommendations"][0]["next_action"], "prepare_codegraph_refresh")
 
     def test_coding_handoff_status_is_not_router_design_feedback(self) -> None:
-        decision = route_chat_message("what is the coding handoff status?", source="discord")
+        decision = _discord_route("what is the coding handoff status?")
 
         self.assertEqual(decision["selected_skill"], "ultrawork")
         self.assertIsNone(decision["task_card"])
         self.assertNotIn("task_card:router_design_feedback", decision["recommendations"][0]["matched"])
 
-        meta_feedback = route_chat_message("Codex handoff라는 용어를 쓰면 라우팅이 오해되는 것 같아.", source="discord")
+        meta_feedback = _discord_route("Codex handoff라는 용어를 쓰면 라우팅이 오해되는 것 같아.")
         self.assertEqual(meta_feedback["selected_skill"], "workflow-learning")
         self.assertEqual(meta_feedback["task_card"]["task_type"], "router_design_feedback")
 
@@ -871,7 +870,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, skill, locale_match in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertTrue(dispatched_or_asked(decision, allow_clarify=message in _REPINNED_MULTILINGUAL_CHAT_ROUTES_CONTENT_WORKFLOWS_WITHOUT_EXTERNAL_))
                 self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_MULTILINGUAL_CHAT_ROUTES_CONTENT_WORKFLOWS_WITHOUT_EXTERNAL_), skill)
@@ -983,7 +982,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "이 에러 무슨 뜻이야?",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_fields(self, decision, action="fallback", selected_skill="oh-my-hermes")
                 assert_fields(self, decision, candidate_skill="oh-my-hermes", confidence="low")
@@ -991,18 +990,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertIn("Answer directly in the current chat", decision["clarification"])
 
     def test_soft_prefix_direct_answer_keeps_workflow_blockers(self) -> None:
-        decision = route_chat_message("just explain OMH workflows", source="discord")
+        decision = _discord_route("just explain OMH workflows")
         assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
         self.assertEqual(decision["recommendations"][0]["next_action"], "choose_skill")
 
-        paper = route_chat_message("can you explain this paper at expert level without shortening it", source="discord")
+        paper = _discord_route("can you explain this paper at expert level without shortening it")
         assert_fields(self, paper, action="dispatch", selected_skill="paper-learning")
 
-        catalog = route_chat_message("what OMH workflows are available?", source="discord")
+        catalog = _discord_route("what OMH workflows are available?")
         assert_fields(self, catalog, action="dispatch", selected_skill="oh-my-hermes")
         self.assertEqual(catalog["recommendations"][0]["next_action"], "choose_skill")
 
-        safe_feature = route_chat_message("how can I safely add a feature to this repo?", source="discord")
+        safe_feature = _discord_route("how can I safely add a feature to this repo?")
         assert_fields(self, safe_feature, action="dispatch", selected_skill="ralplan")
 
         for message in (
@@ -1012,7 +1011,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "what is the best way to implement auth?",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 public = public_route_payload(decision)
 
                 self.assertNotEqual(public["route_explanation"]["next_action"], "answer_directly")
@@ -1068,7 +1067,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "コマンドが見つかりません: omh",
         ):
             with self.subTest(message=message), _require_fast_path("plain direct answers"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             assert_fields(self, decision, action="fallback", selected_skill="oh-my-hermes", confidence="low")
             self.assertIn("answer directly", decision["reason"])
@@ -1113,7 +1112,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "was ist los",
         ):
             with self.subTest(message=message), _require_fast_path("status questions"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             assert_fields(self, decision, action="dispatch", selected_skill="agent-ops-review", confidence="high")
             self.assertEqual(decision["recommendations"][0]["matched"][0], "agent_ops_status_fast_path")
@@ -1139,7 +1138,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, matched, next_action in cases:
             with self.subTest(message=message), _require_fast_path("OMH help questions"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             assert_fields(self, decision,
                 action="dispatch", selected_skill="oh-my-hermes", candidate_skill="oh-my-hermes", confidence="high",
@@ -1151,7 +1150,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("workflow_route_plan", public)
 
     def test_omh_help_fast_path_preserves_catalog_picker_questions(self) -> None:
-        decision = route_chat_message("what does OMH do?", source="discord")
+        decision = _discord_route("what does OMH do?")
         public = public_route_payload(decision)
 
         assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
@@ -1174,7 +1173,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, selected_skill, next_action in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 public = public_route_payload(decision)
 
                 self.assertEqual(decision["selected_skill"], selected_skill)
@@ -1190,7 +1189,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 public = public_route_payload(decision)
 
                 self.assertNotEqual(decision["selected_skill"], "content-operator")
@@ -1237,7 +1236,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, selected_skill in cases:
             with self.subTest(message=message), _require_fast_path("explicit skill invocations"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             self.assertEqual(decision["action"], "dispatch")
             self.assertEqual(decision["selected_skill"], selected_skill)
@@ -1284,7 +1283,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             with self.subTest(message=message):
                 self.assertEqual(explicit_skill_invocation(message, names), selected_skill)
                 self.assertEqual(recommend_skills(message, limit=1)[0]["skill"], selected_skill)
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], selected_skill)
 
@@ -1349,7 +1348,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for message in cases:
             with self.subTest(message=message):
                 self.assertEqual(recommend_skills(message, limit=1)[0]["skill"], "workflow-learning")
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 assert_fields(self, decision, action="dispatch", selected_skill="workflow-learning")
 
     def test_path_like_mid_sentence_fragments_do_not_become_explicit_invocations(self) -> None:
@@ -1358,7 +1357,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         self.assertIsNone(explicit_skill_invocation(message, names))
         self.assertNotEqual(recommend_skills(message, limit=1)[0]["skill"], "paper-learning")
-        self.assertNotEqual(route_chat_message(message, source="discord")["selected_skill"], "paper-learning")
+        self.assertNotEqual(_discord_route(message)["selected_skill"], "paper-learning")
 
     def test_common_single_workflow_requests_skip_full_recommendation_scoring(self) -> None:
         _clear_route_caches()
@@ -1425,12 +1424,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for selected_skill, next_action, marker, *messages in cases:
             for message in messages:
-                with self.subTest(message=message), mock.patch.object(
-                    chat_router_impl,
+                with self.subTest(message=message), _forbid_route_call(
                     "recommend_skills",
-                    side_effect=AssertionError("common single-workflow requests should skip full recommendation scoring"),
+                    "common single-workflow requests should skip full recommendation scoring",
                 ):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], selected_skill)
@@ -1442,7 +1440,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_direct_picker_alias_uses_fast_catalog_route(self) -> None:
         for message in ("./", "./o", "./om", "./omh", "/omh", "./skills", "/skills"):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 assert_fields(self, decision, selected_skill="oh-my-hermes", candidate_skill="oh-my-hermes")
@@ -1461,7 +1459,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "슬랙에서 /omh 치면 뭐가 떠야해?",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 public = public_route_payload(decision)
 
                 assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
@@ -1476,7 +1474,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "why does the OMH command preview not show in Slack?",
         ):
             with self.subTest(message=message), _require_fast_path("native entrypoint questions"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
             self.assertEqual(decision["recommendations"][0]["matched"], ["native_entrypoint_question"])
@@ -1492,7 +1490,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "show me OMH workflows",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
                 self.assertFalse(decision["explicit"])
@@ -1506,7 +1504,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ("$code-review review this PR for install/update UX regressions and missing tests.", "code-review"),
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], skill)
@@ -1552,7 +1550,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for skill, harness, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
 
                     assert_dispatch_target(self, decision, skill, harness)
                     self.assertEqual(decision["confidence"], "high")
@@ -1684,7 +1682,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for skill, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
                     repinned = message in _REPINNED_OPERATOR_SURFACE_GOOD_EXAMPLES_ROUTE_WITHOUT_SKILL_NAMES
 
                     self.assertTrue(dispatched_or_asked(decision, allow_clarify=repinned))
@@ -1694,20 +1692,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     self.assertEqual(decision["confidence"], "high")
 
     def test_browser_visual_qa_precedence_keeps_feedback_and_release_boundaries(self) -> None:
-        visual_decision = route_chat_message(
-            "Browser QA the customer feedback page for dead links.",
-            source="discord",
-            limit=5,
-        )
+        visual_decision = _discord_route("Browser QA the customer feedback page for dead links.", limit=5)
 
         self.assertEqual(route_owner(visual_decision, allow_clarify=True), "visual-qa")
         self.assertEqual(visual_decision["recommendations"][0]["skill"], "visual-qa")
 
-        feedback_decision = route_chat_message(
-            "Customers say checkout has console error check failures.",
-            source="discord",
-            limit=5,
-        )
+        feedback_decision = _discord_route("Customers say checkout has console error check failures.", limit=5)
 
         self.assertEqual(route_owner(feedback_decision), "feedback-triage")
         self.assertEqual(feedback_decision["recommendations"][0]["skill"], "feedback-triage")
@@ -1716,10 +1706,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(feedback_hint["primary_workflow"], "feedback-triage")
         self.assertEqual(feedback_hint["hints"][0]["id"], "customer_signal")
 
-        feedback_click_path_decision = route_chat_message(
-            "Customer feedback says the checkout click path is broken.",
-            source="discord",
-            limit=5,
+        feedback_click_path_decision = _discord_route(
+            "Customer feedback says the checkout click path is broken.", limit=5,
         )
         self.assertEqual(route_owner(feedback_click_path_decision), "feedback-triage")
         self.assertEqual(feedback_click_path_decision["recommendations"][0]["skill"], "feedback-triage")
@@ -1758,7 +1746,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, marker in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord", limit=5)
+                decision = _discord_route(message, limit=5)
                 matched = decision["recommendations"][0]["matched"]
 
                 assert_fields(self, decision,
@@ -1768,10 +1756,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertNotIn("guard:research_department", json.dumps(decision["recommendations"]))
 
     def test_research_and_memory_precedence_stays_separate_from_wiki_capture(self) -> None:
-        research = route_chat_message(
-            "research brief comparing Obsidian and Notion for our wiki, include evidence gaps",
-            source="discord",
-            limit=5,
+        research = _discord_route(
+            "research brief comparing Obsidian and Notion for our wiki, include evidence gaps", limit=5,
         )
         research_matched = research["recommendations"][0]["matched"]
 
@@ -1779,18 +1765,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("guard:research_brief", research_matched)
         self.assertNotIn("guard:research_department", research_matched)
 
-        research_department = route_chat_message(
-            "Obsidian 말고 markdown folder에 리서치 결과 저장하고 싶어",
-            source="discord",
-            limit=5,
-        )
+        research_department = _discord_route("Obsidian 말고 markdown folder에 리서치 결과 저장하고 싶어", limit=5)
         self.assertEqual(research_department["selected_skill"], "research-department")
         self.assertIn("guard:research_department", research_department["recommendations"][0]["matched"])
 
-        memory = route_chat_message(
-            "Hermes memory and wiki candidates need curation before anything is written",
-            source="discord",
-            limit=5,
+        memory = _discord_route(
+            "Hermes memory and wiki candidates need curation before anything is written", limit=5,
         )
         assert_fields(self, memory, selected_skill="memory-sync", selected_harness="memory-sync")
         self.assertIn("guard:memory_curation", memory["recommendations"][0]["matched"])
@@ -1879,7 +1859,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for skill, marker, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
 
                     self.assertTrue(dispatched_or_asked(decision, allow_clarify=message in _REPINNED_ROUTE_QUALITY_PASS_HANDLES_REAL_CHAT_MISROUTES))
                     self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_ROUTE_QUALITY_PASS_HANDLES_REAL_CHAT_MISROUTES), skill)
@@ -1920,7 +1900,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "img-summary", "img-summary")
                 self.assertEqual(decision["confidence"], "high")
@@ -1936,7 +1916,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes", confidence="high")
                 self.assertIn("Catalog question", decision["reason"])
@@ -1963,7 +1943,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for skill, harness, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
 
                     assert_dispatch_target(self, decision, skill, harness)
                     self.assertEqual(decision["confidence"], "high")
@@ -1976,7 +1956,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for skill in skills:
             for phrase in (skill, skill.replace("-", " ")):
                 with self.subTest(phrase=phrase):
-                    decision = route_chat_message(f"what can OMH do for {phrase}?", source="discord")
+                    decision = _discord_route(f"what can OMH do for {phrase}?")
 
                     self.assertEqual(decision["action"], "dispatch")
                     self.assertEqual(decision["selected_skill"], skill)
@@ -1985,16 +1965,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_exact_skill_id_capability_questions_use_fast_path_without_full_scoring(self) -> None:
         _clear_route_caches()
 
-        with mock.patch.object(
-            chat_router_impl,
-            "recommend_skills",
-            side_effect=AssertionError("exact workflow-id capability questions should use the catalog fast path"),
-        ), mock.patch.object(
-            chat_router_impl,
+        with _forbid_route_call(
+            "recommend_skills", "exact workflow-id capability questions should use the catalog fast path",
+        ), _forbid_route_call(
             "build_workflow_route_plan",
-            side_effect=AssertionError("exact workflow-id capability questions should render a card, not a route plan"),
+            "exact workflow-id capability questions should render a card, not a route plan",
         ):
-            decision = route_chat_message("what can OMH do for paper-learning?", source="discord")
+            decision = _discord_route("what can OMH do for paper-learning?")
 
         assert_dispatch_target(self, decision, "paper-learning", "paper-learning")
         self.assertEqual(decision["confidence"], "high")
@@ -2026,18 +2003,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ("what can OMH do for CTO loop?", "cto-loop", "run_cto_loop"),
         )
 
-        with mock.patch.object(
-            chat_router_impl,
-            "recommend_skills",
-            side_effect=AssertionError("specific capability aliases should use the catalog fast path"),
-        ), mock.patch.object(
-            chat_router_impl,
+        with _forbid_route_call(
+            "recommend_skills", "specific capability aliases should use the catalog fast path",
+        ), _forbid_route_call(
             "build_workflow_route_plan",
-            side_effect=AssertionError("specific capability aliases should render a card, not a route plan"),
+            "specific capability aliases should render a card, not a route plan",
         ):
             for message, expected_skill, expected_action in cases:
                 with self.subTest(message=message):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], expected_skill)
@@ -2063,16 +2037,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "omh 스킬 뭐있어?",
             "스킬들은 뭐있어?",
         ):
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("generic catalog questions should use the picker fast path"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("generic catalog picker should not build a route plan"),
+            with self.subTest(message=message), _forbid_route_call(
+                "recommend_skills", "generic catalog questions should use the picker fast path",
+            ), _forbid_route_call(
+                "build_workflow_route_plan", "generic catalog picker should not build a route plan",
             ):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
             self.assertEqual(decision["selected_harness"], primary_harness_for_skill("oh-my-hermes"))
@@ -2119,16 +2089,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for expected_skill, expected_action, expected_marker, *messages in cases:
             for message in messages:
-                with self.subTest(message=message), mock.patch.object(
-                    chat_router_impl,
+                with self.subTest(message=message), _forbid_route_call(
                     "recommend_skills",
-                    side_effect=AssertionError("guarded operator questions should skip full recommendation scoring"),
-                ), mock.patch.object(
-                    chat_router_impl,
+                    "guarded operator questions should skip full recommendation scoring",
+                ), _forbid_route_call(
                     "build_workflow_route_plan",
-                    side_effect=AssertionError("guarded operator questions should render a card, not a route plan"),
+                    "guarded operator questions should render a card, not a route plan",
                 ):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], expected_skill)
@@ -2153,13 +2121,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in clarify_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             self.assertNotEqual(decision["selected_skill"], "ops-observability-card")
             self.assertNotIn("guard:ops_observability", decision["recommendations"][0]["matched"])
             self.assertNotEqual(decision["action"], "dispatch")
 
-        design_review = route_chat_message("show dashboard for design review", source="discord")
+        design_review = _discord_route("show dashboard for design review")
 
         self.assertNotEqual(design_review["selected_skill"], "ops-observability-card")
         self.assertNotIn("guard:ops_observability", design_review["recommendations"][0]["matched"])
@@ -2214,7 +2182,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in messages:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 recommendations = recommend_skills(message, limit=3)
 
                 self.assertEqual(decision["selected_skill"], "external-connector-readiness")
@@ -2236,7 +2204,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in messages:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 recommendations = recommend_skills(message, limit=3)
 
                 self.assertEqual(
@@ -2256,7 +2224,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "XMR price 최신 정보 알려줘",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 recommendations = recommend_skills(message, limit=3)
 
                 self.assertNotEqual(decision["selected_skill"], "external-connector-readiness")
@@ -2279,7 +2247,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in messages:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
                 recommendations = recommend_skills(message, limit=3)
 
@@ -2297,7 +2265,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "websocket implementation question",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 hint = awareness_route_hint(message)
                 recommendations = recommend_skills(message, limit=3)
 
@@ -2308,7 +2276,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_physical_device_readiness_routes_before_generic_connectors(self) -> None:
         message = "snapmaker printer safety readiness with camera gate and heat command approval"
 
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         recommendations = recommend_skills(message, limit=3)
 
         self.assertEqual(decision["selected_skill"], "physical-device-readiness")
@@ -2319,7 +2287,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_prompt_import_readiness_routes_before_generic_skill_scout(self) -> None:
         message = "slash prompt import for Codex and Claude Code prompt folders with $ARGUMENTS mapping"
 
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         recommendations = recommend_skills(message, limit=3)
 
         self.assertEqual(decision["selected_skill"], "prompt-import-readiness")
@@ -2329,7 +2297,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_plain_prompt_injection_review_does_not_route_to_prompt_import_readiness(self) -> None:
         message = "prompt injection review for tool permissions"
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         recommended_skills = {recommendation["skill"] for recommendation in recommend_skills(message, limit=5)}
 
         self.assertNotEqual(decision["selected_skill"], "prompt-import-readiness")
@@ -2337,7 +2305,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_slash_command_security_review_does_not_route_to_prompt_import_readiness(self) -> None:
         message = "review our slash command permissions for prompt injection"
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         recommended_skills = {recommendation["skill"] for recommendation in recommend_skills(message, limit=5)}
 
         # Dispatch-evidence gate: security-safety-review leads code-review 14 to
@@ -2349,7 +2317,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_generic_slash_command_creation_does_not_route_to_prompt_import_readiness(self) -> None:
         message = "create a slash command for deploying the app"
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         recommended_skills = {recommendation["skill"] for recommendation in recommend_skills(message, limit=5)}
 
         self.assertNotEqual(decision["selected_skill"], "prompt-import-readiness")
@@ -2358,7 +2326,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_low_signal_inventory_words_do_not_open_harness_session_inventory(self) -> None:
         for message in ("session", "inventory", "drift"):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 recommended_skills = {
                     recommendation["skill"] for recommendation in recommend_skills(message, limit=10)
                 }
@@ -2425,19 +2393,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ),
         )
 
-        with mock.patch.object(
-            chat_router_impl,
-            "recommend_skills",
-            side_effect=AssertionError("clear single-workflow requests should skip full recommendation scoring"),
-        ), mock.patch.object(
-            chat_router_impl,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("clear single-workflow requests should not build route plans"),
+        with _forbid_route_call(
+            "recommend_skills", "clear single-workflow requests should skip full recommendation scoring",
+        ), _forbid_route_call(
+            "build_workflow_route_plan", "clear single-workflow requests should not build route plans",
         ):
             for message, expected_skill, expected_action, expected_marker in cases:
                 chat_router_impl._route_chat_message_cached.cache_clear()
                 with self.subTest(message=message):
-                    decision = route_chat_message(message, source="discord")
+                    decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], expected_skill)
@@ -2499,7 +2463,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for skill, expected_labels in cases.items():
             with self.subTest(skill=skill):
-                decision = route_chat_message(f"what can OMH do for {skill}?", source="discord")
+                decision = _discord_route(f"what can OMH do for {skill}?")
                 public = public_route_payload(decision)
 
                 self.assertNotIn("workflow_route_plan", public)
@@ -2513,7 +2477,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_generic_short_operator_skill_names_do_not_hijack_catalog_picker(self) -> None:
         for phrase in ("plan", "team", "ask"):
             with self.subTest(phrase=phrase):
-                decision = route_chat_message(f"what can OMH do for {phrase}?", source="discord")
+                decision = _discord_route(f"what can OMH do for {phrase}?")
 
                 assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
                 self.assertIn("Catalog question", decision["reason"])
@@ -2561,28 +2525,28 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
         for message in explanation_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(route_owner(decision), "paper-learning")
                 self.assertEqual(route_owner_harness(decision), "paper-learning")
                 self.assertEqual(decision["confidence"], "high")
 
-        recurring = route_chat_message("weekly paper review", source="discord")
+        recurring = _discord_route("weekly paper review")
         self.assertEqual(route_owner(recurring), "research-department")
         self.assertEqual(route_owner_harness(recurring), "research-department")
 
         # FINDING (shortlist-first): this asks, and web-research is not on the
         # shortlist (paper-learning leads). What still holds is that nothing
         # is dispatched on a paper word alone.
-        citation_check = route_chat_message("explain this paper and verify citations", source="discord")
+        citation_check = _discord_route("explain this paper and verify citations")
         self.assertNotEqual(citation_check["action"], "dispatch")
 
-        file_export = route_chat_message("PDF를 PPT로 바꿔줘", source="discord")
+        file_export = _discord_route("PDF를 PPT로 바꿔줘")
         self.assertEqual(route_owner(file_export), "materials-package")
         self.assertEqual(route_owner_harness(file_export), "materials-package")
 
-        short_ppt_export = route_chat_message("PPT 만들어줘", source="discord")
+        short_ppt_export = _discord_route("PPT 만들어줘")
         self.assertEqual(route_owner(short_ppt_export), "materials-package")
         self.assertEqual(route_owner_harness(short_ppt_export), "materials-package")
 
@@ -2594,7 +2558,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
         for message in mixed_export_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(route_owner(decision), "materials-package")
@@ -2627,47 +2591,47 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
         for message in acquisition_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertTrue(dispatched_or_asked(decision, allow_clarify=message in _REPINNED_SOURCE_FINDER_ROUTES_TYPED_ACQUISITION_WITHOUT_STEALING_RELA))
                 self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_SOURCE_FINDER_ROUTES_TYPED_ACQUISITION_WITHOUT_STEALING_RELA), "source-finder")
                 self.assertEqual(route_owner_harness(decision, allow_clarify=message in _REPINNED_SOURCE_FINDER_ROUTES_TYPED_ACQUISITION_WITHOUT_STEALING_RELA), "source-finder")
                 self.assertEqual(decision["confidence"], "high")
 
-        citation_check = route_chat_message("find current citations for this claim", source="discord")
+        citation_check = _discord_route("find current citations for this claim")
         # Single row, re-pinned: "find current citations" asks, with web-research first.
         self.assertEqual(route_owner(citation_check, allow_clarify=True), "web-research")
         self.assertEqual(route_owner_harness(citation_check, allow_clarify=True), "research")
 
-        paper_explanation = route_chat_message("explain this paper at expert level", source="discord")
+        paper_explanation = _discord_route("explain this paper at expert level")
         self.assertEqual(route_owner(paper_explanation), "paper-learning")
         self.assertEqual(route_owner_harness(paper_explanation), "paper-learning")
 
-        negated_source_finder = route_chat_message("source-finder 말고 이 논문 쉽게 설명해줘", source="discord")
+        negated_source_finder = _discord_route("source-finder 말고 이 논문 쉽게 설명해줘")
         self.assertEqual(route_owner(negated_source_finder), "paper-learning")
         self.assertEqual(route_owner_harness(negated_source_finder), "paper-learning")
 
-        attached_paper = route_chat_message("첨부한 논문을 초보자 수준으로 풀어줘", source="discord")
+        attached_paper = _discord_route("첨부한 논문을 초보자 수준으로 풀어줘")
         self.assertEqual(route_owner(attached_paper), "paper-learning")
         self.assertEqual(route_owner_harness(attached_paper), "paper-learning")
 
-        recurring = route_chat_message("weekly paper review", source="discord")
+        recurring = _discord_route("weekly paper review")
         self.assertEqual(route_owner(recurring), "research-department")
         self.assertEqual(route_owner_harness(recurring), "research-department")
 
-        file_export = route_chat_message("turn this PDF into a PPT package", source="discord")
+        file_export = _discord_route("turn this PDF into a PPT package")
         self.assertEqual(route_owner(file_export), "materials-package")
         self.assertEqual(route_owner_harness(file_export), "materials-package")
 
-        image_card = route_chat_message("make an image summary card from this research", source="discord")
+        image_card = _discord_route("make an image summary card from this research")
         self.assertEqual(route_owner(image_card), "img-summary")
         self.assertEqual(route_owner_harness(image_card), "img-summary")
 
-        official_docs = route_chat_message("find official docs for the current OpenAI API version", source="discord")
+        official_docs = _discord_route("find official docs for the current OpenAI API version")
         self.assertEqual(route_owner(official_docs), "web-research")
         self.assertEqual(route_owner_harness(official_docs), "research")
 
-        best_practice = route_chat_message("find best practice docs for Python packaging", source="discord")
+        best_practice = _discord_route("find best practice docs for Python packaging")
         self.assertEqual(route_owner(best_practice), "web-research")
         self.assertEqual(route_owner_harness(best_practice), "research")
 
@@ -2690,7 +2654,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "workflow-learning", "workflow-learning")
                 self.assertEqual(decision["confidence"], "high")
@@ -2706,7 +2670,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, skill, harness in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, skill, harness)
                 self.assertEqual(decision["confidence"], "high")
@@ -2717,7 +2681,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "back it up to a private GitHub repo, move the Discord gateway, and make sure only one bot answers."
         )
 
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         task_card = decision["task_card"]
 
         assert_fields(self, decision, action="dispatch", selected_skill="agent-ops-review")
@@ -2775,7 +2739,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "migrate this setup to another laptop",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertIsNone(decision["task_card"])
                 self.assertNotIn("task_card:runtime_portability", decision["recommendations"][0]["matched"])
@@ -2797,7 +2761,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, command, selected_skill in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 task_card = decision["task_card"]
 
                 self.assertEqual(decision["action"], "dispatch")
@@ -2860,7 +2824,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, next_action in cases:
             with self.subTest(message=message), _require_fast_path("short OMH maintenance commands"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             self.assertEqual(decision["action"], "dispatch")
             self.assertEqual(decision["task_card"]["task_type"], "omh_cli_maintenance")
@@ -2878,7 +2842,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "OMH 워크플로우 목록 보여줘",
         ):
             with self.subTest(message=message), _require_fast_path("catalog no-shell questions"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
             self.assertIsNone(decision["task_card"])
@@ -2889,14 +2853,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("workflow_route_plan", public)
 
     def test_omh_maintenance_guard_does_not_swallow_code_change_request(self) -> None:
-        decision = route_chat_message("fix the omh update router implementation", source="discord")
+        decision = _discord_route("fix the omh update router implementation")
 
         self.assertIsNone(decision["task_card"])
         self.assertNotIn("task_card:omh_cli_maintenance", decision["recommendations"][0]["matched"])
         self.assertNotEqual(decision["selected_skill"], "doctor")
         self.assertNotIn("guard:doctor_health", decision["recommendations"][0]["matched"])
 
-        explanation = route_chat_message("omh update 설명해줘", source="discord")
+        explanation = _discord_route("omh update 설명해줘")
         self.assertIsNone(explanation["task_card"])
         self.assertNotIn("task_card:omh_cli_maintenance", explanation["recommendations"][0]["matched"])
 
@@ -2912,7 +2876,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, selected_skill, task_type in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], selected_skill)
@@ -2932,7 +2896,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 task_card = decision["task_card"]
 
                 assert_dispatch_target(self, decision, "workflow-learning", "workflow-learning")
@@ -2954,7 +2918,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 task_card = decision["task_card"]
 
                 assert_dispatch_target(self, decision, "workflow-learning", "workflow-learning")
@@ -2963,10 +2927,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertNotEqual(decision["selected_skill"], "ultrawork")
 
     def test_explicit_learn_request_prepares_skill_candidate_card(self) -> None:
-        decision = route_chat_message(
-            "learn this: when opening PRs, run git diff --check before gh pr create",
-            source="discord",
-        )
+        decision = _discord_route("learn this: when opening PRs, run git diff --check before gh pr create")
         card = decision["learning_candidate_card"]
         prompt = card["learn_prompt"]["copy_text"]
 
@@ -2981,7 +2942,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         assert_contains_at(self, card, ("not_observed",), "skill creation", "memory write")
 
     def test_user_correction_becomes_memory_candidate_not_skill_prompt(self) -> None:
-        decision = route_chat_message("다음부터 이렇게 답해줘: 짧게 한국어로 요약해", source="discord")
+        decision = _discord_route("다음부터 이렇게 답해줘: 짧게 한국어로 요약해")
         card = decision["learning_candidate_card"]
 
         assert_fields(self, decision, action="dispatch", selected_skill="memory-new")
@@ -2991,15 +2952,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("Durable user preference", card["summary"])
 
     def test_learning_classification_separates_memory_skill_and_session_state(self) -> None:
-        skill = route_chat_message(
+        skill = _discord_route(
             "이 패턴 기억해: after CI fails, run gh pr checks --watch before pushing fixes",
-            source="discord",
         )["learning_candidate_card"]
-        memory = route_chat_message(
-            "from now on prefer concise Korean final summaries",
-            source="discord",
-        )["learning_candidate_card"]
-        session = route_chat_message("learn this: PR #123 is blocked on CI", source="discord")["learning_candidate_card"]
+        memory = _discord_route("from now on prefer concise Korean final summaries")["learning_candidate_card"]
+        session = _discord_route("learn this: PR #123 is blocked on CI")["learning_candidate_card"]
 
         self.assertEqual(skill["persistence_target"], "skill_candidate")
         self.assertIn("learn_prompt", skill)
@@ -3009,10 +2966,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotIn("learn_prompt", session)
 
     def test_learning_channel_term_collision_routes_to_review_first(self) -> None:
-        decision = route_chat_message(
-            "in channel #ops, learn this pattern from PR #123 for the other thread",
-            source="discord",
-        )
+        decision = _discord_route("in channel #ops, learn this pattern from PR #123 for the other thread")
         card = decision["learning_candidate_card"]
         serialized = json.dumps(card)
 
@@ -3029,7 +2983,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "with pid 9876, run git diff --check before gh pr create"
         )
 
-        card = route_chat_message(message, source="discord")["learning_candidate_card"]
+        card = _discord_route(message)["learning_candidate_card"]
         serialized = json.dumps(card)
 
         self.assertEqual(card["persistence_target"], "skill_candidate")
@@ -3041,7 +2995,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("git diff --check", card["learn_prompt"]["copy_text"])
 
     def test_skill_forcing_transient_only_request_stays_session_only(self) -> None:
-        card = route_chat_message("make a skill from this: PR #123 is blocked on CI", source="discord")[
+        card = _discord_route("make a skill from this: PR #123 is blocked on CI")[
             "learning_candidate_card"
         ]
         serialized = json.dumps(card)
@@ -3054,7 +3008,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_pasted_omh_awareness_evaluation_routes_learning_before_delivery(self) -> None:
         message = demo_omh_usage_evaluation_prompt()
 
-        decision = route_chat_message(message, source="discord", limit=8)
+        decision = _discord_route(message, limit=8)
         task_card = decision["task_card"]
         intent = classify_workflow_intent(message)
         route_plan = public_route_payload(decision)["workflow_route_plan"]
@@ -3089,12 +3043,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertTrue(delivery.explicit_execution)
 
     def test_generic_korean_omh_feedback_does_not_become_router_design_card(self) -> None:
-        decision = route_chat_message("피드백인데 OMH 문서가 좋아요.", source="discord")
+        decision = _discord_route("피드백인데 OMH 문서가 좋아요.")
 
         self.assertIsNone(decision["task_card"])
         self.assertNotIn("task_card:router_design_feedback", decision["recommendations"][0]["matched"])
 
-        domain = route_chat_message("고객 관여도 분석해서 Example 위키 페이지 개선해줘.", source="discord")
+        domain = _discord_route("고객 관여도 분석해서 Example 위키 페이지 개선해줘.")
         self.assertNotEqual(domain["selected_skill"], "workflow-learning")
         self.assertIsNone(domain["task_card"])
 
@@ -3107,7 +3061,7 @@ Evidence boundary: prepared handoffs are not execution evidence.
 Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 """
 
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         intent = classify_workflow_intent(message)
 
         self.assertNotEqual(decision["selected_skill"], "workflow-learning")
@@ -3125,14 +3079,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 Example 작업 말고 OMH 라우터 강화 플랜으로 잡아줘.
 """
 
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         intent = classify_workflow_intent(message)
 
         self.assertEqual(decision["selected_skill"], "workflow-learning")
         self.assertEqual(decision["task_card"]["task_type"], "router_design_feedback")
         self.assertIn(intent.intent_class, {"feedback_signal", "meta_discussion"})
 
-        same_line = route_chat_message("[OMH] 라우터 강화 플랜으로 잡아줘", source="discord")
+        same_line = _discord_route("[OMH] 라우터 강화 플랜으로 잡아줘")
         self.assertEqual(same_line["selected_skill"], "workflow-learning")
         self.assertEqual(same_line["task_card"]["task_type"], "router_design_feedback")
 
@@ -3151,7 +3105,7 @@ selected_workflow=ultraprocess
         )
         for prefix in prefixes:
             with self.subTest(prefix=prefix):
-                decision = route_chat_message(prefix + status, source="discord")
+                decision = _discord_route(prefix + status)
                 self.assertEqual(decision["selected_skill"], "workflow-learning")
                 self.assertEqual(decision["task_card"]["task_type"], "router_design_feedback")
 
@@ -3169,7 +3123,7 @@ selected_workflow=ultraprocess
             "OMH에서 deep-interview/ralplan/loop는 뭐야?",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "oh-my-hermes", "coding-handling")
                 self.assertEqual(decision["confidence"], "high")
@@ -3189,7 +3143,7 @@ selected_workflow=ultraprocess
 
         for message, selected_skill in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], selected_skill)
@@ -3216,14 +3170,14 @@ selected_workflow=ultraprocess
 
         for message in scout_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_fields(self, decision, selected_skill="skill-scout", selected_harness="skill-scout")
                 self.assertEqual(decision["recommendations"][0]["next_action"], "prepare_skill_scout")
 
-        skill_management = route_chat_message("skill list installed skills", source="discord")
-        health = route_chat_message("skill health dashboard", source="discord")
-        learning = route_chat_message("workflow trace 보고 다음에 스킬 고칠점 알려줘", source="discord")
+        skill_management = _discord_route("skill list installed skills")
+        health = _discord_route("skill health dashboard")
+        learning = _discord_route("workflow trace 보고 다음에 스킬 고칠점 알려줘")
         skill_repair_cases = (
             "fix existing skill install",
             "existing skill is broken after install",
@@ -3234,7 +3188,7 @@ selected_workflow=ultraprocess
         self.assertEqual(learning["selected_skill"], "workflow-learning")
         for message in skill_repair_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["selected_skill"], "doctor")
                 self.assertEqual(decision["selected_harness"], primary_harness_for_skill("doctor"))
@@ -3271,7 +3225,7 @@ selected_workflow=ultraprocess
 
         for message, expected_skill in negative_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 recommendations = recommend_skills(message, limit=3)
 
                 self.assertEqual(decision["selected_skill"], expected_skill)
@@ -3285,7 +3239,7 @@ selected_workflow=ultraprocess
             "tokentelemetry-hermes-plugin dashboard metrics status",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 recommendations = recommend_skills(message, limit=3)
 
                 self.assertNotEqual(decision["selected_skill"], "skill-scout")
@@ -3302,14 +3256,14 @@ selected_workflow=ultraprocess
 
         for message in health_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_fields(self, decision, selected_skill="skill-health", selected_harness="skill-health")
                 self.assertEqual(decision["recommendations"][0]["next_action"], "prepare_skill_health")
 
-        setup_health = route_chat_message("doctor setup health 확인해줘", source="discord")
-        learning = route_chat_message("workflow trace 보고 다음에 스킬 고칠점 알려줘", source="discord")
-        skill_management = route_chat_message("skill list installed skills", source="discord")
+        setup_health = _discord_route("doctor setup health 확인해줘")
+        learning = _discord_route("workflow trace 보고 다음에 스킬 고칠점 알려줘")
+        skill_management = _discord_route("skill list installed skills")
 
         self.assertEqual(setup_health["selected_skill"], "doctor")
         self.assertEqual(learning["selected_skill"], "workflow-learning")
@@ -3332,20 +3286,17 @@ selected_workflow=ultraprocess
 
         for message in debug_cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_fields(self, decision, selected_skill="agent-debug", selected_harness="agent-debug")
                 self.assertEqual(decision["recommendations"][0]["next_action"], "prepare_agent_debug")
                 if "agent-debug" not in message:
                     self.assertIn("guard:agent_debug", decision["recommendations"][0]["matched"])
 
-        setup_health = route_chat_message("setup 잘 됐어?", source="discord")
-        ops_status = route_chat_message("what are you working on?", source="discord")
-        learning = route_chat_message("workflow trace 보고 다음에 스킬 고칠점 알려줘", source="discord")
-        context_budget = route_chat_message(
-            "long-running task is burning tokens; review context budget",
-            source="discord",
-        )
+        setup_health = _discord_route("setup 잘 됐어?")
+        ops_status = _discord_route("what are you working on?")
+        learning = _discord_route("workflow trace 보고 다음에 스킬 고칠점 알려줘")
+        context_budget = _discord_route("long-running task is burning tokens; review context budget")
 
         # Application-code debugging that shares the words loop, repeat, cost
         # or compaction is not an agent run and never reaches agent-debug.
@@ -3365,7 +3316,7 @@ selected_workflow=ultraprocess
             "the vacuum lost context after compaction in sqlite",
         ):
             with self.subTest(message=message):
-                self.assertNotEqual(route_chat_message(message, source="discord")["selected_skill"], "agent-debug")
+                self.assertNotEqual(_discord_route(message)["selected_skill"], "agent-debug")
 
         self.assertEqual(setup_health["selected_skill"], "doctor")
         self.assertEqual(ops_status["selected_skill"], "agent-ops-review")
@@ -3381,7 +3332,7 @@ selected_workflow=ultraprocess
             "README 보여줘",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_fields(self, decision, action="fallback", selected_skill="oh-my-hermes")
                 assert_fields(self, decision, selected_harness="coding-handling", confidence="low")
@@ -3406,7 +3357,7 @@ selected_workflow=ultraprocess
 
         for message in ("search docs/WORKFLOWS.md for loop", "README 파일 찾아줘", "what is in README?"):
             with self.subTest(message=message), _require_fast_path("file lookup"):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
             assert_fields(self, decision, action="fallback", selected_skill="oh-my-hermes", confidence="low")
             self.assertIn("File or text lookup", decision["reason"])
@@ -3416,8 +3367,8 @@ selected_workflow=ultraprocess
             self.assertNotIn("workflow_route_plan", public_payload)
 
     def test_korean_file_lookup_does_not_steal_readme_edit_requests(self) -> None:
-        lookup = route_chat_message("README 파일 찾아줘", source="discord")
-        edit = route_chat_message("README 제목 수정해줘", source="discord")
+        lookup = _discord_route("README 파일 찾아줘")
+        edit = _discord_route("README 제목 수정해줘")
 
         assert_fields(self, lookup, action="fallback", selected_skill="oh-my-hermes")
         self.assertIn("File or text lookup", lookup["reason"])
@@ -3425,10 +3376,10 @@ selected_workflow=ultraprocess
         self.assertNotEqual(edit["action"], "fallback")
 
     def test_workspace_file_operator_does_not_steal_lookup_materials_or_coding(self) -> None:
-        lookup = route_chat_message("README 파일 찾아줘", source="discord")
-        edit = route_chat_message("README 제목 수정해줘", source="discord")
-        materials = route_chat_message("PDF를 PPT로 바꿔줘", source="discord")
-        code = route_chat_message("fix the file upload bug", source="discord")
+        lookup = _discord_route("README 파일 찾아줘")
+        edit = _discord_route("README 제목 수정해줘")
+        materials = _discord_route("PDF를 PPT로 바꿔줘")
+        code = _discord_route("fix the file upload bug")
 
         self.assertEqual(lookup["selected_skill"], "oh-my-hermes")
         self.assertNotEqual(edit["selected_skill"], "workspace-file-operator")
@@ -3436,9 +3387,9 @@ selected_workflow=ultraprocess
         self.assertEqual(code["selected_skill"], "ultrawork")
 
     def test_data_analysis_does_not_steal_source_lookup_materials_or_coding(self) -> None:
-        source_lookup = route_chat_message("find datasets and github repos for agent memory", source="discord")
-        materials = route_chat_message("엑셀을 월간 보고서로 만들어줘", source="discord")
-        code = route_chat_message("fix the data upload bug", source="discord")
+        source_lookup = _discord_route("find datasets and github repos for agent memory")
+        materials = _discord_route("엑셀을 월간 보고서로 만들어줘")
+        code = _discord_route("fix the data upload bug")
 
         self.assertEqual(source_lookup["selected_skill"], "source-finder")
         self.assertEqual(materials["selected_skill"], "materials-package")
@@ -3454,15 +3405,15 @@ selected_workflow=ultraprocess
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "materials-package", "materials-package")
                 self.assertEqual(decision["recommendations"][0]["next_action"], "prepare_material_package")
 
     def test_command_operator_does_not_steal_coding_file_or_build_triage(self) -> None:
-        coding = route_chat_message("fix the failing npm test by updating the parser", source="discord")
-        file_task = route_chat_message("move old log files into archive", source="discord")
-        build_failure = route_chat_message("npm test failed with this stack trace, find root cause", source="discord")
+        coding = _discord_route("fix the failing npm test by updating the parser")
+        file_task = _discord_route("move old log files into archive")
+        build_failure = _discord_route("npm test failed with this stack trace, find root cause")
 
         self.assertEqual(coding["selected_skill"], "ultrawork")
         # Re-pinned 2026-09-26: the workspace-file-operator guard measured
@@ -3474,9 +3425,9 @@ selected_workflow=ultraprocess
         self.assertNotEqual(build_failure["selected_skill"], "command-operator")
 
     def test_connector_operator_does_not_steal_gateway_toolbelt_or_github_ops(self) -> None:
-        gateway = route_chat_message("send this status update to Discord silently", source="discord")
-        readiness = route_chat_message("gmail connector is missing, check what setup is needed", source="discord")
-        github = route_chat_message("github issue opened, label it and prepare a PR handoff", source="discord")
+        gateway = _discord_route("send this status update to Discord silently")
+        readiness = _discord_route("gmail connector is missing, check what setup is needed")
+        github = _discord_route("github issue opened, label it and prepare a PR handoff")
 
         self.assertEqual(gateway["selected_skill"], "gateway-intent-card")
         self.assertEqual(readiness["selected_skill"], "toolbelt-readiness")
@@ -3494,15 +3445,15 @@ selected_workflow=ultraprocess
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["selected_skill"], "connector-operator")
                 self.assertEqual(decision["recommendations"][0]["next_action"], "prepare_connector_operator_card")
 
     def test_live_info_operator_does_not_steal_research_connector_or_toolbelt(self) -> None:
-        lookup = route_chat_message("web search current weather API best practices with citations", source="discord")
-        connector = route_chat_message("create a calendar event for tomorrow's weather review", source="discord")
-        readiness = route_chat_message("weather plugin is missing, check provider setup", source="discord")
+        lookup = _discord_route("web search current weather API best practices with citations")
+        connector = _discord_route("create a calendar event for tomorrow's weather review")
+        readiness = _discord_route("weather plugin is missing, check provider setup")
 
         self.assertEqual(lookup["selected_skill"], "web-research")
         self.assertEqual(connector["selected_skill"], "connector-operator")
@@ -3512,9 +3463,9 @@ selected_workflow=ultraprocess
         self.assertNotEqual(readiness["selected_skill"], "live-info-operator")
 
     def test_content_operator_does_not_steal_research_connector_or_materials(self) -> None:
-        lookup = route_chat_message("web search latest newsletter benchmarks with citations", source="discord")
-        connector = route_chat_message("send this customer update email after approval", source="discord")
-        materials = route_chat_message("turn these notes into a PDF and PPT handout", source="discord")
+        lookup = _discord_route("web search latest newsletter benchmarks with citations")
+        connector = _discord_route("send this customer update email after approval")
+        materials = _discord_route("turn these notes into a PDF and PPT handout")
 
         self.assertEqual(lookup["selected_skill"], "web-research")
         self.assertEqual(connector["selected_skill"], "connector-operator")
@@ -3541,7 +3492,7 @@ selected_workflow=ultraprocess
 
         for message, expected in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], expected)
@@ -3550,7 +3501,7 @@ selected_workflow=ultraprocess
                 self.assertIn("freshness", str(top["wrapper_guidance"]).lower())
                 self.assertIn("retrieval", str(top["evidence_boundary"]).lower())
 
-        generic_status = route_chat_message("What is the current status?", source="discord")
+        generic_status = _discord_route("What is the current status?")
         self.assertNotEqual(generic_status["selected_skill"], "research")
 
     def test_ai_usability_research_fast_path_requires_all_cues_and_preserves_precedence(self) -> None:
@@ -3560,7 +3511,7 @@ selected_workflow=ultraprocess
         )
         for message in positives:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual(decision["selected_skill"], "research")
                 assert_fields(self, decision, selected_harness="research", confidence="high")
                 matched = decision["recommendations"][0]["matched"]
@@ -3575,7 +3526,7 @@ selected_workflow=ultraprocess
             "AI agent latest evidence luxury",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertNotIn("operator_surface_fast_path:ai_usability_research", decision["recommendations"][0]["matched"])
 
         collisions = (
@@ -3600,7 +3551,7 @@ selected_workflow=ultraprocess
         )
         for message, skill, marker in collisions:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual(decision["selected_skill"], skill)
                 self.assertIn(marker, decision["recommendations"][0]["matched"])
 
@@ -3608,7 +3559,7 @@ selected_workflow=ultraprocess
         # the AI-usability cues that hand the collision row above to the fast
         # path. Asserted rather than described, because that row is the only
         # other place this guard is named.
-        durable = route_chat_message("keep researching until gap closed", source="discord")
+        durable = _discord_route("keep researching until gap closed")
         self.assertEqual(durable["selected_skill"], "research")
         self.assertIn("guard:durable_research_goal", durable["recommendations"][0]["matched"])
 
@@ -3632,7 +3583,7 @@ selected_workflow=ultraprocess
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "ultrawork", "goal-execution")
                 self.assertEqual(decision["confidence"], "high")
@@ -3654,7 +3605,7 @@ selected_workflow=ultraprocess
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "ultrawork", "goal-execution")
                 self.assertEqual(decision["confidence"], "high")
@@ -3669,7 +3620,7 @@ selected_workflow=ultraprocess
 
         for message, selected_skill in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["selected_skill"], selected_skill)
                 self.assertNotIn("guard:direct_coding_task", decision["recommendations"][0]["matched"])
@@ -3701,7 +3652,7 @@ selected_workflow=ultraprocess
         self.assertTrue(all(step["status"] == "prepared_not_observed" for step in route_plan["steps"]))
 
     def test_route_plan_does_not_treat_prepare_as_pr_delivery_signal(self) -> None:
-        decision = route_chat_message("prepare source notes for a research brief", source="discord", limit=8)
+        decision = _discord_route("prepare source notes for a research brief", limit=8)
         public_payload = public_route_payload(decision)
         route_plan = public_payload.get("workflow_route_plan")
 
@@ -3711,11 +3662,7 @@ selected_workflow=ultraprocess
             self.assertNotIn("ultrawork", [step["skill"] for step in route_plan["steps"]])
 
     def test_product_bug_route_plan_triages_before_coding_and_review(self) -> None:
-        decision = route_chat_message(
-            "결제 실패 이슈가 자주 나와. 재현 계획 세우고 codex로 고쳐서 리뷰까지 추적해줘",
-            source="discord",
-            limit=8,
-        )
+        decision = _discord_route("결제 실패 이슈가 자주 나와. 재현 계획 세우고 codex로 고쳐서 리뷰까지 추적해줘", limit=8)
         route_plan = public_route_payload(decision)["workflow_route_plan"]
 
         self.assertEqual(decision["selected_skill"], "feedback-triage")
@@ -3732,15 +3679,11 @@ selected_workflow=ultraprocess
         self.assertIn("not dispatch", route_plan["steps"][2]["evidence_boundary"])
 
     def test_risky_refactor_route_plan_keeps_ralplan_before_delivery(self) -> None:
-        capability_question = route_chat_message("What OMH workflow should I use for a risky refactor?", source="discord")
+        capability_question = _discord_route("What OMH workflow should I use for a risky refactor?")
 
         assert_dispatch_target(self, capability_question, "ralplan", "planning")
 
-        decision = route_chat_message(
-            "위험한 리팩터링 같아. 코드베이스 조사하고 계획 세운 뒤 구현 리뷰 문서 PR까지",
-            source="discord",
-            limit=8,
-        )
+        decision = _discord_route("위험한 리팩터링 같아. 코드베이스 조사하고 계획 세운 뒤 구현 리뷰 문서 PR까지", limit=8)
         route_plan = public_route_payload(decision)["workflow_route_plan"]
 
         self.assertEqual(decision["selected_skill"], "ralplan")
@@ -3765,15 +3708,12 @@ selected_workflow=ultraprocess
             "현재 hermes가 기억하는 맥락을 점검하고 피드백 받아줘",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 assert_dispatch_target(self, decision, "memory-sync", "memory-sync")
                 self.assertEqual(decision["confidence"], "high")
 
-        cross_channel = route_chat_message(
-            "시간이 지나며 메모리 압축되고 다른 채널 용어가 겹쳐서 OMH 맥락 관리가 필요해",
-            source="discord",
-        )
+        cross_channel = _discord_route("시간이 지나며 메모리 압축되고 다른 채널 용어가 겹쳐서 OMH 맥락 관리가 필요해")
 
         assert_fields(self, cross_channel,
             action="dispatch", selected_skill="memory-sync", selected_harness="memory-sync", confidence="high",
@@ -3835,7 +3775,7 @@ selected_workflow=ultraprocess
 
     def test_routing_record_payload_does_not_store_raw_message(self) -> None:
         message = "risky refactor"
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
 
         record = routing_record_payload(decision, message, source_event_id="m1", channel_ref="c1", user_ref="u1")
 
@@ -3846,7 +3786,7 @@ selected_workflow=ultraprocess
 
     def test_route_decision_contract_is_shared_and_privacy_safe(self) -> None:
         message = "risky refactor"
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
 
         contract = decision["route_decision"]
         self.assertEqual(contract["schema_version"], "route_decision/v1")
@@ -3860,7 +3800,7 @@ selected_workflow=ultraprocess
 
     def test_public_route_payload_omits_raw_message_by_default(self) -> None:
         message = "risky refactor"
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
 
         public = public_route_payload(decision)
 
@@ -3874,7 +3814,7 @@ selected_workflow=ultraprocess
 
     def test_public_route_payload_includes_human_route_explanation(self) -> None:
         message = "FAL_KEY 없어서 이미지 생성이 막히면 어떻게 연결해야 해?"
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
 
         public = public_route_payload(decision)
         explanation = public["route_explanation"]
@@ -3928,7 +3868,7 @@ selected_workflow=ultraprocess
 
         for message, next_action, next_action_label in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 public = public_route_payload(decision)
                 explanation = public["route_explanation"]
 
@@ -3969,7 +3909,7 @@ selected_workflow=ultraprocess
 
         for message, expected_skill in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_SPECIALIST_DOMAIN_SKILLS_ROUTE_POSITIVE_PROMPTS_AND_PRESERVE), expected_skill)
                 if expected_skill == "oh-my-hermes":
                     self.assertEqual(decision["action"], "fallback")
@@ -3977,11 +3917,8 @@ selected_workflow=ultraprocess
                     self.assertTrue(dispatched_or_asked(decision, allow_clarify=message in _REPINNED_SPECIALIST_DOMAIN_SKILLS_ROUTE_POSITIVE_PROMPTS_AND_PRESERVE))
 
     def test_relevance_never_overrides_explicit_or_confident_route_authority(self) -> None:
-        explicit = route_chat_message("use finance-analysis for ASC 606 model", source="discord")
-        mixed = route_chat_message(
-            "ASC 606 model and create a product requirements document",
-            source="discord",
-        )
+        explicit = _discord_route("use finance-analysis for ASC 606 model")
+        mixed = _discord_route("ASC 606 model and create a product requirements document")
         public_mixed = chat_router_impl.public_chat_route_payload(
             "ASC 606 model and create a product requirements document",
             source="discord",
@@ -4068,7 +4005,7 @@ selected_workflow=ultraprocess
         for message, blocked_skill in cases:
             with self.subTest(message=message):
                 relevance = domain_signals_impl.classify_clarification_relevance(message)
-                direct = route_chat_message(message, source="discord")
+                direct = _discord_route(message)
                 public = chat_router_impl.public_chat_route_payload(message, source="discord")
 
                 self.assertIn(blocked_skill, relevance.blocked_skills)
@@ -4100,7 +4037,7 @@ selected_workflow=ultraprocess
 
         for message, skill, marker in strong:
             with self.subTest(message=message):
-                route = route_chat_message(message, source="discord")
+                route = _discord_route(message)
                 public = chat_router_impl.public_chat_route_payload(message, source="discord")
                 for payload in (route, public):
                     self.assertEqual((payload["action"], payload["selected_skill"]), ("dispatch", skill))
@@ -4109,7 +4046,7 @@ selected_workflow=ultraprocess
         for message, skill in weak:
             with self.subTest(message=message):
                 for payload in (
-                    route_chat_message(message, source="discord"),
+                    _discord_route(message),
                     chat_router_impl.public_chat_route_payload(message, source="discord"),
                 ):
                     self.assertNotEqual(payload["selected_skill"], skill)
@@ -4173,7 +4110,7 @@ selected_workflow=ultraprocess
             "burn multiple NRR",
         ):
             with self.subTest(message=message):
-                handoff = route_chat_message(message, source="discord")["candidate_handoff"]
+                handoff = _discord_route(message)["candidate_handoff"]
                 self.assertEqual(handoff["selection_mode"], "candidate_selection")
                 for candidate in handoff["candidates"]:
                     self.assertIsInstance(candidate["next_action"], str)
@@ -4188,14 +4125,14 @@ selected_workflow=ultraprocess
             "4 / 5 rule",
         ):
             with self.subTest(message=message):
-                route = route_chat_message(message, source="discord")
+                route = _discord_route(message)
                 handoff = route["candidate_handoff"]
                 assert_fields(self, handoff, selection_mode="open_clarification", candidates=[])
                 self.assertNotIn("rules-distill", route["clarification"])
 
         for message in ("ASC 606 model", "ASC606 model"):
             with self.subTest(message=message):
-                route = route_chat_message(message, source="discord")
+                route = _discord_route(message)
                 self.assertNotEqual(route["action"], "dispatch")
                 self.assertEqual(
                     [candidate["skill"] for candidate in route["candidate_handoff"]["candidates"]],
@@ -4243,7 +4180,7 @@ selected_workflow=ultraprocess
                         wraps=domain_signals_impl._full_message_relevance_scan,
                     ) as full_scan,
                 ):
-                    route_chat_message(message, source="discord")
+                    _discord_route(message)
 
                 self.assertEqual(classify.call_count, 1)
                 self.assertEqual(normalize.call_count, 1)
@@ -4346,7 +4283,7 @@ selected_workflow=ultraprocess
 
         for message in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 handoff = decision["candidate_handoff"]
 
                 self.assertNotEqual(decision["action"], "dispatch")
@@ -4356,7 +4293,7 @@ selected_workflow=ultraprocess
                     self.assertNotIn("rules-distill", decision["clarification"])
 
     def _assert_specialist_dispatch(self, message: str, skill: str) -> None:
-        decision = route_chat_message(message, source="discord")
+        decision = _discord_route(message)
         assert_fields(self, decision, action="dispatch", selected_skill=skill)
         self.assertFalse(decision["ambiguous"])
 
@@ -4392,17 +4329,14 @@ selected_workflow=ultraprocess
 
         for message, expected_skill in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(decision["selected_skill"], expected_skill)
                 self.assertFalse(decision["ambiguous"])
 
     def test_distinct_complete_specialist_domains_require_clarification(self) -> None:
-        decision = route_chat_message(
-            "Create a hiring scorecard and a product requirements document",
-            source="discord",
-        )
+        decision = _discord_route("Create a hiring scorecard and a product requirements document")
 
         assert_fields(self, decision, action="clarify", selected_skill="oh-my-hermes")
         self.assertTrue(decision["ambiguous"])
@@ -4416,10 +4350,7 @@ selected_workflow=ultraprocess
         )
 
     def test_two_specialist_outcomes_do_not_dispatch_unrelated_code_review(self) -> None:
-        decision = route_chat_message(
-            "Review the budget variance and the contract liability clause",
-            source="discord",
-        )
+        decision = _discord_route("Review the budget variance and the contract liability clause")
 
         self.assertEqual(decision["action"], "clarify")
         self.assertNotEqual(decision["selected_skill"], "code-review")
@@ -4438,16 +4369,13 @@ selected_workflow=ultraprocess
 
         for message, expected_skill, expected_action in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(decision["action"], expected_action)
                 self.assertEqual(decision["selected_skill"], expected_skill)
                 self.assertFalse(decision["ambiguous"])
 
-        mention_only = route_chat_message(
-            "This is not a finance analysis request",
-            source="discord",
-        )
+        mention_only = _discord_route("This is not a finance analysis request")
         self.assertNotEqual(mention_only["selected_skill"], "finance-analysis")
         self.assertFalse(mention_only["ambiguous"])
 
@@ -4526,7 +4454,7 @@ selected_workflow=ultraprocess
 
         for message, expected_skill in cases:
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
                 self.assertEqual(decision["selected_skill"], expected_skill)
                 self.assertEqual(decision["action"], "dispatch")
                 self.assertEqual(
@@ -4552,7 +4480,7 @@ selected_workflow=ultraprocess
         for message, expected_skill in cases:
             with self.subTest(message=message):
                 self.assertEqual(
-                    route_chat_message(message, source="discord")["selected_skill"],
+                    _discord_route(message)["selected_skill"],
                     expected_skill,
                 )
                 self.assertEqual(awareness_route_hint(message)["primary_workflow"], expected_skill)
@@ -4574,7 +4502,7 @@ selected_workflow=ultraprocess
                 continue
             for trigger in definition.triggers:
                 with self.subTest(skill=definition.name, trigger=trigger):
-                    decision = route_chat_message(trigger, source="discord")
+                    decision = _discord_route(trigger)
                     self.assertEqual(decision["selected_skill"], definition.name)
                     self.assertEqual(decision["action"], "dispatch")
                     self.assertEqual(
@@ -4744,12 +4672,12 @@ class PiFamilyExecutorCueTests(unittest.TestCase):
             "recover the previous pi coding session",
         ):
             with self.subTest(message=message):
-                decision = route_chat_message(message, source="discord")
+                decision = _discord_route(message)
 
                 self.assertEqual(route_owner(decision, allow_clarify=message in _REPINNED_PI_FAMILY_SESSION_INVENTORY_REQUESTS_OPEN_HARNESS_SESSION_IN), "harness-session-inventory")
 
     def test_pi_family_names_alone_do_not_open_harness_session_inventory(self) -> None:
-        decision = route_chat_message("opencode 설치해줘", source="discord")
+        decision = _discord_route("opencode 설치해줘")
 
         self.assertNotEqual(decision["selected_skill"], "harness-session-inventory")
 

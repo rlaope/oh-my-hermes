@@ -152,6 +152,21 @@ def _dispatched_cycle(
     return cycle, queue_id, first
 
 
+def _full_loop(paths: OmhPaths, loop_id: str, *, goal: str, reframe: str, criterion: str):
+    return create_loop_cycle(
+        paths, loop_id=loop_id, goal_summary=goal, goal_reframe=reframe,
+        success_criteria=[criterion], permission_profile="full_loop",
+    )
+
+
+def _retry_uncertain(paths: OmhPaths, loop_id: str, queue_id: str, attempt_id: str):
+    return recover_loop_queue_item_dispatch(
+        paths, loop_id, queue_id, prior_attempt_id=attempt_id,
+        prior_outcome="delivery_unknown", outcome_evidence_refs=["wrapper:ack-timeout:1"],
+        executor="codex", session_ref="codex-session-2", evidence_refs=["wrapper:dispatch:2"],
+    )
+
+
 class GoalLoopTests(unittest.TestCase):
     def test_loop_start_card_redacts_goal_and_exposes_start_contract(self) -> None:
         card = build_loop_start_card(
@@ -487,13 +502,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_tick_prepares_target_phase_and_observation_advances_with_evidence(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                loop_id="phase-gated-loop",
-                goal_summary="Advance only after observed phase evidence",
-                goal_reframe="Keep preparation separate from evidence-backed phase transitions.",
-                success_criteria=["Observed queue evidence advances exactly one legal phase"],
-                permission_profile="full_loop",
+            cycle = _full_loop(
+                paths, "phase-gated-loop", goal="Advance only after observed phase evidence",
+                reframe="Keep preparation separate from evidence-backed phase transitions.",
+                criterion="Observed queue evidence advances exactly one legal phase",
             )
 
             prepared = tick_loop_runtime(paths, cycle["loop_id"], trigger="manual")
@@ -523,13 +535,10 @@ class GoalLoopTests(unittest.TestCase):
         for observer_name in ("wrapper", "codex"):
             with self.subTest(observer=observer_name), TemporaryDirectory() as tmp:
                 paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-                cycle = create_loop_cycle(
-                    paths,
-                    loop_id=f"phase-aba-{observer_name}",
-                    goal_summary="Prevent stale queue phase replay",
-                    goal_reframe="Bind prepared queue work to one phase occurrence.",
-                    success_criteria=["Old plan work cannot advance a later plan phase"],
-                    permission_profile="full_loop",
+                cycle = _full_loop(
+                    paths, f"phase-aba-{observer_name}", goal="Prevent stale queue phase replay",
+                    reframe="Bind prepared queue work to one phase occurrence.",
+                    criterion="Old plan work cannot advance a later plan phase",
                 )
 
                 def observe(queue_id: str, index: int) -> dict[str, object]:
@@ -591,13 +600,11 @@ class GoalLoopTests(unittest.TestCase):
                     paths = resolve_paths(
                         Path(tmp) / ".omh", Path(tmp) / ".hermes"
                     )
-                    cycle = create_loop_cycle(
-                        paths,
-                        loop_id=f"stale-stop-{observer_name}-{stop_kind}",
-                        goal_summary="Preserve authoritative loop stops",
-                        goal_reframe="Stale queue evidence cannot remove a wait or permission stop.",
-                        success_criteria=["Superseded work leaves the stop state unchanged"],
-                        permission_profile="full_loop",
+                    cycle = _full_loop(
+                        paths, f"stale-stop-{observer_name}-{stop_kind}",
+                        goal="Preserve authoritative loop stops",
+                        reframe="Stale queue evidence cannot remove a wait or permission stop.",
+                        criterion="Superseded work leaves the stop state unchanged",
                     )
                     item = tick_loop_runtime(
                         paths, cycle["loop_id"], trigger="manual"
@@ -955,17 +962,7 @@ class GoalLoopTests(unittest.TestCase):
                 success_criteria=["Uncertain delivery remains distinguishable from failure"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
-            recovered = recover_loop_queue_item_dispatch(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                prior_attempt_id=first_attempt_id,
-                prior_outcome="delivery_unknown",
-                outcome_evidence_refs=["wrapper:ack-timeout:1"],
-                executor="codex",
-                session_ref="codex-session-2",
-                evidence_refs=["wrapper:dispatch:2"],
-            )
+            recovered = _retry_uncertain(paths, cycle["loop_id"], queue_id, first_attempt_id)
 
         attempts = recovered["runtime"]["queue"][0]["executor_session"]["dispatch_attempts"]
         self.assertEqual(attempts[0]["delivery_outcome"], "delivery_unknown")
@@ -981,17 +978,7 @@ class GoalLoopTests(unittest.TestCase):
                 success_criteria=["Late observations cannot bind to the wrong dispatch attempt"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
-            recovered = recover_loop_queue_item_dispatch(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                prior_attempt_id=first_attempt_id,
-                prior_outcome="delivery_unknown",
-                outcome_evidence_refs=["wrapper:ack-timeout:1"],
-                executor="codex",
-                session_ref="codex-session-2",
-                evidence_refs=["wrapper:dispatch:2"],
-            )
+            recovered = _retry_uncertain(paths, cycle["loop_id"], queue_id, first_attempt_id)
 
             with self.assertRaisesRegex(ValueError, "dispatch attempt id is required"):
                 observe_codex_loop_queue_item(
@@ -1194,17 +1181,7 @@ class GoalLoopTests(unittest.TestCase):
                 success_criteria=["The queue handoff stays runnable after a recovery"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
-            recover_loop_queue_item_dispatch(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                prior_attempt_id=first_attempt_id,
-                prior_outcome="delivery_unknown",
-                outcome_evidence_refs=["wrapper:ack-timeout:1"],
-                executor="codex",
-                session_ref="codex-session-2",
-                evidence_refs=["wrapper:dispatch:2"],
-            )
+            _retry_uncertain(paths, cycle["loop_id"], queue_id, first_attempt_id)
             handoff = build_loop_queue_handoff(paths, cycle["loop_id"], queue_id)
             observed = observe_loop_queue_item(
                 paths,
@@ -1278,17 +1255,7 @@ class GoalLoopTests(unittest.TestCase):
                 success_criteria=["An unaccounted dispatch attempt is reported, not merely recorded"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
-            recover_loop_queue_item_dispatch(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                prior_attempt_id=first_attempt_id,
-                prior_outcome="delivery_unknown",
-                outcome_evidence_refs=["wrapper:ack-timeout:1"],
-                executor="codex",
-                session_ref="codex-session-2",
-                evidence_refs=["wrapper:dispatch:2"],
-            )
+            _retry_uncertain(paths, cycle["loop_id"], queue_id, first_attempt_id)
             handoff = build_loop_queue_handoff(paths, cycle["loop_id"], queue_id)
             observe_loop_queue_item(
                 paths,
@@ -1455,13 +1422,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_goal_driver_observation_records_same_session_continuation(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                loop_id="native-goal-observed",
-                goal_summary="Observe native goal continuation",
-                goal_reframe="Record activation and ordered same-session turns without claiming completion.",
-                success_criteria=["Two same-session turns carry observed evidence"],
-                permission_profile="full_loop",
+            cycle = _full_loop(
+                paths, "native-goal-observed", goal="Observe native goal continuation",
+                reframe="Record activation and ordered same-session turns without claiming completion.",
+                criterion="Two same-session turns carry observed evidence",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
 
@@ -1498,13 +1462,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_goal_driver_observation_appends_later_same_session_turns(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                loop_id="native-goal-observed-chunks",
-                goal_summary="Observe continued native goal chunks",
-                goal_reframe="Append later ordered turns from the same target session.",
-                success_criteria=["Turns three and four continue the accepted stream"],
-                permission_profile="full_loop",
+            cycle = _full_loop(
+                paths, "native-goal-observed-chunks", goal="Observe continued native goal chunks",
+                reframe="Append later ordered turns from the same target session.",
+                criterion="Turns three and four continue the accepted stream",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
             goal_loop_module.record_loop_goal_driver_observation(
@@ -1566,13 +1527,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_cycle_rejects_disconnected_or_mismatched_transition_history(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                loop_id="native-goal-history",
-                goal_summary="Validate phase transition history",
-                goal_reframe="Treat phase transitions as one loop-bound chain.",
-                success_criteria=["Stored history remains contiguous and loop-bound"],
-                permission_profile="full_loop",
+            cycle = _full_loop(
+                paths, "native-goal-history", goal="Validate phase transition history",
+                reframe="Treat phase transitions as one loop-bound chain.",
+                criterion="Stored history remains contiguous and loop-bound",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
             observed = goal_loop_module.record_loop_goal_driver_observation(
@@ -1618,13 +1576,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_goal_driver_observation_rejects_non_contiguous_turns_without_writing(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                loop_id="native-goal-non-contiguous",
-                goal_summary="Reject skipped native goal turns",
-                goal_reframe="Keep the cycle unchanged when turn evidence skips an index.",
-                success_criteria=["Skipped turns are rejected without partial writes"],
-                permission_profile="full_loop",
+            cycle = _full_loop(
+                paths, "native-goal-non-contiguous", goal="Reject skipped native goal turns",
+                reframe="Keep the cycle unchanged when turn evidence skips an index.",
+                criterion="Skipped turns are rejected without partial writes",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
             cycle_path = loop_cycle_path(paths, cycle["loop_id"])
@@ -1649,13 +1604,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_goal_driver_observation_rejects_cross_session_and_single_turn_claims(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                loop_id="native-goal-session-boundary",
-                goal_summary="Keep native goal turns in one session",
-                goal_reframe="Reject mismatched sessions and activation-only continuation claims.",
-                success_criteria=["Continuation uses two ordered turns from one session"],
-                permission_profile="full_loop",
+            cycle = _full_loop(
+                paths, "native-goal-session-boundary", goal="Keep native goal turns in one session",
+                reframe="Reject mismatched sessions and activation-only continuation claims.",
+                criterion="Continuation uses two ordered turns from one session",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
             turns = _goal_driver_observation(cycle["loop_id"], handoff.get("goal_command_sha256", ""))["turns"]

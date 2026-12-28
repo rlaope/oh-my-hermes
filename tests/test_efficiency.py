@@ -79,6 +79,10 @@ def _ledger_limit(name: str) -> int:
     return limits()[name].value + metric.reviewed_exception
 
 
+def _forbid_call(module, method: str, message: str):
+    return patch.object(module, method, side_effect=AssertionError(message))
+
+
 class EfficiencyContractTests(unittest.TestCase):
     def _assert_cache_reused(self, cache_info) -> None:
         self.assertEqual(cache_info.misses, 1)
@@ -955,10 +959,9 @@ class EfficiencyContractTests(unittest.TestCase):
 
         with (
             patch.object(route_hint_alignment_module, "route_hint_alignment_cases", return_value=(alignment_case,)),
-            patch.object(
-                route_hint_alignment_module,
-                "build_chat_interaction_payload",
-                side_effect=AssertionError("precomputed routes should avoid rebuilding interaction payloads"),
+            _forbid_call(
+                route_hint_alignment_module, "build_chat_interaction_payload",
+                "precomputed routes should avoid rebuilding interaction payloads",
             ),
             patch.object(route_hint_alignment_module, "awareness_route_hint", return_value=fake_route_hint),
         ):
@@ -1118,50 +1121,41 @@ class EfficiencyContractTests(unittest.TestCase):
         native_competition_payload = build_native_skill_competition_report()
 
         with (
-            patch.object(
-                hermes_ux_quality_module,
-                "build_grounded_score_demo",
-                side_effect=AssertionError("precomputed grounded payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_grounded_score_demo",
+                "precomputed grounded payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_chat_card_coverage_demo",
-                side_effect=AssertionError("precomputed chat-card payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_chat_card_coverage_demo",
+                "precomputed chat-card payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_route_hint_alignment_demo",
-                side_effect=AssertionError("precomputed route-hint payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_route_hint_alignment_demo",
+                "precomputed route-hint payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_context_brief_coverage_demo",
-                side_effect=AssertionError("precomputed context payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_context_brief_coverage_demo",
+                "precomputed context payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_routing_precision_demo",
-                side_effect=AssertionError("precomputed precision payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_routing_precision_demo",
+                "precomputed precision payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_native_skill_competition_report",
-                side_effect=AssertionError("precomputed native competition payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_native_skill_competition_report",
+                "precomputed native competition payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_localized_chat_copy_demo",
-                side_effect=AssertionError("precomputed localized payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_localized_chat_copy_demo",
+                "precomputed localized payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_router_fast_path_demo",
-                side_effect=AssertionError("precomputed router fast-path payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_router_fast_path_demo",
+                "precomputed router fast-path payload should be reused",
             ),
-            patch.object(
-                hermes_ux_quality_module,
-                "build_common_request_coverage_demo",
-                side_effect=AssertionError("precomputed common request payload should be reused"),
+            _forbid_call(
+                hermes_ux_quality_module, "build_common_request_coverage_demo",
+                "precomputed common request payload should be reused",
             ),
         ):
             payload = hermes_ux_quality_module.build_hermes_ux_quality_demo(
@@ -1581,14 +1575,11 @@ class EfficiencyContractTests(unittest.TestCase):
             "Users say checkout is broken.",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("feedback-triage fast path should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("feedback-triage fast path should not build route plans"),
+        with _forbid_call(
+            chat_module, "recommend_skills", "feedback-triage fast path should skip scoring",
+        ), _forbid_call(
+            chat_module, "build_workflow_route_plan",
+            "feedback-triage fast path should not build route plans",
         ):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
@@ -1608,14 +1599,11 @@ class EfficiencyContractTests(unittest.TestCase):
             "온보딩을 더 부드럽게 만들고 싶어",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("product-shaping fast path should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("product-shaping fast path should not build route plans"),
+        with _forbid_call(
+            chat_module, "recommend_skills", "product-shaping fast path should skip scoring",
+        ), _forbid_call(
+            chat_module, "build_workflow_route_plan",
+            "product-shaping fast path should not build route plans",
         ):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
@@ -1695,10 +1683,9 @@ class EfficiencyContractTests(unittest.TestCase):
             ("project-scoped instincts with promotion review", "instinct-ledger"),
         )
 
-        with patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("single-workflow fast paths should not build route plans"),
+        with _forbid_call(
+            chat_module, "build_workflow_route_plan",
+            "single-workflow fast paths should not build route plans",
         ):
             for message, expected_skill in cases:
                 chat_module._route_chat_message_cached.cache_clear()
@@ -1732,11 +1719,7 @@ class EfficiencyContractTests(unittest.TestCase):
             "스킬들은 뭐있어?",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("catalog fast path should skip scoring"),
-        ):
+        with _forbid_call(chat_module, "recommend_skills", "catalog fast path should skip scoring"):
             for message in cases:
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")
@@ -1764,14 +1747,11 @@ class EfficiencyContractTests(unittest.TestCase):
             ("setup 다시 해야 하는지 알려줘", "doctor", "guard:doctor_health"),
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("guarded operator fast paths should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("guarded operator fast paths should not build route plans"),
+        with _forbid_call(
+            chat_module, "recommend_skills", "guarded operator fast paths should skip scoring",
+        ), _forbid_call(
+            chat_module, "build_workflow_route_plan",
+            "guarded operator fast paths should not build route plans",
         ):
             for message, expected_skill, expected_marker in cases:
                 chat_module._route_chat_message_cached.cache_clear()
@@ -1804,14 +1784,11 @@ class EfficiencyContractTests(unittest.TestCase):
             "what are you working on?",
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("agent-ops status fast path should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("agent-ops status fast path should not build route plans"),
+        with _forbid_call(
+            chat_module, "recommend_skills", "agent-ops status fast path should skip scoring",
+        ), _forbid_call(
+            chat_module, "build_workflow_route_plan",
+            "agent-ops status fast path should not build route plans",
         ):
             for message in cases:
                 chat_module._route_chat_message_cached.cache_clear()
@@ -1864,14 +1841,11 @@ class EfficiencyContractTests(unittest.TestCase):
             ),
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("natural single-workflow fast paths should skip scoring"),
-        ), patch.object(
-            chat_module,
-            "build_workflow_route_plan",
-            side_effect=AssertionError("natural single-workflow fast paths should not build route plans"),
+        with _forbid_call(
+            chat_module, "recommend_skills", "natural single-workflow fast paths should skip scoring",
+        ), _forbid_call(
+            chat_module, "build_workflow_route_plan",
+            "natural single-workflow fast paths should not build route plans",
         ):
             for message, expected_skill, expected_marker in cases:
                 chat_module._route_chat_message_cached.cache_clear()
@@ -1895,11 +1869,7 @@ class EfficiencyContractTests(unittest.TestCase):
             ("what can OMH do for image generation?", "img-summary"),
         )
 
-        with patch.object(
-            chat_module,
-            "recommend_skills",
-            side_effect=AssertionError("specific catalog fast path should skip scoring"),
-        ):
+        with _forbid_call(chat_module, "recommend_skills", "specific catalog fast path should skip scoring"):
             for message, expected_skill in cases:
                 with self.subTest(message=message):
                     decision = chat_module.route_chat_message(message, source="discord")

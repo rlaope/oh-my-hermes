@@ -124,6 +124,10 @@ else:
 """
 
 
+def _apply_preview(preview, confirmed: bool, digest: str, env):
+    return apply_hermes_model_config(preview, confirmed=confirmed, expected_config_digest=digest, env=env)
+
+
 class HermesModelConfigTests(unittest.TestCase):
     def setUp(self) -> None:
         # Nested under the shared, swept parent (issue #1731): this is the
@@ -279,20 +283,10 @@ class HermesModelConfigTests(unittest.TestCase):
 
         # When/Then: both explicit confirmation and the previewed digest are CAS gates.
         with self.assertRaises(ConfirmationRequiredError):
-            apply_hermes_model_config(
-                preview,
-                confirmed=False,
-                expected_config_digest=inspection.config_digest,
-                env=self.env,
-            )
+            _apply_preview(preview, confirmed=False, digest=inspection.config_digest, env=self.env)
         self.config.write_text(self.config.read_text(encoding="utf-8") + "\n", encoding="utf-8")
         with self.assertRaises(ConfigDigestMismatchError):
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
-                env=self.env,
-            )
+            _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env=self.env)
 
     def test_apply_writes_and_verifies_nested_aliases(self) -> None:
         # Given: a confirmed preview whose config digest still matches.
@@ -304,12 +298,7 @@ class HermesModelConfigTests(unittest.TestCase):
         )
 
         # When: the adapter applies the exact preview.
-        receipt = apply_hermes_model_config(
-            preview,
-            confirmed=True,
-            expected_config_digest=inspection.config_digest,
-            env=self.env,
-        )
+        receipt = _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env=self.env)
 
         # Then: post-write inspection verifies both the set and unset.
         self.assertTrue(receipt.verified)
@@ -333,10 +322,8 @@ class HermesModelConfigTests(unittest.TestCase):
 
         # When: apply observes that concurrent mutation before completing the preview.
         with self.assertRaises(ConfigDigestMismatchError):
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
+            _apply_preview(
+                preview, confirmed=True, digest=inspection.config_digest,
                 env={**self.env, "HERMES_CONCURRENT_ALIAS": "1"},
             )
 
@@ -357,10 +344,8 @@ class HermesModelConfigTests(unittest.TestCase):
 
         # When: the second mutation exits unsuccessfully.
         with self.assertRaises(HermesCommandError):
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
+            _apply_preview(
+                preview, confirmed=True, digest=inspection.config_digest,
                 env={**self.env, "HERMES_FAIL_MUTATION": "model.aliases.retire"},
             )
 
@@ -374,10 +359,8 @@ class HermesModelConfigTests(unittest.TestCase):
         preview = preview_hermes_model_config(inspection, {"new": "alpha/new"})
 
         with self.assertRaisesRegex(ConfigDigestMismatchError, "rollback refused"):
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
+            _apply_preview(
+                preview, confirmed=True, digest=inspection.config_digest,
                 env={**self.env, "HERMES_CONCURRENT_TARGET_ALIAS": "1"},
             )
 
@@ -388,10 +371,8 @@ class HermesModelConfigTests(unittest.TestCase):
         preview = preview_hermes_model_config(inspection, {"new": "alpha/new"})
 
         with self.assertRaises(HermesCommandError):
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
+            _apply_preview(
+                preview, confirmed=True, digest=inspection.config_digest,
                 env={**self.env, "HERMES_FAIL_AFTER_MUTATION": "model.aliases.new"},
             )
 

@@ -8,11 +8,14 @@ from omh.coding_delegation import build_coding_delegation_payload
 from omh.hermes_harness import build_hermes_coding_harness, validate_hermes_coding_harness
 
 
+def _hermes_delegation(task: str):
+    return build_coding_delegation_payload(task, executor_target="hermes")
+
+
 class HermesCodingHarnessTests(unittest.TestCase):
     def test_hermes_runtime_handoff_includes_read_only_harness_projection(self) -> None:
-        handoff = build_coding_delegation_payload(
+        handoff = _hermes_delegation(
             "coordinate a safe Hermes coding team for a risky refactor, test it, update docs, and prepare a PR",
-            executor_target="hermes",
         )["runtime_handoff"]
         harness = handoff["hermes_coding_harness"]
 
@@ -34,10 +37,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertTrue(any("Verification evidence is still missing" in line for line in harness["safe_status_lines"]))
 
     def test_observed_runtime_events_upgrade_only_matching_stages_and_lanes(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "coordinate a safe Hermes coding team for a risky refactor",
-            executor_target="hermes",
-        )["runtime_handoff"]
+        handoff = _hermes_delegation("coordinate a safe Hermes coding team for a risky refactor")["runtime_handoff"]
 
         harness = build_hermes_coding_harness(
             runtime_handoff=handoff,
@@ -66,10 +66,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertIn("github_pr_created", harness["pr_preparation"]["missing_evidence"])
 
     def test_docs_sync_gap_is_not_cleared_by_review_evidence(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "coordinate a safe Hermes coding team for a risky refactor",
-            executor_target="hermes",
-        )["runtime_handoff"]
+        handoff = _hermes_delegation("coordinate a safe Hermes coding team for a risky refactor")["runtime_handoff"]
         handoff["acceptance_criteria"] = [*handoff["acceptance_criteria"], "Update README and generated docs."]
 
         harness = build_hermes_coding_harness(
@@ -87,10 +84,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertIn("does not prove files were edited", harness["docs_sync"]["claim_boundary"])
 
     def test_merge_observation_alone_does_not_complete_the_harness(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "coordinate a safe Hermes coding team for a risky refactor",
-            executor_target="hermes",
-        )["runtime_handoff"]
+        handoff = _hermes_delegation("coordinate a safe Hermes coding team for a risky refactor")["runtime_handoff"]
 
         harness = build_hermes_coding_harness(
             runtime_handoff=handoff,
@@ -108,10 +102,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertIn("runtime_observation:merge_readiness", harness["pr_preparation"]["missing_evidence"])
 
     def test_merge_readiness_does_not_clear_github_pr_creation_gap(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "coordinate a safe Hermes coding team for a risky refactor",
-            executor_target="hermes",
-        )["runtime_handoff"]
+        handoff = _hermes_delegation("coordinate a safe Hermes coding team for a risky refactor")["runtime_handoff"]
 
         harness = build_hermes_coding_harness(
             runtime_handoff=handoff,
@@ -129,9 +120,8 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertIn("GitHub PR creation", harness["pr_preparation"]["not_observed"])
 
     def test_full_runtime_ladder_still_waits_for_docs_and_pr_creation_gaps(self) -> None:
-        handoff = build_coding_delegation_payload(
+        handoff = _hermes_delegation(
             "coordinate a safe Hermes coding team for a risky refactor and update docs",
-            executor_target="hermes",
         )["runtime_handoff"]
         handoff["acceptance_criteria"] = [*handoff["acceptance_criteria"], "Update README and generated docs."]
         all_events = [
@@ -167,9 +157,8 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertTrue(any("GitHub PR creation is still not observed" in line for line in harness["safe_status_lines"]))
 
     def test_full_runtime_ladder_with_explicit_docs_and_pr_refs_completes(self) -> None:
-        handoff = build_coding_delegation_payload(
+        handoff = _hermes_delegation(
             "coordinate a safe Hermes coding team for a risky refactor and update docs",
-            executor_target="hermes",
         )["runtime_handoff"]
         handoff["acceptance_criteria"] = [*handoff["acceptance_criteria"], "Update README and generated docs."]
         all_events = [
@@ -213,9 +202,8 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertFalse(any("creation is still not observed" in line for line in harness["safe_status_lines"]))
 
     def test_non_observed_evidence_refs_do_not_clear_docs_or_pr_gaps(self) -> None:
-        handoff = build_coding_delegation_payload(
+        handoff = _hermes_delegation(
             "coordinate a safe Hermes coding team for a risky refactor and update docs",
-            executor_target="hermes",
         )["runtime_handoff"]
         handoff["acceptance_criteria"] = [*handoff["acceptance_criteria"], "Update README and generated docs."]
 
@@ -248,10 +236,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
                 self.assertIn("GitHub PR creation", harness["pr_preparation"]["not_observed"])
 
     def test_validator_rejects_drifted_nested_projection_sections(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "coordinate a safe Hermes coding team for a risky refactor",
-            executor_target="hermes",
-        )["runtime_handoff"]
+        handoff = _hermes_delegation("coordinate a safe Hermes coding team for a risky refactor")["runtime_handoff"]
         harness = dict(handoff["hermes_coding_harness"])
         harness["verification_matrix"] = {**harness["verification_matrix"], "schema_version": "wrong"}
         harness["docs_sync"] = {**harness["docs_sync"], "claim_boundary": "files changed"}
@@ -264,10 +249,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertTrue(any("github_pr_created" in error for error in errors))
 
     def test_validator_rejects_drifted_stage_and_lane_shapes(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "coordinate a safe Hermes coding team for a risky refactor",
-            executor_target="hermes",
-        )["runtime_handoff"]
+        handoff = _hermes_delegation("coordinate a safe Hermes coding team for a risky refactor")["runtime_handoff"]
         harness = dict(handoff["hermes_coding_harness"])
         first_stage = dict(harness["workflow_graph"][0])
         first_stage.pop("not_evidence")
@@ -291,10 +273,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertEqual(build_hermes_coding_harness(runtime_handoff=handoff), {})
 
     def test_team_observation_without_worker_ref_keeps_evidence_gap(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "coordinate a safe Hermes coding team for a risky refactor",
-            executor_target="hermes",
-        )["runtime_handoff"]
+        handoff = _hermes_delegation("coordinate a safe Hermes coding team for a risky refactor")["runtime_handoff"]
 
         harness = build_hermes_coding_harness(
             runtime_handoff=handoff,
