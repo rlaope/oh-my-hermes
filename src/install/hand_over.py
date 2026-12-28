@@ -216,7 +216,7 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
     if managed is None:
         raise CannotHandOver("Hermes did not say what your administrator's config sets, and that goes before what OMH would write here")
     worker, at = card_contract.worker(home, _named(text, home)), _line(own, "kanban.auto_decompose")
-    split = at is not None and adapter._yaml_code(own[at]).partition(":")[2].strip().lower() not in {*_OFF, "n", "null", "~", "", "''", '""'}  # a text is on, as in Hermes
+    split = at is not None and _value(own[at]).lower() not in {*_OFF, "n", "null", "~", ""}  # a text is on, as in Hermes
     for path, fits in (("kanban.default_assignee", lambda value: str(value).strip().lower() == worker), ("kanban.auto_decompose", lambda value: split or not value)):
         if (value := _holds(managed, path)) not in _NOTHING and not fits(value):
             raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here or you chose")
@@ -371,7 +371,8 @@ def _setting(text: str, key: str) -> str | None:
 
 
 def _value(line: str) -> str:
-    return adapter._yaml_code(line).partition(":")[2].strip().strip("'\"")
+    said = adapter._yaml_code(line).partition(":")[2].strip()  # quotes that make a text of a switch, a number or nothing count, as in Hermes
+    return said if re.fullmatch(r"""(["'])(true|false|yes|no|y|n|on|off|null|~|\d[\d_]*)\1""", said, re.I) else said.strip("'\"")
 
 
 def _edit_list(lines: list[str], at: int, tools: list[str], *, add: bool) -> None:

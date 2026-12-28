@@ -1121,8 +1121,7 @@ def _block_key_at_level(
 
     The plugin's `_scan_block_setting` rule: children are the lines deeper
     than the parent, the first one fixes the sibling indent, and the last
-    duplicate wins. A tab indent, a merge key at the level or a level that is one
-    flow node is refused.
+    duplicate wins. A tab indent, a merge key or a flow node at the level is refused.
     """
     inside = _scalar_continuations(lines)[0]  # a string's text at the depth of a key is no key
     lines = ["" if index in inside else line for index, line in enumerate(lines)]
@@ -1135,11 +1134,9 @@ def _block_key_at_level(
         if not body or body.startswith("#"):
             continue
         indent = len(line) - len(line.lstrip(" "))
-        if "\t" in line[: indent + 1]:
+        if "\t" in line[: indent + 1] or (child_indent is None and body[0] in "{["):
             return None
         if child_indent is None:
-            if body[0] in "{[":
-                return None
             child_indent = indent
         if indent != child_indent:
             continue

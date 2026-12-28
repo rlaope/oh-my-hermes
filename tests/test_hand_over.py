@@ -358,6 +358,34 @@ class SwitchTests(HandOverCase):
                 hand_over.switch(self.paths, False)
                 self.assertNotIn("false", self.text())
 
+    def test_quotes_that_make_a_text_of_what_omh_wrote_are_the_persons_edit(self) -> None:
+        """Whose a line is follows from its value as Hermes types it. Mutations: strip every quote; count every quote; count them for the switch alone."""
+        for line, edit, theirs in (("auto_decompose: false", 'auto_decompose: "false"', True), ("auto_decompose: false", "auto_decompose: 'false'  # mine", True),
+                                   ("oneshot_max_children: 3", "oneshot_max_children: '3'", True), ("tool_progress: false", 'tool_progress: "false"', True),
+                                   ("interim_assistant_messages: false", "interim_assistant_messages: 'false'", True), ("auto_decompose: false", "auto_decompose: false  # mine", False),
+                                   ("default_assignee: default", "default_assignee: 'default'", False), ("main_session: free", 'main_session: "free"', False)):
+            with self.subTest(edit=edit):
+                self.managed = {}
+                self.write(FRESH)
+                hand_over.remember(self.paths, {})
+                hand_over.switch(self.paths, True)
+                self.assertIn(line, self.text())
+                self.write(self.text().replace(line, edit, 1).replace("delegation:\n", "delegation:\n  provider: local\n"))
+                self.managed = {"kanban": {"auto_decompose": theirs and line.startswith("auto")}}  # the same as the person's
+                self.assertEqual(hand_over.switch(self.paths, True), {"status": "on", "changed": True})
+                self.assertIn(edit, self.text())
+                self.assertNotIn("backend: omh", self.text(), "outdated since the person named a provider")
+                self.assertFalse(hand_over.switch(self.paths, True)["changed"], "twice changes nothing")
+                self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
+                self.assertEqual(edit in self.text(), theirs)
+        self.write(FRESH)
+        hand_over.switch(self.paths, True)
+        self.write(self.text().replace("backend: omh", "backend: 'omh'\n  provider: local"))
+        hand_over.switch(self.paths, True)
+        self.assertNotIn("backend", self.text(), "the same text in quotes is still OMH's")
+        self.managed = {"kanban": {"auto_decompose": True}}
+        self.refused("administrator")
+
     def test_kanban_that_was_there_before_stays_after_off(self) -> None:
         before = FRESH.replace("[hermes-cli]", "[hermes-cli, kanban]")
         self.write(before)
