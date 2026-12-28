@@ -3785,7 +3785,7 @@ def read_hermes_native_subagents(
         if _delegation_ledger.has_own_stop(ledger_entry):
             delegation_state = stop["status"]
         elif "unsure" in ledger_entry:  # only a failure tells: Hermes says that of a batch when no child of it succeeded
-            delegation_state = delegated if delegated in _delegation_ledger.CHILD_FAILURE_STOPS else ""
+            delegation_state = delegated if _delegation_ledger.failed(delegated) else ""
         else:
             delegation_state = "completed" if ledger_entry.get("exit") else delegated  # `exit`: the call that waited for it returned
         last_activity = max(
@@ -3798,7 +3798,7 @@ def read_hermes_native_subagents(
         if age > COMPLETED_LINGER_SECONDS:
             continue
         failure_hint = _delegation_ledger.cut_short(ledger_entry)
-        if failure_hint or delegation_state in _delegation_ledger.CHILD_FAILURE_STOPS:
+        if failure_hint or delegation_state != "cancelled" and _delegation_ledger.failed(delegation_state):
             row_state = "failed"
         elif child.get("ended_at") or delegation_state in ("completed", "cancelled") or _delegation_ledger.has_own_stop(ledger_entry):
             # Hermes ends a child with `agent_close` whether it succeeded or
