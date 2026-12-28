@@ -24,6 +24,34 @@ export function testConnection(
   };
 }
 
+/** Open on connect and deliver events to the most recent subscriber in this fixture. */
+export function connectedBridge({ request }: Pick<BridgeLike, "request">) {
+  let anyH: ((ev: BridgeEvent) => void) | null = null;
+  let statusH: ((s: BridgeStatus) => void) | null = null;
+  const bridge: BridgeLike = {
+    connect: async () => statusH?.("open"),
+    onAny: (h) => ((anyH = h), () => {}),
+    onStatus: (h) => ((statusH = h), () => {}),
+    request,
+  };
+  return {
+    bridge,
+    emit: (ev: BridgeEvent) => anyH!(ev),
+    status: (s: BridgeStatus) => statusH!(s),
+  };
+}
+
+/** The same empty chat for the question-card and secure-prompt scenarios. */
+export function promptWorkspaceReply(op: string) {
+  if (op === "hello") return { bridge: "mock", version: "0", hermes: { home: "/h" } };
+  if (op === "bots.list")
+    return { bots: [{ name: "kami", display_name: "kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+  if (op === "chat.open") return { session_id: "s", messages: [], running: false, model: "m", provider: "p", reasoning: "high" };
+  if (op === "elsewhere.list") return { sessions: [] };
+  if (op === "routines.list") return { routines: [] };
+  return {};
+}
+
 export function quietBridge(): BridgeLike {
   return {
     ...testConnection(),

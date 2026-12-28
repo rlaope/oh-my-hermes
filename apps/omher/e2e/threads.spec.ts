@@ -7,10 +7,9 @@
 // 4. reduced motion: no glyph animates (getAnimations().length === 0);
 // 5. x -> confirm -> the row goes (thread.remove); Cancel keeps it and sends nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> threads-{menu,states-dark,states-light,confirm}.png
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
 const emit = (events: Record<string, unknown>[]) => mock("mock.emit", { events });
@@ -19,12 +18,7 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `threads-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "threads");
 
 async function setup(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);

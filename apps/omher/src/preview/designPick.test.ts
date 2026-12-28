@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { beforeEach, describe, expect, it } from "vitest";
 import { releaseTerminalDrafts, termDraftRoot } from "../app/drafts";
 import { resetTermSettings, writeTermSettings } from "../sessions/term/settings";
@@ -146,11 +147,7 @@ describe("designPick helpers", () => {
 describe("preview pane state (opt-in default OFF)", () => {
   beforeEach(() => {
     const kept = new Map<string, string>();
-    (globalThis as { localStorage?: unknown }).localStorage = {
-      getItem: (k: string) => kept.get(k) ?? null,
-      setItem: (k: string, v: string) => void kept.set(k, v),
-      removeItem: (k: string) => void kept.delete(k),
-    };
+    (globalThis as { localStorage?: unknown }).localStorage = mapStorage(kept);
     resetTermSettings();
     closePreview();
   });

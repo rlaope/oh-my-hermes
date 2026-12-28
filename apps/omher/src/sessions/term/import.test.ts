@@ -1,3 +1,4 @@
+import { mapStorage } from "../../lib/__fixtures__/storage";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fontFamilies, importPatch, profileFont, profileTheme, type ImportProfile } from "./import";
 import { parseTermSettings, readTermSettings, resetTermSettings, TERM_DEFAULTS, TERM_KEY, writeTermSettings } from "./settings";
@@ -15,11 +16,7 @@ const PROFILE: ImportProfile = {
 describe("import from iTerm2 / Apple Terminal", () => {
   beforeEach(() => {
     const kept = new Map<string, string>();
-    (globalThis as { localStorage?: unknown }).localStorage = {
-      getItem: (k: string) => kept.get(k) ?? null,
-      setItem: (k: string, v: string) => void kept.set(k, v),
-      removeItem: (k: string) => void kept.delete(k),
-    };
+    (globalThis as { localStorage?: unknown }).localStorage = mapStorage(kept);
     resetTermSettings();
   });
 

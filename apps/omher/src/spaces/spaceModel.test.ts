@@ -1,4 +1,5 @@
 // Unit and store integration tests for Spaces project threads (#4112).
+import { threadFixtures } from "../state/__fixtures__/threads";
 import { describe, expect, it } from "vitest";
 import type { BridgeStatus } from "../lib/bridge";
 import type { Bot, BridgeEvent } from "../lib/protocol";
@@ -29,32 +30,7 @@ const LABELS: SpaceSummaryLabels = {
   sessions: (n) => (n === 1 ? "1 terminal" : `${n} terminals`),
 };
 
-function bot(name: string, display_name: string, status: Bot["status"] = "online"): Bot {
-  return {
-    name,
-    display_name,
-    is_default: name === "kami",
-    model: "claude-opus",
-    provider: "anthropic",
-    description: "",
-    status,
-    running: false,
-  };
-}
-
-function row(thread: string, title: string, extra: Partial<ThreadRow> = {}): ThreadRow {
-  return {
-    thread,
-    title,
-    cwd: "",
-    started_at: 100,
-    running: false,
-    needs: false,
-    message_count: 2,
-    last: 200,
-    ...extra,
-  };
-}
+const { bot, row } = threadFixtures("kami", "");
 
 function proj(id: string, name: string, path: string, extra: Partial<HermesProject> = {}): HermesProject {
   return {

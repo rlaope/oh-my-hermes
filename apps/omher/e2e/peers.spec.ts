@@ -8,22 +8,17 @@
 // 4. errors in plain words: key refused (with ssh-copy-id), unreachable, Hermes missing;
 // 5. folder chats and Restart refuse a bot on another computer; Settings › Remote machines removes one after asking.
 // Shots (dark and light, animations off): OMHER_SHOTS=<dir>.
+import { captureStillShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { openSshCard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 
 const mock = mockReply(mockPort(), "x1", "envelope");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).result.calls;
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
-}
+const shot = captureStillShots(SHOTS);
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });

@@ -120,12 +120,24 @@ describe("terminal theme catalog", () => {
   });
 });
 
+const contrast = (a: string | undefined, b: string | undefined) => {
+  const [hi, lo] = [luminance(a)!, luminance(b)!].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+function expectReadableTerminalColors() {
+  for (const mode of ["dark", "light"] as const) {
+    const th = termTheme(mode, TERM_DEFAULTS) as Record<string, string | undefined>;
+    for (const key of ["background", "foreground", "cursor", "cursorAccent", ...ANSI_NORMAL, ...ANSI_BRIGHT]) expect(th[key], `${mode} ${key}`).toMatch(/^#[0-9a-f]{6}$/);
+    expect(brightIsBrighter(th)).toBe(true);
+    expect(contrast(th.foreground, th.background), `${mode} foreground`).toBeGreaterThanOrEqual(7);
+    // the six hues a program writes text in (black and white are a terminal's own grays)
+    for (const hue of ["red", "green", "yellow", "blue", "magenta", "cyan"]) expect(contrast(th[hue], th.background), `${mode} ${hue}`).toBeGreaterThanOrEqual(4.5);
+  }
+}
+
 describe("omher's own themes under the Hermes colour set", () => {
   afterEach(() => setPagePalette("omh"));
-  const contrast = (a: string | undefined, b: string | undefined) => {
-    const [hi, lo] = [luminance(a)!, luminance(b)!].sort((x, y) => y - x);
-    return (hi + 0.05) / (lo + 0.05);
-  };
 
   it("are that set's pair, under their own id and name; every other set leaves them as they are", () => {
     const own = { dark: termTheme("dark", TERM_DEFAULTS), light: termTheme("light", TERM_DEFAULTS) };
@@ -181,23 +193,12 @@ describe("omher's own themes under the Hermes colour set", () => {
 
   it("give every slot a hex colour, bright colours that are the normal ones brighter, and text that reads", () => {
     setPagePalette("hermes");
-    for (const mode of ["dark", "light"] as const) {
-      const th = termTheme(mode, TERM_DEFAULTS) as Record<string, string | undefined>;
-      for (const key of ["background", "foreground", "cursor", "cursorAccent", ...ANSI_NORMAL, ...ANSI_BRIGHT]) expect(th[key], `${mode} ${key}`).toMatch(/^#[0-9a-f]{6}$/);
-      expect(brightIsBrighter(th)).toBe(true);
-      expect(contrast(th.foreground, th.background), `${mode} foreground`).toBeGreaterThanOrEqual(7);
-      // the six hues a program writes text in (black and white are a terminal's own grays)
-      for (const hue of ["red", "green", "yellow", "blue", "magenta", "cyan"]) expect(contrast(th[hue], th.background), `${mode} ${hue}`).toBeGreaterThanOrEqual(4.5);
-    }
+    expectReadableTerminalColors();
   });
 });
 
 describe("omher's own themes under the Amethyst colour set", () => {
   afterEach(() => setPagePalette("omh"));
-  const contrast = (a: string | undefined, b: string | undefined) => {
-    const [hi, lo] = [luminance(a)!, luminance(b)!].sort((x, y) => y - x);
-    return (hi + 0.05) / (lo + 0.05);
-  };
 
   it("switches omher Dark and omher Light to the Amethyst obsidian/white pair with stable object identity", () => {
     setPagePalette("amethyst");
@@ -214,22 +215,12 @@ describe("omher's own themes under the Amethyst colour set", () => {
 
   it("gives every slot a hex colour, brighter brights, and WCAG AA contrast on both modes", () => {
     setPagePalette("amethyst");
-    for (const mode of ["dark", "light"] as const) {
-      const th = termTheme(mode, TERM_DEFAULTS) as Record<string, string | undefined>;
-      for (const key of ["background", "foreground", "cursor", "cursorAccent", ...ANSI_NORMAL, ...ANSI_BRIGHT]) expect(th[key], `${mode} ${key}`).toMatch(/^#[0-9a-f]{6}$/);
-      expect(brightIsBrighter(th)).toBe(true);
-      expect(contrast(th.foreground, th.background), `${mode} foreground`).toBeGreaterThanOrEqual(7);
-      for (const hue of ["red", "green", "yellow", "blue", "magenta", "cyan"]) expect(contrast(th[hue], th.background), `${mode} ${hue}`).toBeGreaterThanOrEqual(4.5);
-    }
+    expectReadableTerminalColors();
   });
 });
 
 describe("omher's default cool-slate themes (omh)", () => {
   afterEach(() => setPagePalette("omh"));
-  const contrast = (a: string | undefined, b: string | undefined) => {
-    const [hi, lo] = [luminance(a)!, luminance(b)!].sort((x, y) => y - x);
-    return (hi + 0.05) / (lo + 0.05);
-  };
 
   it("matches cool-slate tokens and meets WCAG AA contrast on both modes", () => {
     setPagePalette("omh");

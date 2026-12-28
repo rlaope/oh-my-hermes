@@ -8,20 +8,14 @@
 // 4. a bot's answer naming a PR at the end of a turn brings the mark and card;
 // 5. a peer bot's thread (the mock lists one; the real bridge lists none over SSH) is never read: number, no state.
 // Shots: OMHER_SHOTS=<dir> -> thread-prs-{rows,card,needs}.png
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { mockReply, mockResetHook } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `thread-prs-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "thread-prs");
 
 const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, any> };

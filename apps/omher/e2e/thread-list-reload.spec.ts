@@ -7,22 +7,16 @@
 // 4. a saved divider share of 0.164 still shows the open bot's row and its first three threads; the chevron names the
 //    rest ("1 more").
 // Shots: OMHER_SHOTS=<dir> -> tl-{cache,failed,retried,thread,split}.png (dark)
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 const kamiLists = async () => ((await mock("mock.calls")).calls as { op: string; params: { bot?: string } }[]).filter((c) => c.op === "thread.list" && c.params.bot === "kami").length;
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `tl-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "tl");
 
 const SEED = [
   { title: "릴리스 노트 초안 정리", ago: 4 * 3600, messages: [["user", "릴리스 노트 초안 정리해줘"], ["assistant", "초안을 docs/RELEASE.md에 올렸어요."]] },

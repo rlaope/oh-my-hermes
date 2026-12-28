@@ -10,10 +10,9 @@
 //    narrow window, and the composer's model label stays whole;
 // 6. a bare /model typed while the thread's turn runs opens that thread's picker and sends nothing.
 // Shots: OMHER_SHOTS=<dir> -> thread-model-{header,picker,narrow}.png
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 
 const mock = mockReply(mockPort(), "tm1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -22,12 +21,7 @@ type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Record<string, any>[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op).map((c) => c.params);
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `thread-model-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "thread-model");
 
 const LONG = "Nightly build failure: find why the gateway times out on the release branch and write the fix up for review";
 

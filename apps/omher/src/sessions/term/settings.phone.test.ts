@@ -1,3 +1,4 @@
+import { mapStorage } from "../../lib/__fixtures__/storage";
 import { afterEach, expect, it, vi } from "vitest";
 
 const key = "omher.terminalScope";
@@ -5,11 +6,7 @@ function browser(initial?: string, locks = true) {
   const values = new Map<string, string>(initial ? [[key, initial]] : []);
   const win = Object.assign(new EventTarget(), { __OMHER_RELAY__: "test" });
   vi.stubGlobal("window", win);
-  const local = {
-    getItem: (k: string) => values.get(k) ?? null,
-    setItem: (k: string, v: string) => { values.set(k, v); },
-    removeItem: (k: string) => { values.delete(k); },
-  };
+  const local = mapStorage(values);
   vi.stubGlobal("localStorage", local);
   vi.stubGlobal("navigator", locks ? { locks: { request: async (_: string, opts: LockOptions, run: () => void) => {
     await Promise.resolve();

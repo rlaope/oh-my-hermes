@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askOpen, askText, createStore, selectAsks, type BridgeLike, type SecureItem } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
-import type { BridgeStatus } from "../lib/bridge";
+import { connectedBridge, promptWorkspaceReply } from "./__fixtures__/bridge";
 import { noteFor } from "../lib/notify";
 import { openAskKind } from "./workStatus";
 
@@ -15,33 +15,21 @@ const LOGIN: BridgeEvent = {
 };
 
 async function open(answer: () => Promise<unknown> = async () => ({ status: "taken" })) {
-  let anyH: ((ev: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown>; options: unknown }[] = [];
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h) => ((anyH = h), () => {}),
-    onStatus: (h) => ((statusH = h), () => {}),
+  const { bridge, emit, status } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>, options: unknown) => {
       calls.push({ op, params, options });
       if (op === "secure.respond") return answer();
-      if (op === "hello") return { bridge: "mock", version: "0", hermes: { home: "/h" } };
-      if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
-      if (op === "chat.open") return { session_id: "s", messages: [], running: false, model: "m", provider: "p", reasoning: "high" };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      return {};
+      return promptWorkspaceReply(op);
     }) as BridgeLike["request"],
-  };
+  });
   const store = createStore(bridge, { now: () => T0 });
   const seen: string[] = [];
   store.subscribe(() => seen.push(JSON.stringify(store.getState())));
   await store.actions.init();
-  const emit = (ev: BridgeEvent) => anyH!(ev);
   emit({ event: "turn.start", bot: "kami" });
   const card = () => store.getState().chats.kami!.items.find((i): i is SecureItem => i.kind === "secure")!;
-  return { store, emit, calls, seen, card, status: (s: BridgeStatus) => statusH!(s), sent: () => calls.filter((c) => c.op === "secure.respond") };
+  return { store, emit, calls, seen, card, status, sent: () => calls.filter((c) => c.op === "secure.respond") };
 }
 
 afterEach(() => vi.unstubAllGlobals());

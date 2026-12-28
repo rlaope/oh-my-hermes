@@ -1,12 +1,11 @@
 // Tasks › Items › All bots (K2), plans as items (K3) and blocked Kanban tasks in Needs you (K5), against the mock
 // bridge. The board comes from rule 77's `bots.kanban_board` (mock.board sets it); the plans from `runs.list`.
 // Shots (the board and the Needs-you entry, dark and light): OMHER_SHOTS=<dir>.
+import { captureStillShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { openKami } from "./chat-actions";
 import { mockReply, mockPort } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
 
@@ -14,11 +13,7 @@ const mock = mockReply(mockPort(), "kv1", "checked-result");
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
-}
+const shot = captureStillShots(SHOTS);
 
 const NOW = Math.floor(Date.now() / 1000);
 const task = (id: string, title: string, status: string, assignee: string, over: Record<string, unknown> = {}) => ({

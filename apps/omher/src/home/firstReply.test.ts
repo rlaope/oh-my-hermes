@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { describe, expect, it } from "vitest";
 import type { BridgeClient, BridgeStatus, OwnerScopeAttestation } from "../lib/bridge";
 import type { BridgeEvent } from "../lib/protocol";
@@ -72,11 +73,7 @@ describe("phone first reply", () => {
 
   it("restores drafts and review markers only for the exact verified owner and fails closed on mismatch, absence, or secrets", () => {
     const backing = new Map<string, string>();
-    const storage = {
-      getItem: (k: string) => backing.get(k) ?? null,
-      setItem: (k: string, v: string) => { backing.set(k, v); },
-      removeItem: (k: string) => { backing.delete(k); },
-    };
+    const storage = mapStorage(backing);
     const ownerA = "a".repeat(64);
     const ownerB = "b".repeat(64);
 

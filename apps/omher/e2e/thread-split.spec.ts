@@ -6,9 +6,10 @@
 //    Send there -> the person's message lands in that thread (chat.send session=<id>), a link line, still two rows;
 // 3. Keep here moves nothing; a simple answer has no block and opens nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> split-{links,route-card}.png
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { mockReply, mockResetHook } from "./bridge-client";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,12 +30,7 @@ const SPLIT_ASKED = "\n\n[omher] Handed over from the main chat. The user's own 
 const unwrap = (t: string) => (t.startsWith(SPLIT_HEAD) ? t.slice(SPLIT_HEAD.length).split(SPLIT_ASKED)[0] : t);
 const threadSubmits = async () => (await submits()).filter((x) => x.session).map((x) => ({ session: x.session!, text: unwrap(x.text), raw: x.text }));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `split-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "split");
 
 async function setup(page: Page) {
   await page.addInitScript(() => localStorage.setItem("omher.theme", "dark"));

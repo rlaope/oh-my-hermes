@@ -1,4 +1,5 @@
 // End-to-end lifecycle tests for terminals whose folder lives on an external drive that is not mounted at launch (#4223).
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { testConnection } from "../state/__fixtures__/bridge";
 import { Terminal } from "@xterm/xterm";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,13 +22,7 @@ const NOW = 1_800_000_000_000;
 function makeMemoryStorage() {
   const map = new Map<string, string>();
   return {
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      map.set(k, v);
-    },
-    removeItem: (k: string) => {
-      map.delete(k);
-    },
+    ...mapStorage(map),
     clear: () => map.clear(),
   };
 }

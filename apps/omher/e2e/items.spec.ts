@@ -2,10 +2,9 @@
 // means, links, activity), a comment that sends one `kanban.comment`, and Unblock on a blocked task (one
 // `kanban.unblock`). Hermes older than 0.21.4 shows "Needs Hermes 0.21.4" and asks nothing.
 // Shots (the list, an item): OMHER_SHOTS=<dir>.
+import { captureStillShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
 import { mockReply } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -15,11 +14,7 @@ const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, unknown> };
 const kanbanCalls = async (): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op.startsWith("kanban."));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
-}
+const shot = captureStillShots(SHOTS);
 
 // `shown`: the view the page settles on. An old Hermes swaps `items` for `items-old` as soon as the bridge refuses,
 // so `items` may never be seen there; waiting on it made that test fail by timing.

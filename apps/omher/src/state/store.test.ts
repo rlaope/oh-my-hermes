@@ -1,3 +1,4 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import { threadKey } from "../threads/types";
@@ -1477,11 +1478,7 @@ describe("store", () => {
       const saved = new Map<string, string>();
       beforeEach(() => {
         saved.clear();
-        vi.stubGlobal("sessionStorage", {
-          getItem: (k: string) => saved.get(k) ?? null,
-          setItem: (k: string, v: string) => void saved.set(k, v),
-          removeItem: (k: string) => void saved.delete(k),
-        });
+        vi.stubGlobal("sessionStorage", mapStorage(saved));
       });
       afterEach(() => vi.unstubAllGlobals());
       const card = (store: ReturnType<typeof createStore>) => store.getState().chats.kami.items.find((i) => i.kind === "approval");
