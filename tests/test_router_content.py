@@ -767,6 +767,11 @@ class RouterContentTests(unittest.TestCase):
                 self.assertIn(case.primary_skill, playbook_doc)
         assert_contains(self, playbook_doc, "G1-G10", "omh cases list --json")
 
+    def _assert_policy(self, skill, action, *, guidance, boundary) -> None:
+        self.assertEqual(recommend_module._SKILL_POLICIES[skill].next_action, action)
+        self.assertIn(guidance, recommend_module._SKILL_POLICIES[skill].wrapper_guidance)
+        self.assertIn(boundary, recommend_module._SKILL_POLICIES[skill].evidence_boundary)
+
     def test_recommendation_policies_are_data_driven_for_business_categories(self) -> None:
         expected = {
             "research": "run_hermes_research",
@@ -792,37 +797,27 @@ class RouterContentTests(unittest.TestCase):
         self.assertEqual(recommend_module._SKILL_POLICIES["materials-package"].next_action, "prepare_material_package")
         self.assertEqual(recommend_module._SKILL_POLICIES["img-summary"].next_action, "prepare_visual_prompt_card")
         self.assertEqual(recommend_module._SKILL_POLICIES["frontend"].next_action, "prepare_frontend_handoff")
-        self.assertEqual(recommend_module._SKILL_POLICIES["accessibility-audit"].next_action, "prepare_accessibility_audit")
-        self.assertIn("WCAG 2.2", recommend_module._SKILL_POLICIES["accessibility-audit"].wrapper_guidance)
-        self.assertIn("screen-reader", recommend_module._SKILL_POLICIES["accessibility-audit"].evidence_boundary)
-        self.assertEqual(recommend_module._SKILL_POLICIES["visual-qa"].next_action, "prepare_visual_qa")
-        self.assertIn("browser_interaction_trace/v1", recommend_module._SKILL_POLICIES["visual-qa"].wrapper_guidance)
-        self.assertIn("click-path", recommend_module._SKILL_POLICIES["visual-qa"].evidence_boundary)
-        self.assertEqual(recommend_module._SKILL_POLICIES["browser-operator"].next_action, "prepare_browser_operator_card")
-        self.assertIn("browser_task_card/v1", recommend_module._SKILL_POLICIES["browser-operator"].wrapper_guidance)
-        self.assertIn("credential", recommend_module._SKILL_POLICIES["browser-operator"].evidence_boundary)
-        self.assertEqual(
-            recommend_module._SKILL_POLICIES["workspace-file-operator"].next_action,
-            "prepare_workspace_file_operator_card",
+        self._assert_policy(
+            "accessibility-audit", "prepare_accessibility_audit",
+            guidance="WCAG 2.2", boundary="screen-reader",
         )
-        self.assertIn(
-            "workspace_file_task_card/v1",
-            recommend_module._SKILL_POLICIES["workspace-file-operator"].wrapper_guidance,
+        self._assert_policy(
+            "visual-qa", "prepare_visual_qa",
+            guidance="browser_interaction_trace/v1", boundary="click-path",
         )
-        self.assertIn("destructive", recommend_module._SKILL_POLICIES["workspace-file-operator"].evidence_boundary)
+        self._assert_policy(
+            "browser-operator", "prepare_browser_operator_card",
+            guidance="browser_task_card/v1", boundary="credential",
+        )
+        self._assert_policy(
+            "workspace-file-operator", "prepare_workspace_file_operator_card",
+            guidance="workspace_file_task_card/v1", boundary="destructive",
+        )
         self.assertEqual(recommend_module._SKILL_POLICIES["workspace-audit"].next_action, "prepare_workspace_audit")
         self.assertEqual(recommend_module._SKILL_POLICIES["production-audit"].next_action, "prepare_production_audit")
-        self.assertEqual(
-            recommend_module._SKILL_POLICIES["build-failure-triage"].next_action,
-            "prepare_build_failure_triage",
-        )
-        self.assertIn(
-            "failure_log_digest/v1",
-            recommend_module._SKILL_POLICIES["build-failure-triage"].wrapper_guidance,
-        )
-        self.assertIn(
-            "command rerun",
-            recommend_module._SKILL_POLICIES["build-failure-triage"].evidence_boundary,
+        self._assert_policy(
+            "build-failure-triage", "prepare_build_failure_triage",
+            guidance="failure_log_digest/v1", boundary="command rerun",
         )
         self.assertEqual(recommend_module._SKILL_POLICIES["verification-gate"].next_action, "prepare_verification_gate")
         # #1782: the three lanes whose output the completion store keeps are
@@ -848,30 +843,26 @@ class RouterContentTests(unittest.TestCase):
         self.assertEqual(recommend_module._SKILL_POLICIES["rules-distill"].next_action, "prepare_rules_distillation")
         self.assertEqual(recommend_module._SKILL_POLICIES["codebase-onboarding"].next_action, "prepare_codebase_onboarding")
         self.assertEqual(recommend_module._SKILL_POLICIES["codegraph-refresh"].next_action, "prepare_codegraph_refresh")
-        self.assertEqual(recommend_module._SKILL_POLICIES["skill-scout"].next_action, "prepare_skill_scout")
-        self.assertIn("skill_scout_recommendation/v1", recommend_module._SKILL_POLICIES["skill-scout"].wrapper_guidance)
-        self.assertIn("external source trust", recommend_module._SKILL_POLICIES["skill-scout"].evidence_boundary)
-        self.assertEqual(recommend_module._SKILL_POLICIES["skill-health"].next_action, "prepare_skill_health")
-        self.assertIn("skill health card", recommend_module._SKILL_POLICIES["skill-health"].wrapper_guidance)
-        self.assertIn("future routing is fixed", recommend_module._SKILL_POLICIES["skill-health"].evidence_boundary)
-        self.assertEqual(recommend_module._SKILL_POLICIES["agent-debug"].next_action, "prepare_agent_debug")
-        self.assertIn("agent_debug_report/v1", recommend_module._SKILL_POLICIES["agent-debug"].wrapper_guidance)
-        self.assertIn("hidden state mutation", recommend_module._SKILL_POLICIES["agent-debug"].evidence_boundary)
-        self.assertEqual(
-            recommend_module._SKILL_POLICIES["failure-signal-audit"].next_action,
-            "prepare_failure_signal_audit",
+        self._assert_policy(
+            "skill-scout", "prepare_skill_scout",
+            guidance="skill_scout_recommendation/v1", boundary="external source trust",
         )
-        self.assertIn(
-            "failure_signal_audit_plan/v1",
-            recommend_module._SKILL_POLICIES["failure-signal-audit"].wrapper_guidance,
+        self._assert_policy(
+            "skill-health", "prepare_skill_health",
+            guidance="skill health card", boundary="future routing is fixed",
         )
-        self.assertIn(
-            "hidden failures no longer exist",
-            recommend_module._SKILL_POLICIES["failure-signal-audit"].evidence_boundary,
+        self._assert_policy(
+            "agent-debug", "prepare_agent_debug",
+            guidance="agent_debug_report/v1", boundary="hidden state mutation",
         )
-        self.assertEqual(recommend_module._SKILL_POLICIES["instinct-ledger"].next_action, "prepare_instinct_ledger")
-        self.assertIn("instinct_ledger_plan/v1", recommend_module._SKILL_POLICIES["instinct-ledger"].wrapper_guidance)
-        self.assertIn("global promotion", recommend_module._SKILL_POLICIES["instinct-ledger"].evidence_boundary)
+        self._assert_policy(
+            "failure-signal-audit", "prepare_failure_signal_audit",
+            guidance="failure_signal_audit_plan/v1", boundary="hidden failures no longer exist",
+        )
+        self._assert_policy(
+            "instinct-ledger", "prepare_instinct_ledger",
+            guidance="instinct_ledger_plan/v1", boundary="global promotion",
+        )
         self.assertEqual(
             recommend_module._SKILL_POLICIES["context-budget-review"].next_action,
             "prepare_context_budget_review",
@@ -907,29 +898,13 @@ class RouterContentTests(unittest.TestCase):
         )
         self.assertEqual(recommend_module._SKILL_POLICIES["deliverable-package"].next_action, "prepare_deliverable_package")
         self.assertEqual(recommend_module._SKILL_POLICIES["voice-operator"].next_action, "prepare_voice_operator_card")
-        self.assertEqual(
-            recommend_module._SKILL_POLICIES["external-connector-readiness"].next_action,
-            "prepare_external_connector_readiness",
+        self._assert_policy(
+            "external-connector-readiness", "prepare_external_connector_readiness",
+            guidance="connector_trial_manifest/v1", boundary="cost authorization",
         )
-        self.assertIn(
-            "connector_trial_manifest/v1",
-            recommend_module._SKILL_POLICIES["external-connector-readiness"].wrapper_guidance,
-        )
-        self.assertIn(
-            "cost authorization",
-            recommend_module._SKILL_POLICIES["external-connector-readiness"].evidence_boundary,
-        )
-        self.assertEqual(
-            recommend_module._SKILL_POLICIES["physical-device-readiness"].next_action,
-            "prepare_physical_device_readiness",
-        )
-        self.assertIn(
-            "device_trial_manifest/v1",
-            recommend_module._SKILL_POLICIES["physical-device-readiness"].wrapper_guidance,
-        )
-        self.assertIn(
-            "heat command",
-            recommend_module._SKILL_POLICIES["physical-device-readiness"].evidence_boundary,
+        self._assert_policy(
+            "physical-device-readiness", "prepare_physical_device_readiness",
+            guidance="device_trial_manifest/v1", boundary="heat command",
         )
         self.assertEqual(recommend_module._SKILL_POLICIES["toolbelt-readiness"].next_action, "prepare_toolbelt_readiness")
         self.assertEqual(
@@ -2326,108 +2301,98 @@ class RouterContentTests(unittest.TestCase):
         self.assertTrue(set(BROWSER_VISUAL_QA_PHRASES).issubset(set(route_rules["visual_qa_gate"]["phrases"])))
         self.assertTrue(set(CUSTOMER_SYMPTOM_REPORT_PHRASES).issubset(set(route_rules["customer_signal"]["phrases"])))
 
-    def test_browser_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("browser-operator")
-        self.assertEqual(definitions["browser-operator"].category, "browser")
-        self.assertEqual(definitions["browser-operator"].phase, "browser-task")
-        self.assertEqual(definitions["browser-operator"].quality_tier, "workflow-surface-gated")
-        self.assertIn("browser_task_card/v1", definitions["browser-operator"].expected_outputs)
-        self.assertIn("browser_interaction_scope/v1", definitions["browser-operator"].expected_outputs)
-        self.assertIn("browser_auth_boundary/v1", definitions["browser-operator"].expected_outputs)
-        self.assertIn("browser_observation_manifest/v1 when observed", definitions["browser-operator"].expected_outputs)
-        self.assertIn("browser_confirmation_gate/v1 when destructive", definitions["browser-operator"].expected_outputs)
-        self.assertIn("browser task", definitions["browser-operator"].triggers)
-        self.assertIn("open url", definitions["browser-operator"].triggers)
-        self.assertIn("click page", definitions["browser-operator"].triggers)
-        self.assertIn("login page", definitions["browser-operator"].triggers)
-        self.assertIn("웹페이지", definitions["browser-operator"].triggers)
-        self.assertIn("로그인", definitions["browser-operator"].triggers)
-        self.assertIn("credential", " ".join(definitions["browser-operator"].safety_rules).lower())
-        self.assertIn("destructive", " ".join(definitions["browser-operator"].safety_rules).lower())
-        self.assertIn("browser_task_card/v1", " ".join(definitions["browser-operator"].artifact_expectations))
-        self.assertIn("browser_task_card/v1", harnesses["browser-operator"].expected_outputs)
-        self.assertIn("browser_interaction_scope/v1", harnesses["browser-operator"].expected_outputs)
-        self.assertIn("browser_auth_boundary/v1", harnesses["browser-operator"].expected_outputs)
-        self.assertIn("browser_observation_manifest/v1 when observed", harnesses["browser-operator"].expected_outputs)
-        self.assertIn("scope_recorded", harnesses["browser-operator"].evidence_ladder)
-        self.assertIn("auth_boundary_recorded", harnesses["browser-operator"].evidence_ladder)
-        self.assertIn("confirmation_recorded_when_destructive", harnesses["browser-operator"].evidence_ladder)
-        self.assertIn("browser_task_card/v1", templates["browser-operator"].content)
-        self.assertIn("browser_confirmation_gate/v1", templates["browser-operator"].content)
-        self.assertIn("Preferred harness for this skill: `browser-operator`", templates["browser-operator"].content)
+    def _assert_operator_contract(
+        self, skill, *, category, phase, outputs, triggers, safety, harness_outputs, evidence,
+        template_marker, hint, hint_phrase, readiness=False,
+    ) -> None:
+        definitions, harnesses, templates = self._contract_surfaces(skill)
+        self.assertEqual(definitions[skill].category, category)
+        self.assertEqual(definitions[skill].phase, phase)
+        self.assertEqual(definitions[skill].quality_tier, "workflow-surface-gated")
+        for output in outputs:
+            self.assertIn(output, definitions[skill].expected_outputs)
+        for trigger in triggers:
+            self.assertIn(trigger, definitions[skill].triggers)
+        if readiness:
+            readiness_text = " ".join(definitions[skill].safety_rules).lower()
+            assert_contains(self, readiness_text, *safety)
+        else:
+            for term in safety:
+                self.assertIn(term, " ".join(definitions[skill].safety_rules).lower())
+        self.assertIn(outputs[0], " ".join(definitions[skill].artifact_expectations))
+        for output in harness_outputs:
+            self.assertIn(output, harnesses[skill].expected_outputs)
+        for step in evidence:
+            self.assertIn(step, harnesses[skill].evidence_ladder)
+        self.assertIn(outputs[0], templates[skill].content)
+        self.assertIn(template_marker, templates[skill].content)
+        self.assertIn(f"Preferred harness for this skill: `{skill}`", templates[skill].content)
 
         route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("browser_operator", route_rules)
-        self.assertIn("browser-operator", route_rules["browser_operator"]["workflow"])
-        self.assertIn("open url", route_rules["browser_operator"]["phrases"])
+        self.assertIn(hint, route_rules)
+        self.assertIn(skill, route_rules[hint]["workflow"])
+        self.assertIn(hint_phrase, route_rules[hint]["phrases"])
+
+    def test_browser_operator_contract_surfaces_stay_in_sync(self) -> None:
+        self._assert_operator_contract(
+            "browser-operator", category="browser", phase="browser-task",
+            outputs=(
+                "browser_task_card/v1",
+                "browser_interaction_scope/v1",
+                "browser_auth_boundary/v1",
+                "browser_observation_manifest/v1 when observed",
+                "browser_confirmation_gate/v1 when destructive",
+            ),
+            triggers=("browser task", "open url", "click page", "login page", "웹페이지", "로그인"),
+            safety=("credential", "destructive"),
+            harness_outputs=(
+                "browser_task_card/v1",
+                "browser_interaction_scope/v1",
+                "browser_auth_boundary/v1",
+                "browser_observation_manifest/v1 when observed",
+            ),
+            evidence=("scope_recorded", "auth_boundary_recorded", "confirmation_recorded_when_destructive"),
+            template_marker="browser_confirmation_gate/v1",
+            hint="browser_operator", hint_phrase="open url",
+        )
 
     def test_workspace_file_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("workspace-file-operator")
-        self.assertEqual(definitions["workspace-file-operator"].category, "filesystem")
-        self.assertEqual(definitions["workspace-file-operator"].phase, "file-task")
-        self.assertEqual(definitions["workspace-file-operator"].quality_tier, "workflow-surface-gated")
-        self.assertIn("workspace_file_task_card/v1", definitions["workspace-file-operator"].expected_outputs)
-        self.assertIn("file_operation_scope/v1", definitions["workspace-file-operator"].expected_outputs)
-        self.assertIn(
-            "file_observation_manifest/v1 when observed",
-            definitions["workspace-file-operator"].expected_outputs,
+        self._assert_operator_contract(
+            "workspace-file-operator", category="filesystem", phase="file-task",
+            outputs=(
+                "workspace_file_task_card/v1",
+                "file_operation_scope/v1",
+                "file_observation_manifest/v1 when observed",
+                "file_confirmation_gate/v1 when destructive",
+            ),
+            triggers=("file operation", "list files", "move file", "delete file", "파일 정리", "파일 삭제"),
+            safety=("destructive",),
+            harness_outputs=(
+                "workspace_file_task_card/v1",
+                "file_operation_scope/v1",
+                "file_observation_manifest/v1 when observed",
+            ),
+            evidence=("path_scope_recorded", "confirmation_recorded_when_destructive"),
+            template_marker="file_confirmation_gate/v1",
+            hint="workspace_file_operator", hint_phrase="list files",
         )
-        self.assertIn(
-            "file_confirmation_gate/v1 when destructive",
-            definitions["workspace-file-operator"].expected_outputs,
-        )
-        self.assertIn("file operation", definitions["workspace-file-operator"].triggers)
-        self.assertIn("list files", definitions["workspace-file-operator"].triggers)
-        self.assertIn("move file", definitions["workspace-file-operator"].triggers)
-        self.assertIn("delete file", definitions["workspace-file-operator"].triggers)
-        self.assertIn("파일 정리", definitions["workspace-file-operator"].triggers)
-        self.assertIn("파일 삭제", definitions["workspace-file-operator"].triggers)
-        self.assertIn("destructive", " ".join(definitions["workspace-file-operator"].safety_rules).lower())
-        self.assertIn("workspace_file_task_card/v1", " ".join(definitions["workspace-file-operator"].artifact_expectations))
-        self.assertIn("workspace_file_task_card/v1", harnesses["workspace-file-operator"].expected_outputs)
-        self.assertIn("file_operation_scope/v1", harnesses["workspace-file-operator"].expected_outputs)
-        self.assertIn(
-            "file_observation_manifest/v1 when observed",
-            harnesses["workspace-file-operator"].expected_outputs,
-        )
-        self.assertIn("path_scope_recorded", harnesses["workspace-file-operator"].evidence_ladder)
-        self.assertIn("confirmation_recorded_when_destructive", harnesses["workspace-file-operator"].evidence_ladder)
-        self.assertIn("workspace_file_task_card/v1", templates["workspace-file-operator"].content)
-        self.assertIn("file_confirmation_gate/v1", templates["workspace-file-operator"].content)
-        self.assertIn("Preferred harness for this skill: `workspace-file-operator`", templates["workspace-file-operator"].content)
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("workspace_file_operator", route_rules)
-        self.assertIn("workspace-file-operator", route_rules["workspace_file_operator"]["workflow"])
-        self.assertIn("list files", route_rules["workspace_file_operator"]["phrases"])
 
     def test_data_analysis_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("data-analysis")
-        self.assertEqual(definitions["data-analysis"].category, "analysis")
-        self.assertEqual(definitions["data-analysis"].phase, "data-task")
-        self.assertEqual(definitions["data-analysis"].quality_tier, "workflow-surface-gated")
-        self.assertIn("data_analysis_task_card/v1", definitions["data-analysis"].expected_outputs)
-        self.assertIn("dataset_scope/v1", definitions["data-analysis"].expected_outputs)
-        self.assertIn("analysis_method_plan/v1", definitions["data-analysis"].expected_outputs)
-        self.assertIn("analysis_result_summary/v1 when observed", definitions["data-analysis"].expected_outputs)
-        self.assertIn("csv analysis", definitions["data-analysis"].triggers)
-        self.assertIn("json analysis", definitions["data-analysis"].triggers)
-        self.assertIn("log analysis", definitions["data-analysis"].triggers)
-        self.assertIn("데이터 분석", definitions["data-analysis"].triggers)
-        self.assertIn("hallucination", " ".join(definitions["data-analysis"].safety_rules).lower())
-        self.assertIn("data_analysis_task_card/v1", " ".join(definitions["data-analysis"].artifact_expectations))
-        self.assertIn("data_analysis_task_card/v1", harnesses["data-analysis"].expected_outputs)
-        self.assertIn("dataset_scope/v1", harnesses["data-analysis"].expected_outputs)
-        self.assertIn("schema_or_columns_recorded", harnesses["data-analysis"].evidence_ladder)
-        self.assertIn("analysis_method_selected", harnesses["data-analysis"].evidence_ladder)
-        self.assertIn("data_analysis_task_card/v1", templates["data-analysis"].content)
-        self.assertIn("analysis_result_summary/v1", templates["data-analysis"].content)
-        self.assertIn("Preferred harness for this skill: `data-analysis`", templates["data-analysis"].content)
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("data_analysis", route_rules)
-        self.assertIn("data-analysis", route_rules["data_analysis"]["workflow"])
-        self.assertIn("csv analysis", route_rules["data_analysis"]["phrases"])
+        self._assert_operator_contract(
+            "data-analysis", category="analysis", phase="data-task",
+            outputs=(
+                "data_analysis_task_card/v1",
+                "dataset_scope/v1",
+                "analysis_method_plan/v1",
+                "analysis_result_summary/v1 when observed",
+            ),
+            triggers=("csv analysis", "json analysis", "log analysis", "데이터 분석"),
+            safety=("hallucination",),
+            harness_outputs=("data_analysis_task_card/v1", "dataset_scope/v1"),
+            evidence=("schema_or_columns_recorded", "analysis_method_selected"),
+            template_marker="analysis_result_summary/v1",
+            hint="data_analysis", hint_phrase="csv analysis",
+        )
 
     def test_cross_skill_product_evidence_card_stays_guidance_only(self) -> None:
         definitions = {definition.name: definition for definition in builtin_definitions()}
@@ -2456,265 +2421,142 @@ class RouterContentTests(unittest.TestCase):
         self.assertTrue(office_phrases.issubset(set(route_rules["materials_package"]["phrases"])))
 
     def test_command_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("command-operator")
-        self.assertEqual(definitions["command-operator"].category, "command")
-        self.assertEqual(definitions["command-operator"].phase, "command-task")
-        self.assertEqual(definitions["command-operator"].quality_tier, "workflow-surface-gated")
-        self.assertIn("command_task_card/v1", definitions["command-operator"].expected_outputs)
-        self.assertIn("command_scope/v1", definitions["command-operator"].expected_outputs)
-        self.assertIn("command_safety_gate/v1", definitions["command-operator"].expected_outputs)
-        self.assertIn("command_result_manifest/v1 when observed", definitions["command-operator"].expected_outputs)
-        self.assertIn("run command", definitions["command-operator"].triggers)
-        self.assertIn("terminal command", definitions["command-operator"].triggers)
-        self.assertIn("터미널 명령", definitions["command-operator"].triggers)
-        self.assertIn("destructive", " ".join(definitions["command-operator"].safety_rules).lower())
-        self.assertIn("command_task_card/v1", " ".join(definitions["command-operator"].artifact_expectations))
-        self.assertIn("command_task_card/v1", harnesses["command-operator"].expected_outputs)
-        self.assertIn("command_scope/v1", harnesses["command-operator"].expected_outputs)
-        self.assertIn("command_safety_gate/v1", harnesses["command-operator"].expected_outputs)
-        self.assertIn("command_text_recorded", harnesses["command-operator"].evidence_ladder)
-        self.assertIn("working_directory_recorded", harnesses["command-operator"].evidence_ladder)
-        self.assertIn("command_task_card/v1", templates["command-operator"].content)
-        self.assertIn("command_result_manifest/v1", templates["command-operator"].content)
-        self.assertIn("Preferred harness for this skill: `command-operator`", templates["command-operator"].content)
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("command_operator", route_rules)
-        self.assertIn("command-operator", route_rules["command_operator"]["workflow"])
-        self.assertIn("run command", route_rules["command_operator"]["phrases"])
+        self._assert_operator_contract(
+            "command-operator", category="command", phase="command-task",
+            outputs=(
+                "command_task_card/v1",
+                "command_scope/v1",
+                "command_safety_gate/v1",
+                "command_result_manifest/v1 when observed",
+            ),
+            triggers=("run command", "terminal command", "터미널 명령"),
+            safety=("destructive",),
+            harness_outputs=("command_task_card/v1", "command_scope/v1", "command_safety_gate/v1"),
+            evidence=("command_text_recorded", "working_directory_recorded"),
+            template_marker="command_result_manifest/v1",
+            hint="command_operator", hint_phrase="run command",
+        )
 
     def test_connector_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("connector-operator")
-        self.assertEqual(definitions["connector-operator"].category, "connector")
-        self.assertEqual(definitions["connector-operator"].phase, "connector-task")
-        self.assertEqual(definitions["connector-operator"].quality_tier, "workflow-surface-gated")
-        self.assertIn("connector_task_card/v1", definitions["connector-operator"].expected_outputs)
-        self.assertIn("connector_scope/v1", definitions["connector-operator"].expected_outputs)
-        self.assertIn("connector_auth_boundary/v1", definitions["connector-operator"].expected_outputs)
-        self.assertIn("connector_result_manifest/v1 when observed", definitions["connector-operator"].expected_outputs)
-        self.assertIn("send email", definitions["connector-operator"].triggers)
-        self.assertIn("linear ticket", definitions["connector-operator"].triggers)
-        self.assertIn("notion page", definitions["connector-operator"].triggers)
-        self.assertIn("이메일 보내", definitions["connector-operator"].triggers)
-        self.assertIn("credential", " ".join(definitions["connector-operator"].safety_rules).lower())
-        self.assertIn("connector_task_card/v1", " ".join(definitions["connector-operator"].artifact_expectations))
-        self.assertIn("connector_task_card/v1", harnesses["connector-operator"].expected_outputs)
-        self.assertIn("connector_scope/v1", harnesses["connector-operator"].expected_outputs)
-        self.assertIn("connector_auth_boundary/v1", harnesses["connector-operator"].expected_outputs)
-        self.assertIn("connector_action_recorded", harnesses["connector-operator"].evidence_ladder)
-        self.assertIn("provider_boundary_recorded", harnesses["connector-operator"].evidence_ladder)
-        self.assertIn("connector_task_card/v1", templates["connector-operator"].content)
-        self.assertIn("connector_result_manifest/v1", templates["connector-operator"].content)
-        self.assertIn("Preferred harness for this skill: `connector-operator`", templates["connector-operator"].content)
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("connector_operator", route_rules)
-        self.assertIn("connector-operator", route_rules["connector_operator"]["workflow"])
-        self.assertIn("send email", route_rules["connector_operator"]["phrases"])
+        self._assert_operator_contract(
+            "connector-operator", category="connector", phase="connector-task",
+            outputs=(
+                "connector_task_card/v1",
+                "connector_scope/v1",
+                "connector_auth_boundary/v1",
+                "connector_result_manifest/v1 when observed",
+            ),
+            triggers=("send email", "linear ticket", "notion page", "이메일 보내"),
+            safety=("credential",),
+            harness_outputs=("connector_task_card/v1", "connector_scope/v1", "connector_auth_boundary/v1"),
+            evidence=("connector_action_recorded", "provider_boundary_recorded"),
+            template_marker="connector_result_manifest/v1",
+            hint="connector_operator", hint_phrase="send email",
+        )
 
     def test_live_info_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("live-info-operator")
-        self.assertEqual(definitions["live-info-operator"].category, "live-info")
-        self.assertEqual(definitions["live-info-operator"].phase, "live-info-task")
-        self.assertEqual(definitions["live-info-operator"].quality_tier, "workflow-surface-gated")
-        self.assertIn("live_info_task_card/v1", definitions["live-info-operator"].expected_outputs)
-        self.assertIn("live_info_scope/v1", definitions["live-info-operator"].expected_outputs)
-        self.assertIn("freshness_boundary/v1", definitions["live-info-operator"].expected_outputs)
-        self.assertIn("live_info_result_manifest/v1 when observed", definitions["live-info-operator"].expected_outputs)
-        self.assertIn("weather today", definitions["live-info-operator"].triggers)
-        self.assertIn("stock price", definitions["live-info-operator"].triggers)
-        self.assertIn("sports score", definitions["live-info-operator"].triggers)
-        self.assertIn("오늘 날씨", definitions["live-info-operator"].triggers)
-        self.assertIn("provider", " ".join(definitions["live-info-operator"].safety_rules).lower())
-        self.assertIn("live_info_task_card/v1", " ".join(definitions["live-info-operator"].artifact_expectations))
-        self.assertIn("live_info_task_card/v1", harnesses["live-info-operator"].expected_outputs)
-        self.assertIn("live_info_scope/v1", harnesses["live-info-operator"].expected_outputs)
-        self.assertIn("freshness_boundary/v1", harnesses["live-info-operator"].expected_outputs)
-        self.assertIn("provider_boundary_recorded", harnesses["live-info-operator"].evidence_ladder)
-        self.assertIn("freshness_boundary_recorded", harnesses["live-info-operator"].evidence_ladder)
-        self.assertIn("live_info_task_card/v1", templates["live-info-operator"].content)
-        self.assertIn("live_info_result_manifest/v1", templates["live-info-operator"].content)
-        self.assertIn("Preferred harness for this skill: `live-info-operator`", templates["live-info-operator"].content)
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("live_info_operator", route_rules)
-        self.assertIn("live-info-operator", route_rules["live_info_operator"]["workflow"])
-        self.assertIn("weather today", route_rules["live_info_operator"]["phrases"])
+        self._assert_operator_contract(
+            "live-info-operator", category="live-info", phase="live-info-task",
+            outputs=(
+                "live_info_task_card/v1",
+                "live_info_scope/v1",
+                "freshness_boundary/v1",
+                "live_info_result_manifest/v1 when observed",
+            ),
+            triggers=("weather today", "stock price", "sports score", "오늘 날씨"),
+            safety=("provider",),
+            harness_outputs=("live_info_task_card/v1", "live_info_scope/v1", "freshness_boundary/v1"),
+            evidence=("provider_boundary_recorded", "freshness_boundary_recorded"),
+            template_marker="live_info_result_manifest/v1",
+            hint="live_info_operator", hint_phrase="weather today",
+        )
 
     def test_external_connector_readiness_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("external-connector-readiness")
-        self.assertEqual(definitions["external-connector-readiness"].category, "connector")
-        self.assertEqual(definitions["external-connector-readiness"].phase, "connector-readiness")
-        self.assertEqual(definitions["external-connector-readiness"].quality_tier, "workflow-surface-gated")
-        self.assertIn(
-            "external_connector_readiness_card/v1",
-            definitions["external-connector-readiness"].expected_outputs,
+        self._assert_operator_contract(
+            "external-connector-readiness", category="connector", phase="connector-readiness",
+            outputs=(
+                "external_connector_readiness_card/v1",
+                "connector_capability_matrix/v1",
+                "auth_cost_boundary/v1",
+                "multimodal_routing_policy/v1 when screenshots, audio, video, or files are involved",
+                "connector_trial_manifest/v1 when observed",
+            ),
+            triggers=("weather plugin readiness", "onequery read-only sql", "nextcloud connector", "멀티모달 커넥터"),
+            safety=("cost", "credential", "multimodal"),
+            harness_outputs=("connector_capability_matrix/v1", "auth_cost_boundary/v1"),
+            evidence=("connector_route_selected", "cost_and_credential_boundary_recorded"),
+            readiness=True,
+            template_marker="connector_trial_manifest/v1",
+            hint="external_connector_readiness", hint_phrase="weather plugin readiness",
         )
-        self.assertIn("connector_capability_matrix/v1", definitions["external-connector-readiness"].expected_outputs)
-        self.assertIn("auth_cost_boundary/v1", definitions["external-connector-readiness"].expected_outputs)
-        self.assertIn(
-            "multimodal_routing_policy/v1 when screenshots, audio, video, or files are involved",
-            definitions["external-connector-readiness"].expected_outputs,
-        )
-        self.assertIn(
-            "connector_trial_manifest/v1 when observed",
-            definitions["external-connector-readiness"].expected_outputs,
-        )
-        self.assertIn("weather plugin readiness", definitions["external-connector-readiness"].triggers)
-        self.assertIn("onequery read-only sql", definitions["external-connector-readiness"].triggers)
-        self.assertIn("nextcloud connector", definitions["external-connector-readiness"].triggers)
-        self.assertIn("멀티모달 커넥터", definitions["external-connector-readiness"].triggers)
-        readiness_text = " ".join(definitions["external-connector-readiness"].safety_rules).lower()
-        assert_contains(self, readiness_text, "cost", "credential", "multimodal")
-        self.assertIn(
-            "external_connector_readiness_card/v1",
-            " ".join(definitions["external-connector-readiness"].artifact_expectations),
-        )
-        self.assertIn("connector_capability_matrix/v1", harnesses["external-connector-readiness"].expected_outputs)
-        self.assertIn("auth_cost_boundary/v1", harnesses["external-connector-readiness"].expected_outputs)
-        self.assertIn(
-            "connector_route_selected",
-            harnesses["external-connector-readiness"].evidence_ladder,
-        )
-        self.assertIn(
-            "cost_and_credential_boundary_recorded",
-            harnesses["external-connector-readiness"].evidence_ladder,
-        )
-        self.assertIn("external_connector_readiness_card/v1", templates["external-connector-readiness"].content)
-        self.assertIn("connector_trial_manifest/v1", templates["external-connector-readiness"].content)
-        self.assertIn(
-            "Preferred harness for this skill: `external-connector-readiness`",
-            templates["external-connector-readiness"].content,
-        )
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("external_connector_readiness", route_rules)
-        self.assertIn("external-connector-readiness", route_rules["external_connector_readiness"]["workflow"])
-        self.assertIn("weather plugin readiness", route_rules["external_connector_readiness"]["phrases"])
 
     def test_prompt_import_readiness_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("prompt-import-readiness")
-        self.assertEqual(definitions["prompt-import-readiness"].category, "prompt")
-        self.assertEqual(definitions["prompt-import-readiness"].phase, "prompt-import-readiness")
-        self.assertEqual(definitions["prompt-import-readiness"].quality_tier, "workflow-surface-gated")
-        self.assertIn("prompt_import_readiness_card/v1", definitions["prompt-import-readiness"].expected_outputs)
-        self.assertIn("prompt_source_inventory/v1", definitions["prompt-import-readiness"].expected_outputs)
-        self.assertIn("argument_interpolation_policy/v1", definitions["prompt-import-readiness"].expected_outputs)
-        self.assertIn("slash prompt import", definitions["prompt-import-readiness"].triggers)
-        self.assertIn("codex prompt import", definitions["prompt-import-readiness"].triggers)
-        self.assertIn("슬래시 프롬프트 가져오기", definitions["prompt-import-readiness"].triggers)
-        readiness_text = " ".join(definitions["prompt-import-readiness"].safety_rules).lower()
-        assert_contains(self, readiness_text, "prompt mutation", "slash command", "trust")
-        self.assertIn("prompt_import_readiness_card/v1", " ".join(definitions["prompt-import-readiness"].artifact_expectations))
-        self.assertIn("prompt_source_inventory/v1", harnesses["prompt-import-readiness"].expected_outputs)
-        self.assertIn("argument_interpolation_policy/v1", harnesses["prompt-import-readiness"].expected_outputs)
-        self.assertIn("prompt_sources_recorded", harnesses["prompt-import-readiness"].evidence_ladder)
-        self.assertIn("slash_command_collisions_recorded", harnesses["prompt-import-readiness"].evidence_ladder)
-        self.assertIn("prompt_import_readiness_card/v1", templates["prompt-import-readiness"].content)
-        self.assertIn("prompt_import_manifest/v1", templates["prompt-import-readiness"].content)
-        self.assertIn(
-            "Preferred harness for this skill: `prompt-import-readiness`",
-            templates["prompt-import-readiness"].content,
+        self._assert_operator_contract(
+            "prompt-import-readiness", category="prompt", phase="prompt-import-readiness",
+            outputs=(
+                "prompt_import_readiness_card/v1",
+                "prompt_source_inventory/v1",
+                "argument_interpolation_policy/v1",
+            ),
+            triggers=("slash prompt import", "codex prompt import", "슬래시 프롬프트 가져오기"),
+            safety=("prompt mutation", "slash command", "trust"),
+            harness_outputs=("prompt_source_inventory/v1", "argument_interpolation_policy/v1"),
+            evidence=("prompt_sources_recorded", "slash_command_collisions_recorded"),
+            readiness=True,
+            template_marker="prompt_import_manifest/v1",
+            hint="prompt_import_readiness", hint_phrase="slash prompt import",
         )
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("prompt_import_readiness", route_rules)
-        self.assertIn("prompt-import-readiness", route_rules["prompt_import_readiness"]["workflow"])
-        self.assertIn("slash prompt import", route_rules["prompt_import_readiness"]["phrases"])
 
     def test_physical_device_readiness_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("physical-device-readiness")
-        self.assertEqual(definitions["physical-device-readiness"].category, "operations")
-        self.assertEqual(definitions["physical-device-readiness"].phase, "device-readiness")
-        self.assertEqual(definitions["physical-device-readiness"].quality_tier, "workflow-surface-gated")
-        self.assertIn(
-            "physical_device_readiness_card/v1",
-            definitions["physical-device-readiness"].expected_outputs,
+        self._assert_operator_contract(
+            "physical-device-readiness", category="operations", phase="device-readiness",
+            outputs=(
+                "physical_device_readiness_card/v1",
+                "device_safety_envelope/v1",
+                "operator_approval_policy/v1",
+            ),
+            triggers=("snapmaker printer safety", "iot relay safety", "물리 장비 안전"),
+            safety=("camera", "heat", "physical"),
+            harness_outputs=("device_safety_envelope/v1", "operator_approval_policy/v1"),
+            evidence=("device_scope_selected", "physical_safety_boundary_recorded"),
+            readiness=True,
+            template_marker="device_trial_manifest/v1",
+            hint="physical_device_readiness", hint_phrase="snapmaker printer safety",
         )
-        self.assertIn("device_safety_envelope/v1", definitions["physical-device-readiness"].expected_outputs)
-        self.assertIn("operator_approval_policy/v1", definitions["physical-device-readiness"].expected_outputs)
-        self.assertIn("snapmaker printer safety", definitions["physical-device-readiness"].triggers)
-        self.assertIn("iot relay safety", definitions["physical-device-readiness"].triggers)
-        self.assertIn("물리 장비 안전", definitions["physical-device-readiness"].triggers)
-        readiness_text = " ".join(definitions["physical-device-readiness"].safety_rules).lower()
-        assert_contains(self, readiness_text, "camera", "heat", "physical")
-        self.assertIn(
-            "physical_device_readiness_card/v1",
-            " ".join(definitions["physical-device-readiness"].artifact_expectations),
-        )
-        self.assertIn("device_safety_envelope/v1", harnesses["physical-device-readiness"].expected_outputs)
-        self.assertIn("operator_approval_policy/v1", harnesses["physical-device-readiness"].expected_outputs)
-        self.assertIn("device_scope_selected", harnesses["physical-device-readiness"].evidence_ladder)
-        self.assertIn(
-            "physical_safety_boundary_recorded",
-            harnesses["physical-device-readiness"].evidence_ladder,
-        )
-        self.assertIn("physical_device_readiness_card/v1", templates["physical-device-readiness"].content)
-        self.assertIn("device_trial_manifest/v1", templates["physical-device-readiness"].content)
-        self.assertIn(
-            "Preferred harness for this skill: `physical-device-readiness`",
-            templates["physical-device-readiness"].content,
-        )
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("physical_device_readiness", route_rules)
-        self.assertIn("physical-device-readiness", route_rules["physical_device_readiness"]["workflow"])
-        self.assertIn("snapmaker printer safety", route_rules["physical_device_readiness"]["phrases"])
 
     def test_content_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("content-operator")
-        self.assertEqual(definitions["content-operator"].category, "content")
-        self.assertEqual(definitions["content-operator"].phase, "content-task")
-        self.assertEqual(definitions["content-operator"].quality_tier, "workflow-surface-gated")
-        self.assertIn("content_task_card/v1", definitions["content-operator"].expected_outputs)
-        self.assertIn("source_scope/v1", definitions["content-operator"].expected_outputs)
-        self.assertIn("audience_tone_style/v1", definitions["content-operator"].expected_outputs)
-        self.assertIn("content_output_manifest/v1 when observed", definitions["content-operator"].expected_outputs)
-        self.assertIn("release notes", definitions["content-operator"].triggers)
-        self.assertIn("newsletter draft", definitions["content-operator"].triggers)
-        self.assertIn("고객 공지문", definitions["content-operator"].triggers)
-        self.assertIn("hallucination", " ".join(definitions["content-operator"].safety_rules).lower())
-        self.assertIn("content_task_card/v1", " ".join(definitions["content-operator"].artifact_expectations))
-        self.assertIn("content_task_card/v1", harnesses["content-operator"].expected_outputs)
-        self.assertIn("source_scope/v1", harnesses["content-operator"].expected_outputs)
-        self.assertIn("audience_tone_style/v1", harnesses["content-operator"].expected_outputs)
-        self.assertIn("audience_recorded", harnesses["content-operator"].evidence_ladder)
-        self.assertIn("content_task_card/v1", templates["content-operator"].content)
-        self.assertIn("content_output_manifest/v1", templates["content-operator"].content)
-        self.assertIn("Preferred harness for this skill: `content-operator`", templates["content-operator"].content)
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("content_operator", route_rules)
-        self.assertIn("content-operator", route_rules["content_operator"]["workflow"])
-        self.assertIn("release notes", route_rules["content_operator"]["phrases"])
+        self._assert_operator_contract(
+            "content-operator", category="content", phase="content-task",
+            outputs=(
+                "content_task_card/v1",
+                "source_scope/v1",
+                "audience_tone_style/v1",
+                "content_output_manifest/v1 when observed",
+            ),
+            triggers=("release notes", "newsletter draft", "고객 공지문"),
+            safety=("hallucination",),
+            harness_outputs=("content_task_card/v1", "source_scope/v1", "audience_tone_style/v1"),
+            evidence=("audience_recorded",),
+            template_marker="content_output_manifest/v1",
+            hint="content_operator", hint_phrase="release notes",
+        )
 
     def test_media_input_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions, harnesses, templates = self._contract_surfaces("media-input-operator")
-        self.assertEqual(definitions["media-input-operator"].category, "media")
-        self.assertEqual(definitions["media-input-operator"].phase, "media-input-task")
-        self.assertEqual(definitions["media-input-operator"].quality_tier, "workflow-surface-gated")
-        self.assertIn("media_input_task_card/v1", definitions["media-input-operator"].expected_outputs)
-        self.assertIn("media_source_scope/v1", definitions["media-input-operator"].expected_outputs)
-        self.assertIn("transcript_boundary/v1", definitions["media-input-operator"].expected_outputs)
-        self.assertIn("media_result_manifest/v1 when observed", definitions["media-input-operator"].expected_outputs)
-        self.assertIn("youtube summary", definitions["media-input-operator"].triggers)
-        self.assertIn("transcribe audio", definitions["media-input-operator"].triggers)
-        self.assertIn("유튜브 요약", definitions["media-input-operator"].triggers)
-        self.assertIn("transcript", " ".join(definitions["media-input-operator"].safety_rules).lower())
-        self.assertIn("media_input_task_card/v1", " ".join(definitions["media-input-operator"].artifact_expectations))
-        self.assertIn("media_input_task_card/v1", harnesses["media-input-operator"].expected_outputs)
-        self.assertIn("media_source_scope/v1", harnesses["media-input-operator"].expected_outputs)
-        self.assertIn("transcript_boundary/v1", harnesses["media-input-operator"].expected_outputs)
-        self.assertIn("media_source_scope_recorded", harnesses["media-input-operator"].evidence_ladder)
-        self.assertIn("transcript_boundary_recorded", harnesses["media-input-operator"].evidence_ladder)
-        self.assertIn("media_input_task_card/v1", templates["media-input-operator"].content)
-        self.assertIn("media_result_manifest/v1", templates["media-input-operator"].content)
-        self.assertIn("Preferred harness for this skill: `media-input-operator`", templates["media-input-operator"].content)
-
-        route_rules = {str(rule["id"]): rule for rule in _ROUTE_HINT_RULES}
-        self.assertIn("media_input_operator", route_rules)
-        self.assertIn("media-input-operator", route_rules["media_input_operator"]["workflow"])
-        self.assertIn("youtube summary", route_rules["media_input_operator"]["phrases"])
+        self._assert_operator_contract(
+            "media-input-operator", category="media", phase="media-input-task",
+            outputs=(
+                "media_input_task_card/v1",
+                "media_source_scope/v1",
+                "transcript_boundary/v1",
+                "media_result_manifest/v1 when observed",
+            ),
+            triggers=("youtube summary", "transcribe audio", "유튜브 요약"),
+            safety=("transcript",),
+            harness_outputs=("media_input_task_card/v1", "media_source_scope/v1", "transcript_boundary/v1"),
+            evidence=("media_source_scope_recorded", "transcript_boundary_recorded"),
+            template_marker="media_result_manifest/v1",
+            hint="media_input_operator", hint_phrase="youtube summary",
+        )
 
     def test_build_failure_triage_contract_surfaces_stay_in_sync(self) -> None:
         definitions, harnesses, templates = self._contract_surfaces("build-failure-triage")

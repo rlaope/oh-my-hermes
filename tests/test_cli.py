@@ -5045,6 +5045,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertIn(locale_match, top["matched"])
                 self.assertNotEqual(top["confidence"], "low")
 
+    def _assert_guarded_recommendations(self, cases) -> None:
+        for message, skill, next_action, guard_label in cases:
+            with self.subTest(message=message):
+                top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
+                self.assertEqual(top["skill"], skill)
+                self.assertEqual(top["confidence"], "high")
+                self.assertEqual(top["next_action"], next_action)
+                self.assertIn(guard_label, top["matched"])
+
     def test_recommend_routes_paper_and_source_capability_questions(self) -> None:
         cases = (
             (
@@ -5133,13 +5142,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ),
         )
 
-        for message, skill, next_action, guard_label in cases:
-            with self.subTest(message=message):
-                top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
-                self.assertEqual(top["skill"], skill)
-                self.assertEqual(top["confidence"], "high")
-                self.assertEqual(top["next_action"], next_action)
-                self.assertIn(guard_label, top["matched"])
+        self._assert_guarded_recommendations(cases)
 
     def test_recommend_dangerous_refactor_routes_to_reviewed_plan_first(self) -> None:
         cases = (
@@ -5367,13 +5370,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ),
         )
 
-        for message, skill, next_action, guard_label in cases:
-            with self.subTest(message=message):
-                top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
-                self.assertEqual(top["skill"], skill)
-                self.assertEqual(top["confidence"], "high")
-                self.assertEqual(top["next_action"], next_action)
-                self.assertIn(guard_label, top["matched"])
+        self._assert_guarded_recommendations(cases)
 
     def test_recommend_material_processing_routes_to_materials_package(self) -> None:
         cases = (
@@ -5474,13 +5471,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ),
         )
 
-        for message, skill, next_action, guard_label in cases:
-            with self.subTest(message=message):
-                top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
-                self.assertEqual(top["skill"], skill)
-                self.assertEqual(top["confidence"], "high")
-                self.assertEqual(top["next_action"], next_action)
-                self.assertIn(guard_label, top["matched"])
+        self._assert_guarded_recommendations(cases)
 
     def test_recommend_plain_summary_report_does_not_overroute_to_visual_summary(self) -> None:
         top = self._cli_json(["recommend", "prepare monthly summary report", "--limit", "3"])["recommendations"][0]
