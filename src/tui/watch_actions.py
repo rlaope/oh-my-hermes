@@ -444,53 +444,34 @@ class WatchActions:
         stdout = proc.stdout or ""
         stderr = proc.stderr or ""
         output = _bounded_output(stdout, stderr)
-        clean_stdout = _strip_ansi(stdout)
         code = proc.returncode
 
         if action == "doctor":
+            findings: tuple[str, ...] = ()
             if code == 0:
-                return WatchActionResult(
-                    action=action,
-                    profile=profile,
-                    job_id=job_id,
-                    incident_id=None,
-                    status="ok",
-                    changed=False,
-                    returncode=code,
-                    argv=argv,
-                    summary=f"Cron doctor found no issues for {profile}.",
-                    output=output,
-                    findings=(),
-                    snapshot=before,
-                )
-            findings = _parse_doctor_findings(stdout)
-            if code == 1 and findings:
-                return WatchActionResult(
-                    action=action,
-                    profile=profile,
-                    job_id=job_id,
-                    incident_id=None,
-                    status="findings",
-                    changed=False,
-                    returncode=code,
-                    argv=argv,
-                    summary=findings[0],
-                    output=output,
-                    findings=findings,
-                    snapshot=before,
-                )
+                status = "ok"
+                summary = f"Cron doctor found no issues for {profile}."
+            else:
+                parsed = _parse_doctor_findings(stdout)
+                if code == 1 and parsed:
+                    status = "findings"
+                    findings = parsed
+                    summary = findings[0]
+                else:
+                    status = "failed"
+                    summary = f"Cron doctor failed (exit {code}) for {profile}."
             return WatchActionResult(
                 action=action,
                 profile=profile,
                 job_id=job_id,
                 incident_id=None,
-                status="failed",
+                status=status,
                 changed=False,
                 returncode=code,
                 argv=argv,
-                summary=f"Cron doctor failed (exit {code}) for {profile}.",
+                summary=summary,
                 output=output,
-                findings=(),
+                findings=findings,
                 snapshot=before,
             )
 
@@ -510,7 +491,6 @@ class WatchActions:
             )
 
         after = self._safe_snapshot(profile, job_id)
-
         if action in ("pause", "resume") and after is None:
             return WatchActionResult(
                 action, profile, job_id, None, "unverified", False, code, argv,
@@ -518,10 +498,10 @@ class WatchActions:
                 output,
             )
 
+        result_incident = None
         if action == "pause":
             if after is not None and not after.enabled:
                 changed = before is None or before.enabled
-                status = "changed" if changed else "noop"
                 summary = (
                     f"Paused {profile}:{job_id}."
                     if changed
@@ -529,26 +509,10 @@ class WatchActions:
                 )
             else:
                 changed = False
-                status = "noop"
                 summary = f"Pause did not change enabled state for {profile}:{job_id}."
-            return WatchActionResult(
-                action=action,
-                profile=profile,
-                job_id=job_id,
-                incident_id=None,
-                status=status,
-                changed=changed,
-                returncode=code,
-                argv=argv,
-                summary=summary,
-                output=output,
-                snapshot=after,
-            )
-
-        if action == "resume":
+        elif action == "resume":
             if after is not None and after.enabled:
                 changed = before is None or not before.enabled
-                status = "changed" if changed else "noop"
                 summary = (
                     f"Resumed {profile}:{job_id}."
                     if changed
@@ -556,24 +520,9 @@ class WatchActions:
                 )
             else:
                 changed = False
-                status = "noop"
                 summary = f"Resume did not enable {profile}:{job_id}."
-            return WatchActionResult(
-                action=action,
-                profile=profile,
-                job_id=job_id,
-                incident_id=None,
-                status=status,
-                changed=changed,
-                returncode=code,
-                argv=argv,
-                summary=summary,
-                output=output,
-                snapshot=after,
-            )
-
-        if action == "cancel":
-            lowered = clean_stdout.lower()
+        elif action == "cancel":
+            lowered = _strip_ansi(stdout).lower()
             if "nothing to cancel" in lowered:
                 changed = False
             elif "cancel requested" in lowered:
@@ -585,51 +534,38 @@ class WatchActions:
                 )
             else:
                 changed = False
-            status = "changed" if changed else "noop"
             summary = (
                 f"Cancel requested for {profile}:{job_id}."
                 if changed
                 else f"Nothing to cancel for {profile}:{job_id} (no-op)."
             )
-            return WatchActionResult(
-                action=action,
-                profile=profile,
-                job_id=job_id,
-                incident_id=None,
-                status=status,
-                changed=changed,
-                returncode=code,
-                argv=argv,
-                summary=summary,
-                output=output,
-                snapshot=after,
+        else:
+            result_incident = incident_id
+            # action == "ack-incident"
+            lowered = _strip_ansi(stdout).lower()
+            if "not found or already closed" in lowered:
+                changed = False
+            elif "acknowledged" in lowered:
+                if before is not None and after is not None and incident_id in after.open_incident_ids:
+                    changed = False
+                else:
+                    changed = True
+            elif before is not None and after is not None and incident_id is not None:
+                changed = incident_id in before.open_incident_ids and incident_id not in after.open_incident_ids
+            else:
+                changed = False
+            summary = (
+                f"Acknowledged incident {incident_id} on {profile}."
+                if changed
+                else f"Incident {incident_id} on {profile} was not found or already closed (no-op)."
             )
 
-        # action == "ack-incident"
-        lowered = clean_stdout.lower()
-        if "not found or already closed" in lowered:
-            changed = False
-        elif "acknowledged" in lowered:
-            if before is not None and after is not None and incident_id in after.open_incident_ids:
-                changed = False
-            else:
-                changed = True
-        elif before is not None and after is not None and incident_id is not None:
-            changed = incident_id in before.open_incident_ids and incident_id not in after.open_incident_ids
-        else:
-            changed = False
-        status = "changed" if changed else "noop"
-        summary = (
-            f"Acknowledged incident {incident_id} on {profile}."
-            if changed
-            else f"Incident {incident_id} on {profile} was not found or already closed (no-op)."
-        )
         return WatchActionResult(
             action=action,
             profile=profile,
             job_id=job_id,
-            incident_id=incident_id,
-            status=status,
+            incident_id=result_incident,
+            status="changed" if changed else "noop",
             changed=changed,
             returncode=code,
             argv=argv,
