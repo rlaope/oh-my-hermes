@@ -37,6 +37,16 @@ const operationLabels = new Map([
 ])
 const toolTitle = name => operationLabels.get(name) || title(name).replace(/^Omh\b/, "OMH")
 
+// A DAG receipt counts invocations, without a per-call result or file identity.
+export function toolCountLabel(identifier) {
+  const name = identifier.trim().replace(/^functions\./, "")
+  if (isTerminal(name)) return "Command"
+  const file = fileActivity(name, {}, {}, "recorded")
+  if (file) return file.noun
+  const label = toolTitle(name.replace(/^mcp__(?:codex_apps__)?/, "").replace(/__+|[.:]+/g, " · ")) || "Tool"
+  return label.length > 27 ? label.slice(0, 26).trimEnd() + "…" : label
+}
+
 // Compact histories sometimes echo the tool ID as a title in context.
 // Keep structured paths and search strings intact even when they resemble IDs.
 function summarySubject(row, name, label, action) {

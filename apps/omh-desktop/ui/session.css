@@ -249,7 +249,15 @@ nav .profile .clip {
   color: var(--body);
 }
 .table {
+  max-width: 100%;
   overflow: auto;
+}
+/* Let the table size columns to whole words before wrapping. Very long
+   tokens can scroll inside this table without widening the transcript. */
+.prose .table td,
+.prose .table td code {
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 table {
   border-collapse: collapse;

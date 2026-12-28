@@ -233,6 +233,8 @@ Other sessions in the same folder share the selection.
 
 In the DAG, a corner icon identifies the planned category, such as a pen for
 writing. Colored lines follow the worker models reported for this run.
+Cards and **Layers** show a short task description and the worker's recorded
+reasoning level when available. Select a card to read the unclipped summary.
 **Expand DAG** opens a model legend and a live inspector. Select a node to see
 execution time, output tokens, attempts, tools and dependencies. **Completed**
 describes the worker, **Accepted** describes its result and **Verified** applies

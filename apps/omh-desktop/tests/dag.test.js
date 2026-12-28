@@ -33,6 +33,34 @@ test("DAG labels omit the context suffix but preserve the route for inspection",
   }
 })
 
+test("Graph, inspector and Layers show the recorded effort and a single escaped task summary", () => {
+  const task = { ...node("Audit", "openai/gpt-6.3-astra"), summary: "Check <guide> & routes", effort: "xhigh" }
+  const unknown = { ...node("Wait", "", ["Audit"], "pending"), effort: "high" }
+  const dag = { nodes: [task, unknown], status: "running" }
+  for (const html of [view(dag.nodes), dagInspector(dag, "Audit"), taskView({ tab: "layers", tasks: { dag } })]) {
+    assert.equal((html.match(/class="dagBrief clip"/g) || []).length, 1)
+    assert.match(html, /class="dagBrief clip">Check &lt;guide&gt; &amp; routes<\/span>/)
+    assert.match(html, /GPT-6\.3 Astra<\/span><span class="dagEffort clip">Extra high</)
+    assert.match(html, /aria-label="Audit · openai\/gpt-6\.3-astra · Reasoning Extra high · completed · Check &lt;guide&gt;/)
+    assert.doesNotMatch(html, /<guide>|Reasoning High|>Default</)
+  }
+  assert.match(dagInspector(dag, "Audit"), /class="dagDescription">Check &lt;guide&gt;/)
+  assert.match(view([{ ...task, effort: "none" }]), /dagEffort clip">Off</)
+  assert.doesNotMatch(view([{ ...task, effort: "?" }]), /dagEffort/)
+  assert.doesNotMatch(view([{ ...task, effort: '"><img src=x>' }]), /<img src=x>/)
+})
+
+test("Longer task cards keep their incoming and outgoing edges on the vertical center", () => {
+  const tasks = [{ ...node("A", "model"), summary: "Review the documentation" }, node("B", "model", ["A"])]
+  for (const html of [view(tasks), dagInspector({ nodes: tasks }, "B"), view(tasks.map(n => ({ ...n, summary: "" })))]) {
+    const height = Number(html.match(/--node-height:(\d+)px/)[1])
+    assert.equal(height, html.includes("dagBrief") ? 82 : 68)
+    const tops = [...html.matchAll(/;top:(\d+)px;/g)].map(m => +m[1])
+    const [, start, end] = html.match(/class="traceLink" d="M\d+ (\d+)C[^"]* (\d+)"/)
+    assert.deepEqual(tops.map(y => y + height / 2), [+start, +end])
+  }
+})
+
 test("Unassigned work stays neutral and repeated custom model IDs stay consistent", () => {
   const html = view([node("gather"), node("first", "private/my-engine", ["gather"]), node("second", "private/my-engine")])
   assert.equal(tints(html).length, 2)
