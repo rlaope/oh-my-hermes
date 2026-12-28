@@ -368,6 +368,16 @@ def approval_id(
     return f"approval-{hashlib.sha256(base.encode('utf-8')).hexdigest()[:16]}"
 
 
+def _request_approval_id(run_id: str, owner: str, approved_action: str, scope_class: str, scope_ref: str) -> str:
+    return approval_id(
+        run_id=str(run_id),
+        owner=str(owner),
+        approved_action=str(approved_action),
+        scope_class=str(scope_class),
+        scope_ref=str(scope_ref),
+    )
+
+
 def build_approval_receipt(
     *,
     approved_action: str,
@@ -608,13 +618,7 @@ def mint_approval_receipt_at(
     every path they touch is derived from the directory they were given and none
     is reconstructed from an environment they are not running in.
     """
-    identity = approval_id(
-        run_id=str(run_id),
-        owner=str(owner),
-        approved_action=str(approved_action),
-        scope_class=str(scope_class),
-        scope_ref=str(scope_ref),
-    )
+    identity = _request_approval_id(run_id, owner, approved_action, scope_class, scope_ref)
     try:
         record, minted = _record_approval(
             store_path,
@@ -628,22 +632,11 @@ def mint_approval_receipt_at(
             decision=decision,
             now=now,
         )
-    except ApprovalReceiptError as exc:
+    except (ApprovalReceiptError, OSError) as exc:
+        # A lock timeout is an OSError, so it reports a write failure.
         return _mint_failure(
             store_path,
-            outcome="refused",
-            error=str(exc),
-            approval_id=identity,
-            approved_action=approved_action,
-            decision=decision,
-            run_id=run_id,
-        )
-    except OSError as exc:
-        # Covers FileLockTimeout, which is a TimeoutError and therefore an
-        # OSError: an unavailable lock is a store that could not be written.
-        return _mint_failure(
-            store_path,
-            outcome="not_written",
+            outcome="refused" if isinstance(exc, ApprovalReceiptError) else "not_written",
             error=str(exc),
             approval_id=identity,
             approved_action=approved_action,
@@ -762,13 +755,7 @@ def approval_satisfies_request_in(
     dimension in `SCOPE_REFUSAL_CODES` order. There is no containment rule
     anywhere in that walk, so nothing widens.
     """
-    identity = approval_id(
-        run_id=str(run_id),
-        owner=str(owner),
-        approved_action=str(approved_action),
-        scope_class=str(scope_class),
-        scope_ref=str(scope_ref),
-    )
+    identity = _request_approval_id(run_id, owner, approved_action, scope_class, scope_ref)
     request = (
         str(run_id),
         str(owner),
@@ -873,13 +860,7 @@ def _record_approval(
 ) -> tuple[dict[str, Any], bool]:
     """The receipt now on record, and whether this call is what put it there."""
     with file_lock(path, private=True):
-        identity = approval_id(
-            run_id=str(run_id),
-            owner=str(owner),
-            approved_action=str(approved_action),
-            scope_class=str(scope_class),
-            scope_ref=str(scope_ref),
-        )
+        identity = _request_approval_id(run_id, owner, approved_action, scope_class, scope_ref)
         receipts, _ = read_jsonl_objects(path)
         prior = latest_receipt_in(receipts, identity)
         record = build_approval_receipt(

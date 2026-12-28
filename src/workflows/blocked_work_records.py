@@ -1184,22 +1184,11 @@ def mint_blocked_work_record_at(
             run_id=run_id,
             now=now,
         )
-    except BlockedWorkRecordError as exc:
+    except (BlockedWorkRecordError, OSError) as exc:
+        # A lock timeout is an OSError, so it reports a write failure.
         return _mint_failure(
             store_path,
-            outcome="refused",
-            error=str(exc),
-            decision_id_value=identity,
-            source=source,
-            decision=outcome,
-            run_id=run_id,
-        )
-    except OSError as exc:
-        # Covers FileLockTimeout, which is a TimeoutError and therefore an
-        # OSError: an unavailable lock is a store that could not be written.
-        return _mint_failure(
-            store_path,
-            outcome="not_written",
+            outcome="refused" if isinstance(exc, BlockedWorkRecordError) else "not_written",
             error=str(exc),
             decision_id_value=identity,
             source=source,
@@ -1438,15 +1427,10 @@ def project_decision_history(
         for record in scoped
         if heads.get(str(record.get("decision_id", ""))) == str(record.get("record_id", ""))
     ]
+    # Count all heads before the display limit, including any tied record IDs.
+    superseded = len(scoped) - len(entries)
     if limit is not None:
         entries = [] if limit < 1 else entries[-limit:]
-    superseded = len(scoped) - len(
-        [
-            record
-            for record in scoped
-            if heads.get(str(record.get("decision_id", ""))) == str(record.get("record_id", ""))
-        ]
-    )
     return {
         "schema_version": DECISION_HISTORY_SCHEMA_VERSION,
         "run_id": run_id or "",
