@@ -101,6 +101,7 @@ section { position: relative; padding: 150px var(--edge); }
 .pn--her { --p: var(--rose); --t: var(--plum); }
 .pn--her .pn__a img { position: absolute; width: 300%; height: auto; max-width: none; left: -6%; bottom: -24%; }
 .pn--desk { --p: #4a2352; --t: #fbeaff; }
+.pn--desk .b { --b: var(--m2); --bt: var(--plum); }
 .pn--desk .pn__a { background: radial-gradient(circle at 50% 120%, #a86bab, #4a2352 70%); }
 .pn--desk .pn__a img { position: absolute; inset: 0; margin: auto; width: 168px; border-radius: 38px; }
 .pn--omh { --p: var(--m); --t: var(--plum); }
@@ -149,6 +150,21 @@ section { position: relative; padding: 150px var(--edge); }
 .desk > *:not(canvas) { position: relative; }
 .desk__i { width: 150px; margin: 0 auto 30px; border-radius: 34px; }
 .desk .lead { margin: 22px auto 0; color: var(--m2); }
+.desk-dl { display: flex; justify-content: center; margin: 40px auto 26px; }
+.desk-dl > div { display: grid; grid-template-columns: repeat(2, auto); gap: 14px 8px; padding: 0 clamp(22px, 3vw, 44px); }
+.desk-dl > div + div { border-left: 1px solid #f2d9f837; }
+.desk-dl h3, .desk-dl a:only-of-type { grid-column: 1 / -1; }
+.desk-dl h3, .desk-dl a { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.desk-dl h3 { font-size: 18px; letter-spacing: -.02em; }
+.desk-dl svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.desk-dl a { min-height: 46px; padding: 0 20px; font-size: 15px; font-weight: 600; border: 1px solid #f2d9f85c; border-radius: 24px; background: #f2d9f80a; transition: transform .18s var(--ease), background-color .18s var(--ease); }
+.desk-dl a::before { content: ""; width: 16px; height: 16px; background: currentColor; clip-path: polygon(44% 4%,56% 4%,56% 55%,77% 34%,85% 43%,50% 78%,15% 43%,23% 34%,44% 55%,44% 4%,44% 85%,92% 85%,92% 97%,8% 97%,8% 85%,44% 85%); }
+.desk-dl .recommended a { background: var(--m2); color: var(--plum); }
+.desk-dl a:hover { background: #fff; color: var(--plum); transform: translateY(-2px); }
+.desk-dl a:focus-visible { outline-color: var(--pink); }
+.desk-notes { font-size: 14px; line-height: 1.65; color: var(--ink2); text-wrap: pretty; }
+.desk-notes a { display: inline-block; text-decoration: underline; text-underline-offset: 3px; color: var(--m2); font-weight: 600; }
+.desk-notes a:hover { color: #fff; }
 .soonbig { display: inline-block; margin-top: 34px; background: var(--m); color: var(--plum); font-weight: 600; border-radius: 26px; padding: 13px 26px; }
 .desk .deskwin { width: min(1240px, 100%); margin: 70px auto 0; background: #0d0e11; box-shadow: 0 60px 110px -30px #12040fcc, 0 0 0 1px #ffffff1f; }
 .desk .deskwin--2 { width: min(940px, 80%); margin: -190px 0 0 auto; }
@@ -317,12 +333,24 @@ section { position: relative; padding: 150px var(--edge); }
   .nav__guide, .nav__blog { display: none; }
 }
 @media (max-width: 1100px) {
+  .topbar--glass { gap: 16px; }
+  .prod { gap: 18px; }
+  .prod a { font-size: 17px; }
+  .links { gap: 16px; }
   .trio { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ulw-list { grid-template-columns: minmax(0, 1fr); }
   .fc { grid-template-columns: repeat(4, 1fr); }
   .fc > div:first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 900px) {
+  .desk { padding-top: 86px; }
+  .desk__i { width: 104px; border-radius: 24px; margin-bottom: 24px; }
+  .desk-dl { display: grid; max-width: 420px; gap: 20px; margin: 30px auto 22px; }
+  .desk-dl > div { gap: 10px 8px; padding: 0; }
+  .desk-dl > div + div { border-left: 0; }
+  .desk-dl a { padding: 0 12px; }
+  .desk-notes { max-width: 420px; margin: auto; }
+  .desk-notes p + p { margin-top: 6px; }
   section, .inst { padding: 96px 24px; }
   .topbar--glass { height: 60px; gap: 9px; padding: 0 12px; }
   .links > a { display: none; }
@@ -387,7 +415,7 @@ section { position: relative; padding: 150px var(--edge); }
   .topbar .locale-picker button:not([hidden]) { width: 26px; }
   .topbar .b { padding: 0 11px; font-size: 13px; }
 }
-@media (max-width: 370px) {
+@media (max-width: 382px) {
   .topbar .brand { display: none; }
   .prod { gap: 8px; }
   .prod a { font-size: 13px; }

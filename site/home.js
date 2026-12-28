@@ -6,6 +6,7 @@
 
   /* ---- header: the colour of the section behind it, an underline for the product */
   const head = $("#head");
+  const sectionStart = (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 84) + 1;
   const PARTS = [["#omher", "her", "#ec8fba", "#2a0f2c"], ["#products", "", "#170c1c", "#ffd3e8"], ["#faces", "her", "#170c1c", "#ffd3e8"],
     ["#desktop", "desk", "", "#fbeaff"], ["#omh", "omh", "#e6bdf2", "#2a0f2c"], ["#workflows", "omh", "#f4c9ee", "#2a0f2c"], ["#skills", "omh", "#2a0f2c", "#e6bdf2"],
     ["#install", "omh", "#e6bdf2", "#2a0f2c"], ["#mobile", "mob", "#f4c9ee", "#2a0f2c"], ["#community", "", "#ec8fba", "#2a0f2c"], [".foot", "", "#170c1c", "#ffd3e8"]]
@@ -13,7 +14,7 @@
   const SKY = [[0, 23, 12, 28], [.3, 42, 15, 44], [.72, 92, 44, 99], [.88, 168, 107, 171], [1, 230, 189, 242]];
   function tint() {
     let part = PARTS[0];
-    for (const p of PARTS) if (p[0].getBoundingClientRect().top <= 36) part = p;
+    for (const p of PARTS) if (p[0].getBoundingClientRect().top <= sectionStart) part = p;
     let [el, product, back, text] = part;
     if (product === "desk") {
       const r = el.getBoundingClientRect(), v = Math.min(1, Math.max(0, (36 - r.top) / r.height));
@@ -43,6 +44,8 @@
   const uad = navigator.userAgentData, ua = navigator.userAgent, plat = (uad && uad.platform) || navigator.platform || "";
   let os = /win/i.test(plat) || /Windows/.test(ua) ? "win-exe" : /mac/i.test(plat) || /Macintosh/.test(ua) ? "mac" : /linux/i.test(plat) || /Linux|X11/.test(ua) ? "linux" : "";
   if (/iPhone|iPad|Android|Mobi/.test(ua) || (uad && uad.mobile) || (os === "mac" && navigator.maxTouchPoints > 1)) os = "";
+  // Keep all Desktop architectures visible. Only omher uses release discovery below.
+  if (os) $('[data-desk-os="' + os + '"]')?.classList.add("recommended");
   $$(".b", row).forEach(b => b.classList.remove("main"));
   if (os) { btn(os).classList.add("main"); row.prepend(btn(os)); }
   // A phone cannot run the Mac command: no system is the main one there, and Mac leads to the download page.
