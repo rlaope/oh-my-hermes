@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ..core.record_values import dict_or_empty as _object
 from ..surfaces.show_shape_models import ShowShapeCapabilities
 from ..surfaces.work_artifact_copy import (
     WORK_ARTIFACT_COPY_MANIFEST_SCHEMA_VERSION,
@@ -115,7 +116,3 @@ def _listed(
     # availability only, never shape bodies.
     listed["shape"] = shapes[str(entry["artifact_id"])]
     return listed
-
-
-def _object(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}

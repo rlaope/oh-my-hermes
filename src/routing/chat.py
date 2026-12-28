@@ -10,6 +10,7 @@ import unicodedata
 from typing import Any, Mapping
 from typing import TypedDict as _TypedDict
 
+from ..core.record_values import list_strings as _string_list
 from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..workflows.loop_command import explicit_loop_invocation_signal
 from ..ingress import CHAT_SOURCES, MESSAGING_CHAT_SOURCES, extract_message_text
@@ -8473,9 +8474,3 @@ def _resolved_reasoning_demand(item: dict[str, object]) -> str:
         (definition.reasoning_demand for definition in routable_definitions() if definition.name == skill),
         "standard",
     )
-
-
-def _string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value]

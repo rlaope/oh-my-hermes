@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from ..core.record_values import dict_or_empty as _object, list_or_empty as _list
 from ..local_store import atomic_write_json, ensure_dir, read_json_object, utc_now
 from ..paths import OmhPaths
 from ..runtime.artifacts import show_run
@@ -4210,10 +4211,6 @@ def _first_sentence(value: str) -> str:
     return value.split(".", 1)[0].strip() if value else ""
 
 
-def _object(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
 def _metric_rate(count: int, total: int) -> float:
     return round(count / total, 4) if total else 0.0
 
@@ -4242,10 +4239,6 @@ def _compact_route_decision_for_learning(decision: dict[str, Any]) -> dict[str, 
             if isinstance(item, dict) and str(item.get("skill", ""))
         ]
     return compact
-
-
-def _list(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _strings(value: object) -> list[str]:

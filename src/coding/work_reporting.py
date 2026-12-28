@@ -5,6 +5,7 @@ import json
 import re
 from typing import Any
 
+from ..core.record_values import dict_or_empty as _object
 from ..context_safety import (
     MAX_EVIDENCE_REFS,
     MAX_PROGRESS_EVENTS,
@@ -1639,10 +1640,6 @@ def _token(value: Any) -> str:
 
 def _strip_code_fences(value: Any) -> str:
     return str(value).replace("```", " ")
-
-
-def _object(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
 
 
 def _string_items(value: Any) -> list[str]:

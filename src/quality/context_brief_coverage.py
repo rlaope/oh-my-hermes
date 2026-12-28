@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 from typing import Any
 
+from ..core.record_values import nested_dict as _nested
 from ..context import build_context_brief
 from ..ingress import CHAT_SOURCES
 from ..routing.action_copy import next_action_label
@@ -312,8 +313,3 @@ def _nested_text_contains(value: Any, needle: str) -> bool:
     if isinstance(value, list):
         return any(_nested_text_contains(item, needle) for item in value)
     return False
-
-
-def _nested(payload: dict[str, object], key: str) -> dict[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}

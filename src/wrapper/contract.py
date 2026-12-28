@@ -8,6 +8,11 @@ import re
 from pathlib import Path
 from typing import Any, Final, Mapping
 
+from ..core.record_values import (
+    _dict_rows as _as_dict_list,
+    nested_dict as _nested,
+    nonempty_strings as _string_items,
+)
 from ..context_safety import MAX_SUMMARY_CHARS, bounded_prompt_preview, compact_progress_events
 from ..coding.action_gate import LADDER_ACTION_IDS
 from ..coding.agentic_playbook import maybe_build_agentic_playbook
@@ -7007,12 +7012,6 @@ def _task_card_rails(task_card: dict[str, object]) -> list[str]:
     return rails
 
 
-def _string_items(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item)]
-
-
 def _display_items(items: list[str]) -> list[str]:
     return [item.replace("_", " ") for item in items]
 
@@ -9583,12 +9582,6 @@ def _catalog_capability_summary_cached() -> dict[str, object]:
     }
 
 
-def _as_dict_list(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
 def _clone_static_dict(value: dict[str, object]) -> dict[str, object]:
     cloned = _clone_static_payload(value)
     return cloned if type(cloned) is dict else {}
@@ -11220,8 +11213,3 @@ def _default_overclaim_guard() -> list[str]:
         "Review, verification, CI, and merge status require separate observed evidence.",
         "Hermes orchestrates; selected coding executors perform main coding work.",
     ]
-
-
-def _nested(payload: dict[str, Any], key: str) -> dict[str, Any]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}

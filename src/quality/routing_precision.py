@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 from typing import Mapping, Sequence, TypedDict
 
+from ..core.record_values import _dict_rows as _mapping_rows
 from ..ingress import CHAT_SOURCES
 from ..routing.action_copy import next_action_label
 from ..routing.chat import route_question_decline_reason
@@ -10753,12 +10754,6 @@ def _nested(payload: object, key: str) -> dict[str, object]:
         value = payload.get(key)
         return value if isinstance(value, dict) else {}
     return {}
-
-
-def _mapping_rows(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def _string_items(value: object) -> list[str]:

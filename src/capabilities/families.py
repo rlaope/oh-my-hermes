@@ -4,6 +4,7 @@ import json
 from functools import lru_cache
 from typing import Iterable, cast
 
+from ..core.record_values import nonempty_strings as _string_list
 from ..plugin_bundle.omh.awareness import awareness_lane_examples, awareness_primer_payload
 from ..skills.catalog import builtin_definitions, installable_skill_names
 
@@ -423,12 +424,6 @@ def _dict_list(value: object) -> list[dict[str, object]]:
     if not isinstance(value, list):
         return []
     return [cast(dict[str, object], item) for item in value if isinstance(item, dict)]
-
-
-def _string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item)]
 
 
 def _string_tuple(value: object) -> tuple[str, ...]:

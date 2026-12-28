@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Mapping, Sequence
 
+from ..core.record_values import _dict_rows as _dict_rows
+
 
 def _nested(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
     value = payload.get(key)
@@ -20,12 +22,6 @@ def _string_items(value: object) -> list[str]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
         return []
     return [str(item) for item in value if str(item)]
-
-
-def _dict_rows(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def _first_dict(value: object) -> dict[str, object]:

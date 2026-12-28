@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 
+from ..core.record_values import nested_dict as _nested
 from ..catalogs.playbooks import recommend_playbooks
 from ..coding_delegation import build_coding_delegation_payload
 from ..ingress import CHAT_SOURCES
@@ -370,11 +371,6 @@ def _boundary_observation(delegation: dict[str, object]) -> str:
     if isinstance(handoff, dict):
         return str(handoff.get("status", "unknown"))
     return "handoff_absent"
-
-
-def _nested(payload: dict[str, object], key: str) -> dict[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}
 
 
 def _value(payload: object, key: str, default: object = "") -> object:

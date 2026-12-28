@@ -5,6 +5,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any
 
+from ..core.record_values import list_strings as _string_list
 from ..local_store import atomic_write_json, read_json_object_result, utc_now
 from ..paths import OmhPaths
 from . import _artifact_records as _artifacts
@@ -644,12 +645,6 @@ def _card_path(paths: OmhPaths, card_id: str):
     if not _valid_card_id(str(card_id)):
         raise ValueError("agent ops review id must contain only letters, digits, and hyphens")
     return paths.agent_operator_productivity_cards_dir / f"{card_id}.json"
-
-
-def _string_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value]
 
 
 def _nested_observed_claim_errors(value: Any, *, path: str = "$") -> list[str]:

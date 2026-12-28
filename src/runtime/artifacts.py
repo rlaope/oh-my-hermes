@@ -10,6 +10,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.record_values import (
+    _dict_rows as _list_or_empty,
+    dict_or_empty as _object_or_empty,
+    nonempty_strings as _string_list,
+)
 from ..coding.pi_family_interop import canonical_progress_record
 from ..plugin_bundle.omh.run_records import (
     CI_FILE,
@@ -1458,16 +1463,6 @@ def _verification_status_summary(*, observed: bool, completion_status: str, unob
     return {"status": status, "satisfied": observed}
 
 
-def _object_or_empty(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _string_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item)]
-
-
 def _handoff_contract_summary(handoff: dict[str, Any]) -> dict[str, Any]:
     if not handoff:
         return {}
@@ -1576,12 +1571,6 @@ def _memory_recall_pack_summary(memory_recall_pack: dict[str, Any]) -> dict[str,
         "redaction_policy": memory_recall_pack.get("redaction_policy", ""),
         "claim_boundary": memory_recall_pack.get("claim_boundary", ""),
     }
-
-
-def _list_or_empty(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def _review_status_summary(

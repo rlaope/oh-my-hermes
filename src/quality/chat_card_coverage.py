@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 from typing import Mapping, TypedDict
 
+from ..core.record_values import nested_dict as _nested
 from ..ingress import CHAT_SOURCES
 from ..routing.action_copy import next_action_label
 from ..wrapper.contract import build_chat_interaction_payload
@@ -295,11 +296,6 @@ def _evaluate_chat_card_case(case: ChatCardCoverageCase, *, source: str) -> dict
         "observed": observed,
         "issues": issues,
     }
-
-
-def _nested(payload: Mapping[str, object], key: str) -> dict[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}
 
 
 def _list_rows(value: object) -> list[object]:
