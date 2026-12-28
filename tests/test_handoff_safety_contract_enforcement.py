@@ -2594,9 +2594,10 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "`git diff --name-only -z <the commit the card's work started from> HEAD` before a checked card closes: whether it "
         "changed code that somebody else should read. Read-only local object lookup, names no remote, writes nothing"
     ),
-    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "ls-tree", "HEAD")): (
-        "`git ls-tree -r -z HEAD` when a card's worker or a reader starts and when the card closes: one digest of the committed "
-        "code, to tell whether it is what was read. Read-only local object lookup, names no remote, writes nothing"
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "ls-tree")): (
+        "`git ls-tree -r -z --full-tree <commit>`, HEAD when a card's worker or a reader starts and when the card closes, and the "
+        "commit a check passed on: one digest of the committed code, to tell whether it is what was read. Read-only local object "
+        "lookup, names no remote, writes nothing"
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
         "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "
