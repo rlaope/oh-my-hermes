@@ -17540,6 +17540,25 @@ def _typed_ask(row: dict) -> str | None:
 WITHHELD_PROMPT = "[Message withheld: a pre_llm_call policy hook blocked it.]"
 
 
+def split_skill_text(text: str) -> str:
+    """A skill called by name (`/skill words`) is stored as the skill's whole text with the words inside it. Hermes' own
+    reader of such a row tells the command and the words; the words keep their lines here. Any other text, or a Hermes
+    without that reader, comes back as it was: where the words start is never guessed."""
+    if not text.startswith("[IMPORTANT: The "):
+        return text
+    try:
+        from session_rules.turns import describe_skill_invocation, extract_user_instruction_from_skill_message
+    except ImportError:
+        return text
+    shown = describe_skill_invocation(text, separator=" ")  # the command and the words, on one line
+    if not shown:
+        return text
+    words = extract_user_instruction_from_skill_message(text)
+    if not words:
+        return shown
+    return f"{shown.removesuffix(' '.join(words.split())).strip()} {words}".strip()
+
+
 def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset(),
                    typed: str | None = None) -> tuple[str, dict | None, bool, str | None, list[dict]]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
@@ -17547,14 +17566,15 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
     ``watch_names``) that delivered it, and such a row is not shown; ``text`` "" with no ``files`` is nothing to show.
     What the bridge added to the person's words (the threads note, the peer hint, terminal links, a Reply there
     block) comes off; the reply target comes back as ``reply_to``. The pictures sent with it are ``files``
-    (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off."""
+    (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off.
+    A skill called by name shows as the command and the words sent with it (``split_skill_text``)."""
     if display_kind == "internal_notification" and text.strip() == WITHHELD_PROMPT:
         return "", None, False, None, []
     name = watch_of(text) if display_kind in (None, "internal_notification") else None
     if name in watch_names:
         return "", None, False, name, []
     text, files = split_user_images(text, typed)
-    text, steered = unwrap_steer(text)
+    text, steered = unwrap_steer(split_skill_text(text))
     steered = steered or display_kind == "steer"
     if not text:
         return "", None, steered, None, files
