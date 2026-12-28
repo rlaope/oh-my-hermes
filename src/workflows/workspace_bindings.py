@@ -661,20 +661,6 @@ def _lifecycle_errors(record: Mapping[str, Any]) -> list[str]:
     return errors
 
 
-def append_workspace_binding(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any]:
-    """Append one validated binding. Never rewrites, never reorders."""
-    errors = validate_workspace_binding(record)
-    if errors:
-        raise WorkspaceBindingError(errors[0])
-    path = paths.runtime_workspace_bindings_path
-    # `file_lock` rather than a bare `fcntl.flock`: it holds a real OS lock on
-    # both POSIX and Windows, and this store's mutual exclusion has to be a
-    # property CI can assert on either platform.
-    with file_lock(path, private=True):
-        append_store_line(path, record)
-    return record
-
-
 # ---------------------------------------------------------------------------
 # The guard: acquire, inspect, release
 # ---------------------------------------------------------------------------

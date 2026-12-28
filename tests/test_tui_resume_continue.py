@@ -520,6 +520,7 @@ class TurnEndRecordTests(Home):
                         with file_lock(turn_ends_path(self.home)) if beside else nullcontext():
                             app._on_input(Key(ESCAPE))
                         hung._on_event(start)  # told late
+                        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
                         app._on_event(Event("message.complete", app.sid, dict(HERMES_STOPPED)))
                         hung._on_event(start)
                         self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)

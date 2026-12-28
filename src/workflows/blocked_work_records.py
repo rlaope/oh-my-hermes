@@ -163,7 +163,6 @@ from ..system.append_only_store import (
     bounded_error_line,
     closed_vocabulary_value,
     digest_ref,
-    filter_store_records,
     latest_record_in,
     mint_record_id,
     opaque_ref,
@@ -1059,16 +1058,6 @@ def _class_shape_errors(value: Any) -> list[str]:
     return errors
 
 
-def append_blocked_work_record(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any]:
-    """Append one validated record. Never rewrites, never reorders."""
-    errors = validate_blocked_work_record(record)
-    if errors:
-        raise BlockedWorkRecordError(errors[0])
-    with file_lock(paths.runtime_blocked_work_records_path, private=True):
-        append_store_line(paths.runtime_blocked_work_records_path, record)
-    return record
-
-
 def record_blocked_work(
     paths: OmhPaths,
     *,
@@ -1295,18 +1284,6 @@ def _record_decision(
 
 def read_blocked_work_records_result(paths: OmhPaths) -> tuple[list[dict[str, Any]], list[str]]:
     return read_jsonl_objects(paths.runtime_blocked_work_records_path)
-
-
-def read_blocked_work_records(
-    paths: OmhPaths,
-    *,
-    run_id: str | None = None,
-    decision_id_value: str | None = None,
-    limit: int | None = None,
-) -> list[dict[str, Any]]:
-    """The store, in append order, optionally scoped to one run or one decision."""
-    records, _ = read_blocked_work_records_result(paths)
-    return filter_store_records(records, run_id=run_id, id_key="decision_id", id_value=decision_id_value, limit=limit)
 
 
 def latest_record_for_decision(
