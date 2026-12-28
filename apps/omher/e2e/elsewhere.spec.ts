@@ -1,6 +1,7 @@
 // Elsewhere: header places chip, away lines that link to their thread, Details panel (where + routines).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory as open } from "./chat-actions";
+import { mockReply, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,12 +17,6 @@ const mock = mockReply(MOCK, "x1", "checked-result");
 
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).calls;
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
 /** No text entry anywhere inside the read-only elsewhere UI. */
 async function expectNoInputs(page: Page) {
   for (const scope of [page.getByTestId("away"), page.getByTestId("details")]) {
@@ -29,9 +24,7 @@ async function expectNoInputs(page: Page) {
   }
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("header chip counts the other places and toggles the panel", async ({ page }) => {
   await open(page);
@@ -158,13 +151,7 @@ test("elsewhere.update re-fetches the list; no request names another session", a
 
 test("panel shows the 6 latest sessions, running first, and Show all for the rest", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "elsewhere.list" && msg.ok && msg.result.sessions.length) {

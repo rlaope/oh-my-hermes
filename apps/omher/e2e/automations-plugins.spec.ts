@@ -3,7 +3,8 @@
 // button; the "say it in words" box, Run now and Edit go to the bot's chat; the cards a bot's own changes leave in
 // its chat; the language picker (ko, ja) with no raw keys on either page.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -17,11 +18,6 @@ const calls = async (prefix: string): Promise<Call[]> =>
 const submitted = async (bot: string): Promise<string[]> =>
   ((await mock("mock.submits")).submits as { bot: string; text: string }[]).filter((x) => x.bot === bot).map((x) => x.text);
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
 async function openAutomations(page: Page) {
   await open(page);
   await page.getByTestId("nav-automations").click();
@@ -33,9 +29,7 @@ async function openPlugins(page: Page) {
   await expect(page.getByTestId("plug-grid-installed")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 // ---- Automations ----------------------------------------------------------------------------------------------
 

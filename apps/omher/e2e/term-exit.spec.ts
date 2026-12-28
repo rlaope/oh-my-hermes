@@ -13,7 +13,7 @@
 // Shots (dark, 1440x900) when OMHER_SHOTS=<dir>: termexit-back-to-shell.png, termexit-codex-after.png,
 // termexit-korean-font.png.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { S, webkit2Set } from "./ime-helpers";
@@ -27,9 +27,7 @@ test.use({ colorScheme: "dark", viewport: { width: 1440, height: 900 } });
 
 const mock = mockAck(MOCK, "x1", "with-params");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page) {
   await page.addInitScript(() => {

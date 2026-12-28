@@ -2,12 +2,10 @@
 // reload, per kind of tab (Details, the tool tabs, Plans); a double click goes back to the usual width; the chat
 // column keeps its room; ←/→ on the focused handle step it. No bridge call is made for any of it.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "r1", "result");
+const mock = mockReply(mockPort(), "r1", "result");
 
 const width = async (page: Page) => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0);
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.panelWidth") || "null"));
@@ -32,9 +30,7 @@ async function dragBy(page: Page, dx: number) {
   await page.mouse.up();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("drag the panel's edge wider, it stays after a reload, and double-click brings the usual width back", async ({ page }) => {
   await openPanel(page);

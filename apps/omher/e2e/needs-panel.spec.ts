@@ -4,7 +4,7 @@
 // view on a new question while a closed one stays closed. Screenshots go to OMHER_SHOTS_DIR (else e2e/__shots__,
 // git-ignored).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,9 +30,7 @@ async function openPanel(page: Page) {
   await dockPanel(page);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("one question: the open panel turns to Needs you, option 1 is Recommended, a click answers and the chat card folds", async ({ page }) => {
   await open(page);

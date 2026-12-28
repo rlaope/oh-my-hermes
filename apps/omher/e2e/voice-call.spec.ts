@@ -2,11 +2,9 @@
 // missing OpenAI key setup hint + one-click Chained fallback, live call strip mute/end lifecycle,
 // keyboard accessibility, Web Audio failure reporting, barge-in race safety, and streaming STT error fallback.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "x1", "checked-result");
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -119,9 +117,7 @@ async function installVoiceStubs(page: Page, opts: { noAudioContext?: boolean; r
   }, opts);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("first voice call press shows Chained vs GPT-Live mode selection card with keyboard navigation, setup hint, Chained fallback, and solid matte badge", async ({ page }) => {
   await installVoiceStubs(page);

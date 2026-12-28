@@ -4,16 +4,14 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<unknown> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ result: unknown }>((res) => {
     ws.onmessage = (m) => {
       const msg = JSON.parse(String(m.data));
@@ -60,9 +58,7 @@ async function frirenFails(page: Page) {
   await mock("mock.emit", { events: [{ event: "turn.end", bot: "friren", outcome: "error", error: "provider 500" }] });
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a bot error marks its chat but raises no notification by default", async ({ page }) => {
   await open(page);

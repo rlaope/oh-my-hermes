@@ -1,12 +1,10 @@
 // Terminal inline media (Mode 3: hover preview + click in-app viewer; Mode 4: inline animated GIF
 // via OSC 1337 and verified local image/GIF/video via `OSC 1337;OmherMedia=...`).
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp, pointAt } from "./term-find-helpers";
+import { feed, mock, modKey, newTerminal, openApp, pointAt, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const DIR = "/home/you/code/web-app";
 const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";

@@ -1,15 +1,11 @@
 // PR 4 E2E (rule 92): Reverse Remote/Cloud Agent -> Local PC user_device bridge
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const DEVICE_ID = "omher_browser_e2e_device";
 
-const mock = mockReply(MOCK, "x1", "checked-result");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Rule 92: default off refuses remote asks; Ask mode shows full consent card; once grant cannot replay; Revoke all stops immediately", async ({ page }) => {
   await page.goto("/");

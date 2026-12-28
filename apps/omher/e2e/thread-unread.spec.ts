@@ -3,11 +3,9 @@
 // opening it clears the mark and brings the count back to 0. A thread past "Show N more" counts on the bot row and on
 // the "Show N more" line until its row shows.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "x1", "checked-result");
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 const badge = (page: Page) => page.evaluate(() => (window as unknown as { __omherBadge?: number }).__omherBadge ?? 0);
 
@@ -22,9 +20,7 @@ async function seed(page: Page, n: number): Promise<string[]> {
   return threads as string[];
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a thread that finished while not open shows a count; opening it clears the count and the Dock total", async ({ page }) => {
   const [done, other] = await seed(page, 2);

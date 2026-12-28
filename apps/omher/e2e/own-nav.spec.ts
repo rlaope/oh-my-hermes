@@ -3,15 +3,13 @@
 // In the composer the same keys leave the draft intact without scrolling the chat. The arrows on the pinned-message
 // header do the same as the keys, and Settings › General lists the shortcut. A thread does it the same way as the main chat.
 import { expect, test, type Page } from "@playwright/test";
-import { mock } from "./term-find-helpers";
+import { mock, mockResetHook } from "./term-find-helpers";
 
 const LONG = (n: number) =>
   Array.from({ length: 24 }, (_, i) => `Answer ${n}, paragraph ${i + 1}: the retry layer keeps one budget per upstream.`).join("\n\n");
 const ASKS = ["first question about retries", "second question about budgets", "third question about jitter"];
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
 

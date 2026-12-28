@@ -4,7 +4,7 @@
 // small arrowhead, in the side panel and at full size when the panel is maximised in place (⌘⇧G). Real (redacted) dag runs, real
 // delegation logs for the models and routes, and a synthetic 40-node run for the layout.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook, openBridge, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -20,11 +20,8 @@ const WRITES = ["chat.send", "chat.interrupt", "approval.respond", "clarify.resp
 const mock = mockReply(MOCK, "r1", "result");
 /** The error code of a mock op that fails. */
 async function mockError(op: string, params: Record<string, unknown>): Promise<string> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<any>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "e1", op, ...params }));
@@ -77,13 +74,7 @@ const GLYPHS = /[✓✗●○◌↻←▽╎¦▪▼↓]/;
 /** Rewrites what the page hears from the bridge: `fix(op, result)` may change a reply's result in place. */
 async function rewrite(page: Page, fix: (op: string, result: any) => void) {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       const op = ops.get(msg.id);
@@ -101,13 +92,7 @@ const eased = (page: Page) => page.evaluate(() => Promise.all(document.getAnimat
 /** Grows the Codex session to 88 sub-runs, as a real one did: 3 still running, 1 failed, 84 done. */
 async function grow88(page: Page) {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       const op = ops.get(msg.id);
@@ -129,9 +114,7 @@ async function grow88(page: Page) {
   });
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 // ---- the tab and the list ----
 
@@ -231,13 +214,7 @@ test("the words are in the string table: Korean, Japanese and Chinese name the t
 test("the run list shows the 12 newest, running first, with 'Show all (N)'", async ({ page }) => {
   // 44 runs, as on a real profile: the mock's own four plus 40 finished copies
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "runs.list" && msg.ok && msg.result.runs.length) {
@@ -1115,13 +1092,7 @@ test("full view: the text under the boxes keeps its own clicks and keys while th
 test("a plan cancelled before anything started says Cancelled, not 'Not started', and offers nothing to start", async ({ page }) => {
   // the mock's plan nobody has started, cancelled
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       const op = ops.get(msg.id);

@@ -4,13 +4,11 @@
 // re-reads on its own, says plainly what it is for when empty, never opens on someone else's CLI run, and a run quiet
 // for a day is not live.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook, trackRequests } from "./bridge-client";
 import { motionDone } from "./motion";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "pv1", "checked-result");
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
-
-const mock = mockReply(MOCK, "pv1", "checked-result");
 
 const isOpen = async (page: Page) => /\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "");
 const runsListCalls = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "runs.list").length;
@@ -22,9 +20,7 @@ async function load(page: Page, bot = "kami") {
   await expect(page.getByTestId("header")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the panel button sits in the header right: closed it opens Plans, open it closes; gray when on, no accent", async ({ page }) => {
   await load(page, "friren");
@@ -210,13 +206,7 @@ test("/delegate opens the run in Plans and keeps both steps inside the work log"
 test("a run quiet for a day is not live: no live dot, a muted 'no update for', not counted on the button", async ({ page }) => {
   // the bridge marks it (`stale`); here the live plan's list row says so
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.ok && ops.get(msg.id) === "runs.list")

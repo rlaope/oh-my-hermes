@@ -2,17 +2,13 @@
 // above the sidebar's bottom rows (Automations, Plugins, Settings, You) instead of half-covering them, and scrolls
 // inside so every row is reachable; arrow keys bring the focused row into view.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const ALL = ["claude", "codex", "omo", "dsh", "omh", "pi", "omp", "grok", "opencode", "gemini", "qwen", "kimi", "copilot", "cline", "agy"];
 

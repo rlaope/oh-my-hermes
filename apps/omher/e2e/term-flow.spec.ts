@@ -3,7 +3,7 @@
 // with the size it ended on. In the app the shell reads a program only as far ahead of the page as these
 // acknowledgements allow (src-tauri/src/sessions.rs FLOW_HIGH / FLOW_LOW).
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 /** RESIZE_SETTLE_MS in src/terminal/resizeHold.ts. */
@@ -42,9 +42,7 @@ async function terminal(page: Page) {
   await expect.poll(async () => (await flow(page)).filter((f) => f.op === "ack").length).toBe(1);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("every message the program prints is acknowledged once, with its byte count, in order", async ({ page }) => {
   await terminal(page);

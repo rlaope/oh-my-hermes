@@ -2,11 +2,9 @@
 // panel opens or closes): the rows rewrap to new heights, and the message at the top of the view must stay the one
 // the person was reading, not jump to the bottom or to another message.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, usePlatform } from "./term-find-helpers";
+import { mock, usePlatform, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
 

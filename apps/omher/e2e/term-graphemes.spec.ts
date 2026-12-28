@@ -2,11 +2,9 @@
 // several code points (a ZWJ family, a flag, a skin tone) is one wide character, two cells, as the agents' TUIs
 // count it. Before, Unicode 11 counted each part of the family (six cells).
 import { expect, test, type Page } from "@playwright/test";
-import { mock, newTerminal, openApp } from "./term-find-helpers";
+import { mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** Write `text` at the start of a clean line through the engine's own `feed()`; the cursor's column after it. */
 const columnAfter = (page: Page, text: string) =>

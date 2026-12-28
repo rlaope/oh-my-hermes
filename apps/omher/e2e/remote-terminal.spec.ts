@@ -11,15 +11,11 @@
 // 7. Settings › Terminal's switch off: the menu offers none, and a saved row comes back paused and starts nothing.
 // A real computer cannot be reached from a test: the shell's argv, look and tmux command are covered by rterm.rs's tests.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Rec = { id: string; agent: string; status: string; error?: string; on?: string; onLabel?: string; linkId?: string; paused?: boolean; remote?: { state: string; attempt?: number } };
 type Call = { op: string; id?: number; on?: string; link?: string; cols?: number; rows?: number; data?: string };

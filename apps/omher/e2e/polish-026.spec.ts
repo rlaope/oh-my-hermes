@@ -9,21 +9,17 @@
 // 7. a session's / menu: skills told apart at a glance, descriptions as wide as the chat column, names plain text.
 // Shots: OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { answer } from "./answer";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-const mock = mockAck(MOCK, "x1", "with-params");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function setup(page: Page, theme: "dark" | "light", globals: Record<string, unknown> = {}, lang = "en") {
   await page.addInitScript(

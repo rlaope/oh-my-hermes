@@ -9,26 +9,18 @@
 // 3. a crash loop ticks nothing and says so; an update in between is named.
 // Shots: OMHER_SHOTS=<dir> -> restore-picker.png, restore-loop.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const WEB = "/home/you/code/web-app";
 const OMH = "/home/you/code/omher";
 const CONV = "aaaaaaaa-1111-4222-8333-444444444444";
 const LAUNCH = 1_900_000_000_000;
-
-const mock = mockAck(MOCK, "x1", "op-only");
 
 /** The snapshot omher saved: a Claude Code terminal on its conversation, a Shell row, both running, and an ended Grok. */
 const snapshot = (at: number) => ({
@@ -86,9 +78,7 @@ const removed = async (page: Page) => (await calls(page)).filter((c) => c.op ===
 const asked = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.restore.ask") || "null"));
 const crash = (over: Partial<End> = {}): End => ({ unclean: true, loop: false, from: null, launch: LAUNCH, ...over });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a clean quit restores every row as before, with no question", async ({ page }) => {
   await start(page, { unclean: false, loop: false, from: null, launch: LAUNCH });

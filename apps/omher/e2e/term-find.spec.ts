@@ -3,12 +3,10 @@
 // has the keyboard again. It does nothing in a chat session or a bot chat, and on Windows and Linux a full-screen
 // program keeps its Ctrl+F (Ctrl+Shift+F is always find).
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle, typed } from "./term-find-helpers";
+import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle, typed, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const LINES = "\r\nalpha needle one\r\nbeta\r\nneedle two\r\ngamma\r\nthe needle three\r\n";
 

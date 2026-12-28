@@ -1,12 +1,11 @@
 // Usability: notifications while omher is in the background, keyboard shortcuts, the risk line on an
 // approval card, and the sidebar's Automations and Plugins rows opening their pages.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { sendComposer as send } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { usePlatform } from "./term-find-helpers";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "u1", "result");
+const mock = mockReply(mockPort(), "u1", "result");
 
 /** Replace the Web Notification API with a recorder, and let the test say whether the window is watched. */
 async function fakeNotifications(page: Page) {
@@ -39,14 +38,7 @@ async function open(page: Page) {
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
 }
 
-async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a background answer and an approval raise notifications; a watched chat raises none", async ({ page }) => {
   await fakeNotifications(page);

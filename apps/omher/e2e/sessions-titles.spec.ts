@@ -2,6 +2,7 @@
 // else the agent's own title, else a summary of the first message, else the folder), line 2 the folder and the
 // agent. Double-click the name or right-click › Rename to name it; Enter saves, Esc cancels, empty = automatic.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,11 +13,8 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const CLAUDE_SESSION = "11111111-2222-4333-8444-555555555555"; // the mock Claude Code's session id
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const out = await new Promise<{ result?: Record<string, unknown> }>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "x1", op, ...params }));
@@ -58,9 +56,7 @@ async function say(page: Page, text: string) {
 
 const rows = (page: Page) => page.locator("[data-testid=session-list] .ss-row");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a first message names the session as it starts it (a draft is New session until then)", async ({ page }) => {
   await open(page);

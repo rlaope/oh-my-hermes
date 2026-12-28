@@ -6,17 +6,13 @@
 // back as they were. A cancelled logoff resumes saving with one save. Without the notice the same deaths do reach
 // what was saved (the control case), which is why the stop is needed.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const WEB = "/home/you/code/web-app";
 const API = "/home/you/code/api-server";
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page) {
   await page.addInitScript(() => {

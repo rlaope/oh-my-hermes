@@ -7,16 +7,13 @@
 // Close Window does the same while a split has the keyboard, and closes the window otherwise). Rows in the split
 // are one card on top of TERMINALS (split-card spec), Plans draws the split small, and the split comes back after a restart. Bot chats never split.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { ptyOf } from "./terminal-actions";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 import { dragRowOnto, openFromSidebar, type Side } from "./split-drag-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string; ptyOf(id: string): number | null };
 type Call = { op: string; id?: number; agent?: string; cwd?: string | null; data?: string };
 const start = (page: Page, cwd: string, agent = "shell") => page.evaluate(([c, a]) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal(a, c), [cwd, agent] as const);
-const ptyOf = async (page: Page, id: string) => {
-  await expect.poll(() => page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id)).not.toBeNull();
-  return (await page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id))!;
-};
 const out = (page: Page, id: number, d: string) => page.evaluate(([p, s]) => (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p as number, s as string), [id, d] as const);
 const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
 const pane = (page: Page, id: string) => page.locator(`[data-testid="split-pane"][data-session="${id}"]`);
@@ -77,9 +74,7 @@ async function splitWith(page: Page, from: string, pick: string, side: Side = "r
   await expect(pane(page, pick)).toHaveAttribute("data-focused", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("⌘D right and ⌘⇧D down: four TERMINALS sessions in a nested split, no fifth; each pane takes its own output", async ({ page }) => {
   await openApp(page);

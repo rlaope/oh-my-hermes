@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
@@ -52,9 +52,7 @@ async function openAccounts(page: Page, theme: "dark" | "light" = "dark") {
 const row = (page: Page, id: string) => page.getByTestId("accounts-codex").locator(`[data-testid=account-row][data-id="${id}"]`);
 const inUse = (page: Page, id: string) => expect(row(page, id).getByTestId("account-pill")).toHaveText("In use");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the setting is off by default, sits under Auto-switch, and needs Auto-switch on", async ({ page }) => {
   await openAccounts(page);

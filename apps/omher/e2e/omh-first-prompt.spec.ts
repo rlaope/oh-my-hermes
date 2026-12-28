@@ -5,6 +5,7 @@
 // `__omherPromptDelays` shortens the minute of re-reads. With OMHER_SHOTS set, each case also saves its shot before
 // its first assertion (OMHER_SHOT_TAG=before|after), so the same spec on the old tree writes the before shots.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,11 +14,8 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<{ calls?: { op: string; params: Record<string, unknown> }[] }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ result: unknown }>((res) => {
     ws.onmessage = (m) => {
       const msg = JSON.parse(String(m.data));
@@ -53,9 +51,7 @@ const TOOLS = {
 } as const;
 type Lang = keyof typeof ASK;
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** One shot per case: the "before" run (the old tree) takes it right after the install, where the old app shows no
  *  line; the "after" run takes it where the feature is on screen. */

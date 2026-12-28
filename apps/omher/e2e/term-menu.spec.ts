@@ -2,7 +2,7 @@
 // Clear, Reset, Split right / down (a TERMINALS terminal splits with a new Shell as ⌘D does; a bottom-panel pane too).
 // With Right-click pastes on, a right click pastes and Ctrl+right-click opens the menu.
 import { expect, test, type Page } from "@playwright/test";
-import { clipWrites, feed, mock, newTerminal, openApp, pointAt, settle, typed } from "./term-find-helpers";
+import { clipWrites, feed, mock, newTerminal, openApp, pointAt, settle, typed, mockResetHook } from "./term-find-helpers";
 
 const menu = (page: Page) => page.getByTestId("term-menu");
 async function rightClick(page: Page, text: string, mods: ("Control")[] = []) {
@@ -12,9 +12,7 @@ async function rightClick(page: Page, text: string, mods: ("Control")[] = []) {
   for (const m of mods) await page.keyboard.up(m);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("right click opens the menu; Select all then Copy copies; Paste types the clipboard; Clear empties the screen; Esc closes it", async ({ page }) => {
   await openApp(page, { clipboard: "pasted-by-menu" });

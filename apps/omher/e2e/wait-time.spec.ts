@@ -2,6 +2,7 @@
 // one of four on a press (`clarify.limit_set`, Hermes' `config set`). An older `clarify.timeout` wins in Hermes: then the
 // row says so and offers no choice. Shots (mock data): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,22 +15,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 /** One request to the mock bridge, answered or refused. */
-async function request(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const request = mockReply(MOCK, "x1", "envelope");
 
 const sets = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.limit_set").map((c: any) => c.params);
 
@@ -47,9 +33,7 @@ async function row(page: Page, bot = "kami", look: { lang?: string; theme?: stri
   return it;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the time Hermes uses is shown, and a press sets another one", async ({ page }) => {
   const it = await row(page);

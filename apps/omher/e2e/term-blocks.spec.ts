@@ -3,13 +3,11 @@
 // column inside it (term/look.ts snapBlockGlyphs). Captured at 1x: headless Chromium draws nothing on the WebGL canvas
 // above a pixel ratio of 1.25.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, openApp } from "./term-find-helpers";
+import { feed, mock, openApp, mockResetHook } from "./term-find-helpers";
 
 test.use({ deviceScaleFactor: 1 });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const ORANGE = "\x1b[38;2;217;119;87m";
 const MASCOT = `\x1b[2J\x1b[H${ORANGE} ▐▛███▜▌\x1b[0m\r\n${ORANGE}▝▜█████▛▘\x1b[0m\r\n${ORANGE}  ▘▘ ▝▝  \x1b[0m\r\n`;

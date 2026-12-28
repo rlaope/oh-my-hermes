@@ -12,21 +12,13 @@
 // Shots (taken first): OMHER_SHOTS=<dir> -> termsessions-{sidebar-dark,sidebar-light,many-scroll,plus-menu}.png,
 // sidebar-dock-{dark,light}.png, terminals-groups-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockReply(MOCK, "x1", "checked-result");
-
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 const FOLDERS = ["/home/you/code/web-app", "/home/you/code/omher"];
 
@@ -97,9 +89,7 @@ async function seedTerminals(page: Page) {
   return { claude, codex, shellGrok, shell, done };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("shots", () => {
   test.use({ deviceScaleFactor: 2 });

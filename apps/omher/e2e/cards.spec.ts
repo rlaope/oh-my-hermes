@@ -1,7 +1,8 @@
 // Cards: approval (Allow once / Allow for session / Deny) and clarify (choices or a small input). Answered cards
 // collapse to one gray line.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory as open, sendComposer as send } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { join } from "node:path";
 import { answer } from "./answer";
 
@@ -30,22 +31,9 @@ function recordEvents(page: Page): any[] {
   return events;
 }
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
-async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const ask = (request_id: string, command: string, more: Record<string, unknown> = {}) =>
   ({ event: "approval.request", bot: "kami", request_id, title: "Run shell command", command, choices: ["deny", "once", "session"], ...more });

@@ -2,17 +2,13 @@
 // OpenCode run): the + menu row with its mark, the Not installed line, a chat turn with the model, and the
 // approval card that offers only Deny and Allow once (OpenCode's "always" is a saved project rule, never shown).
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; agent?: string; resume?: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));

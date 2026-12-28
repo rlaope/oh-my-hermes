@@ -2,7 +2,7 @@
 // keyboard in a terminal. They move Settings > Terminal's font size (kept on this computer), every open terminal
 // takes it, and the program never sees the key.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 
 const PROJECT = "/home/you/code/web-app";
 const pane = (page: Page) => page.locator('[data-testid="termpanel-layout"]:not([hidden]) [data-testid="termpanel-terminal"]').first();
@@ -12,9 +12,7 @@ type Call = { op: string; data?: string };
 const written = (page: Page) =>
   page.evaluate(() => ((window as unknown as { __omherShellCalls?: Call[] }).__omherShellCalls ?? []).filter((c) => c.op === "write").map((c) => c.data ?? "").join(""));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Cmd/Ctrl+= makes terminal text bigger, - smaller, 0 the default; the shell gets none of it", async ({ page }) => {
   await openApp(page);

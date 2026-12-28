@@ -3,22 +3,15 @@
 // presses Allow once on that request's own card; Deny, or no answer, types nothing.
 // Shots: OMHER_SHOTS=<dir> -> term-link-bot-card-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { newTerm } from "./terminal-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "tb1", "result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const FOLDER = "/home/you/code/web-app";
 
-const mock = mockReply(MOCK, "tb1", "result");
-
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function open(page: Page, theme?: "dark" | "light") {
   await page.addInitScript(
@@ -36,17 +29,6 @@ async function open(page: Page, theme?: "dark" | "light") {
   );
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toBeVisible();
-}
-
-async function newTerm(page: Page, agent: string): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
 }
 
 type W = {
@@ -83,9 +65,7 @@ const work = (page: Page, id: string) =>
     }
   }, id);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a TERMINALS session has a status file with its title, CLI, folder, state and last line, gone when it closes", async ({ page }) => {
   await open(page);

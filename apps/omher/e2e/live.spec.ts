@@ -4,7 +4,7 @@
 // with the ringed face in the chat until the first delta, the same ring on a working away session's mark, and
 // a still ring and still dots under reduced motion.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -25,9 +25,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("sidebar: turn.start rings the face, the live step slides into the preview, turn.end clears it", async ({ page }) => {
   await open(page);

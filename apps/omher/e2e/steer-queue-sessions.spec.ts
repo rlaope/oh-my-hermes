@@ -1,6 +1,7 @@
 // steer queue sessions: in a SESSIONS chat, a message sent while the agent answers waits as a plain "Waiting" bubble
 // with no buttons, and goes out after the turn. Runs on the mock host (src/sessions/host.ts MockChat).
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -8,11 +9,8 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 async function mock(op: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   await new Promise<string>((res) => {
     ws.onmessage = (m) => res(String(m.data));
     ws.send(JSON.stringify({ id: "x1", op }));
@@ -20,9 +18,7 @@ async function mock(op: string) {
   ws.close();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Input = { kind: string; text?: string; id?: string };
 const inputs = (page: Page) =>

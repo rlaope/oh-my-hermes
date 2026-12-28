@@ -6,15 +6,12 @@
 // A cell drags inside its card: onto another cell's side, or toward the card's edge for that whole side of the split;
 // a pane's grip and the header drag to the card the same way, and a pane dragged onto its folder's rows leaves the split.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { ptyOf } from "./terminal-actions";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 import { closeFromSidebar, dragRowOnto, type Side } from "./split-drag-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string; ptyOf(id: string): number | null; linkOf(id: string): string | null };
 const start = (page: Page, cwd: string, agent = "shell") => page.evaluate(([c, a]) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal(a, c), [cwd, agent] as const);
-const ptyOf = async (page: Page, id: string) => {
-  await expect.poll(() => page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id)).not.toBeNull();
-  return (await page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id))!;
-};
 const out = (page: Page, id: number, d: string) => page.evaluate(([p, s]) => (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p as number, s as string), [id, d] as const);
 const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
 const pane = (page: Page, id: string) => page.locator(`[data-testid="split-pane"][data-session="${id}"]`);
@@ -40,9 +37,7 @@ async function splitWith(page: Page, from: string, pick: string, side: Side = "r
   await expect(pane(page, pick)).toHaveAttribute("data-focused", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("two sessions in a split are one card of two cells side by side, gone from their folder rows; a third stays a row; a cell click focuses that pane", async ({ page }) => {
   await openApp(page);

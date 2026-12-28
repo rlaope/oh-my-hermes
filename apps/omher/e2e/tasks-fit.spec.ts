@@ -2,7 +2,7 @@
 // labels, a pale label's dot shows on light, the repo account chip names a login, and Linear's connect state fills the
 // pane with one primary action. 1280x820 and the 900x600 minimum window, en and ko.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { lineCount } from "./layout-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -74,9 +74,7 @@ const toolbarRows = (page: Page) =>
     return [...rows.values()].map((x) => ({ n: x.n, gap: Math.round(right - x.r) }));
   });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const [w, lang] of [
   [1280, "en"],

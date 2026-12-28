@@ -1,17 +1,11 @@
 // Fit of the settings and tool pages (UI review B): card grids never leave a card alone beside empty slots, card
 // actions line up across a row, and short labels stay whole, at 1280x820 and at the 900x600 minimum window.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { gridRows, lineCount } from "./layout-helpers";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "x1", "checked-result");
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 /** Every row ends on the grid's right edge: a lone last card spans the row instead of leaving empty slots. */
 async function expectFullRows(page: Page, testId: string) {
@@ -20,9 +14,7 @@ async function expectFullRows(page: Page, testId: string) {
   for (const r of rows) expect(r.gap, `${testId} ${JSON.stringify(rows)}`).toBeLessThanOrEqual(1);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const [w, h] of [
   [1280, 820],

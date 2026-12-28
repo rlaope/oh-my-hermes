@@ -1,13 +1,11 @@
 // Model picker: search field (focused on open, compact matching, Up/Down/Enter, Esc) and vendor chips.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "ms1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS; // set to an absolute dir to save picker screenshots
-
-const mock = mockReply(MOCK, "ms1", "checked-result");
 
 const setModelCalls = async () =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[])
@@ -25,9 +23,7 @@ async function openPicker(page: Page) {
 
 const names = (pop: ReturnType<Page["getByTestId"]>) => pop.getByTestId("model-opt").locator(".mp-n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("search is focused on open and filters by model and provider as you type", async ({ page }) => {
   const pop = await openPicker(page);

@@ -3,15 +3,13 @@
 // colours in both themes, an alias (`py`, `sh`) reads as its language, an unknown language stays plain, and the copy
 // control still copies the code as it was written.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   await new Promise<void>((res) => {
     ws.onmessage = (m) => {
       if (JSON.parse(String(m.data)).id === "hl1") res();
@@ -21,9 +19,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<v
   ws.close();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const TS = "export async function load(n: number): Promise<string> {\n  // one try\n  return `got ${n}`;\n}";
 const TEXT = [

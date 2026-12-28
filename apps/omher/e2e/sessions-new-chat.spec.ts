@@ -4,7 +4,7 @@
 // the first message, which goes to the agent as its first prompt, in the folder shown. A draft closes without
 // starting anything.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -53,9 +53,7 @@ async function settle(page: Page) {
   await page.waitForTimeout(400);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of ["dark", "light"] as const) {
   test(`+ opens a New session chat on the last agent and folder; a recent folder, then the first message starts it there (${theme})`, async ({ page }) => {

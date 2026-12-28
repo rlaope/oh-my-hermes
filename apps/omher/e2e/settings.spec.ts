@@ -1,6 +1,7 @@
 // Settings node: model + reasoning pill/popover, the settings view, and the add-bot popover.
-import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { expect, test } from "@playwright/test";
+import { openKamiWithHistory as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,15 +17,7 @@ const mock = mockReply(MOCK, "x1", "checked-result");
 const callsOf = async (op: string) =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op);
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("model pill: single composer model control (none in header), popover lists providers and models with the current one checked", async ({ page }) => {
   await open(page);

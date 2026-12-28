@@ -6,24 +6,16 @@
 //    key (no pointer position) opens it under the row, not at the window's top-left;
 // 5. the handover card opened from a Worktrees row gives the keyboard back to that row when it closes.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "g6", "checked-result");
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
+const mock = mockReply(mockPort(), "g6", "checked-result");
 
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? document.activeElement?.tagName);
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Remove from list on the open bot keeps Settings open", async ({ page }) => {
   await open(page);

@@ -3,11 +3,9 @@
 // `auth add` (the argv shown), Remove behind a confirm, an env row with no Remove, the Hermes < 0.23.5 note, and on a
 // server no Add, Reset or Remove. A plain browser has no desktop shell: `window.__omherPoolHost` records the calls.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "p1", "result");
+const mock = mockReply(mockPort(), "p1", "result");
 
 function installHost() {
   const w = window as any;
@@ -41,9 +39,7 @@ async function openAccounts(page: Page) {
 const rowOf = (page: Page, bot: string, provider: string, label: string) =>
   page.getByTestId(`pool-${bot}`).locator(`[data-testid=pool-row][data-provider="${provider}"]`).filter({ hasText: label });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each bot's pool: rows, in-use mark, priority and source in words; the route says which path Claude takes", async ({ page }) => {
   await openAccounts(page);

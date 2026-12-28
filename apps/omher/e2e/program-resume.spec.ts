@@ -5,15 +5,13 @@
 // has nothing left. A row with no record says nothing; records of rows that are gone are dropped. Settings › Terminal
 // "Programs may ask to restart" (on by default) turned off: no row is told it may ask and no record is read.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
 const SHOTS = process.env.OMHER_SHOTS || "";
-
-const mock = mockAck(MOCK, "x1", "op-only");
 
 type ShellCall = { op: string; id?: number; link?: string; resume?: boolean; data?: string; keep?: string[] };
 const shellCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: ShellCall[] }).__omherShellCalls ?? []) as ShellCall[]);
@@ -47,9 +45,7 @@ async function newShell(page: Page): Promise<string> {
 
 const linkOf = async (page: Page, id: string) => ((await saved(page))?.sessions ?? []).find((s: { id: string }) => s.id === id)?.linkId as string;
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Shell row whose program asked to be restarted names it after a restart, and Resume brings it back once", async ({ page }) => {
   test.setTimeout(60_000);

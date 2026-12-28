@@ -15,14 +15,12 @@
 // Shots: OMHER_SHOTS=<dir> (1440x900) -> sidebar-dark, sidebar-light, plus-menu, many-rows-scroll, terminal-open,
 // threads-chat, terminals-folders-collapsed, bot-reveal-before, bot-reveal-after, sidebar-dark-scrolled (the dock).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
-
-const mock = mockReply(MOCK, "x1", "checked-result");
 
 async function shot(page: Page, name: string, clip?: { x: number; y: number; width: number; height: number }) {
   if (!SHOTS) return;
@@ -236,9 +234,7 @@ async function cutRows(page: Page): Promise<string[]> {
   });
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 test.afterEach(async () => {
   await mock("mock.manual", { bot: "kami", on: false });
 });

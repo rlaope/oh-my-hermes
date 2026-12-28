@@ -4,12 +4,10 @@
 // keeps its record (every other goes), its shell takes it out once as it starts (`resume: true`) and types only the
 // line the shell made, never the program's command; a second restart has nothing left.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
-
-const mock = mockAck(MOCK, "x1", "op-only");
 
 type ShellCall = { op: string; id?: number; link?: string; panel?: string; resume?: boolean; data?: string; keep?: string[] };
 const shellCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: ShellCall[] }).__omherShellCalls ?? []) as ShellCall[]);
@@ -40,9 +38,7 @@ async function openPanel(page: Page) {
   await expect(shown(page)).toContainText("login shell in");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a panel shell may ask under its pane key; the pane put back brings its program back once", async ({ page }) => {
   test.setTimeout(60_000);

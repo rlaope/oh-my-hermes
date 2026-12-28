@@ -4,7 +4,7 @@
 // split shows no drop zone and takes nothing. A split pane's grip (top centre) drags the pane itself to another pane's
 // side, and a click on it opens the pane's menu (zoom, even out, close, each with its key). One pane alone has no grip.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 import { dragGripOnto, dragRowOnto } from "./split-drag-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string };
@@ -26,9 +26,7 @@ async function sessions(page: Page, folders: string[]): Promise<string[]> {
   return ids;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a row dropped on the right half goes right, on the bottom half below; a row in the split moves its pane; Escape cancels", async ({ page }) => {
   await openApp(page);

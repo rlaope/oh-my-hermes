@@ -4,6 +4,7 @@
 // the clipboard are stubbed and record what they were asked.
 import { expect, type Page } from "@playwright/test";
 import { mockAck } from "./bridge-client";
+export { mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 

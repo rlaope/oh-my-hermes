@@ -4,7 +4,7 @@
 // Escape, nothing changes. A folder with no other row offers nothing. In a split the header is the focused pane's
 // grip. The header's x closes the focused pane (the session stays listed), or the lone session as ⌘W does.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 import { dragRowOnto, type Side } from "./split-drag-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string };
@@ -68,9 +68,7 @@ async function pressHeaderOnto(page: Page, host: Locator, side: Side) {
 
 const OTHER: Record<Side, Side> = { left: "right", right: "left", up: "down", down: "up" };
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a lone session's header dragged onto its terminal merges it with the next row of its folder, on every side", async ({ page }) => {
   await openApp(page);

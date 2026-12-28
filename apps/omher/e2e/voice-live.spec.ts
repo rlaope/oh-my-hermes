@@ -3,16 +3,12 @@
 // no container header and Hermes could not read it alone. No device is opened: getUserMedia answers with a tone made in
 // the page (Web Audio), a second of sound and a second of silence in turn, so the pause detection cuts the slices.
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 
-const mock = mockReply(MOCK, "x1", "checked-result");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each live slice from the real recorder is a whole file the browser decodes", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "the fake microphone is Chromium's");

@@ -17,13 +17,12 @@
 //    and the Hand card closed with Escape, Cancel or Open thread, give the keyboard back to the row's or cell's face;
 //    a press outside the card leaves it where that press put it.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dragRowOnto } from "./split-drag-helpers";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "h1", "checked-result");
 
-const mock = mockReply(MOCK, "h1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op?: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => !op || c.op === op);
 
@@ -71,9 +70,7 @@ const KEEPALIVE = [
 ];
 const CLOSING = "Nothing was moved or closed: the folder, its files and any terminal open in it stay as they are. Work there with your own tools.";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a TERMINALS row hands its folder to a bot: the card shows the first message, Open thread sends exactly it", async ({ page }) => {
   await open(page, "/w/gateway-keepalive");

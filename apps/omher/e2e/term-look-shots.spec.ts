@@ -1,19 +1,16 @@
 // Fit checks and shots for Settings > Terminal and a themed terminal (dark and light). The fit checks always run;
 // the shots are written when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { openTerminalSettings as settings } from "./terminal-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { termSample } from "../src/sessions/term/look-sample";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockAck(MOCK, "x1", "with-params");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, theme: string, lang = "en") {
   await page.addInitScript(
@@ -29,12 +26,6 @@ async function open(page: Page, theme: string, lang = "en") {
   );
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("42 passed");
 }
 
 async function terminalClaude(page: Page) {

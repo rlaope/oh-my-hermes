@@ -6,7 +6,7 @@
 // it off: no chip, no ask. Which ports are an agent CLI's own is the shell's call (ports.rs, by the process that holds
 // it); a port number alone hides nothing, so a person's loopback dev server on a high port is a chip.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 type Port = { port: number; wide: boolean; name: string };
 type W = {
@@ -39,9 +39,7 @@ async function startRow(page: Page, cwd: string): Promise<{ id: string; pty: num
 /** What the app asked the opener to open (openApp's `window.open` stub records into `__opened`). */
 const opened = (page: Page) => page.evaluate(() => ((window as unknown as { __opened: unknown[][] }).__opened ?? []).map((a) => String(a[0])));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("chips for a row's ports: hover names the program, a click opens localhost, +N past two", async ({ page }) => {
   await openApp(page);

@@ -2,7 +2,7 @@
 // button, an icon in the middle of its tile, cards that do not touch, and the keyboard back on the button that opened
 // a dialog.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
@@ -29,9 +29,7 @@ const inset = (page: Page, sel: string) =>
     return all.length ? Math.min(...all) : -1;
   }, sel);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Settings › Usage: the words of a quota source stay clear of the segment's edges", async ({ page }) => {
   await settings(page, "usage");

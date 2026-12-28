@@ -5,19 +5,15 @@
 // registry step hands a pick to Settings › Agents. Offline: the saved list is shown with a note.
 // Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default), dark and light at 2x.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-const mock = mockAck(MOCK, "x1", "with-params");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, theme = "dark") {
   await page.addInitScript((t) => {

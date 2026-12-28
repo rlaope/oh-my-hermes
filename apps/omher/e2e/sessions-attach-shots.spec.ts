@@ -1,7 +1,7 @@
 // Shots for the SESSIONS attach work: paste a picture, drop a file, and the sent bubble, in a Claude Code chat.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,9 +15,7 @@ const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures
 
 const mock = mockAck(MOCK, "x1", "op-only");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function running(page: Page, theme: string) {
   await page.addInitScript((t) => {

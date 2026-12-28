@@ -3,13 +3,11 @@
 // measure: list area, whole bot / thread rows and whole session cards at 900 and 760pt windows, with the few-rows
 // seed and the many-rows seed (12 bots x 6 threads, 15 terminals); OMHER_MEASURE=<file> appends them as JSON lines.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { appendFileSync } from "node:fs";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const MEASURE = process.env.OMHER_MEASURE || "";
-
-const mock = mockReply(MOCK, "x1", "checked-result");
 
 const WEB = "/home/you/code/web-app";
 const API = "/home/you/code/api-server";
@@ -103,9 +101,7 @@ function record(label: string, m: unknown) {
   if (MEASURE) appendFileSync(MEASURE, line + "\n");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("measure", () => {
   test.use({ deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });

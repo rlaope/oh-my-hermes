@@ -1,7 +1,8 @@
 // Sounds (Settings › General): four short Web Audio sounds. AudioContext is a counting fake here, so nothing plays
 // on the machine's speakers; the tests count the contexts made and the oscillators started.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory as open, sendComposer as send } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -43,22 +44,9 @@ async function fakeAudio(page: Page, sounds?: "on" | "off") {
 
 const audio = (page: Page) => page.evaluate(() => (window as any).__audio as { made: number; started: number });
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
-async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
 const errorEnd = (bot: string) => mock("mock.emit", { events: [{ event: "turn.end", bot, outcome: "error", error: "boom" }] });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Settings › General: Sounds is on, Play previews the chime, Off disables Play and stays off", async ({ page }) => {
   await fakeAudio(page);

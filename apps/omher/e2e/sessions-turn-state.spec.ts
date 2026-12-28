@@ -4,17 +4,15 @@
 // gets the Ended line with Restart, which starts the program again (Grok: a new conversation); an ended DSH chat's
 // Restart continues DeepSeek Harness's own session.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const SHOT_TAG = process.env.OMHER_SHOT_TAG || "after";
-
-const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; agent?: string; cwd?: string; id?: number; resume?: string; input?: { kind: string } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -43,9 +41,7 @@ async function send(page: Page, text: string) {
   await page.keyboard.press("Enter");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a status after the turn's end leaves the chat idle: Send, no spinner, Ready, no ring", async ({ page }) => {
   await open(page);

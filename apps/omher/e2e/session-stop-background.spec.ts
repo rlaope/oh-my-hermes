@@ -9,17 +9,15 @@
 // person, and the needs strip never ends on a lone " · ". With OMHER_SHOTS=<dir> it writes
 // orch-stop-bg-<tag>-{dark,light}.png (OMHER_SHOT_TAG, default "after").
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "sb1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
-
-const mock = mockAck(MOCK, "sb1", "with-params");
 
 type Call = { op: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -43,9 +41,7 @@ async function session(page: Page, agent: "claude" | "codex", first: string, the
   await page.keyboard.press("Enter");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) {
   test(`with no turn running, Stop beside the background label stops the background subagent and its ask (${theme})`, async ({ page }) => {

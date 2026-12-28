@@ -4,12 +4,10 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "her1", "result");
+const mock = mockReply(mockPort(), "her1", "result");
 
 async function openHer(page: Page) {
   await page.goto("/");
@@ -35,9 +33,7 @@ const NOUS_BYTES = readFileSync(fileURLToPath(new URL("../public/her/nous.vrm", 
 const gpu = (page: Page) =>
   page.evaluate(() => (window as unknown as { __omherHer?: () => { geometries: number; textures: number } }).__omherHer?.() ?? { geometries: -1, textures: -1 });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("her tab has its own icon in the panel's row: the character on top, the small chat under her, filling the tab", async ({ page }) => {
   await openHer(page);

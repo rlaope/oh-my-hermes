@@ -4,17 +4,13 @@
 // agent has its own rewind (Claude Code and Codex). The mock's "/work" sends the events the Claude adapter emitted
 // for a real two-file edit (claude-12-work.jsonl).
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function session(page: Page, agent: "claude" | "codex" | "omh" = "claude", first = "/work") {
   await page.addInitScript(() => {

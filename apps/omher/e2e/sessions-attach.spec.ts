@@ -3,7 +3,7 @@
 // send of a draft carries its files; the sent bubble shows them, also after a reload; a file that cannot be saved
 // sends nothing and keeps the chips. A file dropped on a terminal is saved and its path typed at the prompt.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,9 +18,7 @@ const mock = mockAck(MOCK, "x1", "op-only");
 type Call = { op: string; agent?: string; session?: string; name?: string; size?: number; path?: string; data?: string; input?: { kind: string; text?: string; images?: string[] } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page) {
   await page.addInitScript(() => {

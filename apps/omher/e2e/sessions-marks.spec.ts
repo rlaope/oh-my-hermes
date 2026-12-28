@@ -3,7 +3,7 @@
 // stopped on an error, green when it finished. On the mock host: its terminal takes `after <ms> bell|osc9|progress`
 // and `after <ms> exit [code]`.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -66,9 +66,7 @@ async function type(page: Page, line: string) {
 const row = (page: Page, name: string) => page.locator("[data-testid=session-list] .ss-row").filter({ hasText: name });
 const elsewhere = (page: Page) => page.getByTestId("bot-kami").click();
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a terminal that rings while you are elsewhere says waiting with a warning sign and notifies once; opening it clears that", async ({ page }) => {
   await open(page);

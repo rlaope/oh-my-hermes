@@ -4,7 +4,8 @@
 // already reads. Edit never writes: it opens the bot's main chat with a request in the composer, and nothing is sent
 // (BOUNDARY rule 42). Each section's empty and error states, a bot on another computer, keyboard use, and Korean.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -17,11 +18,6 @@ const pageReads = async (bot: string): Promise<number> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === "bots.page" && c.params.bot === bot).length;
 const submits = async (): Promise<unknown[]> => (await mock("mock.submits")).submits;
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
 /** The row menu's Edit bot: the bot's page in Settings. */
 async function botPage(page: Page, bot: string) {
   await page.getByTestId(`bot-${bot}`).click({ button: "right" });
@@ -30,9 +26,7 @@ async function botPage(page: Page, bot: string) {
   await expect(page.getByTestId("bot-sections")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a bot with everything: persona as plain text, memory entries against their limits, its work", async ({ page }) => {
   await mock("mock.threads", { bot: "kami", threads: [{ title: "Fix the flaky search test", ago: 600 }, { title: "Release notes", ago: 60 }] });

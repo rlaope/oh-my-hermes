@@ -1,21 +1,13 @@
 // A routine that keeps failing folds into one timeline line that counts its runs (demo: the routine history kept
 // piling up in the bot's chat, one line every 30 minutes).
-import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { expect, test } from "@playwright/test";
+import { openKamiWithHistory as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-const mock = mockReply(MOCK, "rf1", "checked-result");
+const mock = mockReply(mockPort(), "rf1", "checked-result");
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("twelve failed runs of one routine read as one line: ×12 and the time range", async ({ page }) => {
   await open(page);

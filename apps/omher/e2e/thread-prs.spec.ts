@@ -9,7 +9,7 @@
 // 5. a peer bot's thread (the mock lists one; the real bridge lists none over SSH) is never read: number, no state.
 // Shots: OMHER_SHOTS=<dir> -> thread-prs-{rows,card,needs}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -90,9 +90,7 @@ async function open(page: Page) {
 const row = (page: Page, id: string) => page.getByTestId(`thread-row-${id}`);
 const notes = (page: Page) => page.evaluate(() => (window as unknown as { __notes: string[] }).__notes.slice());
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each row shows its newest PR: number, state and checks; no gh answer shows the number alone", async ({ page }) => {
   const id = await seed();

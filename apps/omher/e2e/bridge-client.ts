@@ -1,8 +1,8 @@
 // Node-side clients for mock-bridge.mjs. Every call has its own socket, even
 // when a spec reuses the same request ID for several operations.
-import { expect } from "@playwright/test";
+import { expect, type WebSocketRoute } from "@playwright/test";
 
-function openBridge(port: number) {
+export function openBridge(port: number) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=e2e`);
   const opened = new Promise<void>((res, rej) => {
     ws.onopen = () => res();
@@ -42,4 +42,28 @@ export function mockAck(port: number, requestId: string, mode: "op-only" | "with
     });
     ws.close();
   };
+}
+
+/** Read the port when each spec creates its client, including parallel DAG runs. */
+export function mockPort() {
+  return Number(process.env.OMHER_MOCK_PORT || 5308);
+}
+
+/** Keep the hook on the spec's own client, with its request ID and reply checks. */
+export function mockResetHook(mock: (op: string) => Promise<unknown>) {
+  return async () => {
+    await mock("mock.reset");
+  };
+}
+
+/** Forward requests unchanged. Each route can inspect replies by the original operation. */
+export function trackRequests(ws: WebSocketRoute) {
+  const server = ws.connectToServer();
+  const ops = new Map<string, string>();
+  ws.onMessage((raw) => {
+    const msg = JSON.parse(String(raw));
+    ops.set(msg.id, msg.op);
+    server.send(raw);
+  });
+  return { server, ops };
 }

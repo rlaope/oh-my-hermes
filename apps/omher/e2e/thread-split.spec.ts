@@ -7,7 +7,7 @@
 // 3. Keep here moves nothing; a simple answer has no block and opens nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> split-{links,route-card}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,9 +72,7 @@ const SPLIT_ANSWER = [
 ].join("\n");
 const MAIN_ASK = "502 원인 찾고, 릴리스 노트 초안도 써줘";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function splitIntoTwo(page: Page) {
   await setup(page);

@@ -8,6 +8,7 @@
 // peers_hosts); its mode lives in localStorage so a reload keeps it, as the mode file does. The "server" is the mock
 // bridge itself: Check returns its URL, and after Connect the page dials it as it would the forwarded port.
 import { expect, test, type Page } from "@playwright/test";
+import { openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock } from "./term-find-helpers";
@@ -438,11 +439,8 @@ test("a Check that answers after its form is gone closes its link", async ({ pag
 
 /** The ops the page sent to the (server's) mock bridge whose name is `op`, with their params. */
 async function mockCalls(op: string): Promise<{ op: string; params: Record<string, unknown> }[]> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ result: { calls: { op: string; params: Record<string, unknown> }[] } }>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "mc1", op: "mock.calls" }));
@@ -453,11 +451,8 @@ async function mockCalls(op: string): Promise<{ op: string; params: Record<strin
 
 /** A control op to the mock bridge on its own socket (not the page's). */
 async function mockOp(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   await new Promise<void>((res) => {
     ws.onmessage = () => res();
     ws.send(JSON.stringify({ id: "m1", op, ...params }));

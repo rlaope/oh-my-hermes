@@ -5,7 +5,7 @@
 // aloud plays an answer's parts, Stop stops, and a second answer stops the first; a bot on another computer is off with
 // the reason; and the bridge's refusal shows Hermes' own words.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -118,9 +118,7 @@ async function answer(page: Page, text: string) {
   return bubble;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 // Hold a lease reply at the socket so a late failure can be delivered after a new take begins.
 async function holdWarmup(page: Page) {

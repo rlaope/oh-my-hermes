@@ -8,15 +8,11 @@
 // 5. the input trace is off by default; on, typing a known secret into a terminal leaves lines that name the row, the
 //    writer, the byte count and the kinds of the bytes, never the text; it turns itself off after 30 minutes and says so.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "r1", "checked-result");
 
-const mock = mockReply(MOCK, "r1", "checked-result");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type MockReport = { version?: string; system?: { os?: string; version?: string; arch?: string } };
 const PLAIN: MockReport = { version: "1.2.4", system: { os: "macOS", version: "15.6", arch: "aarch64" } };

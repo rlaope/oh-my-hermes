@@ -3,15 +3,13 @@
 // the sidebar list. The world has decoy sessions outside the split, older and newer, so a list neighbour would be
 // a different session than the split's heir.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 import { closeFromSidebar } from "./split-drag-helpers";
 
 type Call = { op: string; id?: number; data?: string };
 type W = { __omherSessions: { startTerminal(a: string, c: string): string; ptyOf(id: string): number | null; getState(): { list: { id: string }[] } }; __omherCloseGraceMs?: number; __omherSessionCalls?: Call[]; __omherShellCalls?: Call[] };
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const start = (page: Page, agent: string, cwd: string) => page.evaluate(([a, c]) => (window as unknown as W).__omherSessions.startTerminal(a, c), [agent, cwd] as const);
 const list = (page: Page) => page.evaluate(() => (window as unknown as W).__omherSessions.getState().list.map((r) => r.id));

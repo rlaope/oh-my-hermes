@@ -3,11 +3,9 @@
 // nothing is printed as text. With Settings > Terminal > Show images off, the add-on is not loaded and the same
 // bytes leave no picture (and still no text). The store is capped at 32 MB a terminal.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** a 1x1 red PNG, as iTerm2's inline image protocol carries it */
 const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";

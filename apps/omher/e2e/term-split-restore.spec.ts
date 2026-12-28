@@ -3,7 +3,7 @@
 // that came back paused show paused in their pane, with Resume, which starts that one in place. Settings › Terminal ›
 // Dim unfocused panes changes how bright the panes without the keyboard are, in TERMINALS and the bottom panel alike.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, usePlatform } from "./term-find-helpers";
+import { mock, usePlatform, mockResetHook } from "./term-find-helpers";
 import { closeFromSidebar, dragRowOnto, openFromSidebar, type Side } from "./split-drag-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string };
@@ -30,9 +30,7 @@ async function split(page: Page, from: string, side: Side, pick: string) {
   await expect(pane(page, pick)).toHaveAttribute("data-focused", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the split comes back after a restart, its layout and sizes kept; paused sessions show paused in their pane and Resume starts one in place", async ({ page }) => {
   await open(page);

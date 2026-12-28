@@ -2,7 +2,7 @@
 // or Shift+Insert is the page's paste, never a ^V or an Insert escape to the program) and the scrollback keys (Cmd+Home
 // / Cmd+End on macOS, Ctrl+Home / Ctrl+End elsewhere). Run once with OMHER_E2E_PLATFORM=Win32 for the Ctrl paths.
 import { expect, test, type Page } from "@playwright/test";
-import { clipWrites, feed, mock, newTerminal, openApp, platformIsMac, settle, typed } from "./term-find-helpers";
+import { clipWrites, feed, mock, newTerminal, openApp, platformIsMac, settle, typed, mockResetHook } from "./term-find-helpers";
 
 const viewport = (page: Page) =>
   page.evaluate(() => {
@@ -18,9 +18,7 @@ const selectAll = (page: Page) =>
     [...w.__omherTerms].find((x) => x.element === host)!.selectAll();
   });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("copy and paste keys: off macOS they are the page's and the program gets none of them; macOS leaves them to xterm (Cmd+C is the menu's)", async ({ page }) => {
   await openApp(page);

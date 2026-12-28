@@ -8,7 +8,7 @@
 // 3. the row menu puts New thread in its own group (icon, divider), the management items below in their old order.
 // Shots: OMHER_SHOTS=<dir> -> thread-entry-{sidebar,picker,menu}-{dark,light}.png (ko)
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -38,9 +38,7 @@ async function created(page: Page) {
   return (await chat.getAttribute("data-thread"))!;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("./ lists ./thread first; ./thread alone opens an empty thread with the composer focused", async ({ page }) => {
   await setup(page);

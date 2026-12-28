@@ -10,16 +10,14 @@
 // 7. Linear: the connect screen names the bot and opens the Apps page for it (no command to copy any more).
 // Shots first (OMHER_SHOTS=<dir>): tasks-bar-dark, tasks-page-github-{dark,light}, tasks-detail, tasks-start-thread.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const REPO = "rlaope/oh-my-hermes";
 const FOLDER = "/home/you/code/oh-my-hermes";
 
-const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -85,12 +83,7 @@ async function setup(page: Page, opts: { theme?: "dark" | "light"; gh?: { instal
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
 }
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 const taskCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherTaskCalls?: any[] }).__omherTaskCalls ?? []));
 
@@ -109,9 +102,7 @@ async function openThreadFolder(page: Page) {
   await row.click();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("shots", () => {
   test.skip(!SHOTS, "OMHER_SHOTS unset");

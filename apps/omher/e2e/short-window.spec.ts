@@ -2,15 +2,13 @@
 // scrolled to and pressed, on a phone and in a desktop window down to its least height (520px); the Room settings
 // popover ends inside the window with Save in reach.
 import { expect, test, type Page } from "@playwright/test";
+import { openBridge } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ ok: boolean }>((res) => {
     ws.onmessage = (m) => {
       const msg = JSON.parse(String(m.data));

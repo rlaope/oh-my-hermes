@@ -4,7 +4,7 @@
 // out as typed. The bubble keeps the text as typed with a monospace pill. A SESSIONS chat keeps its agent's own
 // `/` and `$` menu and never gets this picker.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -29,9 +29,7 @@ async function openFriren(page: Page) {
   await page.getByTestId("composer").click();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("$ mid-message: the picker filters, Enter inserts a pill, Send hoists it to the front as /name", async ({ page }) => {
   await openFriren(page);

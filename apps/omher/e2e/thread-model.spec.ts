@@ -11,14 +11,13 @@
 // 6. a bare /model typed while the thread's turn runs opens that thread's picker and sends nothing.
 // Shots: OMHER_SHOTS=<dir> -> thread-model-{header,picker,narrow}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "tm1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockReply(MOCK, "tm1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Record<string, any>[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op).map((c) => c.params);
@@ -48,9 +47,7 @@ async function openThread(page: Page, thread: string) {
   return page.getByTestId("thread-header");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 test.afterEach(async () => {
   await mock("mock.manual", { bot: "kami", on: false });
 });

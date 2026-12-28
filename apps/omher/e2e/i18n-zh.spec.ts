@@ -2,7 +2,7 @@
 // Chinese with no English UI words left, nothing overflows sideways at the 900px minimum width, <html lang> says
 // zh-CN, a first run picks the system's language, and Enter that commits an IME composition never submits.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -10,9 +10,7 @@ test.use({ colorScheme: "dark" });
 
 const mock = mockAck(MOCK, "z1", "with-params");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function openZh(page: Page) {
   await page.addInitScript(() => localStorage.setItem("omher.lang", "zh"));

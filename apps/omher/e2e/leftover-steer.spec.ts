@@ -1,6 +1,7 @@
 // A steer buffered after the last tool batch comes back in the CLI receipt, not the transcript.
 // The Python contract is tested in test_steer_queue.py; these are the bridge events it emits to the real UI.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { sendComposer as say } from "./chat-actions";
 
 const port = Number(process.env.OMHER_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -15,10 +16,6 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 const calls = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op);
-async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
 const incident = "도구가 끝난 뒤에도 이 메시지를 전달해 주세요";
 
 test.beforeEach(async () => {

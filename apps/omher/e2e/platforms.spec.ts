@@ -4,7 +4,7 @@
 // Hermes' restart command to copy. Nothing on either changes anything. Connected, unknown and "OMH could not say"
 // show nothing on the row.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -36,9 +36,7 @@ async function botPage(page: Page, bot: string) {
   await expect(page.getByTestId("bot-sections")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("connected: the row says nothing and the page lists the platform as connected", async ({ page }) => {
   await page.goto("/");

@@ -2,13 +2,11 @@
 // events (mock `/delegate` sends them in the order the real kami turn did), on after its turn ends; done it folds
 // to "Ran 2 subagents · …". The run name opens that run in Plans. Read-only.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "cs1", "checked-result");
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
-
-const mock = mockReply(MOCK, "cs1", "checked-result");
 
 async function send(page: Page, text: string) {
   await page.goto("/");
@@ -29,9 +27,7 @@ async function openLog(page: Page) {
   return log.getByTestId("fanout-card");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("/delegate: one card, one row per subagent, live then done after the turn ended", async ({ page }) => {
   await send(page, "/delegate two lookups");

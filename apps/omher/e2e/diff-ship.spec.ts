@@ -2,12 +2,10 @@
 // bridge. Each step's result line is what the bridge said; a failure shows git's own words; a protected branch offers
 // no Push.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "s1", "result");
+const mock = mockReply(mockPort(), "s1", "result");
 
 const WRITES = ["panel.commit", "panel.push", "panel.open_pr"];
 const writes = async () => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => WRITES.includes(c.op));
@@ -22,9 +20,7 @@ async function openDiff(page: Page, path: string) {
   await page.getByTestId("panel-diff-pick").selectOption(path);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("commit, push and open a PR, each on its own press, with the result line of each", async ({ page }) => {
   await openDiff(page, "/w/gateway-keepalive");

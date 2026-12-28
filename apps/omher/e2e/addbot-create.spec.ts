@@ -7,7 +7,7 @@
 // "Create and make another" keeps role and style and picks the next face; a double click creates once. Screenshots
 // dark and light at 1280x800 and 1024x700.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -63,9 +63,7 @@ async function contrast(page: Page, selector: string): Promise<number[]> {
   }, selector);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("B0: the Add-bot popover fits the window", () => {
   test.use({ viewport: { width: 1280, height: 600 } });

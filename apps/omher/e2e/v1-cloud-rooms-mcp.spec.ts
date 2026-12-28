@@ -3,15 +3,11 @@
 // 1B: Multi-Bot Rooms live member editing preserving prior message history & disabled state while busy
 // 1C: Unified live MCP management in AppsPage (live status badges, configured server card, tool probe, Reload MCP)
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-const mock = mockReply(MOCK, "x1", "checked-result");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("1A: Hermes Cloud machines auto-discover in Settings, sidebar, and Cmd+N launcher with Wake and Connect", async ({ page }) => {
   await mock("mock.cloud", {

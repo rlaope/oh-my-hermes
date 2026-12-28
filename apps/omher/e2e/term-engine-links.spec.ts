@@ -3,12 +3,10 @@
 // opened); a plain click does not; an address with credentials or another scheme does nothing; the hover says which
 // key to hold; the bell and OSC 9 / OSC 777 still reach xterm's parser with the add-ons loaded.
 import { expect, test } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp, opened, pointAt, settle } from "./term-find-helpers";
+import { feed, mock, modKey, newTerminal, openApp, opened, pointAt, settle, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const URL_OK = "https://example.com/x";
 

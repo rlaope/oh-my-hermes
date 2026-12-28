@@ -6,9 +6,8 @@
 // the row says so. One shell only: no chevron.
 // Shots: OMHER_SHOTS=<dir> -> kshell-menu-{dark,light}.png, kshell-setting-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { mock, usePlatform } from "./term-find-helpers";
+import { captureShots } from "./screenshots";
+import { mock, usePlatform, mockResetHook } from "./term-find-helpers";
 import { openFromSidebar, sidebarEntry } from "./split-drag-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -21,12 +20,7 @@ const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][
 const rows = (page: Page) => page.locator("[data-testid=session-list] .ss-row");
 const mac = (page: Page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function open(page: Page, o: { theme?: "dark" | "light"; shells?: unknown[] } = {}) {
   await usePlatform(page);
@@ -61,9 +55,7 @@ const openTerm = async (page: Page) => {
   return id;
 };
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Shell ▸ lists this computer's shells, the default marked; picking zsh/fish sends only its id; the plain Shell sends none", async ({ page }) => {
   await open(page);

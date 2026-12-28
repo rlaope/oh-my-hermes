@@ -1,6 +1,6 @@
 // Shell: sidebar, timeline bubbles, composer send/stop, theme, header right side, screenshots.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,9 +29,7 @@ async function open(page: Page) {
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("sidebar lists the mock bots and search filters them", async ({ page }) => {
   await open(page);

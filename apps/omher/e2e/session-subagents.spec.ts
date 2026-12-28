@@ -4,7 +4,7 @@
 // Claude adapter emitted for a real run (src-tauri/tests/fixtures/real/claude-9-*.jsonl). Read-only: nothing in
 // these views assigns, steers or stops a subagent.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -37,9 +37,7 @@ async function session(page: Page, first: string) {
   await page.keyboard.press("Enter");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("two subagents in parallel: one card, one row each, live then answered", async ({ page }) => {
   await session(page, "/subagents");

@@ -2,11 +2,9 @@
 // "<bot> · <watch>", unread 1, one Dock badge call; a silent run leaves nothing; 40 answers that came in while
 // omher was closed -> one summary notification and unread 40. "Not useful" sends exactly one chat message.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "w1", "result");
+const mock = mockReply(mockPort(), "w1", "result");
 
 /** Notifications and Dock badge calls are recorded; kami is open, friren is listed but not open. `seen`: when the
  *  person last saw friren's automation answers (unix s), or none recorded. */
@@ -46,9 +44,7 @@ const notes = (page: Page) => page.evaluate(() => (window as any).__notes.map((n
 const badgeCalls = (page: Page) => page.evaluate(() => [...(window as any).__badgeCalls]);
 const unread = (page: Page, bot: string) => page.getByTestId(`bot-${bot}`).getByTestId("unread");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a hit on a bot that is not open: one notification, unread 1, one badge call; click opens that bot", async ({ page }) => {
   await setup(page);

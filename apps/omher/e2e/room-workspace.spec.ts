@@ -3,7 +3,7 @@
 // Workbenches strip, sidebar board summary, empty /dag quick-fill, and split toggle persistence).
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -15,9 +15,7 @@ const ASKS: Record<string, { omher: Record<string, any> }> = JSON.parse(
 
 const mock = mockReply(MOCK, "rw1", "checked-result");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("room factory workspace renders memory rules, 5-column board, inline approval, lineage, and workbenches", async ({ page }) => {
   await mock("mock.memorySeed", {

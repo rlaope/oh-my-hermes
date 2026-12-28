@@ -1,11 +1,9 @@
 // The Room header and the New bot dialog on a phone (a 390px and a 320px touch window): every control is on the screen,
 // takes a tap at its own centre and lies on no other control.
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "pp1", "checked-result");
+const mock = mockReply(mockPort(), "pp1", "checked-result");
 
 async function phone(browser: Browser, page: Page, width: number, lang: string): Promise<Page> {
   await page.goto("/");
@@ -46,9 +44,7 @@ const faults = (page: Page, sel: string) =>
     return out;
   }, sel);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
   test(`the Room header fits a ${width}px phone (${lang}): every action is reachable`, async ({ page, browser }) => {

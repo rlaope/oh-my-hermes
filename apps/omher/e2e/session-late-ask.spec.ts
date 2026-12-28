@@ -5,18 +5,16 @@
 // with its answer. With OMHER_SHOTS=<dir> it also writes orch-late-ask-<tag>-{dark,light}.png (OMHER_SHOT_TAG,
 // default "after") of the live card.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { answer } from "./answer";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "la1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
-
-const mock = mockAck(MOCK, "la1", "with-params");
 
 type Call = { op: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -53,9 +51,7 @@ async function lateAsk(page: Page, theme: "dark" | "light", shot = false) {
   return card;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) {
   test(`a background subagent's ask after the turn ended reaches the person and the answer reaches the agent (${theme})`, async ({ page }) => {

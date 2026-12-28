@@ -11,15 +11,11 @@
 //    here.
 // A real computer cannot be reached from a test: the shell's scripts, copy and checks are covered by conv_move.rs.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Rec = { id: string; agent: string; status: string; error?: string; on?: string; agentSession?: string; moved?: { conv: string; cwd: string }; resumeFailed?: boolean; moving?: string };
 type Call = { op: string; id?: number; on?: string; link?: string; conv?: string; pty?: number | null; moved?: { conv: string; cwd: string }; agent?: string; resume?: string; sessionId?: string };

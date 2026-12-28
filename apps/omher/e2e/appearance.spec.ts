@@ -1,5 +1,7 @@
 // Appearance: colour sets, bubble styles and text size change the chat live and are remembered.
 import { expect, test, type Page } from "@playwright/test";
+import { openBridge } from "./bridge-client";
+import { openKamiWithHistory as open } from "./chat-actions";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,11 +12,8 @@ const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 test.use({ colorScheme: "dark" });
 
 async function mock(op: string): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<any>((res) => {
     ws.onmessage = (m) => {
       const msg = JSON.parse(String(m.data));
@@ -24,12 +23,6 @@ async function mock(op: string): Promise<any> {
   });
   ws.close();
   return reply.result;
-}
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
 }
 
 const css = (page: Page, testId: string, prop: string) =>

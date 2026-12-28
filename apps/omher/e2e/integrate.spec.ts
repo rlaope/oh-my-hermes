@@ -11,15 +11,13 @@
 // - maximised Plans: the graph starts at the plan title's x
 // Shots (first): OMHER_SHOTS=<dir> -> integrate-{sidebar-dark,sidebar-light,thread-with-harness,terminal}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "ig1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || process.env.OMHER_SHOTS_DIR || "";
-
-const mock = mockReply(MOCK, "ig1", "checked-result");
 
 async function setup(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
@@ -67,9 +65,7 @@ async function seed(page: Page) {
   return { notes, nightly, slack, docs, og };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 test.afterEach(async () => {
   await mock("mock.manual", { bot: "kami", on: false });
 });

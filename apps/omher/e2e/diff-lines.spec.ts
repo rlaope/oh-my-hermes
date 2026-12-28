@@ -3,18 +3,14 @@
 // both, a removed line the old one, an added line the new one), a thin rule between the hunks, and a line's text is
 // the line alone. Checked at the chat's narrow width, in dark and light.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || process.env.OMHER_SHOTS_DIR || "";
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function openDiff(page: Page, theme: "dark" | "light") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);

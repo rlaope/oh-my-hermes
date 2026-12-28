@@ -2,11 +2,10 @@
 // focuses the textarea, sends the full structured context block to the agent, and renders as a collapsible chip
 // inside the user's chat bubble (raw details collapsed by default, toggled on click).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "x1", "checked-result");
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 const submits = async (): Promise<{ bot: string; session_id: string; text: string }[]> => (await mock("mock.submits")).submits;
 
@@ -34,11 +33,6 @@ const CARD_TITLE = {
   selector: "#pricing-title",
 };
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
 async function attachPick(page: Page, pick: Record<string, unknown>) {
   const ok = await page.evaluate(async (p) => {
     const mod = await import("/src/preview/attachedElements.ts");
@@ -47,9 +41,7 @@ async function attachPick(page: Page, pick: Record<string, unknown>) {
   expect(ok).toBe(true);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("composer design chips attach, focus, remove via button & Backspace, send full context, and bubble toggles details", async ({ page }) => {
   await open(page);

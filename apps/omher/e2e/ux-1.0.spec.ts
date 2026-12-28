@@ -2,12 +2,10 @@
 // panel speaks the UI language (its time words, a routine's cadence and last run), a bot with nothing elsewhere gets
 // no note about Slack threads it does not have, and Settings shows whole names (the in-use model, a profile id).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "u1", "checked-result");
+const mock = mockReply(mockPort(), "u1", "checked-result");
 
 async function open(page: Page, lang?: string) {
   if (lang) await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
@@ -15,9 +13,7 @@ async function open(page: Page, lang?: string) {
   await expect(page.getByTestId("bot-kami")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a search with no bot shows its one line between the search and TERMINALS, not under TERMINALS", async ({ page }) => {
   await open(page);

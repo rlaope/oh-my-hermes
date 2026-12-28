@@ -2,7 +2,7 @@
 // a terminal command's `# comment` is its title with the command one click away, a failed step says why in one line
 // and whether the turn went on, and a parallel batch's steps keep their own times. `/steps` is a long working turn.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -17,9 +17,7 @@ async function send(page: Page, text: string) {
   await page.getByTestId("composer").press("Enter");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a finished turn folds runs of one tool, names commands by their comment, and says what failed", async ({ page }) => {
   await send(page, "/steps make the capture script");

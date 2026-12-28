@@ -6,23 +6,16 @@
 // Opened from outside (the OS hands omher the link): that session opens; an unknown one says so and opens nothing.
 // Shots: OMHER_SHOTS=<dir> -> term-link-{menu,copied,chip}-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { newTerm } from "./terminal-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "tl1", "result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const FOLDER = "/home/you/code/web-app";
 const LINK = /^omher:\/\/terminal\/[a-z2-7]{10}$/;
 
-const mock = mockReply(MOCK, "tl1", "result");
-
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function open(page: Page, theme?: "dark" | "light") {
   await page.addInitScript(
@@ -42,24 +35,11 @@ async function open(page: Page, theme?: "dark" | "light") {
   await expect(page.getByTestId("bot-kami")).toBeVisible();
 }
 
-async function newTerm(page: Page, agent: string): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
-}
-
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null"));
 const linkOf = (page: Page, id: string) => page.evaluate((i) => (window as unknown as { __omherSessions: { linkOf(id: string): string | null } }).__omherSessions.linkOf(i), id);
 const clip = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each TERMINALS session gets its own link id, saved with it and the same after a restart", async ({ page }) => {
   await open(page);

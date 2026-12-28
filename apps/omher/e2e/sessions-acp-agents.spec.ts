@@ -6,7 +6,7 @@
 // gives its whole install line as copyable text. An installed agent that is not signed in ends in one plain line
 // with its own sign-in command and Open in Terminal, never a raw error or a field that takes a key.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { INSTALL } from "../src/sessions/agents";
 
@@ -18,13 +18,9 @@ const shellList: { id: string; install: string }[] = JSON.parse(readFileSync(new
 /** An agent's install line: a built-in's, or its row's in the shell's list (0.2.8's text for the five). */
 const install = (a: string) => (INSTALL as Record<string, string>)[a] ?? shellList.find((r) => r.id === a)!.install;
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; agent?: string; cwd?: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));

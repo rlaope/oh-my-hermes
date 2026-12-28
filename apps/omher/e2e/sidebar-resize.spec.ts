@@ -2,12 +2,10 @@
 // goes back to the usual width (248px); the main column and right panel keep their room (including panelMax and narrow
 // overlay viewports); ←/→ on the focused handle step cleanly even during transitions. No bridge call is made.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "r1", "result");
+const mock = mockReply(mockPort(), "r1", "result");
 
 const width = async (page: Page) => Math.round((await page.getByTestId("sidebar").boundingBox())?.width ?? 0);
 const panelWidth = async (page: Page) => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0);
@@ -30,9 +28,7 @@ async function dragBy(page: Page, dx: number) {
   await page.mouse.up();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("drag the sidebar's edge wider and narrower, it stays after a reload, and double-click resets it", async ({ page }) => {
   await openApp(page);

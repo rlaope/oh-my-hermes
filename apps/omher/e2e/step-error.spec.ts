@@ -4,18 +4,14 @@
 // toggle shows the text as it came. A step that worked has no chip; a failed step whose end carried no text is marked
 // but does not open.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || process.env.OMHER_SHOTS_DIR || "";
 
-const mock = mockAck(MOCK, "x1", "op-only");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function failedTurn(page: Page, theme: "dark" | "light") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);

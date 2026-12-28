@@ -9,13 +9,11 @@
 // the login shell, as before. The mock's Claude Code keeps what it wrote in this page's storage
 // (`__omherMockClaudeConvs`) and refuses `--resume` of a conversation it never wrote, as the real one does.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; agent?: string; cwd?: string; resume?: string; sessionId?: string; account?: string };
 type Saved = { id: string; agent: string; agentSession?: string; running?: boolean; failed?: boolean; resumeFailed?: boolean; used?: boolean; account?: string };
@@ -110,9 +108,7 @@ async function openRow(page: Page, id: string) {
   await expect(page.getByTestId("session-ended")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Claude Code terminal whose conversation cannot be continued after a restart stays Claude Code, ended, and Restart continues it", async ({ page }) => {
   await open(page);

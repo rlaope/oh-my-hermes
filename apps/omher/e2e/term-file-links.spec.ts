@@ -5,12 +5,10 @@
 // file that could run, and does nothing for a missing path, in a terminal that reaches another computer, or with
 // Settings › Terminal "Open file paths" off.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle } from "./term-find-helpers";
+import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const DIR = "/home/you/code/web-app";
 type Call = { op: "probe" | "open"; path: string; cwd: string | null; act: string | null };

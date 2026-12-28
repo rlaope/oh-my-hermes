@@ -9,26 +9,16 @@
 // Shots: OMHER_SHOTS=<dir> -> agy-plus-menu-{dark,light}.png, agy-plus-missing-{dark,light}.png,
 // agy-settings-agents-{dark,light}.png, agy-term-row-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
-const mock = mockAck(MOCK, "x1", "op-only");
+test.beforeEach(mockResetHook(mock));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function open(page: Page, installed: string[], theme: "dark" | "light" = "dark") {
   await page.addInitScript(

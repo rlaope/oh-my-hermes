@@ -5,9 +5,10 @@
 // program's. Off closes as before. Run once with OMHER_E2E_PLATFORM=Win32 for the Ctrl paths.
 // Shots (dark and light) when OMHER_SHOTS=<dir>: kclose-toast-dark.png, kclose-toast-light.png.
 import { expect, test, type Page } from "@playwright/test";
+import { ptyOf } from "./terminal-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { mock, openApp, platformIsMac, type OpenOpts } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, type OpenOpts, mockResetHook } from "./term-find-helpers";
 import { closeFromSidebar } from "./split-drag-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -27,10 +28,6 @@ type SessionCall = { op: string; session?: string };
 
 const S = (page: Page) => page.evaluateHandle(() => (window as unknown as { __omherSessions: Sessions }).__omherSessions);
 const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.startTerminal("shell", c), cwd);
-const ptyOf = async (page: Page, id: string) => {
-  await expect.poll(() => page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id)).not.toBeNull();
-  return (await page.evaluate((i) => (window as unknown as { __omherSessions: Sessions }).__omherSessions.ptyOf(i), id))!;
-};
 const ids = (page: Page) => page.evaluate(() => (window as unknown as { __omherSessions: Sessions }).__omherSessions.getState().list.map((r) => r.id));
 const out = (page: Page, id: number, d: string) => page.evaluate(([p, s]) => (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p as number, s as string), [id, d] as const);
 const shellCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: ShellCall[] }).__omherShellCalls ?? []));
@@ -53,9 +50,7 @@ async function shell(page: Page, cwd: string): Promise<string> {
 /** Close session `id` from TERMINALS: its row's x, or Close in its split cell's menu. */
 const closeRow = (page: Page, id: string) => closeFromSidebar(page, id);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a closed row's program keeps running for the undo window; Undo puts the same terminal back where it was", async ({ page }) => {
   await app(page);

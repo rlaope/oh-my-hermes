@@ -11,7 +11,7 @@
 // "after"), each before the first assertion on the new parts, so the same spec on the unfixed tree writes the
 // before shots.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -147,9 +147,7 @@ const parts = (page: Page) =>
 const WIDTHS = [900, 1100, 1280, 1440];
 const CELLS = [false, true].flatMap((open) => WIDTHS.map((width) => ({ width, open })));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) {
   test(`work that only waits for the person is not called running; a command or a running subagent beside it is (${theme})`, async ({ page }) => {

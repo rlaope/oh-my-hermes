@@ -9,11 +9,9 @@
 //   3. Parked then shown: the screen equals a never-parked twin's, for each program's drawing style.
 // Chromium (Playwright's headless shell) on the mock host; nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; cols?: number; rows?: number };
 const resizes = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []).filter((c) => c.op === "resize"));

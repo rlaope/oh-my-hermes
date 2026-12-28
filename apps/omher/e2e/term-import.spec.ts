@@ -3,7 +3,8 @@
 // open terminal draws with (and it outlives a restart), a font that is not installed leaves the font as it was, a
 // profile that cannot be read is greyed out, and the button is macOS's only. Shots when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { openTerminalSettings as settings } from "./terminal-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,9 +13,7 @@ const SHOTS = process.env.OMHER_SHOTS ? join(process.env.OMHER_SHOTS) : "";
 
 const mock = mockAck(MOCK, "x1", "with-params");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, { platform = "MacIntel", theme = "dark" }: { platform?: string; theme?: string } = {}) {
   await page.addInitScript(
@@ -40,12 +39,6 @@ async function terminalClaude(page: Page) {
   await page.getByTestId("session-choose").click();
   await page.getByTestId("session-agent-claude").click();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
-}
-
-async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("42 passed");
 }
 
 /** The theme background and font of the terminal inside `scope` (the dev build's hook on every xterm). */

@@ -4,7 +4,7 @@
 // syllable is sent as the next one starts, before the program's echo moves the cursor, so the new preview sat on the
 // cell where that syllable was then drawn and hid it, and jumped two cells right on the next keystroke.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -12,9 +12,7 @@ test.use({ colorScheme: "dark", viewport: { width: 1280, height: 820 } });
 
 const mock = mockAck(MOCK, "x1", "op-only");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function shell(page: Page) {
   await page.addInitScript(() => {

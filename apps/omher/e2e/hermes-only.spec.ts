@@ -5,15 +5,13 @@
 // runs the same installer and the row then reads oh-my-hermes, (4a) a third first-run card recommends it,
 // (5) Plans says what is missing in plain words, (6) the new strings come in every language.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<{ calls?: { op: string; params: Record<string, unknown> }[] }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ result: unknown }>((res) => {
     ws.onmessage = (m) => {
       const msg = JSON.parse(String(m.data));
@@ -25,9 +23,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<{
   return reply.result as { calls?: { op: string; params: Record<string, unknown> }[] };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Plan = { exit: number; lines: string[]; hold?: boolean };
 

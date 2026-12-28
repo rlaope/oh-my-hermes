@@ -9,7 +9,7 @@
 // still wraps inside the bubble. A Korean reply keeps its words whole in any UI language (the bubble says lang="ko").
 // Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default).
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -29,9 +29,7 @@ const mock = mockAck(MOCK, "tw1", "with-params");
 
 test.use({ colorScheme: "dark" });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, lang: string) {
   await page.addInitScript((l) => {

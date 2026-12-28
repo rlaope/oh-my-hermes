@@ -3,12 +3,10 @@
 // Cancel (or Esc) sends nothing. With bracketed paste on, or the setting off, it goes straight through. The same
 // guard covers the right-click paste and the bottom panel's terminals, and Settings > Terminal has the switch.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp, settle, typed } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, settle, typed, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const THREE = "echo one\necho two\necho three";
 const confirm = (page: Page) => page.getByTestId("term-paste-confirm");

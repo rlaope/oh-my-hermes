@@ -7,14 +7,12 @@
 // on the name field, cancels on Esc, hides the command behind Show command, sends one `bots.delete` and the bot leaves the
 // sidebar; it is never offered for `default`; a pending step left by an earlier New bot still retries once.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "c1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS_DIR || "test-results/bot-life-shots";
-
-const mock = mockReply(MOCK, "c1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -31,9 +29,7 @@ async function botPage(page: Page, bot: string) {
   await expect(page.getByTestId("bot-sections")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Change role sends the bot one message and writes nothing", async ({ page }) => {
   await botPage(page, "friren");

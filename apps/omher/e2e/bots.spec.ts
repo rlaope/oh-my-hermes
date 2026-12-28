@@ -1,6 +1,7 @@
 // Bots: rename, change the picture, and look through every bot (Settings → All bots / bot page).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,11 +21,6 @@ const mock = mockReply(MOCK, "x1", "checked-result");
 const callsOf = async (op: string) =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op);
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
 async function botPage(page: Page, name = "kami") {
   await page.getByTestId("nav-settings").click();
   await page.getByTestId(`settings-nav-bot-${name}`).click();
@@ -33,9 +29,7 @@ async function botPage(page: Page, name = "kami") {
 
 test.use({ colorScheme: "dark" });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("rename: pencil, type, Enter saves; the new name shows everywhere and the profile id stays", async ({ page }) => {
   await open(page);

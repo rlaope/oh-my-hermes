@@ -3,13 +3,12 @@
 // Settings switch, stand still under reduced motion, and act out a node failing, being retried and finishing as the
 // mock's plan steps through those states.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { blobPlan, BLOB_BOT, BLOB_RUN, type PlanNode } from "./blob-plan";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "b1", "checked-result");
 
-const mock = mockReply(MOCK, "b1", "checked-result");
 const setPlan = (nodes: PlanNode[]) => mock("mock.runSet", { bot: BLOB_BOT, run: blobPlan(nodes) });
 
 async function mod(page: Page) {
@@ -30,9 +29,7 @@ async function openPlans(page: Page) {
 const reread = (page: Page) => page.locator(".pn-ref").click();
 const scene = (page: Page) => page.getByTestId("panel-blobs");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("with room under a short plan: blobs, and with one node running an aura; never over the content, never scrolling it", async ({ page }) => {
   await setPlan([["draft", "running"]]);

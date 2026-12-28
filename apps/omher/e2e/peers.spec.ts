@@ -9,14 +9,13 @@
 // 5. folder chats and Restart refuse a bot on another computer; Settings › Remote machines removes one after asking.
 // Shots (dark and light, animations off): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "envelope");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockReply(MOCK, "x1", "envelope");
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).result.calls;
 
 async function shot(page: Page, name: string) {
@@ -48,9 +47,7 @@ async function attachMini(page: Page, label = "Mac mini") {
   await expect(page.locator('button.bot[data-testid$=":mini"]')).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("sidebar + → Connect over SSH: suggestions, Check, the exact command, Cancel first, then Connect", async ({ page }) => {
   await open(page);

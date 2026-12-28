@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 import { dragRowOnto, openFromSidebar } from "./split-drag-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -48,9 +48,7 @@ async function twoClaudes(page: Page): Promise<[string, string]> {
   return [a, b];
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("on a split of two Claude Code shells the header's panel button opens what the focused one runs; a focus switch follows it", async ({ page }) => {
   test.setTimeout(60_000);

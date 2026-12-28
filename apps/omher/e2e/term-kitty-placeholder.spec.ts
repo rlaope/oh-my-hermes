@@ -4,11 +4,9 @@
 // each cell of the overlay holds that quarter's colour, not blank and not a half-block mosaic. A Kitty picture placed
 // at the cursor (no U=1) still goes to xterm's image add-on, and with Show images off nothing is kept or painted.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const ID = 0x8000 + 4242; // inside Hermes' _IMAGE_ID_BASE span
 const COLOURS = { tl: [230, 20, 20], tr: [20, 200, 40], bl: [30, 60, 230], br: [240, 210, 0] } as const;

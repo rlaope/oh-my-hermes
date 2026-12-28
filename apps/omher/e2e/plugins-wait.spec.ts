@@ -3,25 +3,17 @@
 // with Retry, and the page reads again by itself, once, when the bot comes online or the bridge comes back; one
 // bridge-side install (plugin.added + plugins.update) is one read, and writes made while a read runs queue one more;
 // an action's error stays with its bot; no bot yet and the bridge away each say so.
-import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { expect, test } from "@playwright/test";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook, trackRequests } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "x1", "checked-result");
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 const lists = async (bot: string): Promise<number> =>
   ((await mock("mock.calls")).calls as { op: string; params: { bot?: string } }[]).filter((c) => c.op === "plugins.list" && c.params.bot === bot)
     .length;
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a slow first read says what it waits for and how long, then shows the list", async ({ page }) => {
   await mock("mock.pluginsList", { ms: 7000 });
@@ -156,13 +148,7 @@ test("writes made on the page while a read runs queue one more read, not one eac
 test("no bot yet says so, then the list loads once bots arrive", async ({ page }) => {
   let none = true;
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (none && ops.get(msg.id) === "bots.list" && msg.ok) {

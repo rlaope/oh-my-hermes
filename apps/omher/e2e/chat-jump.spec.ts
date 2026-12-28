@@ -4,6 +4,7 @@
 // message stays as one muted line at the top; a click brings the bubble back, and it goes when the bubble is in view.
 // Shots (dark/light): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, trackRequests } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, usePlatform } from "./term-find-helpers";
@@ -12,9 +13,7 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const ASK = "Walk me through the whole retry design, every piece of it";
 const LONG = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}: the retry layer keeps one budget per upstream and backs off with jitter.`).join("\n\n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
 const gap = (page: Page) => tl(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
@@ -334,13 +333,7 @@ for (const [how, mode, key] of [["queued with Ctrl+Enter", "accept", "Control+En
 /** Holds or refuses the bridge's answers to one op while `on` says so. */
 async function onReply(page: Page, op: string, act: (msg: Record<string, unknown>, pass: () => void) => void) {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) !== op) return ws.send(raw);

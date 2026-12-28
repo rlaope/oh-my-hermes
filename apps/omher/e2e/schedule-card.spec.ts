@@ -1,14 +1,13 @@
 // One approval card for several scheduled jobs (Hermes v1.1.0): each job has a checkbox, an allow sends the ticked
 // ones and nothing else can allow the card.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { join } from "node:path";
 import { answer } from "./answer";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.CARDS_SHOTS || "test-results";
 
-const mock = mockReply(MOCK, "x1", "checked-result");
 const answers = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "approval.respond").map((c: any) => c.params);
 
 async function ask(page: Page) {
@@ -21,9 +20,7 @@ async function ask(page: Page) {
   return { card, request_id, allow: card.getByRole("button", { name: "Allow selected" }), deny: card.getByRole("button", { name: "Deny" }) };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the ticked jobs are allowed, by keyboard, and stay ticked as left across chats and a reload", async ({ page }) => {
   const { card, request_id, allow } = await ask(page);

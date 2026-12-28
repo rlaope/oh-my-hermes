@@ -3,6 +3,7 @@
 // Bubbles, the one progress line, an approval card answered, Esc = the agent's interrupt, the model button,
 // the Terminal toggle, and close stopping the agent.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,11 +15,8 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 test.use({ colorScheme: "dark" });
 
 async function mock(op: string): Promise<{ calls?: { op: string; params: Record<string, unknown> }[] }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const out = await new Promise<{ result?: { calls?: { op: string; params: Record<string, unknown> }[] } }>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "x1", op }));
@@ -63,9 +61,7 @@ async function settle(page: Page) {
   await page.waitForTimeout(350);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Claude Code opens as a chat: bubbles, one progress line, no terminal", async ({ page }) => {
   await open(page);

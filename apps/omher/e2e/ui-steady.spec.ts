@@ -2,25 +2,18 @@
 // refresh, and a refresh with data already on screen never flashes "Loading…" or an empty list.
 // Every case here failed on a5ee635a7 (the base of the omher work-status PR).
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory as openKami } from "./chat-actions";
 import { dockPanel } from "./panel-dock";
-import { mock } from "./term-find-helpers";
+import { mock, mockResetHook } from "./term-find-helpers";
 import { motionDone } from "./motion";
 
 const DEMO_RUN = "dag:20261110_091904_d4a1c7e2/docs-dark-mode";
 
 const LONG = Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: the retry layer keeps one budget per upstream and backs off with jitter.`).join("\n\n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const tl = (page: Page) => page.getByTestId("timeline");
-
-async function openKami(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
 
 /** A finished turn with `n` command steps and the view at the bottom. */
 async function finishedTurn(page: Page, n: number, answer = "All checks ran.", split = false) {

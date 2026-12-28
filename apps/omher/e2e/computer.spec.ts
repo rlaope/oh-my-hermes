@@ -3,11 +3,9 @@
 // grant is missing), each bot's computer_use switch flipped with only the bot and on/off sent and the state read back,
 // a failed flip showing Hermes' words, and a bot on another computer off with its reason.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "x1", "checked-result");
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -22,9 +20,7 @@ async function openComputer(page: Page) {
   await expect(page.getByTestId("computer")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("no driver: Install runs Hermes' install and the page reads the computer again", async ({ page }) => {
   await mock("mock.computer", { status: { installed: false, version: null, ready: null, accessibility: null, screen_recording: null, checks: [] } });

@@ -1,7 +1,8 @@
 // Activity line: the action and elapsed time are visible without hovering. Arguments stay out of that line.
 // Tool calls never get their own timeline rows. A turn that ran no tool leaves no line.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -11,12 +12,6 @@ test.use({ colorScheme: "dark" });
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.emit). */
 const mock = mockReply(MOCK, "x1", "checked-result");
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
 
 /** Record fast changes to the visible action and its separate hover tip. */
 async function recordTexts(page: Page) {
@@ -42,9 +37,7 @@ async function send(page: Page, text: string) {
   await box.press("Enter");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("live actions and elapsed time are visible before hover, arguments and skills have separate details", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });

@@ -13,15 +13,14 @@
 // 8. ko/ja/zh: no raw keys.
 // Shots: OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after (bot-restart-<what>-<tag>-<theme>.png).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -52,9 +51,7 @@ async function menuOf(page: Page, bot: string) {
   return menu;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of ["dark", "light"] as const) {
   test(`the row menu has Restart under Edit, in the house style (${theme})`, async ({ page }) => {

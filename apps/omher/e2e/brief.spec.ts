@@ -3,11 +3,10 @@
 // Automations row says when it speaks ("When something needs you") instead of "every 15m", and the app never adds a
 // job for it itself (no automations.add).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "u1", "checked-result");
 
-const mock = mockReply(MOCK, "u1", "checked-result");
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (prefix: string): Promise<Call[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op.startsWith(prefix));
@@ -23,9 +22,7 @@ async function open(page: Page) {
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("one notice after the briefing is set up; Turn off pauses that job", async ({ page }) => {
   await open(page);

@@ -18,12 +18,11 @@
 //      the twin.
 // Chromium (Playwright's headless shell) on the mock host; nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, newTerminal, openApp } from "./term-find-helpers";
+import { show } from "./terminal-actions";
+import { mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 import { S, webkit2Set } from "./ime-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Flow = { op: "feed" | "ack"; id: number; bytes: number };
 type Call = { op: string; id?: number };
@@ -34,11 +33,6 @@ const sum = (steps: Flow[], op: Flow["op"], id: number) => steps.filter((f) => f
 const fast = (page: Page) =>
   page.evaluate(() => (window as unknown as { __omherPark: { set(l: object): void } }).__omherPark.set({ hiddenMs: 200, idleMs: 200, sweepMs: 100 }));
 const parkedCount = (page: Page) => page.evaluate(() => (window as unknown as { __omherPark: { parked(): number } }).__omherPark.parked());
-
-const show = async (page: Page, id: string) => {
-  await page.getByTestId(`session-${id}`).locator(".ss-open").click();
-  await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", id);
-};
 
 /** A new terminal session. Its element (where xterm opens, and where a parked one is made again) is tagged with the
  *  session id, so the terminal can be found whichever xterm it is now. */

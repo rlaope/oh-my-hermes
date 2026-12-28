@@ -3,7 +3,7 @@
 // a terminal without the keyboard, or long after the last key, is refused with a note; Settings › Terminal › Programs
 // may copy turns it off for terminals already open. The bottom panel's terminals do the same.
 import { expect, test, type Page } from "@playwright/test";
-import { clipWrites, feed, mock, newTerminal, openApp, settle, typed } from "./term-find-helpers";
+import { clipWrites, feed, mock, newTerminal, openApp, settle, typed, mockResetHook } from "./term-find-helpers";
 
 /** The person presses a key in the open terminal (Shift alone: nothing reaches the program). */
 const keyIn = async (page: Page, sel = '[data-testid="terminal"] .xterm-helper-textarea') => {
@@ -18,9 +18,7 @@ const setOsc52 = (page: Page, on: boolean) =>
     m.writeTermSettings({ osc52: v });
   }, on);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a program's OSC 52 copy reaches the clipboard, a query gets no answer, and the setting turns it off", async ({ page }) => {
   await openApp(page);

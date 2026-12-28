@@ -3,7 +3,7 @@
 // ⌘J reaches a session's ask after a bot's; the session row rings while its turn runs, with the elapsed time,
 // and turns to the amber dot and "waiting" while it asks.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -48,9 +48,7 @@ async function ask(page: Page) {
   await expect(page.getByTestId("card-approval")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Claude Code session's approval shows in the needs strip and is answered from there", async ({ page }) => {
   await open(page);

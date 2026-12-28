@@ -4,7 +4,7 @@
 // once with Focus for each row and Dismiss, the same relative file in another worktree is no overlap, a dismissed pair
 // comes back only for a new file, and Settings › Terminal turns it all off (the page then asks for no paths).
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 type Edit = { path: string; at: number };
 type Facts = { status?: string | null; tail?: { turn?: string | null; changedAt: number; edits?: Edit[] } | null };
@@ -38,9 +38,7 @@ async function agentRow(page: Page, agent: string, cwd: string): Promise<{ id: s
   return { id, pty: (await page.evaluate((i) => (window as unknown as W).__omherSessions.ptyOf(i), id))! };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("two rows that edit one file are marked and listed once; Focus, Dismiss, a new file, worktrees", async ({ page }) => {
   await openApp(page);

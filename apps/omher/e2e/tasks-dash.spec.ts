@@ -11,18 +11,15 @@
 //    says "try again soon"; every call sends only an account id and a repository.
 // Shots (OMHER_SHOTS=<dir>): tasks-dash-dark, tasks-dash-light.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "m1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const A = "example@github.com";
 const WEB = "example/web-console";
 const API = "example/api";
 const LIB = "acme/lib";
-
-const mock = mockReply(MOCK, "m1", "checked-result");
 
 const now = () => Math.floor(Date.now() / 1000);
 type Row = Record<string, unknown>;
@@ -124,12 +121,7 @@ async function setup(page: Page, opts: { chosen?: boolean; theme?: "dark" | "lig
 const taskCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherTaskCalls?: any[] }).__omherTaskCalls ?? []));
 const prOrder = (page: Page) => page.getByTestId("dash-pr-list").locator(".tk-dash-pr").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function openDash(page: Page) {
   await page.getByTestId("ghdash-open").click();
@@ -137,9 +129,7 @@ async function openDash(page: Page) {
   await expect(page.getByTestId("tasks-scope-gh")).toHaveAttribute("aria-pressed", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("with no GitHub account chosen there is no GitHub row, and the scope offers Connect GitHub", async ({ page }) => {
   await setup(page, { chosen: false });

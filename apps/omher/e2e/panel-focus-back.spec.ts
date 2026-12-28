@@ -2,7 +2,7 @@
 // returns the focus to where the person was typing before (a TERMINALS session or the chat composer), never to the
 // page body where keys go nowhere. A place clicked while the panel was open is left alone.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, newTerminal, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, newTerminal, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 
 const panel = (page: Page) => page.getByTestId("termpanel");
 const inPanel = (page: Page) => page.evaluate(() => !!document.activeElement?.closest('[data-testid="termpanel-terminal"]'));
@@ -24,9 +24,7 @@ async function toggle(page: Page, open: boolean) {
   } else await expect(panel(page)).toBeHidden();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Ctrl+` twice from a TERMINALS session: the keyboard is back in that session, and typing reaches it", async ({ page }) => {
   await openApp(page);

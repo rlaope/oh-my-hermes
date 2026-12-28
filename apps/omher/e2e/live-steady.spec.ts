@@ -2,14 +2,12 @@
 // message is steered in, it moves (or stays) but is never made again. Made again, its face picture, ring and dots
 // were drawn anew, which read as the picture blinking and the dots jumping (owner, 2026-12-02).
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<unknown> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ ok: boolean; result: unknown }>((res) => {
     ws.onmessage = (m) => {
       const msg = JSON.parse(String(m.data));
@@ -39,9 +37,7 @@ const watch = (page: Page) =>
 const typingMark = (page: Page) => page.locator("[data-testid=timeline] [data-kind=typing]").getAttribute("data-mark");
 const removed = (page: Page) => page.evaluate(() => (window as unknown as { __removed: string[] }).__removed);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the typing bubble stays one element through the first status line and a steered message", async ({ page }) => {
   await page.goto("/");

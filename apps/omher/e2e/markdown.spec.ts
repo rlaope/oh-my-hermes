@@ -1,11 +1,9 @@
 // Markdown in bot bubbles: GFM tables with alignment, code blocks that wrap, task lists without a second
 // marker, headings by size, and nothing (links, code) poking out of the bubble.
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "md1", "checked-result");
+const mock = mockReply(mockPort(), "md1", "checked-result");
 
 const TEXT = [
   "## 배포 점검 결과",
@@ -38,9 +36,7 @@ const TEXT = [
   "긴 URL https://github.com/rlaope/oh-my-hermes/actions/runs/42615558060/job/129150631784/attempts/3/logs 도 확인.",
 ].join("\n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("tables, code blocks, task lists and headings render inside the bubble", async ({ page }) => {
   await page.goto("/");

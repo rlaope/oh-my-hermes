@@ -8,7 +8,7 @@
 // these tests cover the page side: what the page does with the events the bridge sends. They cannot catch a bridge
 // regression; that guarantee is pinned in `bridge/tests/test_browser_steps.py` and `tests/test_omher_boundary.py`.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 /** What the mocked calls type into the page (e2e/mock-bridge.mjs BROWSER_TYPED). */
@@ -31,9 +31,7 @@ async function browserTurn(page: Page) {
   return steps;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each browser step reads as its label, method or action; one without a label is a plain line", async ({ page }) => {
   const steps = await browserTurn(page);

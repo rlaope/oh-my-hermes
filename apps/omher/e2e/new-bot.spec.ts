@@ -3,7 +3,7 @@
 // template the new bot's main chat gets exactly one message, the template's `/omh-bot-template` line. A bot that has no
 // oh-my-hermes skills yet waits for Apply template; no template, or no oh-my-hermes, still makes a bot.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -20,9 +20,7 @@ async function openNewBot(page: Page) {
   await expect(page.getByTestId("addbot-new")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the gallery lists OMH's templates beside No template, and the name follows Hermes' rule", async ({ page }) => {
   await openNewBot(page);

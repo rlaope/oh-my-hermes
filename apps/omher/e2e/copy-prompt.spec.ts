@@ -2,21 +2,15 @@
 // answer does (testId copy-prompt), it puts exactly the typed text on the clipboard, an answer's copy-answer
 // still works beside it, and a thread's prompt (the same Bubble) has it too. A held prompt (not sent yet) has none.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-const mock = mockReply(MOCK, "x1", "checked-result");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** Past the onboarding cards, on Kami's main chat. */
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
+const open = openKami;
 
 /** Chromium on Windows stores clipboard text with the engine's CRLF; every other character must match. */
 async function copied(page: Page): Promise<string> {

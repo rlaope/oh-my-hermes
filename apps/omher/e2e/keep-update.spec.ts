@@ -6,13 +6,12 @@
 // or typed for it: no `--resume`, no restore line, no restore question, not paused. A row the shell did not keep
 // restores as before.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { newTerm } from "./terminal-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const FOLDER = "/home/you/code/web-app";
 const CONV = "11111111-2222-4333-8444-555555555555";
-
-const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; id?: number; agent?: string; link?: string; resume?: string; sessionId?: string; data?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []) as Call[]);
@@ -48,17 +47,6 @@ async function open(page: Page, platform = "MacIntel") {
   await expect(page.getByTestId("bot-kami")).toBeVisible();
 }
 
-async function newTerm(page: Page, agent: string): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
-}
-
 /** The restart: the shell kept `links`, whose programs printed `out` meanwhile. */
 async function restartKeeping(page: Page, links: string[], out: Record<string, string>) {
   await page.evaluate(([l, o]) => {
@@ -68,9 +56,7 @@ async function restartKeeping(page: Page, links: string[], out: Record<string, s
   await page.reload();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Restart to update names the running TERMINALS rows to keep, and none with the switch off", async ({ page }) => {
   await open(page);

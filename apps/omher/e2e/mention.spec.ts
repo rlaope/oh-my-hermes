@@ -1,11 +1,9 @@
 // Bot mentions: `@name` of a known bot in a chat opens that bot's chat (click, Enter, Space) and moves the sidebar
 // selection; it never sends. The open chat's own bot is not a link, and unknown names stay text.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "mn1", "checked-result");
+const mock = mockReply(mockPort(), "mn1", "checked-result");
 
 const sends = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.send").length;
 
@@ -17,9 +15,7 @@ async function openKami(page: Page) {
   return bubble;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a mention in a bot bubble opens that bot's chat and moves the sidebar selection", async ({ page }) => {
   const bubble = await openKami(page);

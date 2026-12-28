@@ -2,15 +2,13 @@
 // stands in for the updater (as in update.spec.ts), and a reload stands in for omher restarting (the page loads
 // again with the same storage, and the mock session host starts empty, as the shell does after a restart).
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const SHOTS = process.env.OMHER_SHOTS || "";
-
-const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; agent?: string; cwd?: string; resume?: string; account?: string };
 const sessionCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -98,9 +96,7 @@ async function start(page: Page, agent: string, first = "/status") {
 /** Wait for the debounced snapshot to land. */
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null"));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of ["dark", "light"] as const) {
   test.describe(theme, () => {

@@ -1,7 +1,7 @@
 // "Reply there": a row in the side panel's "Where Kami is" puts a thread reference in the composer; the bot gets it as context in an
 // ordinary turn and posts with its own tools. omher itself never writes to Slack or Discord.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -83,9 +83,7 @@ async function open(page: Page) {
 /** The panel row for one of the bot's sessions elsewhere. */
 const row = (page: Page, session: string) => page.getByTestId("details-panel").locator(`[data-testid=where-row][data-session=${session}]`);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("hover Reply there → chip → send: the submitted text carries the target block once", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -177,13 +175,7 @@ test("'there' without a chip is an ordinary turn: nothing is guessed", async ({ 
 
 test("a session with no thread offers no Reply there", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "elsewhere.list" && msg.ok) {

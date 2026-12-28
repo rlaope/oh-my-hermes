@@ -4,11 +4,9 @@
 // a shell `\r`. A terminal parked and made again
 // keeps what its program asked for. Option+drag selects inside a program that reports the mouse (macOS).
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp, platformIsMac, pointAt, settle, typed } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, platformIsMac, pointAt, settle, typed, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const focus = (page: Page) => page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
 

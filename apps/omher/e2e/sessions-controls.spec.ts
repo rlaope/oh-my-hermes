@@ -2,17 +2,15 @@
 // effort next to the model, the agent's own `/` commands, the branch and context line, a message sent while a
 // turn runs, and the model menu's search and provider groups.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 async function mock(op: string): Promise<{ calls?: { op: string; input?: Record<string, unknown> }[] }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<string>((res) => {
     ws.onmessage = (m) => res(String(m.data));
     ws.send(JSON.stringify({ id: "x1", op }));
@@ -21,9 +19,7 @@ async function mock(op: string): Promise<{ calls?: { op: string; input?: Record<
   return JSON.parse(reply).result ?? {};
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const inputs = (page: Page) =>
   page.evaluate(() =>

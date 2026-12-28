@@ -2,7 +2,7 @@
 // button, the collapsed Needs-you strip names the newest ask, same-named folders show their parent, a clean exit
 // reads "Ended" in grey, and a missing agent's tooltip carries its install line.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -35,9 +35,7 @@ async function start(page: Page, agent: string, folder: string) {
 
 const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("U10: the Terminal toggle is a 24px icon button named Open in Terminal, unlike the model chip", async ({ page }) => {

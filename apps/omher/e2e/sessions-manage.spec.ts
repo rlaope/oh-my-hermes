@@ -1,7 +1,7 @@
 // Finding, opening and switching sessions (DAG omher-sessions/manage): the row's right-click menu, the sidebar search
 // over sessions, ⌘N / ⌘⇧] / ⌘⇧[, and the asks count.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -39,9 +39,7 @@ async function start(page: Page, folder: string, first: string) {
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the row menu: reveal and terminal take the folder, copy takes the conversation id, new session here, keyboard", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);

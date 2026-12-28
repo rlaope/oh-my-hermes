@@ -3,14 +3,13 @@
 // Hermes' list read back; a Hermes before 1.0.5 shows the switch disabled with "Needs Hermes 1.0.5 or newer".
 // Shots (dark, animations off): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "envelope");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockReply(MOCK, "x1", "envelope");
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).result.calls;
 
 /** Settings › General with one SSH computer, `atlas`, in Remote machines. */
@@ -27,9 +26,7 @@ async function openWithAtlas(page: Page) {
   return page.getByTestId("remote-machines").getByTestId("remote-atlas");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the switch registers the computer with Hermes, then denies it, showing Hermes' list", async ({ page }) => {
   await mock("mock.machines", { machines: [], old: false });

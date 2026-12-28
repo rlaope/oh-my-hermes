@@ -2,11 +2,10 @@
 // by itself, one that hangs holds back its own rows only, nothing that starts a bot is sent, and the page works by
 // keyboard and at 320 px.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-const mock = mockReply(MOCK, "x1", "checked-result");
 const asked = async () => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === "connections.status");
 
 const app = (id: string, live: string, more = {}) => ({ id, config: "installed", live, live_why: "", needs_auth: false, disabled: false, ...more });
@@ -33,9 +32,7 @@ async function open(page: Page, seed?: object) {
   return names;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("what needs you comes first, no service twice, and each has its own view", async ({ page }) => {
   await open(page, SEED);

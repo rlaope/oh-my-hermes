@@ -3,12 +3,10 @@
 // still reaches the program; and a picture or file pasted on a terminal still goes through the drop/paste path
 // (e2e/sessions-attach.spec.ts has its own check of that path and must stay green).
 import { expect, test, type Page } from "@playwright/test";
-import { clipWrites, feed, mock, newTerminal, openApp, pointAt, settle, typed } from "./term-find-helpers";
+import { clipWrites, feed, mock, newTerminal, openApp, pointAt, settle, typed, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function selectWord(page: Page, word: string) {
   const a = await pointAt(page, word, 0, 1);

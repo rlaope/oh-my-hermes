@@ -3,11 +3,9 @@
 // `apps.login` and `apps.remove` with the bot and the catalog name only; Hermes' own words when a run did not work; the
 // terminal command up front for an app whose install only a terminal can answer; a run's end never paints another bot.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "x1", "checked-result");
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (prefix: string): Promise<Call[]> =>
@@ -20,9 +18,7 @@ async function openApps(page: Page) {
   await expect(page.getByTestId("apps-sec-work")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("lists the catalog and the skills by tier, each with the bot's state", async ({ page }) => {
   await openApps(page);

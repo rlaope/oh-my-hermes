@@ -1,14 +1,10 @@
 // PR 3 E2E (rule 91): Start at login toggle in Settings › General › System + SubagentsTab delegation controls
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-const mock = mockReply(MOCK, "x1", "checked-result");
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("3A: Start at login toggle persists in Settings › General › System", async ({ page }) => {
   await page.goto("/");

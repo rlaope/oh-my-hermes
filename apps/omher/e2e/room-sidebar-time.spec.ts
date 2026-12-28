@@ -1,16 +1,14 @@
 // A room row in the sidebar shows the room's last activity time on the right, using the same shortTime label as a
 // bot row, and swaps it for the ⋯ button on hover; a room without updated_at shows no time.
 import { expect, test } from "@playwright/test";
+import { openBridge } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Date.UTC(2026, 3, 1, 12, 10) / 1000;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const reply = await new Promise<{ ok: boolean }>((res) => {
     ws.onmessage = (message) => {
       const value = JSON.parse(String(message.data));

@@ -2,7 +2,7 @@
 // terminal and outlives a restart, a font size changes how many columns fit (and the program is told), the search
 // field filters the list, the preview is a real terminal, and the page fits a 900x700 window.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { feed } from "./term-find-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -76,9 +76,7 @@ async function session(page: Page) {
   await expect(page.getByTestId("terminal")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Terminal is a Settings page after General; omher's own two themes lead the list and are picked", async ({ page }) => {
   await open(page);

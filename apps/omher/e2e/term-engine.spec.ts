@@ -1,7 +1,7 @@
 // The terminal engine on the mock host: the GPU renderer (lazy chunk, off/on/auto), a lost context, terminals that
 // leave the page, Unicode 11 widths and `feed`'s `done` callbacks. Chromium; the WebKit numbers are in bench/render.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -74,9 +74,7 @@ const glState = (page: Page) =>
     return null;
   });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("gpu on: a canvas under the terminal, the renderer is the GPU, and the text is still there", async ({ page }) => {
   await open(page, "on");

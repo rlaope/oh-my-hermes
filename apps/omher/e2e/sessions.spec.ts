@@ -3,7 +3,7 @@
 // Grok is the agent that opens as a terminal (the others open as chats: e2e/sessions-chat.spec.ts), so
 // these tests install it in the mock host.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook, trackRequests } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -49,9 +49,7 @@ async function startSession(page: Page, agent: string) {
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("bots and sessions each take the room their rows need and share what is left", async ({ page }) => {
   await open(page);
@@ -83,13 +81,7 @@ test("thirteen bots beside an empty SESSIONS use the room: the list does not sto
   await page.setViewportSize({ width: 1440, height: 900 });
   // the mock's four bots plus nine more
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "bots.list" && msg.ok) {

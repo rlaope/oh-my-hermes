@@ -2,11 +2,10 @@
 // `/` lists Hermes' commands and `$` the bot's skills (both are the bot's, read under its own name, not the thread's
 // `fold:` key), and a `$skill` token sent from the thread goes out hoisted as `/skill` to that thread's session.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "tc1", "checked-result");
 
-const mock = mockReply(MOCK, "tc1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Record<string, any>[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op).map((c) => c.params);
@@ -22,9 +21,7 @@ async function openThread(page: Page) {
   return thread;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("`/` in a thread opens Hermes' commands, read for the bot", async ({ page }) => {
   await openThread(page);

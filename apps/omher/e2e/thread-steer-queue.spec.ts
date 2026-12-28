@@ -2,11 +2,11 @@
 // with no buttons, never "Not sent · a turn is running"), goes out after that turn with `chat.send {session, queued}`,
 // and one typed mid-turn is steered into that thread's running turn (`chat.steer {session}`). Main-chat cases: steer-queue.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { sendComposer as say } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -25,11 +25,6 @@ async function runningThread(page: Page): Promise<string> {
   await expect(page.getByTestId("stop")).toBeVisible();
   return id;
 }
-async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
 test("a follow-up whose steer the thread refuses is held with queue actions and goes out after turn.end, never an error", async ({ page }) => {
   const id = await runningThread(page); // resets the mock: refuse steers after it
   await mock("mock.steerMode", { bot: "kami", mode: "reject" });

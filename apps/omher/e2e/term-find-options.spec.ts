@@ -3,12 +3,10 @@
 // pattern shows the field in an error state and finds nothing; the count and previous / next keep working; the
 // toggles hold for the page load, in the next bar too.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp } from "./term-find-helpers";
+import { feed, mock, modKey, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const LINES = "\r\nFoo alpha\r\nfoo beta\r\nfooo gamma\r\nFOO delta\r\nfo epsilon\r\n";
 

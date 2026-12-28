@@ -9,13 +9,11 @@
 // 6. a bot on this computer: its localhost link opens as written, with no question.
 // A real peer cannot be reached from a test: the shell's forward is covered by forward.rs's tests against a stand-in.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { modKey } from "./term-find-helpers";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "fw1", "envelope");
 const KEY = "mac-mini:mini";
-
-const mock = mockReply(MOCK, "fw1", "envelope");
 
 /** What the app asked the opener to open (window.open in the browser build). */
 async function catchOpens(page: Page): Promise<string[]> {
@@ -63,9 +61,7 @@ async function reply(page: Page, bot: string, text = LINKS) {
 
 const link = (bubble: ReturnType<Page["getByTestId"]>, href: string) => bubble.locator(`a[href="${href}"]`);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a peer bot's localhost link asks first; Cancel opens nothing, Open here instead opens it as written", async ({ page }) => {
   const opened = await catchOpens(page);

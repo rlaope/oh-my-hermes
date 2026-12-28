@@ -2,7 +2,7 @@
 // host): the choice and its memory, Start running the program in a terminal and never a chat, how a session opened
 // as a terminal ends, restarts and comes back after omher restarts, and OpenCode both ways.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -49,9 +49,7 @@ const terminalClaude = async (page: Page) => {
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 };
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Claude Code: pick Terminal, press Start: its terminal runs and no chat starts", async ({ page }) => {
   await open(page);

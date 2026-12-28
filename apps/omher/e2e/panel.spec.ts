@@ -1,11 +1,9 @@
 // Right panel tabs: Details · Terminal · Schedule · Worktrees · Diff · Runs, all read-only. Plus the default faces.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "p1", "result");
+const mock = mockReply(mockPort(), "p1", "result");
 
 const WRITES = ["chat.send", "chat.interrupt", "approval.respond", "clarify.respond", "chat.set_model", "bots.rename", "bots.set_avatar"];
 
@@ -18,9 +16,7 @@ async function open(page: Page, opts: { dock?: boolean } = { dock: true }) {
   if (opts.dock !== false) await dockPanel(page);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("opening Details starts as a floating Overview window without shrinking chat, then morphs into the docked sidebar", async ({ page }) => {
   await page.goto("/");

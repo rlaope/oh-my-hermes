@@ -5,11 +5,9 @@
 // chat.set_model once the strict check for it passes, and goes away. A ready bot (the existing user) shows nothing
 // and costs one bots.ready. `mock.ready {bot, ok, signIn?}` switches the mock between those answers.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "c1", "checked-result");
+const mock = mockReply(mockPort(), "c1", "checked-result");
 
 const calls = async (op: string): Promise<Record<string, unknown>[]> =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op).map((c) => c.params);
@@ -28,9 +26,7 @@ async function open(page: Page, lang?: string) {
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 test.afterAll(async () => {
   await mock("mock.reset");
 });

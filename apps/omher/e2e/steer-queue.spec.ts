@@ -4,6 +4,8 @@
 // text line, and goes out after the turn, in order.
 // Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { openBridge } from "./bridge-client";
+import { sendComposer as say } from "./chat-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -11,11 +13,8 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   // the mock also broadcasts events to this socket: wait for the reply to this request
   const out = await new Promise<any>((res) => {
     ws.onmessage = (m) => {
@@ -42,10 +41,6 @@ async function running(page: Page) {
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
   await say(page, "Refactor the gateway retry code");
   await expect(page.getByTestId("stop")).toBeVisible();
-}
-async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
 }
 const held = (page: Page, text: string) => page.locator("[data-testid=bubble-user][data-held]", { hasText: text });
 const endTurn = (outcome = "done") => mock("mock.endTurn", { bot: "kami", outcome });

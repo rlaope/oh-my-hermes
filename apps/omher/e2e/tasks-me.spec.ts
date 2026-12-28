@@ -10,16 +10,13 @@
 // 7. the sidebar's Tasks row counts the review requests of the shown accounts.
 // Shots (OMHER_SHOTS=<dir>): tasks-me-dark, tasks-me-light, accounts-github.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "m1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const A = "octo@github.com";
 const B = "octo-work@github.com";
-
-const mock = mockReply(MOCK, "m1", "checked-result");
 
 const now = () => Math.floor(Date.now() / 1000);
 const D = 86_400;
@@ -110,12 +107,7 @@ async function setup(page: Page, opts: { chosen?: boolean; scope?: "me" | "repo"
 
 const taskCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherTaskCalls?: any[] }).__omherTaskCalls ?? []));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function openMe(page: Page) {
   await page.getByTestId("tasks-open").click();
@@ -127,9 +119,7 @@ async function openMe(page: Page) {
 /** The row test ids of a section, top to bottom. */
 const order = (page: Page, sec: string) => page.getByTestId(`me-sec-${sec}`).locator(".tk-me-row").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("with no GitHub account chosen, 나 shows one Connect GitHub button that opens Settings › Accounts", async ({ page }) => {
   await setup(page, { chosen: false });
