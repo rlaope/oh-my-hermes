@@ -4484,6 +4484,7 @@ export interface Actions {
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
   loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
+  speed(params: OpMap["chat.speed"]["params"]): Promise<OpMap["chat.speed"]["result"]>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: ModelChange, bot?: string): Promise<void>;
   /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
@@ -7019,6 +7020,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       setLang(lang);
       dispatch({ type: "ui.lang", lang });
     },
+    speed: (params) => bridge.request("chat.speed", params),
     async setModel(change, which) {
       const bot = which ?? state.selectedBot;
       if (!bot) return;

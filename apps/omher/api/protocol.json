@@ -2738,6 +2738,39 @@
       },
       "result": "ModelCurrent & { reasoning_levels?: string[]; restore?: \"inherited\" | \"busy\" | \"pending\" | \"partial\" | \"refused\" | \"unconfirmed\" } & ({ status?: never } | { status: \"deferred\"; request_id: string; target_model: string; target_provider: string })"
     },
+    "chat.speed": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "expected": {
+          "optional": false,
+          "type": "string"
+        },
+        "model": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "ticket": {
+          "optional": true,
+          "type": "string"
+        },
+        "value": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ value: string; options: string[]; ticket: string }"
+    },
     "chat.steer": {
       "params": {
         "auto_thread": {

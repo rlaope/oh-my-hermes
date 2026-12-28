@@ -191,6 +191,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   // rule 123: how long a bot's question waits is in its own config too
   "clarify.limit": { send: "never", key: WAIT, why: "a bot's waiting time is set on the computer it runs on" },
   "clarify.limit_set": { send: "never", key: WAIT, why: "runs `hermes config set` on the computer the bot runs on" },
+  "chat.speed": ok("server-issued chat, route and offer; one listed speed"),
   "models.options": ok("bot name only"),
   "bots.ready": ok("bot and provider ids"),
   "chat.set_model": ok("model, provider and level ids the server listed"),

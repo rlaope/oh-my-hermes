@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Mapping
 from functools import lru_cache
+import json
 import re
 from types import MappingProxyType
 import unittest
@@ -1870,9 +1871,32 @@ class DocPins(unittest.TestCase):
         # 124: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
         # 126: model keys, one read of the settings and two fixed Hermes calls for this computer's own secure page.
         # 127: an app is added by its address and gets a key, one read and two fixed Hermes calls for the same page.
+        # 128: picker speed reads the session offer and sets one listed tier only for that chat.
         # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
         numbers = [int(n) for n in rules]
-        self.assertEqual(numbers, [n for n in range(1, 128) if n != 125 or 125 in numbers])
+        self.assertEqual(numbers, [n for n in range(1, 129) if n != 125 or 125 in numbers])
+
+    def test_speed_uses_only_session_rpcs(self) -> None:
+        self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
+        fn = _bridge_ast()[2]["op_speed"]
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr == "_call"]
+        self.assertEqual(len(calls), 3)
+        for call in calls:
+            args = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+            self.assertEqual(args.pop("session_id"), "sid")
+            self.assertEqual(args, {
+                "session.info": {}, "config.get": {"key": "'service_tier'"},
+                "config.set": {"key": "'fast'", "value": "pick"},
+            }[ast.literal_eval(call.args[1])])
+        # Rule 128: phone clients and read-only real-home bridges never reach chat.speed.
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("chat.speed", {op for group in phone_allow["ops"] for op in group["names"]})
+        bridge_text = BRIDGE.read_text(encoding="utf-8")
+        guarded = bridge_text.split("GUARDED_READ_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertNotIn('"chat.speed"', guarded)
+        phone_ops = bridge_text.split("PHONE_OPS = frozenset(", 1)[1].split(")", 1)[0]
+        self.assertNotIn('"chat.speed"', phone_ops)
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")
