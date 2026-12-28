@@ -11,7 +11,7 @@ from ..catalogs.awesome_hermes_agent import (
     awesome_hermes_summary,
 )
 from ..catalogs.awesome_hermes_agent_outcomes import awesome_hermes_plugin_outcomes
-from ..installer import OmhError
+from ..core.errors import OmhError
 from .common import _print_requested_json, add_command, add_flag
 from .plugin_catalog import _add_plugin_catalog_commands
 

@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..workflows.provider_profile_posture import (
     build_provider_profile_posture,
     parse_provider_profile_posture_input,

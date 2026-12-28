@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..paper_learning import (
     PAPER_LEARNING_LEVELS,
     PAPER_LEARNING_SOURCE_STATES,

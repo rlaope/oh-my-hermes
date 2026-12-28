@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..paths import resolve_paths
 from ..workflows.domain_intelligence import (
     approve_domain_candidate,

@@ -4,7 +4,7 @@ import argparse
 
 from ..conformance.checker import check_runtime_run
 from ..conformance.contract import CLAIM_LABELS, Claim, ConformanceReport
-from ..installer import OmhError
+from ..core.errors import OmhError
 from .common import _paths, _print_json, _wants_json
 
 

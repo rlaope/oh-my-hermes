@@ -9,7 +9,7 @@ import sys
 from typing import Any, Mapping
 
 from ..coding.executors import canonical_executor_profile
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..plugin_bundle.omh.cost_receipt import build_cost_receipt
 from ..quality.evidence_records import assess_quality_evidence, build_quality_evidence_package
 from ..quality.working_tree_fingerprint import working_tree_content_fingerprint

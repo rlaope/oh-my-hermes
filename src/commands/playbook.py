@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..playbooks import inspect_playbook, list_playbooks, recommend_playbooks
 from .common import _action_label, _print_requested_json, add_command, add_flag, command_errors
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..use_cases import (
     build_all_use_case_artifacts,
     build_use_case_artifact,

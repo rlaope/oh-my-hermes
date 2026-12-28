@@ -4,7 +4,7 @@ import argparse
 
 from ..coding.executors import canonical_executor_profile
 from ..executors import CODING_EXECUTOR_TARGETS
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..worktree_creator import list_worktree_records
 from ..wrapper.worktree_binding import build_worktree_executor_binding
 from .common import _paths, _print_json, add_command, command_errors

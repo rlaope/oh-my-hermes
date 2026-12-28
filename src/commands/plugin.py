@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..plugin_observations import (
     PLUGIN_HOST_OBSERVATION_EVENTS,
     PLUGIN_HOST_OBSERVATION_STATUSES,

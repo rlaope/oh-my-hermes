@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..mcp.host_config import MCP_HOST_CONFIG_INSTALL_HOSTS, install_mcp_host_config
 from ..mcp_bridge import (
     MCP_HOST_CONFIG_RECIPE_HOSTS,

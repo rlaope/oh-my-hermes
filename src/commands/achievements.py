@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..system.local_store import atomic_write_text
 from ..workflows.hermes_achievements import (
     BADGE_STATES,

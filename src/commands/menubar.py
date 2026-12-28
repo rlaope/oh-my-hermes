@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..menubar_app import setup_menubar_app, start_menubar_app, stop_menubar_app, uninstall_menubar_app
 from ..menubar_status import build_menubar_status_payload, read_process_overlay_file
 from .common import _paths, _print_json, _wants_json, add_command, add_flag, command_errors

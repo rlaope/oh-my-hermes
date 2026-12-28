@@ -20,7 +20,7 @@ from ..goal_ledger import (
     record_goal_checkpoint,
     slop_cleanup_obligation_criterion,
 )
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..quality.working_tree_fingerprint import working_tree_content_fingerprint
 from ..system.local_store import utc_now
 from ..workflows.coordination_board import (

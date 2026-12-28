@@ -24,7 +24,7 @@ from ..goal_loop import (
     LOOP_WORKFLOW_PATTERNS,
     PERMISSION_PROFILES,
 )
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..workflows.loop_observation_input import read_loop_observation_json
 from ..workflows.loop_operations import LoopOperationRequest, run_loop_operation
 from .common import (

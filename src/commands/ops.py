@@ -4,7 +4,7 @@ import argparse
 from collections.abc import Callable
 from typing import Any
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..operator_productivity import (
     build_agent_operator_productivity_card,
     list_agent_operator_productivity_cards,

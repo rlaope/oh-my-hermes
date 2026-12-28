@@ -25,7 +25,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..workflows.plugin_catalog_coverage import (
     PluginCatalogCoverageError,
     build_plugin_catalog_coverage,

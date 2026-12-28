@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..workflows.memory_provider_posture import (
     build_memory_provider_posture,
     parse_memory_provider_posture_input,

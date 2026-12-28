@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..workflows.realtime_voice_trial_receipts import (
     READINESS_DIMENSIONS,
     READINESS_STATE_KEYS,

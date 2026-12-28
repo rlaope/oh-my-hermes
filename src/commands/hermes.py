@@ -42,7 +42,7 @@ from ..workflows.workflow_composition import (
     render_workflow_composition_text,
 )
 from ..ingress import CHAT_SOURCES, extract_message_text, extract_source_metadata
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..system.local_store import utc_now
 from .common import (
     _explicit_source_metadata,

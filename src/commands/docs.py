@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from ..catalogs.roles import roles_reference_markdown
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..install.manifest import read_manifest
 from ..local_store import atomic_write_text
 from ..skill_pack import builtin_skill_reference_templates, builtin_skill_templates

@@ -12,7 +12,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..quality.reported_rate import format_reported_rate, reported_rate
 from ..workflows.systematic_review import (
     BATCH_SIZE_DEFAULT,

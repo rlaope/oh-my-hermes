@@ -20,7 +20,7 @@ from ..install.config_adapter import (
     set_plugin_setting,
     update_config,
 )
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..plugin_bundle.omh.memory_governance import SOURCE_CLASSES
 from ..plugin_bundle.omh.memory_blocks import (
     MemoryBlockError,
