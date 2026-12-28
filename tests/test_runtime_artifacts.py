@@ -190,8 +190,8 @@ class RunGateTests(unittest.TestCase):
         return waiting
 
     def test_a_check_that_waited_behind_a_newer_word_on_the_same_result_is_refused(self) -> None:
-        """Mutations: compare the result alone; refuse a failure too; refuse the same word said twice; let a note move the
-        time of either record."""
+        """Mutations: compare the result alone; refuse a failure too; refuse the same word said twice; let a note raise
+        the number of either record."""
         waiting = self.waiting()
         passed, failed = ("--postcondition-exit", "tests=0"), ("--postcondition-exit", "tests=1")
         flag = "--verification-observed", "--completion-status", "completed"
