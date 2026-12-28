@@ -835,7 +835,7 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
     def add(record: dict[str, Any]) -> bool:
         held = [item for item in (*moved, *record["children"]) if item["subagent_id"] == subagent_id]
         if held:
-            item = max(held, key=lambda child: child["started_at"])
+            item = max(held, key=_run_order)
             if child != item["child_session_id"] and child not in _kanban_board_reader.conversation_session_ids(
                     hermes_home, item["child_session_id"]):
                 return False
@@ -1026,6 +1026,11 @@ def first_start(child: Mapping[str, Any]) -> float:
     return child.get("first_started_at", child["started_at"])
 
 
+def _run_order(child: Mapping[str, Any]) -> tuple[int, float]:
+    """Which record of one child is of its later run: the one continued more often, whatever the clock said."""
+    return child.get("resumes", 0), child["started_at"]
+
+
 def has_own_stop(child: dict[str, Any]) -> bool:
     """Whether Hermes reported this child's end; `NOT_RUNNING` is only inferred, and any report outranks it."""
     return child.get("stop", {}).get("status", NOT_RUNNING) != NOT_RUNNING
@@ -1059,11 +1064,9 @@ def result_entries(stored: object) -> dict[int, dict[str, Any]]:
 
 def _call_end(entry: Mapping[str, Any], moment: float) -> dict[str, Any]:
     """The stop of a child, as the result of its call says it."""
-    stop: dict[str, Any] = {"status": _text(entry.get("status"), WORD_LIMIT), "observed_at": moment,
-                            "duration_ms": None if (ran := _number(entry.get("duration_seconds"))) is None else int(ran * 1000)}
-    if tools := tools_of(entry.get("tool_trace")):
-        stop["tools"] = tools
-    return stop
+    ran = _number(entry.get("duration_seconds"))
+    return _stop_of({"status": entry.get("status"), "observed_at": moment, "tools": entry.get("tool_trace"),
+                     "duration_ms": None if ran is None else int(ran * 1000)})
 
 
 def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -1071,7 +1074,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     of a background call (`state.db` ``async_delegations``) says of them: how a dag child ended, before its batch tells
     it or when a crash took the notice, and that a child this call continued is over (`observe_subagent_stop` leaves it open). Read-only and bounded; a store this
     cannot read, or a row Hermes pruned, adds nothing."""
-    newest = {child["subagent_id"]: child for child in sorted(children, key=lambda child: child["started_at"])}
+    newest = {child["subagent_id"]: child for child in sorted(children, key=_run_order)}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
         not has_own_stop(child) or "exit" not in child)]
@@ -1131,9 +1134,7 @@ def with_unjoined_stop(
     if has_own_stop(child):
         found.append(child["stop"])
     stop = max(found, key=lambda item: (*(_against(item) if was_continued(child) else ()), item["observed_at"]))
-    if stop is child.get("stop"):
-        return child
-    return {**child, "stop": _stop_of(stop)}
+    return child if stop is child.get("stop") else {**child, "stop": _stop_of(stop)}
 
 
 def posted_fingerprint(omh_home: Path, session_id: str) -> str:
