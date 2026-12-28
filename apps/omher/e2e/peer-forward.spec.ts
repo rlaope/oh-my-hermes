@@ -9,27 +9,13 @@
 // 6. a bot on this computer: its localhost link opens as written, with no question.
 // A real peer cannot be reached from a test: the shell's forward is covered by forward.rs's tests against a stand-in.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { modKey } from "./term-find-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const KEY = "mac-mini:mini";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "fw1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "fw1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const mock = mockReply(MOCK, "fw1", "envelope");
 
 /** What the app asked the opener to open (window.open in the browser build). */
 async function catchOpens(page: Page): Promise<string[]> {

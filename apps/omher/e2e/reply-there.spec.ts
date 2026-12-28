@@ -1,6 +1,7 @@
 // "Reply there": a row in the side panel's "Where Kami is" puts a thread reference in the composer; the bot gets it as context in an
 // ordinary turn and posts with its own tools. omher itself never writes to Slack or Discord.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -11,23 +12,7 @@ const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "sh
 const BLOCK = "[omher] Reply target:";
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls, mock.submits). */
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 const calls = async (): Promise<{ op: string; params: Record<string, unknown> }[]> => (await mock("mock.calls")).calls;
 const submits = async (): Promise<{ bot: string; session_id: string; text: string }[]> => (await mock("mock.submits")).submits;
 

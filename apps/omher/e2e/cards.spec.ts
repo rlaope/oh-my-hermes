@@ -1,6 +1,7 @@
 // Cards: approval (Allow once / Allow for session / Deny) and clarify (choices or a small input). Answered cards
 // collapse to one gray line.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { join } from "node:path";
 import { answer } from "./answer";
 
@@ -11,23 +12,7 @@ const SHOTS = process.env.CARDS_SHOTS || "test-results";
 test.use({ colorScheme: "dark" });
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls). */
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 /** Every bridge event the page receives, in order. */
 function recordEvents(page: Page): any[] {

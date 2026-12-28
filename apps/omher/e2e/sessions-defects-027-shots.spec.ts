@@ -1,6 +1,7 @@
 // Shots of the three session defects (exit reason, plan card, a subagent's edit), dark and light, on the mock host.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after; without OMHER_SHOTS every test is skipped.
 import { test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,18 +11,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "with-params");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

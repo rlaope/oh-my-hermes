@@ -4,6 +4,7 @@
 // failed install is named in one sentence with Try again. `window.__OMHER_GATE__` stands in for the Tauri shell: it
 // reports Hermes missing and plays scripted installer runs (one plan per Install press, the last one repeats).
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,18 +14,7 @@ const CMD = "curl -fsSL https://raw.githubusercontent.com/rlaope/oh-my-hermes/ma
 
 test.use({ storageState: { cookies: [], origins: [] }, colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "o1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "o1", "with-params");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

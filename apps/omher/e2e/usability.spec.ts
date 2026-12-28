@@ -1,26 +1,12 @@
 // Usability: notifications while omher is in the background, keyboard shortcuts, the risk line on an
 // approval card, and the sidebar's Automations and Plugins rows opening their pages.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { usePlatform } from "./term-find-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "u1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "u1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "u1", "result");
 
 /** Replace the Web Notification API with a recorder, and let the test say whether the window is watched. */
 async function fakeNotifications(page: Page) {

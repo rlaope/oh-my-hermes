@@ -4,6 +4,7 @@
 // small arrowhead, in the side panel and at full size when the panel is maximised in place (⌘⇧G). Real (redacted) dag runs, real
 // delegation logs for the models and routes, and a synthetic 40-node run for the layout.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -16,22 +17,7 @@ const CLI_CODEX = "codex:c5e14c89-54b2-c703-769f-a6207ed501ea";
 const CLI_LIVE = "claude:live-session";
 const WRITES = ["chat.send", "chat.interrupt", "approval.respond", "clarify.respond", "chat.set_model", "bots.rename", "bots.set_avatar"];
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "r1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "r1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "r1", "result");
 /** The error code of a mock op that fails. */
 async function mockError(op: string, params: Record<string, unknown>): Promise<string> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

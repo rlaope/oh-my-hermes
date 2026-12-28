@@ -1,6 +1,7 @@
 // Files the person sends: the + at the composer's left edge (menu above the composer), drag-and-drop onto
 // the chat, paste, chips with limits, and sending as `chat.attach` for each file, then `chat.send`.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,22 +12,7 @@ const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "sh
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const mock = mockReply(MOCK, "x1", "envelope");
 
 const sendOps = async () =>
   (await mock("mock.calls")).result.calls.filter((c: any) => c.op === "chat.attach" || c.op === "chat.send");

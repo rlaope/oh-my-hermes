@@ -2,23 +2,13 @@
 // above the sidebar's bottom rows (Automations, Plugins, Settings, You) instead of half-covering them, and scrolls
 // inside so every row is reachable; arrow keys bring the focused row into view.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

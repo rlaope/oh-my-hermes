@@ -6,6 +6,7 @@
 // Opened from outside (the OS hands omher the link): that session opens; an unknown one says so and opens nothing.
 // Shots: OMHER_SHOTS=<dir> -> term-link-{menu,copied,chip}-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,22 +15,7 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const FOLDER = "/home/you/code/web-app";
 const LINK = /^omher:\/\/terminal\/[a-z2-7]{10}$/;
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "tl1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "tl1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "tl1", "result");
 
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;

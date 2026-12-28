@@ -15,6 +15,7 @@
 // Shots: e2e/__shots__/ (git-ignored), or OMHER_SHOTS=<dir>: folder-create-menu-{en,ko}.png, folder-create-group.png,
 // folder-create-header-menu.png.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,18 +25,7 @@ const SHOTS = process.env.OMHER_SHOTS || join(dirname(fileURLToPath(import.meta.
 const NEW = "/home/you/code/new-app";
 const NOTES = "/home/you/notes";
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "fc1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "fc1", "op-only");
 
 async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });

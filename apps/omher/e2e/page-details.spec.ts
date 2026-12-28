@@ -2,27 +2,12 @@
 // button, an icon in the middle of its tile, cards that do not touch, and the keyboard back on the button that opened
 // a dialog.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "pd1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "pd1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "pd1", "checked-result");
 
 async function settings(page: Page, nav: string) {
   await page.goto("/");

@@ -1,26 +1,11 @@
 // The Room header and the New bot dialog on a phone (a 390px and a 320px touch window): every control is on the screen,
 // takes a tap at its own centre and lies on no other control.
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "pp1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "pp1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "pp1", "checked-result");
 
 async function phone(browser: Browser, page: Page, width: number, lang: string): Promise<Page> {
   await page.goto("/");

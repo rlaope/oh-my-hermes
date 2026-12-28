@@ -11,29 +11,14 @@
 // 6. a bare /model typed while the thread's turn runs opens that thread's picker and sends nothing.
 // Shots: OMHER_SHOTS=<dir> -> thread-model-{header,picker,narrow}.png
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "tm1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "tm1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "tm1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Record<string, any>[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op).map((c) => c.params);

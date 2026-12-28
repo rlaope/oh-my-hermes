@@ -2,6 +2,7 @@
 // control under a finger, nothing wider than the screen. The stand-in for remote/phone.js answers only the commands the
 // allow list (remote/phone-allow.json) names and fails the test's `refused` check for any other.
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import fs from "node:fs";
 
 const PORT = Number(process.env.OMHER_PORT || 5307);
@@ -12,23 +13,7 @@ const ALLOW = JSON.parse(fs.readFileSync(new URL("../remote/phone-allow.json", i
 const COMMANDS: string[] = ALLOW.commands.flatMap((g: { names: string[] }) => g.names);
 const OPS: string[] = ALLOW.ops.flatMap((g: { names: string[] }) => g.names);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "ph1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "ph1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "ph1", "checked-result");
 
 type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: Record<string, object>; init?: () => void };
 async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {

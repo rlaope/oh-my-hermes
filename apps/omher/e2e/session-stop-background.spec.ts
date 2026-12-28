@@ -9,6 +9,7 @@
 // person, and the needs strip never ends on a lone " · ". With OMHER_SHOTS=<dir> it writes
 // orch-stop-bg-<tag>-{dark,light}.png (OMHER_SHOT_TAG, default "after").
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -18,18 +19,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "sb1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "sb1", "with-params");
 
 type Call = { op: string; input?: { kind: string; [k: string]: unknown } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));

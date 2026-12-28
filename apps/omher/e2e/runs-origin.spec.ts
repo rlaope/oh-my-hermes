@@ -3,6 +3,7 @@
 // and "All" shows every plan with an origin chip. A helper whose log went quiet reads grey "Last log 23m ago", never
 // failed. The CLI agents' list is read again while one of its runs is live, and not while none is.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -11,22 +12,7 @@ const FAN = "dag:20261102_235818_fcfb1bdd/codex-coexist";
 const DEDUP = "dag:20261028_093610_1b12a114/route-hint-dedup";
 const DAP = "dag:20261026_134438_3ae70257/omh-dap";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "o1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "o1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "o1", "result");
 
 /** Rewrites what the page hears from the bridge: `fix(op, result)` may change a reply's result in place. */
 async function rewrite(page: Page, fix: (op: string, result: any) => void) {

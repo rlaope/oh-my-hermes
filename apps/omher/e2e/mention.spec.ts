@@ -1,26 +1,11 @@
 // Bot mentions: `@name` of a known bot in a chat opens that bot's chat (click, Enter, Space) and moves the sidebar
 // selection; it never sends. The open chat's own bot is not a link, and unknown names stay text.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "mn1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "mn1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "mn1", "checked-result");
 
 const sends = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.send").length;
 

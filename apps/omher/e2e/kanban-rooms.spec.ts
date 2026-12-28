@@ -2,28 +2,13 @@
 // waiting on the person under Needs you, a quiet recent room under Done; old idle rooms stay off the board, and
 // clicking a room card opens that room.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "kr1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "kr1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "kr1", "checked-result");
 
 async function openKanban(page: Page) {
   await page.goto("/");

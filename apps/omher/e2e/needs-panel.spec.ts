@@ -4,6 +4,7 @@
 // view on a new question while a closed one stays closed. Screenshots go to OMHER_SHOTS_DIR (else e2e/__shots__,
 // git-ignored).
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,23 +13,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 const CONTEXT = "Staging matches production since Friday.\nThe migration is reversible there.";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "np1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "np1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "np1", "checked-result");
 
 const responds = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.respond");
 

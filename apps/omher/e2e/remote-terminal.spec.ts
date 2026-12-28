@@ -11,21 +11,11 @@
 // 7. Settings › Terminal's switch off: the menu offers none, and a saved row comes back paused and starts nothing.
 // A real computer cannot be reached from a test: the shell's argv, look and tmux command are covered by rterm.rs's tests.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

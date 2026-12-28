@@ -9,6 +9,7 @@
 // 3. a crash loop ticks nothing and says so; an update in between is named.
 // Shots: OMHER_SHOTS=<dir> -> restore-picker.png, restore-loop.png
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -27,18 +28,7 @@ const OMH = "/home/you/code/omher";
 const CONV = "aaaaaaaa-1111-4222-8333-444444444444";
 const LAUNCH = 1_900_000_000_000;
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 /** The snapshot omher saved: a Claude Code terminal on its conversation, a Shell row, both running, and an ended Grok. */
 const snapshot = (at: number) => ({

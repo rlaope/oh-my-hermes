@@ -3,24 +3,14 @@
 // open terminal draws with (and it outlives a restart), a font that is not installed leaves the font as it was, a
 // profile that cannot be read is greyed out, and the button is macOS's only. Shots when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS ? join(process.env.OMHER_SHOTS) : "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "with-params");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

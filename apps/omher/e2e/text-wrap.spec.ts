@@ -9,6 +9,7 @@
 // still wraps inside the bubble. A Korean reply keeps its words whole in any UI language (the bubble says lang="ko").
 // Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default).
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -24,18 +25,7 @@ const CJK_REPLY = {
   zh: "今天先在Grafana里检查了Kubernetes的配置，再用Terraform修好了Prometheus的告警，然后让Kubernetes的CronJob每晚备份Elasticsearch和PostgreSQL，最后把Cloudflare和Datadog的仪表盘也一起更新了。详情请看 https://example.com/runbooks/kubernetes/cronjob-backup-and-restore-0123456789abcdef0123456789abcdef 。",
 } as const;
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "tw1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "tw1", "with-params");
 
 test.use({ colorScheme: "dark" });
 

@@ -1,6 +1,7 @@
 // Fit checks and shots for Settings > Terminal and a themed terminal (dark and light). The fit checks always run;
 // the shots are written when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { termSample } from "../src/sessions/term/look-sample";
@@ -8,18 +9,7 @@ import { termSample } from "../src/sessions/term/look-sample";
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "with-params");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

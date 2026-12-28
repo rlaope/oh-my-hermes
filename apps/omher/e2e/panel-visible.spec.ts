@@ -4,28 +4,13 @@
 // re-reads on its own, says plainly what it is for when empty, never opens on someone else's CLI run, and a run quiet
 // for a day is not live.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { motionDone } from "./motion";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "pv1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "pv1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "pv1", "checked-result");
 
 const isOpen = async (page: Page) => /\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "");
 const runsListCalls = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "runs.list").length;

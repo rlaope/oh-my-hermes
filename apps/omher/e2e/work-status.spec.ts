@@ -3,26 +3,11 @@
 // a still ring, and the "● N working · M quiet" line above Needs you opens the next working bot. The page's clock is
 // held by the test, so minutes pass without waiting.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "l1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "l1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "l1", "checked-result");
 
 const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });

@@ -1,23 +1,13 @@
 // The terminal engine on the mock host: the GPU renderer (lazy chunk, off/on/auto), a lost context, terminals that
 // leave the page, Unicode 11 widths and `feed`'s `done` callbacks. Chromium; the WebKit numbers are in bench/render.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Gpu = "auto" | "on" | "off";
 

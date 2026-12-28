@@ -3,28 +3,13 @@
 // Settings switch, stand still under reduced motion, and act out a node failing, being retried and finishing as the
 // mock's plan steps through those states.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { blobPlan, BLOB_BOT, BLOB_RUN, type PlanNode } from "./blob-plan";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "b1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "b1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "b1", "checked-result");
 const setPlan = (nodes: PlanNode[]) => mock("mock.runSet", { bot: BLOB_BOT, run: blobPlan(nodes) });
 
 async function mod(page: Page) {

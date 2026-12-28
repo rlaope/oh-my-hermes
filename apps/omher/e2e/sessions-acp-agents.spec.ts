@@ -6,6 +6,7 @@
 // gives its whole install line as copyable text. An installed agent that is not signed in ends in one plain line
 // with its own sign-in command and Open in Terminal, never a raw error or a field that takes a key.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { INSTALL } from "../src/sessions/agents";
 
@@ -19,18 +20,7 @@ const install = (a: string) => (INSTALL as Record<string, string>)[a] ?? shellLi
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

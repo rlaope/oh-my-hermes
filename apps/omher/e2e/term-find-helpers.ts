@@ -3,21 +3,11 @@
 // piece of text in the terminal. Never opens a real browser: `window.open` (what openExternal uses outside Tauri) and
 // the clipboard are stubbed and record what they were asked.
 import { expect, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-export async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+export const mock = mockAck(MOCK, "x1", "with-params");
 
 export interface OpenOpts {
   theme?: "dark" | "light";

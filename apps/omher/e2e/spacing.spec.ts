@@ -3,28 +3,13 @@
 // measure: list area, whole bot / thread rows and whole session cards at 900 and 760pt windows, with the few-rows
 // seed and the many-rows seed (12 bots x 6 threads, 15 terminals); OMHER_MEASURE=<file> appends them as JSON lines.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { appendFileSync } from "node:fs";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const MEASURE = process.env.OMHER_MEASURE || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 const WEB = "/home/you/code/web-app";
 const API = "/home/you/code/api-server";

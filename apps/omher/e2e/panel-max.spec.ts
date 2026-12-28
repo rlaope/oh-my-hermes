@@ -3,6 +3,7 @@
 // Controls: the tab row's button, a double click on the tab row, ⌘⇧G, Esc; closing the panel restores too. No
 // dialog, no second header. Set OMHER_SHOTS=<dir> to also write the panelmax-*.png shots.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { motionDone } from "./motion";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
@@ -11,18 +12,7 @@ import { join } from "node:path";
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "m1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "m1", "with-params");
 
 async function mod(page: Page) {
   return (await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control";

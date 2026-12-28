@@ -3,6 +3,7 @@
 // Workbenches strip, sidebar board summary, empty /dag quick-fill, and split toggle persistence).
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -12,23 +13,7 @@ const ASKS: Record<string, { omher: Record<string, any> }> = JSON.parse(
   readFileSync(new URL("../bridge/tests/fixtures/room_pending_actions.json", import.meta.url), "utf8"),
 ).rows;
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "rw1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "rw1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "rw1", "checked-result");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

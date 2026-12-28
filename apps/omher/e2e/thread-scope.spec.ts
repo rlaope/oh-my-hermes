@@ -2,26 +2,11 @@
 // session) and never the bot's main chat; a slow press on a thread row or its × does not lift the bot row it sits
 // in, and ⌥↓ on a focused thread row does not reorder the bots. Unread and notifications: store.threadScope.test.ts.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "g2") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "g2", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "g2", "checked-result");
 const interrupts = async () =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === "chat.interrupt").map((c) => c.params);
 const listed = (page: Page) =>

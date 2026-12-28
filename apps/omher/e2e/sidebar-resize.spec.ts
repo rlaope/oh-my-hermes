@@ -2,26 +2,12 @@
 // goes back to the usual width (248px); the main column and right panel keep their room (including panelMax and narrow
 // overlay viewports); ←/→ on the focused handle step cleanly even during transitions. No bridge call is made.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "r1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "r1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "r1", "result");
 
 const width = async (page: Page) => Math.round((await page.getByTestId("sidebar").boundingBox())?.width ?? 0);
 const panelWidth = async (page: Page) => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0);

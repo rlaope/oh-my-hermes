@@ -6,23 +6,13 @@
 // or typed for it: no `--resume`, no restore line, no restore question, not paused. A row the shell did not keep
 // restores as before.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const FOLDER = "/home/you/code/web-app";
 const CONV = "11111111-2222-4333-8444-555555555555";
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; id?: number; agent?: string; link?: string; resume?: string; sessionId?: string; data?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []) as Call[]);

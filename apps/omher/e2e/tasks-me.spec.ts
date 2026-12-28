@@ -10,6 +10,7 @@
 // 7. the sidebar's Tasks row counts the review requests of the shown accounts.
 // Shots (OMHER_SHOTS=<dir>): tasks-me-dark, tasks-me-light, accounts-github.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -18,23 +19,7 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const A = "octo@github.com";
 const B = "octo-work@github.com";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "m1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "m1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "m1", "checked-result");
 
 const now = () => Math.floor(Date.now() / 1000);
 const D = 86_400;

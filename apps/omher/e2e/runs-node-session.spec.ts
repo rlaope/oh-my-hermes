@@ -6,6 +6,7 @@
 // (breadcrumb Kami › child › grandchild). The answer is the last left bubble. The chat's own subagent cards open the
 // same view. Mock data: e2e/mock-bridge.mjs `runs.node_session`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
@@ -22,22 +23,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(SHOTS, name) });
 }
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "ns1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "ns1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const mock = mockReply(MOCK, "ns1", "envelope");
 
 test.beforeEach(async () => {
   await mock("mock.reset");

@@ -2,27 +2,12 @@
 // panel speaks the UI language (its time words, a routine's cadence and last run), a bot with nothing elsewhere gets
 // no note about Slack threads it does not have, and Settings shows whole names (the in-use model, a profile id).
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { motionDone } from "./motion";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "u1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "u1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "u1", "checked-result");
 
 async function open(page: Page, lang?: string) {
   if (lang) await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);

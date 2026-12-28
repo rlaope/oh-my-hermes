@@ -3,6 +3,7 @@
 // send of a draft carries its files; the sent bubble shows them, also after a reload; a file that cannot be saved
 // sends nothing and keeps the chips. A file dropped on a terminal is saved and its path typed at the prompt.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,18 +13,7 @@ test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: ter
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; agent?: string; session?: string; name?: string; size?: number; path?: string; data?: string; input?: { kind: string; text?: string; images?: string[] } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));

@@ -1,0 +1,45 @@
+// Node-side clients for mock-bridge.mjs. Every call has its own socket, even
+// when a spec reuses the same request ID for several operations.
+import { expect } from "@playwright/test";
+
+function openBridge(port: number) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=e2e`);
+  const opened = new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  return { ws, opened };
+}
+
+/** Wait for the matching reply, preserving the spec's choice of validation and return value. */
+export function mockReply(port: number, requestId: string, mode: "checked-result" | "result" | "envelope") {
+  return async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
+    const { ws, opened } = openBridge(port);
+    await opened;
+    const reply = await new Promise<any>((res) => {
+      ws.onmessage = (m) => {
+        const msg = JSON.parse(String(m.data));
+        if (msg.id === requestId) res(msg);
+      };
+      ws.send(JSON.stringify({ id: requestId, op, ...params }));
+    });
+    ws.close();
+    if (mode === "checked-result") expect(reply.ok, JSON.stringify(reply)).toBe(true);
+    return mode === "envelope" ? reply : reply.result;
+  };
+}
+
+/** Fire a command and wait for the first frame, without reading or parsing it. */
+export function mockAck(port: number, requestId: string, mode: "op-only"): (op: string) => Promise<void>;
+export function mockAck(port: number, requestId: string, mode: "with-params"): (op: string, params?: Record<string, unknown>) => Promise<void>;
+export function mockAck(port: number, requestId: string, mode: "op-only" | "with-params") {
+  return async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
+    const { ws, opened } = openBridge(port);
+    await opened;
+    await new Promise<void>((res) => {
+      ws.onmessage = () => res();
+      ws.send(JSON.stringify(mode === "op-only" ? { id: requestId, op } : { id: requestId, op, ...params }));
+    });
+    ws.close();
+  };
+}

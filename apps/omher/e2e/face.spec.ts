@@ -4,6 +4,7 @@
 // before paint), so a commit with no face fails even if the next one puts it back. The same in a SESSIONS chat,
 // where the agent's mark is the face.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,23 +15,7 @@ const TAG = process.env.FACE_TAG || "after";
 const STATUS = "◫ OMH — recalled 2 memories";
 const STATUS_TEXT = "OMH — recalled 2 memories";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "f1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "f1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "f1", "checked-result");
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
 type Face = { left: number; top: number; ok: boolean; ring: boolean };
