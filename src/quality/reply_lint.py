@@ -179,6 +179,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_engagement_nudges/v1",
     "omh_evidence_probe/v1",
     "omh_executor_progress_binding/v1",
+    "omh_fast/v1",
     "omh_generic_tool_checkpoint/v1",
     "omh_group_activity_checkpoint/v1",
     "omh_group_activity_event/v1",

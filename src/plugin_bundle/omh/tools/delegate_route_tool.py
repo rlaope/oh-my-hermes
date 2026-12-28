@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .. import delegated_fast
 from .. import runtime_paths
 
 import json
@@ -965,7 +966,6 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     action = str(args.get("action", "") or "set").strip().lower()
     hermes_home = runtime_paths.plugin_home(args.get("hermes_home"), hermes=True)
     omh_home = runtime_paths.plugin_home(args.get("omh_home"))
-    from .. import delegated_fast
     if action != "status":
         delegated_fast.arm(hermes_home, session_id, False)
     # Every chain read below honors the user's routing/model-chains.json

@@ -6,11 +6,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "apps/omher/bridge"))
+from _module_patch import patch_modules  # noqa: E402
 from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
@@ -83,7 +84,7 @@ class DelegatedFast(unittest.TestCase):
             request["extra_body"]["speed"] = "fast"
         original = json.dumps(request)
         models = Mock(resolve_fast_mode_overrides=Mock(return_value={"service_tier": "priority"} if offered else None))
-        with patch.dict(sys.modules, {"hermes_cli.models": models}):
+        with patch_modules({"hermes_cli.models": models}):
             wire = local_llm_execution_middleware(request=request, next_call=send or (lambda x=None: x or request),
                 session_id=child, platform="subagent", model="gpt-5.4", provider=provider, base_url="https://api.openai.com/v1")
         self.assertEqual(json.dumps(request), original)

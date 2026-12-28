@@ -40,6 +40,7 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from . import cache_breaks, local_session_status
+from . import delegated_fast
 from .local_file_tools import compact_file_tools, file_step_hint
 from .local_long_horizon import (
     CHARS_PER_TOKEN,
@@ -982,7 +983,6 @@ def local_llm_execution_middleware(
     current = local_session_status.current_request(hermes_home=hermes_home, **_kwargs)
     failed = True
     try:
-        from . import delegated_fast
         response = delegated_fast.execute(request, next_call, model, provider, base_url, **_kwargs)
         failed = False
     finally:

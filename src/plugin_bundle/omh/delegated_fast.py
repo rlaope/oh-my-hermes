@@ -34,7 +34,7 @@ def enabled(home: Path, parent: str) -> bool:
                 return False
             data = json.loads(path.read_text(encoding='utf-8'))
             return isinstance(data, dict) and data.get('schema') == 'omh_fast/v1' and data.get('enabled') is True
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return False
     return False
 

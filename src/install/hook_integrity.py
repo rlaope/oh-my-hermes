@@ -300,6 +300,15 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "and never blocks"
         ),
     },
+    "transform_api_error_classification": {
+        "source_path": "delegated_fast.py",
+        "event_scope": ("transform_api_error_classification",),
+        "reviewed_timeout_ms": 2000,
+        "capability": (
+            "allowing Hermes to retry an OMH child's initial speed-only validation refusal once "
+            "without priority, rotation or fallback; never starting another child"
+        ),
+    },
     "transform_llm_output": {
         "source_path": "hooks/result_transforms.py",
         "event_scope": ("transform_llm_output",),

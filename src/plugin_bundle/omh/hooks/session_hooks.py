@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .. import delegated_fast
 from .. import main_session, runtime_paths
 
 from datetime import datetime, timezone
@@ -76,7 +77,6 @@ def subagent_stop(**kwargs) -> None:
     delegation graph, keeps the child's own status word and duration; it
     does not read the summary. Never raises, never blocks.
     """
-    from .. import delegated_fast
     delegated_fast.release(str(kwargs.get("child_session_id") or ""))
     observe_subagent_stop(kwargs)
     return None

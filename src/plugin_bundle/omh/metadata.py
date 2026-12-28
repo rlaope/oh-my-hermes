@@ -42,6 +42,7 @@ OPTIONAL_HOOKS = (
     "pre_verify",
     "subagent_start",
     "subagent_stop",
+    "transform_api_error_classification",
     "transform_llm_output",
     "transform_tool_result",
 )
