@@ -383,7 +383,7 @@ class ResumeTests(PauseTestCase):
                 for attempt in item["attempts"]:
                     attempt.pop("report", None)
             path.write_text(json.dumps(record), encoding="utf-8")
-            partial.rename(partial.with_name("b.stopped-1.md"))
+            partial.with_name("b.1.md").rename(partial.with_name("b.stopped-1.md"))
             ready = at(self.t0 + 21, action="ready", run=RUN)
             briefs = {call["nodes"][index]: task["context"] for call in ready["calls"] for index, task in enumerate(call["tasks"])}
         self.assertIn("b.stopped-1.md: read it for what was done", briefs["b"])
@@ -399,8 +399,9 @@ class ResumeTests(PauseTestCase):
             resumed = resume(home, self.t0 + 20)
             self.assertEqual(resumed["status"], "resumed", resumed)
             self.assertEqual((resumed["redo"], resumed["stopping"], resumed["was_paused"]), (["b", "c"], [], True))
-            # The partial report stays where it is until the fresh attempt goes out; then it gets the stopped one's number.
-            self.assertEqual((partial.name, partial.read_text(encoding="utf-8")), ("b.md", "half of it"))
+            # The partial report gets the stopped attempt's number at once: an older OMH may send the fresh one out, and reads `b.md`.
+            self.assertEqual((partial.exists(), partial.with_name("b.1.md").read_text(encoding="utf-8")), (False, "half of it"))
+            self.assertEqual(attempts(home, "b")[0]["report"], 1)
             ready = at(self.t0 + 21, action="ready", run=RUN)
             self.assertEqual(ready["state"], "running")
             self.assertEqual(sorted(node_id for call in ready["calls"] for node_id in call["nodes"]), ["b", "c"])
@@ -414,7 +415,6 @@ class ResumeTests(PauseTestCase):
             # Windows a temp path can come back as its 8.3 short name), so only the name and the sentence are pinned.
             self.assertIn("Its partial report, if it wrote one, is at ", brief)
             self.assertIn("b.1.md: read it for what was done, not as a result.", brief)
-            self.assertEqual((partial.exists(), partial.with_name("b.1.md").read_text(encoding="utf-8")), (False, "half of it"))
             self.assertRegex(brief, r"write your report to \S+b\.2\.md:")
             self.assertIn("do not repeat a side effect", brief)
             record = record_of(home)
