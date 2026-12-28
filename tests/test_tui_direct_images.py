@@ -11,10 +11,16 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from omh.plugin_bundle.omh.console_choices import GRAPHICS_FILE_ENV, VISUALS_LINE, visuals_line
+from omh.plugin_bundle.omh.console_choices import (
+    GRAPHICS_FILE_ENV,
+    VISUALS_LINE,
+    session_graphics_marker,
+    visuals_line,
+)
+from omh.tui.app import App
 from omh.tui.inline_image import MODE_DIRECT, MODE_KITTY, Preview, placed
 from omh.tui.keys import KeyDecoder
-from omh.tui.style import media_of
+from omh.tui.style import NO_COLOR, TRUECOLOR, media_of
 from omh.tui.terminal import INLINE_KITTY, INLINE_UNICODE, inline_graphics
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.transcript import ImageBlock, Transcript, UserBlock
@@ -70,6 +76,58 @@ class VisualsLineTests(unittest.TestCase):
             self.assertEqual(visuals_line("tui", [], is_first_turn=False), "")
         with patch.dict(os.environ, {GRAPHICS_FILE_ENV: marker.name}):
             self.assertEqual(visuals_line("tui", [], is_first_turn=True), "")
+
+    def test_shared_gateway_session_marker_isolates_sessions_and_ignores_dead_pids(self) -> None:
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {GRAPHICS_FILE_ENV: ""}):
+            live = session_graphics_marker(home, "sess-a", os.getpid())
+            os.makedirs(os.path.dirname(live), exist_ok=True)
+            with open(live, "w", encoding="utf-8"):
+                pass
+            self.assertEqual(
+                visuals_line("tui", [], is_first_turn=True, omh_home=home, session_id="sess-a"),
+                VISUALS_LINE,
+            )
+            self.assertEqual(
+                visuals_line("tui", [], is_first_turn=True, omh_home=home, session_id="sess-b"),
+                "",
+            )
+            self.assertEqual(
+                visuals_line("telegram", [], is_first_turn=True, omh_home=home, session_id="sess-a"),
+                "",
+            )
+            with patch("omh.plugin_bundle.omh.console_choices._pid_alive", return_value=False):
+                self.assertEqual(
+                    visuals_line("tui", [], is_first_turn=True, omh_home=home, session_id="sess-a"),
+                    "",
+                )
+
+    def test_app_moves_and_clears_session_graphics_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            stub = object.__new__(App)
+            stub.environ = {"OMH_HOME": home}
+            stub.terminal = type("Term", (), {"kitty_graphics": True})()
+            stub.color_depth = TRUECOLOR
+            stub.stored_id = "sess-1"
+            stub._graphics_announced = False
+            stub._graphics_session_marker = ""
+            pid_marker = os.path.join(home, "runtime", "tui-graphics", str(os.getpid()))
+            stub.announce_graphics(pid_marker)
+            first = session_graphics_marker(home, "sess-1", os.getpid())
+            self.assertTrue(os.path.exists(pid_marker))
+            self.assertTrue(os.path.exists(first))
+
+            stub.stored_id = "sess-2"
+            stub._sync_graphics_session_marker()
+            second = session_graphics_marker(home, "sess-2", os.getpid())
+            self.assertFalse(os.path.exists(first))
+            self.assertTrue(os.path.exists(second))
+
+            stub.clear_graphics()
+            self.assertFalse(os.path.exists(second))
+
+            stub.color_depth = NO_COLOR
+            stub._sync_graphics_session_marker()
+            self.assertFalse(os.path.exists(second))
 
 
 if __name__ == "__main__":

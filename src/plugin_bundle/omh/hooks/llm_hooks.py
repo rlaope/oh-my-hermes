@@ -1435,7 +1435,13 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                 and _lean_file_only_turn(session_tools, kwargs)
             ):
                 context_parts.append(console_choices)
-            visuals = visuals_line(kwargs.get("platform"), kwargs.get("conversation_history"), is_first_turn=is_first_turn)
+            visuals = visuals_line(
+                kwargs.get("platform"),
+                kwargs.get("conversation_history"),
+                is_first_turn=is_first_turn,
+                omh_home=omh_home,
+                session_id=session_id,
+            )
             if visuals:
                 context_parts.append(visuals)
         budget_context = context_budget_continuation(

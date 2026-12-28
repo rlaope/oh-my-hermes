@@ -162,6 +162,7 @@ from .inline_image import (
     MODE_KITTY, PREVIEW_KEEP, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS, Preview, placed, preview_from,
 )
 from .history import SEARCH_ACCEPT, SEARCH_CANCEL, SEARCH_HINTS, HistorySearch, append_entry, history_path, load_history
+from ..plugin_bundle.omh.console_choices import session_graphics_marker
 from .gateway import (
     graphics_marker,
     CANCEL_POLL_SECONDS,
@@ -2798,6 +2799,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.region = self._new_region()
         self.sid = ""
         self.stored_id = ""
+        self._graphics_announced = False
+        self._graphics_session_marker = ""
         self._session_generation = 0
         self._rewind_picker_from_colon = False
         self._session_picker_from_colon = False
@@ -3853,6 +3856,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._cancel_dag_resume()
         self._invalidate_diff_pager("session changed")
         self._record_live(left)
+        self._sync_graphics_session_marker()
         self._forget_waits()  # the waits and their end line were the session being left
         write_active_session(self.environ.get("HERMES_TUI_ACTIVE_SESSION_FILE", ""), stored)
         hermes_home = self.environ.get("HERMES_HOME", "")
@@ -12148,21 +12152,53 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
         self._render_image(path, answer)
 
-    def announce_graphics(self, path: str) -> None:
-        """Leave `path` behind while this terminal draws pictures: the OMH plugin, in the gateway, asks for visual
-        follow-ups only then (`visual_followups`)."""
-        if not path or not (
+    def _draws_images(self) -> bool:
+        return self.color_depth != NO_COLOR and bool(
             getattr(self.terminal, "kitty_graphics", False)
             or inline_graphics(self.environ) == INLINE_KITTY
             or supports_omher_media(self.environ)
-        ):
-            return
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8"):
+        )
+
+    def _sync_graphics_session_marker(self) -> None:
+        target = ""
+        if self._graphics_announced and self._draws_images() and self.stored_id:
+            home = self._omh_home()
+            if home is not None:
+                target = session_graphics_marker(str(home), self.stored_id, os.getpid())
+        if self._graphics_session_marker and self._graphics_session_marker != target:
+            with contextlib.suppress(OSError):
+                os.unlink(self._graphics_session_marker)
+            self._graphics_session_marker = ""
+        if target and target != self._graphics_session_marker:
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "w", encoding="utf-8"):
+                    pass
+                self._graphics_session_marker = target
+            except OSError:
                 pass
-        except OSError:
-            pass
+
+    def clear_graphics(self) -> None:
+        """Remove this TUI's per-session graphics marker on exit."""
+        if self._graphics_session_marker:
+            with contextlib.suppress(OSError):
+                os.unlink(self._graphics_session_marker)
+            self._graphics_session_marker = ""
+
+    def announce_graphics(self, path: str) -> None:
+        """Leave `path` and the active session marker behind while this terminal draws pictures: the OMH plugin, in
+        the gateway, asks for visual follow-ups only then (`visuals_line`)."""
+        self._graphics_announced = True
+        if not self._draws_images():
+            return
+        if path:
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8"):
+                    pass
+            except OSError:
+                pass
+        self._sync_graphics_session_marker()
 
     def _preview_over(self, label: str) -> bool:
         """The render for `label` is over (answered, refused or unanswered): an echo that waited for it may print."""
@@ -16312,6 +16348,8 @@ def main(
             _restore_signals(previous_handlers)
             with contextlib.suppress(OSError):
                 os.unlink(marker)
+            if built and hasattr(built[-1], "clear_graphics"):
+                built[-1].clear_graphics()
             _record_session_end(environ, built, code, signalled)
 
 
