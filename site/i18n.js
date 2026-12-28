@@ -330,10 +330,10 @@ window.OMH_I18N = {
       zh: "OMH Desktop 的首屏，左侧的对话按项目分组"
     },
     "home.desk.shot2": {
-      en: "A finished chat in OMH Desktop",
-      ko: "OMH Desktop에서 끝난 대화",
-      ja: "OMH Desktop で終わったチャット",
-      zh: "OMH Desktop 中一段已完成的对话"
+      en: "OMH Desktop showing an eight-node DAG with each agent’s task, model and reasoning level",
+      ko: "각 에이전트의 작업 요약과 모델, 추론 레벨을 보여 주는 OMH Desktop의 8개 노드 DAG",
+      ja: "各エージェントの作業概要、モデル、推論レベルを表示する OMH Desktop の 8 ノードの DAG",
+      zh: "OMH Desktop 的八节点 DAG，显示各智能体的任务摘要、模型和推理级别"
     },
     "home.desk.a.b": {
       en: "Pick a folder for each chat and find it there again.",
