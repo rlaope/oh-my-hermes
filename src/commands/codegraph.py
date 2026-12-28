@@ -118,13 +118,10 @@ def _add_codegraph_commands(sub) -> None:
     build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Build a static local Python AST codegraph.")
     build.add_argument("--repo", default=".", help="Repository root to scan.")
     add_flag(build, "--write", "Write .omh/codegraph/codegraph.json.")
-    build.add_argument(
-        "--force",
-        action="store_true",
-        help=(
-            "Re-parse every file and replace the machine-local per-file cache even when the scan "
-            "looks truncated (fewer than 20%% of the cached files)."
-        ),
+    add_flag(
+        build, "--force",
+        "Re-parse every file and replace the machine-local per-file cache even when the scan "
+        "looks truncated (fewer than 20%% of the cached files).",
     )
     add_flag(build, "--json", "Print the full codegraph artifact as JSON.")
 

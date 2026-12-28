@@ -435,20 +435,18 @@ def _add_hermes_commands(sub) -> None:
         metavar="PATH",
         help="With --record: the reviewed plan (Markdown) to record in place of the generated sections.",
     )
-    plan.add_argument(
-        "--input-bundle",
-        action="store_true",
-        help="With --record --plan-file: record the file as planning input (hermes_plan_input/v1), which plan-accept refuses.",
+    add_flag(
+        plan, "--input-bundle",
+        "With --record --plan-file: record the file as planning input (hermes_plan_input/v1), which plan-accept refuses.",
     )
     add_event_metadata(plan, verb="store")
 
     plan_accept = add_command(hermes_sub, "plan-accept", cmd_hermes_plan_accept, "Mark a file-backed Hermes plan as accepted.")
     plan_accept.add_argument("path", help="Path to a hermes_plan/v1 Markdown artifact.")
     plan_accept.add_argument("--summary", default="", help="Optional metadata-only acceptance summary.")
-    plan_accept.add_argument(
-        "--allow-scaffold",
-        action="store_true",
-        help="Accept a plan recorded without --plan-file (plan_body: scaffold). Refused by default: it is not a reviewed plan.",
+    add_flag(
+        plan_accept, "--allow-scaffold",
+        "Accept a plan recorded without --plan-file (plan_body: scaffold). Refused by default: it is not a reviewed plan.",
     )
     add_flag(plan_accept, "--write-context-pack", "Write a handoff_context_pack/v1 pointer for the accepted plan.")
     plan_accept.add_argument("--executor", type=canonical_executor_profile, default=None, choices=("choose", "codex", "generic", "claude-code", "hermes", "omx-runtime", "pi-family-runtime", "omc-runtime"))
@@ -470,18 +468,11 @@ def _add_hermes_commands(sub) -> None:
         metavar="DIMENSION:LABEL:PARENT_VALUE:VARIANT_VALUE",
         help=f"One changed input; DIMENSION is one of {', '.join(PLAN_VARIANT_DELTA_DIMENSIONS)}. Repeatable.",
     )
-    plan_variant.add_argument(
-        "--inherit",
-        action="append",
-        metavar="KIND:REF",
-        help="A reviewed reference the variant carries over unchanged. Repeatable.",
-    )
-    plan_variant.add_argument(
-        "--reevaluate",
-        action="append",
-        metavar="KIND:REF",
-        help="A reference that must be re-checked against the new assumption before any handoff. Repeatable.",
-    )
+    for option, description in (
+        ("--inherit", "A reviewed reference the variant carries over unchanged. Repeatable."),
+        ("--reevaluate", "A reference that must be re-checked against the new assumption before any handoff. Repeatable."),
+    ):
+        plan_variant.add_argument(option, action="append", metavar="KIND:REF", help=description)
     plan_variant.add_argument("--rationale", default="", help="Optional metadata-only reason for exploring this variant.")
     add_flag(plan_variant, "--record", "Write the variant under <repo>/.omh/plan-variants, or the OMH home when outside a repository.")
     add_flag(plan_variant, "--json", "Print the full plan_variant/v1 payload.")

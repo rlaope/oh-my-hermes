@@ -1742,17 +1742,11 @@ def _add_runtime_commands(sub) -> None:
         default="",
         help="One checkpoint id as `omh_todo action=recall` lists it.",
     )
-    verdict_show.add_argument(
-        "--revision",
-        default=None,
-        help=(
-            "With --environment: the revision fingerprint to judge freshness against; rows declared "
-            "for another revision read as stale. Without both, freshness is `unbound` and no "
-            "completion judgment is made."
-        ),
-    )
-    verdict_show.add_argument(
-        "--environment",
-        default=None,
-        help="With --revision: the environment fingerprint to judge freshness against.",
-    )
+    for option, description in (
+        ("--revision",
+         "With --environment: the revision fingerprint to judge freshness against; rows declared "
+         "for another revision read as stale. Without both, freshness is `unbound` and no "
+         "completion judgment is made."),
+        ("--environment", "With --revision: the environment fingerprint to judge freshness against."),
+    ):
+        verdict_show.add_argument(option, default=None, help=description)

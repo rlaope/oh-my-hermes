@@ -400,10 +400,9 @@ def _add_loop_commands(sub) -> None:
     start.add_argument("--forbid-action", choices=LOOP_ACTIONS, action="append")
     start.add_argument("--linked-goal", default="")
     start.add_argument("--source", default="omh")
-    start.add_argument(
-        "--allow-unloopable",
-        action="store_true",
-        help="Operator escape hatch: create loop state even when loopability assessment recommends another surface.",
+    add_flag(
+        start, "--allow-unloopable",
+        "Operator escape hatch: create loop state even when loopability assessment recommends another surface.",
     )
 
     start_card = add_command(loop_sub, "start-card", cmd_loop_start_card)

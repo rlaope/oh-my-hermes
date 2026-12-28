@@ -1324,14 +1324,11 @@ def _add_model_chains_commands(sub) -> None:
 
     show = add_command(chains_sub, "show", cmd_model_chains_show, "Show the effective chain per category and its origin.")
     add_flag(show, "--json", "Print the machine-readable state payload.")
-    show.add_argument(
-        "--sensitive",
-        action="store_true",
-        help=(
-            "Declare the work sensitive: drop every model whose contract does not document a "
-            "permitting data-handling default, naming each exclusion (a model of unknown policy "
-            "is excluded, never silently kept). Exits 1 if a category is left with no model."
-        ),
+    add_flag(
+        show, "--sensitive",
+        "Declare the work sensitive: drop every model whose contract does not document a "
+        "permitting data-handling default, naming each exclusion (a model of unknown policy "
+        "is excluded, never silently kept). Exits 1 if a category is left with no model.",
     )
 
     set_cmd = add_command(chains_sub, "set", cmd_model_chains_set, "Replace one category's chain (or --clear it back to the default).")

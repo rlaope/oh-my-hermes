@@ -870,10 +870,9 @@ def _add_ops_commands(sub) -> None:
     blueprint.add_argument("--schedule", default="", help="Explicit schedule/cadence hint.")
     blueprint.add_argument("--delivery", default="", help="Explicit delivery target hint.")
     blueprint.add_argument("--silence", default="", help="Explicit silence/no-change policy hint.")
-    blueprint.add_argument(
-        "--watch-graduation",
-        action="store_true",
-        help="Opt into watch-graduation defaults (only_report_changes, [SILENT], continuity=True, suggested_preset=quiet_swe_watch).",
+    add_flag(
+        blueprint, "--watch-graduation",
+        "Opt into watch-graduation defaults (only_report_changes, [SILENT], continuity=True, suggested_preset=quiet_swe_watch).",
     )
     blueprint.add_argument("--source", default="", help="Optional metadata source label.")
     add_flag(blueprint, "--dry-run", "Print the prepared blueprint without writing it.")
@@ -927,16 +926,11 @@ def _add_ops_commands(sub) -> None:
     recurring_intent_occurrence.add_argument("--observer", required=True, help="Who or what observed the run.")
     recurring_intent_occurrence.add_argument("--observer-kind", choices=OCCURRENCE_OBSERVER_KINDS, default="approved_runtime_surface")
     recurring_intent_occurrence.add_argument("--outcome", choices=OCCURRENCE_OUTCOMES, default="ran")
-    recurring_intent_occurrence.add_argument(
-        "--reason",
-        default="",
-        help="Policy reason nothing ran. Required by skipped, missed, and queued so a non-run is never silent.",
-    )
-    recurring_intent_occurrence.add_argument(
-        "--overlapped-run-ref",
-        default="",
-        help="The run this occurrence overlapped, skipped behind, or queued behind.",
-    )
+    for option, description in (
+        ("--reason", "Policy reason nothing ran. Required by skipped, missed, and queued so a non-run is never silent."),
+        ("--overlapped-run-ref", "The run this occurrence overlapped, skipped behind, or queued behind."),
+    ):
+        recurring_intent_occurrence.add_argument(option, default="", help=description)
     recurring_intent_occurrence.add_argument("--attempt", type=int, default=1, help="Attempt number under the retry policy.")
     _add_recurring_intent_json_arg(recurring_intent_occurrence)
 
@@ -1006,18 +1000,13 @@ def _add_ops_commands(sub) -> None:
     research_department.add_argument("--synthesis-tool", default="", help="Knowledge synthesis tool hint such as Hermes synthesis, NotebookLM, or local RAG.")
     research_department.add_argument("--source", default="", help="Optional metadata source label.")
     research_department.add_argument("--source-boundary", action="append", help="Allowed source, source family, or scope boundary.")
-    research_department.add_argument(
-        "--notebooklm",
-        choices=("unknown", "available", "unavailable", "preferred"),
-        default="unknown",
-        help="Compatibility alias for a NotebookLM synthesis-tool readiness hint; OMH does not probe or invoke it.",
-    )
-    research_department.add_argument(
-        "--obsidian",
-        choices=("unknown", "available", "unavailable", "preferred"),
-        default="unknown",
-        help="Compatibility alias for an Obsidian knowledge-store readiness hint; OMH does not probe or write to it.",
-    )
+    for option, description in (
+        ("--notebooklm", "Compatibility alias for a NotebookLM synthesis-tool readiness hint; OMH does not probe or invoke it."),
+        ("--obsidian", "Compatibility alias for an Obsidian knowledge-store readiness hint; OMH does not probe or write to it."),
+    ):
+        research_department.add_argument(
+            option, choices=("unknown", "available", "unavailable", "preferred"), default="unknown", help=description,
+        )
     add_flag(research_department, "--dry-run", "Print the prepared plan without writing it.")
 
     agent_review = add_command(

@@ -50,15 +50,11 @@ def add_ops_plugin_risk_audit_command(ops_sub: argparse._SubParsersAction[argpar
     )
     audit.add_argument("--path", required=True, help="Explicit local plugin root directory to audit.")
     host = audit.add_mutually_exclusive_group()
-    host.add_argument(
-        "--hermes-version",
-        help="Hermes version (x.y.z) the plugin would be enabled on, stated explicitly by the operator.",
-    )
-    host.add_argument(
-        "--hermes-install",
-        help=(
-            "Local Hermes installation directory -- the one containing `hermes_cli/` -- whose declared "
-            "`__version__` to read. Read as a file; nothing is imported, executed or discovered."
-        ),
-    )
+    for option, description in (
+        ("--hermes-version", "Hermes version (x.y.z) the plugin would be enabled on, stated explicitly by the operator."),
+        ("--hermes-install",
+         "Local Hermes installation directory -- the one containing `hermes_cli/` -- whose declared "
+         "`__version__` to read. Read as a file; nothing is imported, executed or discovered."),
+    ):
+        host.add_argument(option, help=description)
     audit.set_defaults(func=cmd_ops_plugin_risk_audit)

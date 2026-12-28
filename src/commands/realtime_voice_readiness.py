@@ -73,20 +73,11 @@ def add_ops_realtime_voice_readiness_command(ops_sub: argparse._SubParsersAction
         ),
     )
     readiness.add_argument("--input", required=True, help="Path to a realtime_voice_trial_receipt/v1 JSON file.")
-    readiness.add_argument(
-        "--connector-revision",
-        default="",
-        help="Block the verdict unless the receipt observed this exact connector build.",
-    )
-    readiness.add_argument(
-        "--profile",
-        default="",
-        help="Block the verdict unless the receipt observed this exact profile.",
-    )
-    readiness.add_argument(
-        "--now",
-        default="",
-        help="ISO-8601 reference time; a trial older than the freshness horizon blocks instead of passing.",
-    )
+    for option, description in (
+        ("--connector-revision", "Block the verdict unless the receipt observed this exact connector build."),
+        ("--profile", "Block the verdict unless the receipt observed this exact profile."),
+        ("--now", "ISO-8601 reference time; a trial older than the freshness horizon blocks instead of passing."),
+    ):
+        readiness.add_argument(option, default="", help=description)
     readiness.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
     readiness.set_defaults(func=cmd_ops_realtime_voice_readiness)

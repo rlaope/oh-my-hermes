@@ -225,16 +225,11 @@ def add_coding_paired_run_command(coding_sub: argparse._SubParsersAction[argpars
         default=".",
         help="Git repository providing the immutable execution revision.",
     )
-    dispatch.add_argument(
-        "--provider",
-        default="",
-        help="Hermes provider for the sanctioned local adapter.",
-    )
-    dispatch.add_argument(
-        "--provider-base-url",
-        default="",
-        help="Custom provider API root (https, or http to a loopback host) written into each arm home.",
-    )
+    for option, description in (
+        ("--provider", "Hermes provider for the sanctioned local adapter."),
+        ("--provider-base-url", "Custom provider API root (https, or http to a loopback host) written into each arm home."),
+    ):
+        dispatch.add_argument(option, default="", help=description)
     dispatch.add_argument(
         "--provider-api-mode",
         default="",

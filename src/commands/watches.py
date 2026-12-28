@@ -115,18 +115,11 @@ def _add_watches_commands(sub) -> None:
         default=None,
         help="Filter watches to one consumer health state (or never_ran / unreadable).",
     )
-    watches.add_argument(
-        "--detail",
-        action="store_true",
-        default=False,
-        help="Show execution, delivery, and incident details for each job.",
-    )
-    watches.add_argument(
-        "--json",
-        action="store_true",
-        default=False,
-        help="Print machine-readable JSON output.",
-    )
+    for option, description in (
+        ("--detail", "Show execution, delivery, and incident details for each job."),
+        ("--json", "Print machine-readable JSON output."),
+    ):
+        watches.add_argument(option, action="store_true", default=False, help=description)
     actions = watches.add_subparsers(dest="watch_action", metavar="ACTION")
     for verb, target_help in (
         ("pause", "[PROFILE:]JOB_ID"), ("resume", "[PROFILE:]JOB_ID"),
@@ -154,29 +147,17 @@ def _add_watches_commands(sub) -> None:
         default="default",
         help="Kanban board slug (default: default).",
     )
-    remediate.add_argument(
-        "--assignee",
-        default=None,
-        help="Optional Hermes profile to assign on the triage ticket.",
-    )
-    remediate.add_argument(
-        "--project",
-        default=None,
-        help="Optional Hermes project ID or slug (validated against projects.db).",
-    )
+    for option, description in (
+        ("--assignee", "Optional Hermes profile to assign on the triage ticket."),
+        ("--project", "Optional Hermes project ID or slug (validated against projects.db)."),
+    ):
+        remediate.add_argument(option, default=None, help=description)
     mode_group = remediate.add_mutually_exclusive_group()
-    mode_group.add_argument(
-        "--create-ticket",
-        action="store_true",
-        default=False,
-        help="Explicitly invoke Hermes Kanban CLI to create/deduplicate the worktree triage ticket.",
-    )
-    mode_group.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=False,
-        help="Prepare the remediation packet locally without spawning Hermes (default).",
-    )
+    for option, description in (
+        ("--create-ticket", "Explicitly invoke Hermes Kanban CLI to create/deduplicate the worktree triage ticket."),
+        ("--dry-run", "Prepare the remediation packet locally without spawning Hermes (default)."),
+    ):
+        mode_group.add_argument(option, action="store_true", default=False, help=description)
     remediate.add_argument(
         "--json",
         action="store_true",

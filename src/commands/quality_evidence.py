@@ -731,37 +731,27 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
             "probe. Not execution, review, CI, or merge evidence."
         ),
     )
-    agent_skills.add_argument(
-        "--probe-codex", action="store_true",
-        help="List matching repo skill definitions via Codex app-server skills/list in a network-denied temporary project.",
-    )
-    agent_skills.add_argument(
-        "--probe-opencode", action="store_true",
-        help=(
-            "Run `opencode debug skill` on matching repo skill definitions in a temporary project with "
-            "network denied. Requires a working sandbox and a live repo scan."
-        ),
-    )
+    for option, description in (
+        ("--probe-codex",
+         "List matching repo skill definitions via Codex app-server skills/list in a network-denied temporary project."),
+        ("--probe-opencode",
+         "Run `opencode debug skill` on matching repo skill definitions in a temporary project with "
+         "network denied. Requires a working sandbox and a live repo scan."),
+    ):
+        agent_skills.add_argument(option, action="store_true", help=description)
     agent_skills.add_argument(
         "--scope", choices=("repo", "user"), default=None,
         help="One scope only (default: both, repo only with --probe-codex).",
     )
-    agent_skills.add_argument(
-        "--project-root",
-        default=None,
-        help=(
-            "Project directory whose repo-scope scan paths are read (default: current directory; an install made "
-            "without --host writes at the repository root)."
-        ),
-    )
-    agent_skills.add_argument(
-        "--user-home", default=None, help="Home directory whose user-scope scan paths are read (default: your home)."
-    )
-    agent_skills.add_argument(
-        "--receipts",
-        default=None,
-        help="Earlier `--json` output: report how its receipts compare with the current pack and host versions instead of reading scan paths.",
-    )
+    for option, description in (
+        ("--project-root",
+         "Project directory whose repo-scope scan paths are read (default: current directory; an install made "
+         "without --host writes at the repository root)."),
+        ("--user-home", "Home directory whose user-scope scan paths are read (default: your home)."),
+        ("--receipts",
+         "Earlier `--json` output: report how its receipts compare with the current pack and host versions instead of reading scan paths."),
+    ):
+        agent_skills.add_argument(option, default=None, help=description)
     add_flag(agent_skills, "--json", "Print the machine-readable omh_agent_skills_evidence/v1 payload.")
     agent_skills.set_defaults(func=cmd_quality_evidence_agent_skills)
 

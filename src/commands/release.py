@@ -224,10 +224,9 @@ def _add_release_commands(sub) -> None:
         "Plan or run the release smoke for a real Hermes CLI skill install.",
     )
     add_flag(smoke, "--live", "Actually run the commands against the target Hermes profile.")
-    smoke.add_argument(
-        "--target-confirmed",
-        action="store_true",
-        help="Confirm that --live may mutate the resolved Hermes profile when no explicit --hermes-home was provided.",
+    add_flag(
+        smoke, "--target-confirmed",
+        "Confirm that --live may mutate the resolved Hermes profile when no explicit --hermes-home was provided.",
     )
     smoke.add_argument(
         "--install-path",
@@ -238,10 +237,9 @@ def _add_release_commands(sub) -> None:
     smoke.add_argument("--skill", default=DEFAULT_HERMES_SKILL, help="Hermes skill identifier to install/check.")
     smoke.add_argument("--tap", default=DEFAULT_HERMES_TAP, help="Hermes skill tap repository to add for tap installs.")
     smoke.add_argument("--omh-command", default="omh", help="OMH executable to use for the setup install path.")
-    smoke.add_argument(
-        "--include-command-smoke",
-        action="store_true",
-        help="Also execute installed `omh --help` and installed setup-path plan rendering without mutating Hermes.",
+    add_flag(
+        smoke, "--include-command-smoke",
+        "Also execute installed `omh --help` and installed setup-path plan rendering without mutating Hermes.",
     )
     smoke.add_argument("--timeout", type=int, default=30, help="Per-command timeout in seconds for --live or --include-command-smoke.")
     add_flag(smoke, "--json", "Print the machine-readable Hermes smoke payload.")
@@ -298,26 +296,16 @@ def _add_release_commands(sub) -> None:
         metavar="PATH",
         help="Re-compute the recorded revision binding from PATH, or the canonical version bundle when PATH is omitted; never writes or regenerates. Exit 0 iff matching.",
     )
-    evidence_bundle.add_argument(
-        "--repo-root",
-        default=None,
-        help="Source checkout the bundle is bound to; probed read-only for commit, tree, and dirty state.",
-    )
-    evidence_bundle.add_argument(
-        "--artifact",
-        default=None,
-        help="Built release artifact (wheel) whose sha256 is recorded in or checked against the bundle.",
-    )
-    evidence_bundle.add_argument(
-        "--archive-digest",
-        default="",
-        help="sha256:<hex> digest binding a source archive when no git checkout is available.",
-    )
-    evidence_bundle.add_argument(
-        "--artifact-digest",
-        default="",
-        help="sha256:<hex> digest binding an installed package when no git checkout is available.",
-    )
+    for option, description in (
+        ("--repo-root", "Source checkout the bundle is bound to; probed read-only for commit, tree, and dirty state."),
+        ("--artifact", "Built release artifact (wheel) whose sha256 is recorded in or checked against the bundle."),
+    ):
+        evidence_bundle.add_argument(option, default=None, help=description)
+    for option, description in (
+        ("--archive-digest", "sha256:<hex> digest binding a source archive when no git checkout is available."),
+        ("--artifact-digest", "sha256:<hex> digest binding an installed package when no git checkout is available."),
+    ):
+        evidence_bundle.add_argument(option, default="", help=description)
     evidence_bundle.add_argument('--notes-file', default=None, help='Canonical notes artifact bound to the stamped source version.')
     add_flag(evidence_bundle, "--json", "Print the machine-readable release evidence bundle payload.")
 

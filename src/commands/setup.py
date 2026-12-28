@@ -7011,26 +7011,19 @@ def _add_common_install_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--language", default=None, help=f"Human output language for setup/install/update ({', '.join(LANGUAGE_CODES)}).")
     add_flag(p, "--force")
     add_flag(p, "--dry-run")
-    p.add_argument(
-        "--full",
-        action="store_true",
-        help=(
-            "Install every packaged skill. This is already the default for a "
-            "fresh install; the flag remains to upgrade an existing core "
-            "install and for script compatibility."
-        ),
-    )
-    p.add_argument(
-        "--core",
-        action="store_true",
-        help=(
-            "Install only the lightweight core profile (12 high-lift daily "
-            "skills plus the doctor health floor) instead of the full default. "
-            "Combine with repeatable `--pack <name>` to add layered role packs. "
-            "Every installed skill adds an index line to every request and about "
-            "5-8k chars per body load, which stays in history until compaction."
-        ),
-    )
+    for option, description in (
+        ("--full",
+         "Install every packaged skill. This is already the default for a "
+         "fresh install; the flag remains to upgrade an existing core "
+         "install and for script compatibility."),
+        ("--core",
+         "Install only the lightweight core profile (12 high-lift daily "
+         "skills plus the doctor health floor) instead of the full default. "
+         "Combine with repeatable `--pack <name>` to add layered role packs. "
+         "Every installed skill adds an index line to every request and about "
+         "5-8k chars per body load, which stays in history until compaction."),
+    ):
+        p.add_argument(option, action="store_true", help=description)
     p.add_argument(
         "--pack",
         action="append",
@@ -7056,13 +7049,10 @@ def _add_top_level_commands(sub) -> None:
     add_flag(setup, "--yes", "Use default setup choices without interactive prompts.")
     add_flag(setup, "--interactive", "Ask which tool to connect with `--with-mcp`; setup asks nothing else.")
     add_flag(setup, "--no-interactive", "Ask nothing, not even which tool to connect with `--with-mcp`.")
-    setup.add_argument(
-        "--no-omh-tui",
-        action="store_true",
-        help=(
-            "Accepted for compatibility and ignored: OMH writes no Hermes display key, "
-            "and this run still takes back any an earlier version wrote."
-        ),
+    add_flag(
+        setup, "--no-omh-tui",
+        "Accepted for compatibility and ignored: OMH writes no Hermes display key, "
+        "and this run still takes back any an earlier version wrote.",
     )
     add_flag(setup, "--skip-apply", "Install skills without registering them in Hermes config.")
     add_flag(setup, "--skip-test", "Do not send your agent the one test message setup ends with (one model call).")
@@ -7100,10 +7090,9 @@ def _add_top_level_commands(sub) -> None:
             "with this single entry."
         ),
     )
-    setup.add_argument(
-        "--apply-model-config",
-        action="store_true",
-        help="Apply the model-alias and fallback_model preview after explicit confirmation and digest binding.",
+    add_flag(
+        setup, "--apply-model-config",
+        "Apply the model-alias and fallback_model preview after explicit confirmation and digest binding.",
     )
     setup.add_argument(
         "--model-config-digest",
@@ -7208,13 +7197,10 @@ def _add_top_level_commands(sub) -> None:
         help="After the update, neither ask about nor restart a Hermes gateway.",
     )
     add_flag(update, "--recover-known-good", "Atomically restore the retained known-good installer generation.")
-    update.add_argument(
-        "--no-omh-tui",
-        action="store_true",
-        help=(
-            "Accepted for compatibility and ignored: OMH writes no Hermes display key, "
-            "and this run still takes back any an earlier version wrote."
-        ),
+    add_flag(
+        update, "--no-omh-tui",
+        "Accepted for compatibility and ignored: OMH writes no Hermes display key, "
+        "and this run still takes back any an earlier version wrote.",
     )
 
     convert = add_command(sub, "convert", cmd_convert, "Import a local skills directory into the managed OMH skill pack.")
@@ -7329,19 +7315,17 @@ def _add_top_level_commands(sub) -> None:
         "Stop offering one capability family. Core skills are never removed and the change is reversible.",
     )
     capability_policy_disable.add_argument("family", help="Capability family id, label, or short alias (for example memory).")
-    capability_policy_disable.add_argument(
-        "--hide-in-hermes",
-        action="store_true",
-        help="Also add this family's non-core skill names to Hermes config.yaml skills.disabled (non-destructive, update-safe).",
+    add_flag(
+        capability_policy_disable, "--hide-in-hermes",
+        "Also add this family's non-core skill names to Hermes config.yaml skills.disabled (non-destructive, update-safe).",
     )
     add_flag(capability_policy_disable, "--dry-run", "Preview the affected workflows without writing the policy.")
     add_flag(capability_policy_disable, "--json", "Print the full machine-readable change payload.")
     capability_policy_enable = add_command(capability_policy_sub, "enable", cmd_capability_policy_enable, "Offer one capability family again.")
     capability_policy_enable.add_argument("family", help="Capability family id, label, or short alias (for example memory).")
-    capability_policy_enable.add_argument(
-        "--unhide-in-hermes",
-        action="store_true",
-        help="Also remove this family's skill names from Hermes config.yaml skills.disabled.",
+    add_flag(
+        capability_policy_enable, "--unhide-in-hermes",
+        "Also remove this family's skill names from Hermes config.yaml skills.disabled.",
     )
     add_flag(capability_policy_enable, "--dry-run", "Preview the affected workflows without writing the policy.")
     add_flag(capability_policy_enable, "--json", "Print the full machine-readable change payload.")
@@ -7364,22 +7348,15 @@ def _add_top_level_commands(sub) -> None:
     doctor = add_command(sub, "doctor", cmd_doctor, "Check local OMH install health and Hermes skill registration.")
     add_flag(doctor, "--json", "Print the full machine-readable doctor payload.")
     doctor.add_argument("--language", default=None, help=f"Human output language ({', '.join(LANGUAGE_CODES)}).")
-    doctor.add_argument(
-        "--no-personal-files",
-        action="store_true",
-        help=(
-            "Do not open Hermes personal files (SOUL.md, memories/MEMORY.md, memories/USER.md); "
-            "the checks that need them are reported as skipped."
-        ),
-    )
-    doctor.add_argument(
-        "--no-state-write",
-        action="store_true",
-        help=(
-            "Write nothing under the OMH home: no runtime/state.json `last_doctor` entry and no write probes; "
-            "writability is then checked from permissions and reported as not probed."
-        ),
-    )
+    for option, description in (
+        ("--no-personal-files",
+         "Do not open Hermes personal files (SOUL.md, memories/MEMORY.md, memories/USER.md); "
+         "the checks that need them are reported as skipped."),
+        ("--no-state-write",
+         "Write nothing under the OMH home: no runtime/state.json `last_doctor` entry and no write probes; "
+         "writability is then checked from permissions and reported as not probed."),
+    ):
+        doctor.add_argument(option, action="store_true", help=description)
     add_doctor_profile_isolation_argument(doctor)
 
     recommend = add_command(sub, "recommend", cmd_recommend, "Map a task description to likely OMH workflow skills.")

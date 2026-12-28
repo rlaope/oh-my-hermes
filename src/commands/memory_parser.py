@@ -65,18 +65,13 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     capture.add_argument("--room", default="", help="Optional sub-topic spatial room slug (e.g. stripe-webhook, design-mode).")
     capture.add_argument("--ttl-days", type=int, default=None)
     capture.add_argument("--stale-after-days", type=int, default=None)
-    capture.add_argument(
-        "--stale-after",
-        default="",
-        metavar="DATE",
-        help="Absolute review deadline (YYYY-MM-DD = start of that UTC day, or a full ISO timestamp); mutually exclusive with --stale-after-days.",
-    )
-    capture.add_argument(
-        "--expires-at",
-        default="",
-        metavar="DATE",
-        help="Absolute retention expiry (YYYY-MM-DD = start of that UTC day, or a full ISO timestamp); mutually exclusive with --ttl-days.",
-    )
+    for option, description in (
+        ("--stale-after",
+         "Absolute review deadline (YYYY-MM-DD = start of that UTC day, or a full ISO timestamp); mutually exclusive with --stale-after-days."),
+        ("--expires-at",
+         "Absolute retention expiry (YYYY-MM-DD = start of that UTC day, or a full ISO timestamp); mutually exclusive with --ttl-days."),
+    ):
+        capture.add_argument(option, default="", metavar="DATE", help=description)
     capture.add_argument("--retention-class", choices=("volatile", "standard", "durable"), default="standard", help="Retention class for the review candidate.")
     capture.add_argument(
         "--derived-from",
@@ -90,13 +85,10 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     capture.add_argument("--source-class", choices=tuple(sorted(SOURCE_CLASSES)), default="omh_local", help="Source class; direct capture accepts OMH-local candidates only.")
     capture.add_argument("--principal-context", default=None, metavar="PATH", help="Operator-supplied local memory_principal_context/v1 JSON; not host authentication evidence.")
     capture.add_argument("--audience-principal", action="append", default=[], help="Opaque principal allowed to recall a reviewed shared project/thread record; repeatable.")
-    capture.add_argument(
-        "--unresolved",
-        action="store_true",
-        help=(
-            "Mark the record as an open question: past its review deadline it stays delivered as "
-            "'open · N days unresolved' instead of going stale, until confirm, correct, or retire answers it."
-        ),
+    add_flag(
+        capture, "--unresolved",
+        "Mark the record as an open question: past its review deadline it stays delivered as "
+        "'open · N days unresolved' instead of going stale, until confirm, correct, or retire answers it.",
     )
     capture.add_argument(
         "--on-duplicate",
@@ -126,10 +118,9 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
             "90-day review clock); retention and the review deadline are re-derived for the new class."
         ),
     )
-    approve.add_argument(
-        "--unresolved",
-        action="store_true",
-        help="Approve the record as an open question (staleness.resolution: open, clock starting now); see `capture --unresolved`.",
+    add_flag(
+        approve, "--unresolved",
+        "Approve the record as an open question (staleness.resolution: open, clock starting now); see `capture --unresolved`.",
     )
 
     reject = add_command(memory_sub, "reject", memory.cmd_memory_reject, "Reject a project-memory candidate.")
@@ -173,10 +164,9 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Optional summary-character budget; records cut by it are marked over_budget and the pack says truncated.",
     )
     add_flag(recall, "--include-stale")
-    recall.add_argument(
-        "--include-archived",
-        action="store_true",
-        help="Also recall archive-tier records. They are excluded by default as archived_tier, never deleted.",
+    add_flag(
+        recall, "--include-archived",
+        "Also recall archive-tier records. They are excluded by default as archived_tier, never deleted.",
     )
     recall.add_argument(
         "--intent",
@@ -247,10 +237,9 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     )
     demote.add_argument("--file", default=None, help="Only plan one Hermes memory file (MEMORY.md or USER.md).")
     demote.add_argument("--max", type=int, default=5, help="Most entries to plan, biggest savings first (default 5).")
-    demote.add_argument(
-        "--stage",
-        action="store_true",
-        help="Capture the planned entries as OMH candidates (default is report-only). Hermes itself applies the L1 edits.",
+    add_flag(
+        demote, "--stage",
+        "Capture the planned entries as OMH candidates (default is report-only). Hermes itself applies the L1 edits.",
     )
 
     confirm = add_command(
@@ -474,10 +463,9 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
             "and structured insights). Dry-run by default; --apply updates graph.sqlite and reflect.json."
         ),
     )
-    reflect.add_argument(
-        "--apply",
-        action="store_true",
-        help="Refresh <memory_root>/graph.sqlite and write <memory_root>/profiles/<slot>/reflect.json (default is dry-run).",
+    add_flag(
+        reflect, "--apply",
+        "Refresh <memory_root>/graph.sqlite and write <memory_root>/profiles/<slot>/reflect.json (default is dry-run).",
     )
     add_flag(reflect, "--json", "Emit the reflect_report/v1 JSON payload.")
 

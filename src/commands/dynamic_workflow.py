@@ -52,38 +52,21 @@ def _add_dynamic_workflow_command(coding_sub) -> None:
         default=None,
         help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.",
     )
-    dynamic.add_argument(
-        "--planner",
-        action="append",
-        help=(
-            "Planner spec as target[:model[:label[:cost_tier[:target_type]]]]. "
-            "Defaults to the dynamic planning model pool."
-        ),
-    )
-    dynamic.add_argument(
-        "--critic",
-        action="append",
-        help=(
-            "Critic spec as target[:model[:label[:cost_tier[:target_type]]]]. "
-            "Defaults to the dynamic critique model pool."
-        ),
-    )
-    dynamic.add_argument(
-        "--implementer",
-        action="append",
-        help=(
-            "Implementation target spec as target[:model[:label[:cost_tier[:target_type]]]]. "
-            "Repeat for fan-out lanes."
-        ),
-    )
-    dynamic.add_argument(
-        "--reviewer",
-        action="append",
-        help=(
-            "Review target spec as target[:model[:label[:cost_tier[:target_type]]]]. "
-            "Repeat for independent reviewers."
-        ),
-    )
+    for option, description in (
+        ("--planner",
+         "Planner spec as target[:model[:label[:cost_tier[:target_type]]]]. "
+         "Defaults to the dynamic planning model pool."),
+        ("--critic",
+         "Critic spec as target[:model[:label[:cost_tier[:target_type]]]]. "
+         "Defaults to the dynamic critique model pool."),
+        ("--implementer",
+         "Implementation target spec as target[:model[:label[:cost_tier[:target_type]]]]. "
+         "Repeat for fan-out lanes."),
+        ("--reviewer",
+         "Review target spec as target[:model[:label[:cost_tier[:target_type]]]]. "
+         "Repeat for independent reviewers."),
+    ):
+        dynamic.add_argument(option, action="append", help=description)
     dynamic.add_argument(
         "--reporter",
         default=None,

@@ -799,16 +799,11 @@ def _add_learning_commands(sub) -> None:
     missed_route.add_argument("--expected-workflow", default="")
     missed_route.add_argument("--expected-harness", default="")
     missed_route.add_argument("--expected-next-action", default="")
-    missed_route.add_argument(
-        "--fixture-message",
-        default="",
-        help="Operator-minimized replay fixture text. Omit it to create a non-replayable placeholder.",
-    )
-    missed_route.add_argument(
-        "--redacted-message",
-        default="",
-        help="Deprecated alias for --fixture-message; caller is responsible for minimizing private content.",
-    )
+    for option, description in (
+        ("--fixture-message", "Operator-minimized replay fixture text. Omit it to create a non-replayable placeholder."),
+        ("--redacted-message", "Deprecated alias for --fixture-message; caller is responsible for minimizing private content."),
+    ):
+        missed_route.add_argument(option, default="", help=description)
     missed_route.add_argument("--rubric", default="missed-route")
     missed_route.add_argument("--target-type", default="routing")
     missed_route.add_argument("--title", default="")

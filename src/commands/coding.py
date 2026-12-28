@@ -3767,13 +3767,10 @@ def _add_failure_recovery_arguments(parser) -> None:
         ),
     )
     add_flag(parser, "--no-interactive", "Never prompt, even on a terminal; --on-failure alone decides.")
-    parser.add_argument(
-        "--ignore-limit-signal",
-        action="store_true",
-        help=(
-            "Spawn even when this machine observed a fresh limit-shaped or auth-shaped failure for "
-            "the unit's owner, re-observing the provider's answer directly."
-        ),
+    add_flag(
+        parser, "--ignore-limit-signal",
+        "Spawn even when this machine observed a fresh limit-shaped or auth-shaped failure for "
+        "the unit's owner, re-observing the provider's answer directly.",
     )
     parser.add_argument("--hermes-model", default="", help="Hermes model alias for recovery or final-review lanes.")
     parser.add_argument("--hermes-provider", default="", help="Hermes provider alias for recovery or final-review lanes.")
@@ -3899,13 +3896,10 @@ def _add_coding_commands(sub) -> None:
             "to global_concurrency, and is the ceiling in adaptive mode."
         ),
     )
-    fanout_dispatch.add_argument(
-        "--adaptive-concurrency",
-        action="store_true",
-        help=(
-            "Use the --concurrency ceiling; start at 2 and grow after clean completions; "
-            "provider-limit pressure halves it, including recovered retries."
-        ),
+    add_flag(
+        fanout_dispatch, "--adaptive-concurrency",
+        "Use the --concurrency ceiling; start at 2 and grow after clean completions; "
+        "provider-limit pressure halves it, including recovered retries.",
     )
     fanout_dispatch.add_argument("--timeout", type=int, default=1800, help="Per-unit subprocess timeout in seconds.")
     fanout_dispatch.add_argument(
@@ -3916,21 +3910,15 @@ def _add_coding_commands(sub) -> None:
     )
     fanout_dispatch.add_argument("--unit", action="append", default=None, help="Dispatch only these unit ids (repeatable).")
     add_flag(fanout_dispatch, "--dry-run", "Resolve readiness, argv, and worktree paths; spawn nothing.")
-    fanout_dispatch.add_argument(
-        "--run-verification",
-        action="store_true",
-        help="Run each unit's contract verification_commands in its worktree after its sidecar validates.",
-    )
-    fanout_dispatch.add_argument(
-        "--allow-unconfined",
-        action="store_true",
-        help=(
-            "Run a unit and its checks even when no filesystem write fence can be proven on this host "
-            "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
-            "is refused before it spawns; with it the unit writes with your full access and the dispatch "
-            "summary lists it under unconfined_units."
-        ),
-    )
+    for option, description in (
+        ("--run-verification", "Run each unit's contract verification_commands in its worktree after its sidecar validates."),
+        ("--allow-unconfined",
+         "Run a unit and its checks even when no filesystem write fence can be proven on this host "
+         "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
+         "is refused before it spawns; with it the unit writes with your full access and the dispatch "
+         "summary lists it under unconfined_units."),
+    ):
+        fanout_dispatch.add_argument(option, action="store_true", help=description)
     add_fanout_environment_arguments(fanout_dispatch)
     diagnostics = fanout_dispatch.add_mutually_exclusive_group()
     add_flag(diagnostics, "--diagnostics", "Run optional allowlisted local post-GREEN diagnostics; an injected engine may override.")
@@ -3941,13 +3929,10 @@ def _add_coding_commands(sub) -> None:
         help="Disable the optional post-GREEN diagnostic hook (the default).",
     )
     fanout_dispatch.set_defaults(diagnostics=False)
-    fanout_dispatch.add_argument(
-        "--final-review",
-        action="store_true",
-        help=(
-            "Run four immutable read-only Hermes review lenses after "
-            "integration GREEN."
-        ),
+    add_flag(
+        fanout_dispatch, "--final-review",
+        "Run four immutable read-only Hermes review lenses after "
+        "integration GREEN.",
     )
     health_events = fanout_dispatch.add_mutually_exclusive_group()
     health_events.add_argument(
@@ -3963,16 +3948,11 @@ def _add_coding_commands(sub) -> None:
         help="Disable critical-path lifecycle evidence emission (the default).",
     )
     fanout_dispatch.set_defaults(health_events=False)
-    fanout_dispatch.add_argument(
-        "--integration-worktree",
-        default="",
-        help="Explicit clean checkout containing the integrated producer result for full gates.",
-    )
-    fanout_dispatch.add_argument(
-        "--integration-revision",
-        default="",
-        help="Exact HEAD^{tree} expected for --integration-worktree; required with it.",
-    )
+    for option, description in (
+        ("--integration-worktree", "Explicit clean checkout containing the integrated producer result for full gates."),
+        ("--integration-revision", "Exact HEAD^{tree} expected for --integration-worktree; required with it."),
+    ):
+        fanout_dispatch.add_argument(option, default="", help=description)
     fanout_dispatch.add_argument(
         "--goal-attempt-id",
         default="attempt-1",
@@ -4028,14 +4008,11 @@ def _add_coding_commands(sub) -> None:
         help="Fanout id whose unit roster is projected from the observation journal.",
     )
     fanout_status.add_argument('--unit', help='Select one observed unit for read-only session/resume projection.')
-    fanout_status.add_argument(
-        "--allow-unconfined",
-        action="store_true",
-        help=(
-            "Observe a unit worktree for its resume projection even when no filesystem write fence can be "
-            "proven on this host. Git there reads configuration the unit wrote; without this flag such a "
-            "worktree is not observed and its resume reads workspace_unfenced."
-        ),
+    add_flag(
+        fanout_status, "--allow-unconfined",
+        "Observe a unit worktree for its resume projection even when no filesystem write fence can be "
+        "proven on this host. Git there reads configuration the unit wrote; without this flag such a "
+        "worktree is not observed and its resume reads workspace_unfenced.",
     )
     fanout_status.add_argument(
         "--wait",
@@ -4127,47 +4104,32 @@ def _add_coding_commands(sub) -> None:
             "implies --run-verification. Without any, the unit can end `unverified`, never `verified`."
         ),
     )
-    run_cmd.add_argument(
-        "--allow-unconfined",
-        action="store_true",
-        help=(
-            "Run a unit and its checks even when no filesystem write fence can be proven on this host "
-            "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
-            "is refused before it spawns; with it the unit writes with your full access and the dispatch "
-            "summary lists it under unconfined_units."
-        ),
+    add_flag(
+        run_cmd, "--allow-unconfined",
+        "Run a unit and its checks even when no filesystem write fence can be proven on this host "
+        "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
+        "is refused before it spawns; with it the unit writes with your full access and the dispatch "
+        "summary lists it under unconfined_units.",
     )
     add_fanout_environment_arguments(run_cmd)
-    run_cmd.add_argument(
-        "--model",
-        default=None,
-        help=(
-            "Explicit model id for this run; passes through unvalidated, except a `non_generative` "
-            "model, which is refused. Precedence: this flag beats a routed handoff model, which beats "
-            "the dispatch-models.json preference, which beats the executor CLI's own default."
-        ),
-    )
-    run_cmd.add_argument("--effort", default=None, help="Reasoning effort for profiles that support one.")
-    run_cmd.add_argument(
-        "--category",
-        default=None,
-        help=(
-            "ULW model category for this run (ultrabrain, deep, deep-work, architect, capable, "
-            "quick, simple-work, writing, visual-engineering, artistry, unspecified-high, "
-            "unspecified-low, google-search, x-search, review-deep, swarm, forensics, synthesize, "
-            "review-wide; `review` means review-deep); "
-            "resolved through the "
-            "category-maestro table when one is configured. --model still wins."
-        ),
-    )
-    run_cmd.add_argument(
-        "--identity",
-        default=None,
-        help=(
-            "Identity profile name from routing/identities.json; resolves the run's model "
-            "through that profile's declared chain. --model still wins over the chain head."
-        ),
-    )
+    for option, description in (
+        ("--model",
+         "Explicit model id for this run; passes through unvalidated, except a `non_generative` "
+         "model, which is refused. Precedence: this flag beats a routed handoff model, which beats "
+         "the dispatch-models.json preference, which beats the executor CLI's own default."),
+        ("--effort", "Reasoning effort for profiles that support one."),
+        ("--category",
+         "ULW model category for this run (ultrabrain, deep, deep-work, architect, capable, "
+         "quick, simple-work, writing, visual-engineering, artistry, unspecified-high, "
+         "unspecified-low, google-search, x-search, review-deep, swarm, forensics, synthesize, "
+         "review-wide; `review` means review-deep); "
+         "resolved through the "
+         "category-maestro table when one is configured. --model still wins."),
+        ("--identity",
+         "Identity profile name from routing/identities.json; resolves the run's model "
+         "through that profile's declared chain. --model still wins over the chain head."),
+    ):
+        run_cmd.add_argument(option, default=None, help=description)
     _add_failure_recovery_arguments(run_cmd)
 
     model_route = add_command(
@@ -4180,45 +4142,28 @@ def _add_coding_commands(sub) -> None:
         default=None,
         help="Executor profile, for example codex or claude-code. Required unless --explain is given.",
     )
-    model_route.add_argument(
-        "--model",
-        default=None,
-        help="Explicit model id; passes through unvalidated, except a `non_generative` model, which is refused.",
-    )
-    model_route.add_argument("--effort", default=None, help="Reasoning effort for profiles that support one.")
-    model_route.add_argument(
-        "--identity",
-        default=None,
-        help=(
-            "Identity profile name from routing/identities.json; resolves the route "
-            "through that profile's declared chain. --model still wins over the chain head."
-        ),
-    )
-    model_route.add_argument("--role", default=None, help="Subagent role: brain, implementation, design_visual, review, docs, research.")
-    model_route.add_argument(
-        "--category",
-        default=None,
-        help=(
-            "ULW model category, orthogonal to role: visual-engineering, ultrabrain, deep, "
-            "deep-work, architect, capable, artistry, quick, simple-work, unspecified-low, "
-            "unspecified-high, writing, google-search, x-search, review-deep, swarm, forensics, "
-            "synthesize, or review-wide; ulw-* aliases and `review` (review-deep) accepted."
-        ),
-    )
+    for option, description in (
+        ("--model", "Explicit model id; passes through unvalidated, except a `non_generative` model, which is refused."),
+        ("--effort", "Reasoning effort for profiles that support one."),
+        ("--identity",
+         "Identity profile name from routing/identities.json; resolves the route "
+         "through that profile's declared chain. --model still wins over the chain head."),
+        ("--role", "Subagent role: brain, implementation, design_visual, review, docs, research."),
+        ("--category",
+         "ULW model category, orthogonal to role: visual-engineering, ultrabrain, deep, "
+         "deep-work, architect, capable, artistry, quick, simple-work, unspecified-low, "
+         "unspecified-high, writing, google-search, x-search, review-deep, swarm, forensics, "
+         "synthesize, or review-wide; ulw-* aliases and `review` (review-deep) accepted."),
+    ):
+        model_route.add_argument(option, default=None, help=description)
     add_flag(model_route, "--explain", "Render the effective profile x role resolution matrix with full chains and provenance.")
-    model_route.add_argument(
-        "--domain",
-        default=None,
-        help=(
-            "Declared work domain (for example x_platform_data); advisorily reorders a "
-            "locally-derived chain toward affine families, recorded in the route, never a veto."
-        ),
-    )
-    model_route.add_argument(
-        "--depth",
-        default=None,
-        help="Research-lane depth dial: shallow, standard, or deep (explicit, never inferred).",
-    )
+    for option, description in (
+        ("--domain",
+         "Declared work domain (for example x_platform_data); advisorily reorders a "
+         "locally-derived chain toward affine families, recorded in the route, never a veto."),
+        ("--depth", "Research-lane depth dial: shallow, standard, or deep (explicit, never inferred)."),
+    ):
+        model_route.add_argument(option, default=None, help=description)
     model_route.add_argument(
         "--from-inventory",
         action="store_true",
@@ -4325,24 +4270,12 @@ def _add_coding_commands(sub) -> None:
         required=True,
         help="Local JSON inventory path, or - for stdin (maximum 1048576 bytes).",
     )
-    model_contract_audit.add_argument(
-        "--required-model",
-        action="append",
-        default=[],
-        help="Model id whose missing contract blocks the audit; repeatable.",
-    )
-    model_contract_audit.add_argument(
-        "--recommended-model",
-        action="append",
-        default=[],
-        help="Model id whose missing contract is advisory; repeatable.",
-    )
-    model_contract_audit.add_argument(
-        "--intentional-exclusion",
-        action="append",
-        default=[],
-        help="Model id intentionally outside OMH contract coverage; repeatable.",
-    )
+    for option, description in (
+        ("--required-model", "Model id whose missing contract blocks the audit; repeatable."),
+        ("--recommended-model", "Model id whose missing contract is advisory; repeatable."),
+        ("--intentional-exclusion", "Model id intentionally outside OMH contract coverage; repeatable."),
+    ):
+        model_contract_audit.add_argument(option, action="append", default=[], help=description)
     add_flag(model_contract_audit, "--json", "Emit the stable model_contract_coverage/v1 payload.")
 
     portfolio = add_command(
@@ -4369,17 +4302,12 @@ def _add_coding_commands(sub) -> None:
     )
     complexity.add_argument("message", nargs="*", help="Request text to score.")
     add_flag(complexity, "--stdin", "Read the request text from standard input.")
-    complexity.add_argument("--skill", default=None, help="Routed workflow name, so its capability family can weigh in.")
-    complexity.add_argument(
-        "--model",
-        default=None,
-        help="Explicit model id; supersedes the recommendation, which is still printed for disclosure.",
-    )
-    complexity.add_argument(
-        "--effort",
-        default=None,
-        help="Explicit reasoning effort; supersedes the recommended effort.",
-    )
+    for option, description in (
+        ("--skill", "Routed workflow name, so its capability family can weigh in."),
+        ("--model", "Explicit model id; supersedes the recommendation, which is still printed for disclosure."),
+        ("--effort", "Explicit reasoning effort; supersedes the recommended effort."),
+    ):
+        complexity.add_argument(option, default=None, help=description)
     add_json_flag(complexity)
 
     composition_guide = add_command(
@@ -4436,52 +4364,35 @@ def _add_coding_commands(sub) -> None:
         default=None,
         help="Optional coding executor target for wrapper handoff payloads.",
     )
-    delegate.add_argument(
-        "--explicit-owner-choice",
-        action="store_true",
-        help=(
-            "The coding owner was named explicitly for THIS run (an operator/agent choice, "
-            "never a caller default) -- bypasses the retained-workflow genre veto for a "
-            "non-coding-shaped brief when combined with --executor; a bare --executor alone "
-            "never does."
-        ),
+    add_flag(
+        delegate, "--explicit-owner-choice",
+        "The coding owner was named explicitly for THIS run (an operator/agent choice, "
+        "never a caller default) -- bypasses the retained-workflow genre veto for a "
+        "non-coding-shaped brief when combined with --executor; a bare --executor alone "
+        "never does.",
     )
     add_event_input(delegate, "Read the raw coding task from stdin.")
-    delegate.add_argument(
-        "--include-message",
-        action="store_true",
-        help="Include bounded previews and artifact refs for the raw message and expanded delegation prompt.",
-    )
-    delegate.add_argument(
-        "--include-message-full",
-        action="store_true",
-        help="Include the verbatim raw message and expanded prompts. For wrappers that dispatch the prompt directly.",
-    )
+    for option, description in (
+        ("--include-message", "Include bounded previews and artifact refs for the raw message and expanded delegation prompt."),
+        ("--include-message-full",
+         "Include the verbatim raw message and expanded prompts. For wrappers that dispatch the prompt directly."),
+    ):
+        delegate.add_argument(option, action="store_true", help=description)
     add_flag(delegate, "--record", "Record a metadata-only coding delegation artifact under .omh/runtime.")
-    delegate.add_argument(
-        "--force-record",
-        action="store_true",
-        help="Override the meta/test readiness guard when an operator intentionally records a prepared Codex handoff.",
+    add_flag(
+        delegate, "--force-record",
+        "Override the meta/test readiness guard when an operator intentionally records a prepared Codex handoff.",
     )
-    delegate.add_argument(
-        "--context-pack",
-        default=None,
-        help="Optional handoff_context_pack/v1 JSON to attach to the prepared executor prompt when conflict-free.",
-    )
-    delegate.add_argument(
-        "--handoff-contract",
-        default=None,
-        help=(
-            "Optional handoff_contract/v1 declaration JSON (inputs, postconditions, output_shape, "
-            "forbidden_actions) to attach to the prepared handoff; refused when an input is unused or a "
-            "template variable is undeclared."
-        ),
-    )
-    delegate.add_argument(
-        "--from-plan",
-        default=None,
-        help="Read an accepted hermes_plan/v1 Markdown artifact and use it as executor context.",
-    )
+    for option, description in (
+        ("--context-pack",
+         "Optional handoff_context_pack/v1 JSON to attach to the prepared executor prompt when conflict-free."),
+        ("--handoff-contract",
+         "Optional handoff_contract/v1 declaration JSON (inputs, postconditions, output_shape, "
+         "forbidden_actions) to attach to the prepared handoff; refused when an input is unused or a "
+         "template variable is undeclared."),
+        ("--from-plan", "Read an accepted hermes_plan/v1 Markdown artifact and use it as executor context."),
+    ):
+        delegate.add_argument(option, default=None, help=description)
     add_flag(delegate, "--allow-draft-plan", "Allow --from-plan to use a draft plan. Intended only for explicit operator overrides.")
     add_event_metadata(delegate, verb="store")
     delegate.add_argument("--project-root", default="", help="Explicit project root for read-only governance discovery.")
@@ -4497,25 +4408,15 @@ def _add_coding_commands(sub) -> None:
     # chose, so the recommendation is reported as superseded rather than
     # silently dropped. They do not route -- `omh coding run --model/--effort`
     # is the flag pair that reaches a dispatch argv.
-    delegate.add_argument(
-        "--model",
-        default=None,
-        help="Model already chosen for this request; supersedes the prepared complexity recommendation.",
-    )
-    delegate.add_argument(
-        "--effort",
-        default=None,
-        help="Reasoning effort already chosen for this request; supersedes the recommended effort.",
-    )
-    delegate.add_argument(
-        "--identity",
-        default=None,
-        help=(
-            "Identity profile name from routing/identities.json; resolves a bounded "
-            "model_route for this handoff through that profile's declared chain. "
-            "--model still wins over the chain head."
-        ),
-    )
+    for option, description in (
+        ("--model", "Model already chosen for this request; supersedes the prepared complexity recommendation."),
+        ("--effort", "Reasoning effort already chosen for this request; supersedes the recommended effort."),
+        ("--identity",
+         "Identity profile name from routing/identities.json; resolves a bounded "
+         "model_route for this handoff through that profile's declared chain. "
+         "--model still wins over the chain head."),
+    ):
+        delegate.add_argument(option, default=None, help=description)
     delegate.add_argument(
         "--input-representation",
         action="append",
@@ -4578,24 +4479,18 @@ def _add_coding_commands(sub) -> None:
     lifecycle_start.add_argument("--executor", type=canonical_executor_profile, choices=CODING_EXECUTOR_TARGETS, default="codex", help="Coding executor target.")
     add_flag(lifecycle_start, "--record", "Record a metadata-only prepared lifecycle run.")
     add_event_input(lifecycle_start, "Read the raw coding task from stdin.")
-    lifecycle_start.add_argument(
-        "--include-message",
-        action="store_true",
-        help="Include raw message and expanded executor prompt in stdout for immediate wrapper dispatch.",
+    add_flag(
+        lifecycle_start, "--include-message",
+        "Include raw message and expanded executor prompt in stdout for immediate wrapper dispatch.",
     )
-    lifecycle_start.add_argument(
-        "--context-pack",
-        default=None,
-        help="Optional handoff_context_pack/v1 JSON to attach to the prepared Codex lifecycle handoff when conflict-free.",
-    )
-    lifecycle_start.add_argument(
-        "--handoff-contract",
-        default=None,
-        help=(
-            "Optional handoff_contract/v1 declaration JSON; with one, `lifecycle verify` needs a "
-            "--postcondition-exit for every declared postcondition before verification is observed."
-        ),
-    )
+    for option, description in (
+        ("--context-pack",
+         "Optional handoff_context_pack/v1 JSON to attach to the prepared Codex lifecycle handoff when conflict-free."),
+        ("--handoff-contract",
+         "Optional handoff_contract/v1 declaration JSON; with one, `lifecycle verify` needs a "
+         "--postcondition-exit for every declared postcondition before verification is observed."),
+    ):
+        lifecycle_start.add_argument(option, default=None, help=description)
     add_event_metadata(lifecycle_start, verb="store")
 
     lifecycle_dispatch = add_command(lifecycle_sub, "dispatch", cmd_coding_lifecycle_dispatch)

@@ -801,10 +801,9 @@ def _add_target_metadata_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--runtime-ref", default="", help="Optional Hermes runtime id observed by the wrapper.")
     parser.add_argument("--agent-count", default="", help="Optional active Hermes agent count observed by the wrapper.")
     parser.add_argument("--target-count", default="", help="Optional active Hermes target count observed by the wrapper.")
-    parser.add_argument(
-        "--auto-apply-target-change",
-        action="store_true",
-        help="Persist observed Hermes target topology changes and register the managed skill dir when hermes_home metadata is present.",
+    add_flag(
+        parser, "--auto-apply-target-change",
+        "Persist observed Hermes target topology changes and register the managed skill dir when hermes_home metadata is present.",
     )
 
 
@@ -1177,10 +1176,9 @@ def _add_chat_commands(sub) -> None:
     add_event_input(route_hint, "Read the raw chat message from stdin.")
     add_event_metadata(route_hint, verb="expose")
     route_hint.add_argument("--max-hints", type=int, default=2, help="Maximum route hints to include.")
-    route_hint.add_argument(
-        "--prompt-context",
-        action="store_true",
-        help="Also include the compact plugin-style prompt context string for wrappers that inject context manually.",
+    add_flag(
+        route_hint, "--prompt-context",
+        "Also include the compact plugin-style prompt context string for wrappers that inject context manually.",
     )
     add_flag(route_hint, "--summary", "Print a compact human-readable route-hint summary. This is the default.")
     add_flag(route_hint, "--json", "Print the full machine-readable JSON route-hint payload.")
@@ -1298,18 +1296,11 @@ def _add_chat_commands(sub) -> None:
         default=None,
         help="JSONL file of routing_question_answers/v1 rows, or a directory of route_question_answer/v1 records.",
     )
-    route_questions_score.add_argument(
-        "--fits-dispatch",
-        type=float,
-        default=None,
-        help="Override the fit level at which an answer set counts as a dispatch.",
-    )
-    route_questions_score.add_argument(
-        "--fits-clarify",
-        type=float,
-        default=None,
-        help="Override the fit level at which an answer set counts as a clarification.",
-    )
+    for option, description in (
+        ("--fits-dispatch", "Override the fit level at which an answer set counts as a dispatch."),
+        ("--fits-clarify", "Override the fit level at which an answer set counts as a clarification."),
+    ):
+        route_questions_score.add_argument(option, type=float, default=None, help=description)
     route_questions_score.add_argument("--output", default=None, help="Write the full score report JSON to this path.")
     add_flag(route_questions_score, "--json", "Print the full score report to stdout instead of a summary.")
 
@@ -1320,26 +1311,14 @@ def _add_chat_commands(sub) -> None:
             "and report decline, invalid-answer, and agreement rates plus a per-turn cost estimate."
         ),
     )
-    route_questions_report.add_argument(
-        "--answers",
-        default=None,
-        help="Directory of route_question_answer/v1 records; defaults to this OMH home's runtime/route-questions.",
-    )
-    route_questions_report.add_argument(
-        "--runs",
-        default=None,
-        help="Directory of recorded runs holding routing.json; defaults to this OMH home's runtime/runs.",
-    )
-    route_questions_report.add_argument(
-        "--sessions",
-        default=None,
-        help="Directory of wrapper sessions whose events.jsonl carry live route questions; defaults to this OMH home's.",
-    )
-    route_questions_report.add_argument(
-        "--since",
-        default=None,
-        help="ISO-8601 UTC lower bound for both sides; omitted, the router source's mtime; empty for every record.",
-    )
+    for option, description in (
+        ("--answers", "Directory of route_question_answer/v1 records; defaults to this OMH home's runtime/route-questions."),
+        ("--runs", "Directory of recorded runs holding routing.json; defaults to this OMH home's runtime/runs."),
+        ("--sessions",
+         "Directory of wrapper sessions whose events.jsonl carry live route questions; defaults to this OMH home's."),
+        ("--since", "ISO-8601 UTC lower bound for both sides; omitted, the router source's mtime; empty for every record."),
+    ):
+        route_questions_report.add_argument(option, default=None, help=description)
     route_questions_report.add_argument(
         "--model",
         default="",
@@ -1393,13 +1372,10 @@ def _add_chat_commands(sub) -> None:
         default=None,
         help="Optional handoff_context_pack/v1 JSON to attach to the prepared executor prompt when conflict-free.",
     )
-    session_prepare.add_argument(
-        "--retarget",
-        action="store_true",
-        help=(
-            "Move the already-accepted plan to the --executor owner without replanning it. Preserves scope, "
-            "criteria, and verification, and reports the owner-specific and capability differences."
-        ),
+    add_flag(
+        session_prepare, "--retarget",
+        "Move the already-accepted plan to the --executor owner without replanning it. Preserves scope, "
+        "criteria, and verification, and reports the owner-specific and capability differences.",
     )
     add_revision_guard_arguments(session_prepare)
 
@@ -1428,10 +1404,9 @@ def _add_chat_commands(sub) -> None:
 
     session_open_executor = add_command(session_sub, "open-executor", cmd_chat_session_open_executor)
     session_open_executor.add_argument("session_id")
-    session_open_executor.add_argument(
-        "--observed",
-        action="store_true",
-        help="Record that the wrapper observed opening or dispatching to the selected executor session.",
+    add_flag(
+        session_open_executor, "--observed",
+        "Record that the wrapper observed opening or dispatching to the selected executor session.",
     )
     session_open_executor.add_argument("--external-session-ref", default="")
     session_open_executor.add_argument("--evidence-ref", action="append")

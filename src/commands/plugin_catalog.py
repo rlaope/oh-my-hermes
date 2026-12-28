@@ -95,26 +95,13 @@ def _add_plugin_catalog_commands(ecosystem_sub) -> None:
             "changes no host configuration."
         ),
     )
-    coverage.add_argument(
-        "--input",
-        default="",
-        help="Path to the current plugin_catalog_snapshot/v1 JSON file. Without it the answer is unavailable.",
-    )
-    coverage.add_argument(
-        "--previous",
-        default="",
-        help="Path to the prior snapshot to classify added, changed, unchanged, and removed entries against.",
-    )
-    coverage.add_argument(
-        "--profile",
-        default="",
-        help="Refuse the snapshot unless it was taken for this exact profile.",
-    )
-    coverage.add_argument(
-        "--now",
-        default="",
-        help="ISO-8601 reference time; a snapshot past the freshness horizon holds every entry it carries.",
-    )
+    for option, description in (
+        ("--input", "Path to the current plugin_catalog_snapshot/v1 JSON file. Without it the answer is unavailable."),
+        ("--previous", "Path to the prior snapshot to classify added, changed, unchanged, and removed entries against."),
+        ("--profile", "Refuse the snapshot unless it was taken for this exact profile."),
+        ("--now", "ISO-8601 reference time; a snapshot past the freshness horizon holds every entry it carries."),
+    ):
+        coverage.add_argument(option, default="", help=description)
     coverage.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
     coverage.set_defaults(func=cmd_ecosystem_plugin_catalog_coverage)
 
