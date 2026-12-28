@@ -1,5 +1,6 @@
 // Session right panel: 7 tabs (Details / Terminal / Worktrees / Diff / PR / Files / Plans) and panel maximize.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useWidth } from "../lib/useWidth";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentRun, AgentRunSummary, CliAgent, RunDetail, RunNode } from "../lib/runs";
 import { countsOf, sortRuns } from "../lib/runs";
 import { getStore, lostWithSocket, normalizeSessionTab, subagentEnded, useBridgeOpen, useStore, type Chat, type SubagentRow } from "../state/store";
@@ -53,20 +54,6 @@ import "../runs/runs.css";
 const SESSION_TABS = TABS.filter(
   (tab) => tab.id === "details" || tab.id === "terminal" || tab.id === "worktrees" || tab.id === "diff" || tab.id === "pr" || tab.id === "files" || tab.id === "runs",
 );
-
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    setW(el.clientWidth);
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
-}
 
 function ChevronSvg({ up }: { up: boolean }) {
   return (

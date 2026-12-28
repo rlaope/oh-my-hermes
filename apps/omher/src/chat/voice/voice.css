@@ -32,9 +32,6 @@
 .voice-line.rec .voice-link {
   margin-left: auto;
 }
-.voice-line.quiet {
-  color: var(--quiet);
-}
 .voice-line.err b {
   color: var(--danger);
   font-weight: 600;
@@ -43,6 +40,7 @@
   color: var(--body);
   overflow-wrap: anywhere;
 }
+.voice-line.quiet,
 .voice-by {
   color: var(--quiet);
 }

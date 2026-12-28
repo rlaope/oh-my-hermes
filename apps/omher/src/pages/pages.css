@@ -415,19 +415,17 @@
   min-width: 0;
   text-align: left;
 }
-.au-name {
-  color: var(--ink);
-  font-weight: 600;
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.au-name,
 .au-desc,
 .au-sched {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.au-name {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
 }
 .au-desc {
   color: var(--muted);
@@ -444,11 +442,6 @@
   color: var(--quiet);
   font-size: 11px;
   white-space: nowrap;
-}
-.au-row.paused .au-name,
-.au-row.paused .au-desc,
-.au-row.paused .au-when {
-  color: var(--quiet);
 }
 .au-row.paused .ui-av {
   opacity: 0.55;
@@ -479,6 +472,9 @@
   background: none;
   box-shadow: inset 0 0 0 1.5px var(--quiet);
 }
+.au-row.paused .au-name,
+.au-row.paused .au-desc,
+.au-row.paused .au-when,
 .au-st.never,
 .au-st.paused {
   color: var(--quiet);

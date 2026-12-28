@@ -261,11 +261,15 @@
   gap: 8px;
   min-width: 0;
 }
-.ph-name {
-  min-width: 0;
+.ph-name,
+.ph-time,
+.ph-l2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ph-name {
+  min-width: 0;
   font-weight: 600;
   color: var(--ink);
 }
@@ -273,16 +277,10 @@
   flex: none;
   margin-left: auto;
   max-width: 50%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
   color: var(--muted);
 }
 .ph-l2 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 13px;
   color: var(--muted);
 }

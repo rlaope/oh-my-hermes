@@ -125,9 +125,15 @@
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
-.ops-bar-pill {
+.ops-bar-pill,
+.ops-bar-chips,
+.ops-bar-links,
+.ops-bar-link,
+.ops-bar-actions {
   display: inline-flex;
   align-items: center;
+}
+.ops-bar-pill {
   gap: 5px;
   height: 22px;
   padding: 0 8px;
@@ -163,8 +169,6 @@
   flex: none;
 }
 .ops-bar-chips {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
 }
 .ops-bar-chips .disk-chip {
@@ -174,8 +178,6 @@
   font-size: 11px;
 }
 .ops-bar-links {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
   flex-wrap: wrap;
 }
@@ -188,8 +190,6 @@
   white-space: nowrap;
 }
 .ops-bar-link {
-  display: inline-flex;
-  align-items: center;
   border: 1px solid var(--line-soft);
   background: var(--bg);
   color: var(--body);
@@ -205,8 +205,6 @@
   min-width: 4px;
 }
 .ops-bar-actions {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
   flex: none;
 }
@@ -394,11 +392,20 @@
 .kb-card[data-col="needs_you"] {
   box-shadow: inset 2.5px 0 0 #d39b2a;
 }
-.kb-card-top {
+.kb-card-top,
+.kb-card-foot {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.kb-card-title,
+.kb-card-sub,
+.kb-card-bot,
+.kb-card-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kb-card-title {
   flex: 1;
@@ -406,22 +413,12 @@
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .kb-card-time {
   font-size: 10.5px;
   color: var(--quiet);
   flex: none;
   font-variant-numeric: tabular-nums;
-}
-.kb-card-sub,
-.kb-card-bot,
-.kb-card-folder {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .kb-card-sub {
   font-size: 11.5px;
@@ -435,12 +432,8 @@
   color: #a36d0c;
 }
 .kb-card-foot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   font-size: 11px;
   color: var(--quiet);
-  min-width: 0;
 }
 .kb-avatars {
   display: inline-flex;

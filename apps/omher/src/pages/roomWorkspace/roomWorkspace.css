@@ -1246,12 +1246,17 @@
   color: var(--needs-text);
 }
 
-.rmw-live-tool {
-  flex: 1;
-  min-width: 0;
+.rmw-live-tool,
+.rmw-live-step,
+.rmw-tile-model span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rmw-live-tool {
+  flex: 1;
+  min-width: 0;
   color: var(--body);
   font-weight: 500;
 }
@@ -1293,13 +1298,6 @@
   font-size: 10px;
   color: var(--accent);
   flex-shrink: 0;
-}
-
-.rmw-live-step,
-.rmw-tile-model span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .rmw-live-step {

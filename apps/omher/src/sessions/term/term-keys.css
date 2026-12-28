@@ -332,13 +332,17 @@
   align-items: center;
   gap: 4px;
 }
-.kbe-mini {
-  min-width: 34px;
-  min-height: 34px;
+.kbe-mini,
+.kbe-preset,
+.kbe-btn {
   border: 1px solid var(--line);
   border-radius: var(--r-2);
   background: transparent;
   color: var(--ink);
+}
+.kbe-mini {
+  min-width: 34px;
+  min-height: 34px;
 }
 .kbe-presets {
   display: flex;
@@ -348,10 +352,6 @@
 .kbe-preset {
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  background: transparent;
-  color: var(--ink);
   font-family: var(--mono);
   font-size: var(--fs-sm);
 }
@@ -384,10 +384,6 @@
 .kbe-btn {
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  background: transparent;
-  color: var(--ink);
   font-size: var(--fs-sm);
 }
 .kbe-primary {
