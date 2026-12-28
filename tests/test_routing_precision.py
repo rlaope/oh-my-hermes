@@ -116,29 +116,18 @@ class RoutingPrecisionTests(unittest.TestCase):
         check_intervention("hindi-issue-to-pr", route_workflow="github-event-ops")
         check_intervention("korean-source-dataset-github", route_workflow="source-finder")
         check_intervention("visual-summary", route_workflow="img-summary")
-        check_intervention(
-            "korean-meeting-vertical-image-card", route_workflow="img-summary",
-            next_action="prepare_visual_prompt_card",
-        )
-        check_intervention(
-            "korean-photo-meeting-vertical-image-card", route_workflow="img-summary",
-            next_action="prepare_visual_prompt_card",
-        )
-        check_intervention(
-            "korean-pretty-meeting-image-card", route_workflow="img-summary",
-            next_action="prepare_visual_prompt_card",
-        )
-        check_intervention(
-            "korean-github-pr-reviewer-image-card", route_workflow="img-summary",
-            next_action="prepare_visual_prompt_card",
-        )
-        check_intervention(
-            "korean-release-announcement-card", route_workflow="img-summary",
-            next_action="prepare_visual_prompt_card",
-        )
-        check_intervention(
-            "korean-omh-loop-feature-image", route_workflow="img-summary", next_action="prepare_visual_prompt_card",
-        )
+        for request_id in (
+            "korean-meeting-vertical-image-card",
+            "korean-photo-meeting-vertical-image-card",
+            "korean-pretty-meeting-image-card",
+            "korean-github-pr-reviewer-image-card",
+            "korean-release-announcement-card",
+            "korean-omh-loop-feature-image",
+        ):
+            check_intervention(
+                request_id, route_workflow="img-summary",
+                next_action="prepare_visual_prompt_card",
+            )
         check_intervention(
             "korean-image-generator-connector-readiness", route_workflow="toolbelt-readiness",
             next_action="prepare_toolbelt_readiness",
@@ -154,24 +143,17 @@ class RoutingPrecisionTests(unittest.TestCase):
         check_intervention("korean-pr-open-ci-failed", route_workflow="github-event-ops")
         check_intervention("exact-paper-learning-capability", route_workflow="paper-learning")
         check_intervention("short-korean-paper-learning", route_workflow="paper-learning")
-        check_intervention(
-            "korean-agent-status-slang", route_workflow="agent-ops-review", next_action="refresh_agent_ops_status",
-        )
-        check_intervention(
-            "korean-agent-status-briefing", route_workflow="agent-ops-review",
-            next_action="refresh_agent_ops_status",
-        )
-        check_intervention(
-            "korean-agent-progress-question", route_workflow="agent-ops-review",
-            next_action="refresh_agent_ops_status",
-        )
-        check_intervention(
-            "english-agent-status-update", route_workflow="agent-ops-review",
-            next_action="refresh_agent_ops_status",
-        )
-        check_intervention(
-            "english-agent-current-work", route_workflow="agent-ops-review", next_action="refresh_agent_ops_status",
-        )
+        for request_id in (
+            "korean-agent-status-slang",
+            "korean-agent-status-briefing",
+            "korean-agent-progress-question",
+            "english-agent-status-update",
+            "english-agent-current-work",
+        ):
+            check_intervention(
+                request_id, route_workflow="agent-ops-review",
+                next_action="refresh_agent_ops_status",
+            )
         for case_id in (
             "korean-agent-status-now-slang",
             "korean-agent-status-doing-compact",
@@ -209,18 +191,15 @@ class RoutingPrecisionTests(unittest.TestCase):
             "korean-morning-market-research", route_workflow="research-department",
             next_action="prepare_research_department_plan",
         )
-        check_intervention(
-            "korean-codex-start-current-task", route_workflow="executor-runtime-readiness",
-            next_action="prepare_executor_runtime_readiness",
-        )
-        check_intervention(
-            "claude-code-open-this-work-korean", route_workflow="executor-runtime-readiness",
-            next_action="prepare_executor_runtime_readiness",
-        )
-        check_intervention(
-            "hermes-direct-coding-owner-korean", route_workflow="executor-runtime-readiness",
-            next_action="prepare_executor_runtime_readiness",
-        )
+        for request_id in (
+            "korean-codex-start-current-task",
+            "claude-code-open-this-work-korean",
+            "hermes-direct-coding-owner-korean",
+        ):
+            check_intervention(
+                request_id, route_workflow="executor-runtime-readiness",
+                next_action="prepare_executor_runtime_readiness",
+            )
         check_intervention("korean-memory-pile-cleanup", route_workflow="memory-sync", next_action="prepare_memory_sync")
         check_intervention(
             "korean-memory-stored-context", route_workflow="memory-sync", next_action="prepare_memory_sync",

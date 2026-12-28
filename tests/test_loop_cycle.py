@@ -118,6 +118,15 @@ def _goal_driver_observation(
     }
 
 
+def _single_criterion_cycle(
+    paths: OmhPaths, goal: str, reframe: str, criterion: str, *, permission_profile: str = "handoff_only", **options,
+) -> dict:
+    return create_loop_cycle(
+        paths, goal_summary=goal, goal_reframe=reframe, success_criteria=[criterion],
+        permission_profile=permission_profile, **options,
+    )
+
+
 def _dispatched_cycle(
     paths: OmhPaths, *, goal_summary: str, goal_reframe: str, success_criteria: list[str]
 ) -> tuple[dict, str, dict]:
@@ -360,11 +369,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_permission_can_explicitly_add_merge_without_execution_claim(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Finish all release-quality cleanup",
-                goal_reframe="Continue implementation, review, CI, and release prep inside explicit gates.",
-                success_criteria=["Release gate evidence exists"],
+            cycle = _single_criterion_cycle(
+                paths, "Finish all release-quality cleanup",
+                "Continue implementation, review, CI, and release prep inside explicit gates.",
+                "Release gate evidence exists",
                 permission_profile="execute_with_gates",
             )
 
@@ -378,11 +386,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_permission_preserves_explicit_forbidden_actions(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Prepare public launch without publishing yet",
-                goal_reframe="Create launch materials while keeping public posting behind explicit approval.",
-                success_criteria=["Launch draft exists"],
+            cycle = _single_criterion_cycle(
+                paths, "Prepare public launch without publishing yet",
+                "Create launch materials while keeping public posting behind explicit approval.",
+                "Launch draft exists",
                 permission_profile="full_loop",
                 forbid_actions=["external_posting"],
             )
@@ -396,11 +403,10 @@ class GoalLoopTests(unittest.TestCase):
     def test_empty_permission_profile_waits_for_permission_before_continue(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
 
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Loop that still needs authority",
-                goal_reframe="Wait until the wrapper records what this loop is allowed to do.",
-                success_criteria=["Permission gate is explicit"],
+            cycle = _single_criterion_cycle(
+                paths, "Loop that still needs authority",
+                "Wait until the wrapper records what this loop is allowed to do.",
+                "Permission gate is explicit",
                 permission_profile="custom",
             )
             card = build_loop_status_card(paths, cycle["loop_id"])
@@ -412,11 +418,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_permission_grant_clears_stale_request_permission_action(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Loop that needs a later permit",
-                goal_reframe="Resume once the user grants a concrete allowed action.",
-                success_criteria=["Permission can be granted after start"],
+            cycle = _single_criterion_cycle(
+                paths, "Loop that needs a later permit",
+                "Resume once the user grants a concrete allowed action.",
+                "Permission can be granted after start",
                 permission_profile="custom",
             )
 
@@ -428,12 +433,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_tick_prepares_runtime_queue_without_observed_execution(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Become a loop engineering reference implementation",
-                goal_reframe="Prepare repeated research, planning, handoff, and feedback slices with strict evidence boundaries.",
-                success_criteria=["Runtime tick queue exists"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Become a loop engineering reference implementation",
+                "Prepare repeated research, planning, handoff, and feedback slices with strict evidence boundaries.",
+                "Runtime tick queue exists",
                 allowed_executors=["codex", "claude-code"],
             )
 
@@ -707,12 +710,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_status_card_carries_a_constraint_assessment(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep the constraint assessment additive on the status card",
-                goal_reframe="Prepare bounded loop slices with strict evidence boundaries.",
-                success_criteria=["Status card carries the assessment"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Keep the constraint assessment additive on the status card",
+                "Prepare bounded loop slices with strict evidence boundaries.",
+                "Status card carries the assessment",
             )
             card = build_loop_status_card(paths, cycle["loop_id"])
 
@@ -723,12 +724,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_prepared_queue_item_makes_observation_backlog_binding_end_to_end(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Convert prepared queue work into observed evidence",
-                goal_reframe="Prepare repeated research and feedback slices with strict evidence boundaries.",
-                success_criteria=["Runtime tick queue exists"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Convert prepared queue work into observed evidence",
+                "Prepare repeated research and feedback slices with strict evidence boundaries.",
+                "Runtime tick queue exists",
             )
             tick_loop_runtime(paths, cycle["loop_id"], trigger="scheduled")
             card = build_loop_status_card(paths, cycle["loop_id"])
@@ -742,12 +741,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_run_once_prepares_one_queue_item_without_execution(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep improving loop safety",
-                goal_reframe="Prepare one safe loop tick at a time and wait for observed evidence.",
-                success_criteria=["Run-once prepares one queue item"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Keep improving loop safety",
+                "Prepare one safe loop tick at a time and wait for observed evidence.",
+                "Run-once prepares one queue item",
             )
 
             first_result = run_loop_once_result(paths, cycle["loop_id"])
@@ -851,11 +848,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_queue_dispatch_exact_replay_is_a_no_op(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep dispatch retries auditable",
-                goal_reframe="Record one stable executor dispatch identity.",
-                success_criteria=["Exact dispatch retries do not mutate the loop record"],
+            cycle = _single_criterion_cycle(
+                paths, "Keep dispatch retries auditable",
+                "Record one stable executor dispatch identity.",
+                "Exact dispatch retries do not mutate the loop record",
                 permission_profile="execute_with_gates",
                 allowed_executors=["codex"],
             )
@@ -887,11 +883,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_queue_dispatch_conflict_preserves_the_first_attempt(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep dispatch retries auditable",
-                goal_reframe="Reject a conflicting executor dispatch identity.",
-                success_criteria=["Conflicting dispatch retries preserve the first attempt"],
+            cycle = _single_criterion_cycle(
+                paths, "Keep dispatch retries auditable",
+                "Reject a conflicting executor dispatch identity.",
+                "Conflicting dispatch retries preserve the first attempt",
                 permission_profile="execute_with_gates",
                 allowed_executors=["codex", "claude-code"],
             )
@@ -1265,11 +1260,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_loop_queue_observation_leaves_an_undispatched_session_alone(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Never claim executor progress that did not happen",
-                goal_reframe="An item observed without a dispatch has no executor progress.",
-                success_criteria=["An undispatched session keeps its dispatch status"],
+            cycle = _single_criterion_cycle(
+                paths, "Never claim executor progress that did not happen",
+                "An item observed without a dispatch has no executor progress.",
+                "An undispatched session keeps its dispatch status",
                 permission_profile="execute_with_gates",
                 allowed_executors=["codex"],
             )
@@ -1386,12 +1380,10 @@ class GoalLoopTests(unittest.TestCase):
 
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Observe typed loop queue effects",
-                goal_reframe="Only typed evidence should mark worktree, subagent, or connector effects observed.",
-                success_criteria=["Typed evidence controls subplan observation"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Observe typed loop queue effects",
+                "Only typed evidence should mark worktree, subagent, or connector effects observed.",
+                "Typed evidence controls subplan observation",
             )
             ticked = tick_loop_runtime(
                 paths,
@@ -1421,12 +1413,10 @@ class GoalLoopTests(unittest.TestCase):
 
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Block a queue item safely",
-                goal_reframe="Record queue blockers without creating observation evidence.",
-                success_criteria=["Blocked queue items preserve evidence boundaries"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Block a queue item safely",
+                "Record queue blockers without creating observation evidence.",
+                "Blocked queue items preserve evidence boundaries",
             )
             ticked = tick_loop_runtime(paths, cycle["loop_id"])
             queue_id = ticked["runtime"]["queue"][0]["queue_id"]
@@ -1450,12 +1440,10 @@ class GoalLoopTests(unittest.TestCase):
                 "Ship the loop goal-driver handoff capability",
                 ["Driver handoff renders a valid /goal command", "Byte gates and full suite pass"],
             )
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Drive loop iteration through the upstream goal loop",
-                goal_reframe="Ship the loop goal-driver handoff with tests and byte gates green.",
-                success_criteria=["Driver handoff renders"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Drive loop iteration through the upstream goal loop",
+                "Ship the loop goal-driver handoff with tests and byte gates green.",
+                "Driver handoff renders",
                 allowed_executors=["codex"],
                 linked_goal_id=goal["goal_id"],
             )
@@ -1740,12 +1728,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_headline_never_starts_with_an_upstream_control_verb(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep the driver headline safe from upstream dispatch",
-                goal_reframe="show the loop status contract before continuing the loop.",
-                success_criteria=["Headline survives upstream dispatch"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Keep the driver headline safe from upstream dispatch",
+                "show the loop status contract before continuing the loop.",
+                "Headline survives upstream dispatch",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
 
@@ -1759,12 +1745,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_unlinked_completion_ownership_matches_linked_shape(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep completion ownership shape stable without a linked goal",
-                goal_reframe="Render completion_ownership with the same key set when unlinked.",
-                success_criteria=["Unlinked completion ownership matches the linked shape"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Keep completion ownership shape stable without a linked goal",
+                "Render completion_ownership with the same key set when unlinked.",
+                "Unlinked completion ownership matches the linked shape",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
 
@@ -1783,12 +1767,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_verify_source_falls_back_to_loop_cycle(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Name the fallback source when no goal ledger is linked",
-                goal_reframe="Report verify_source as loop_cycle when the fallback criteria are used.",
-                success_criteria=["Verify source names the fallback"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Name the fallback source when no goal ledger is linked",
+                "Report verify_source as loop_cycle when the fallback criteria are used.",
+                "Verify source names the fallback",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
 
@@ -1801,12 +1783,10 @@ class GoalLoopTests(unittest.TestCase):
                 "Feed verify_source from the linked goal ledger",
                 ["Unsatisfied required criterion feeds the verify line"],
             )
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Name the ledger source when a linked goal supplies criteria",
-                goal_reframe="Report verify_source as goal_ledger when linked criteria are unsatisfied.",
-                success_criteria=["Verify source names the ledger"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Name the ledger source when a linked goal supplies criteria",
+                "Report verify_source as goal_ledger when linked criteria are unsatisfied.",
+                "Verify source names the ledger",
                 linked_goal_id=goal["goal_id"],
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
@@ -1831,12 +1811,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_reports_no_truncation_for_short_criteria(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Report no truncation for a short verify line",
-                goal_reframe="Keep contract_truncated false when the verify line fits.",
-                success_criteria=["Short criterion"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Report no truncation for a short verify line",
+                "Keep contract_truncated false when the verify line fits.",
+                "Short criterion",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
 
@@ -1845,12 +1823,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_renders_gate_lines_for_supplied_commands(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Register cheap verification gates for the goal loop",
-                goal_reframe="Echo operator-supplied gate commands as inner-tier gate lines.",
-                success_criteria=["Gate lines match supplied commands"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Register cheap verification gates for the goal loop",
+                "Echo operator-supplied gate commands as inner-tier gate lines.",
+                "Gate lines match supplied commands",
             )
             handoff = build_loop_goal_driver_handoff(
                 paths,
@@ -1878,12 +1854,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_reports_a_gate_gap_when_no_commands_are_supplied(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Name the verification hole instead of guessing commands",
-                goal_reframe="Report which inner-tier check categories have no runnable command.",
-                success_criteria=["Gate gap names uncovered categories"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Name the verification hole instead of guessing commands",
+                "Report which inner-tier check categories have no runnable command.",
+                "Gate gap names uncovered categories",
             )
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
 
@@ -1903,12 +1877,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_carries_upstream_turn_ceiling_provenance(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Carry the upstream turn budget provenance",
-                goal_reframe="Report the upstream default turn ceiling and its config key.",
-                success_criteria=["Turn ceiling provenance is explicit"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Carry the upstream turn budget provenance",
+                "Report the upstream default turn ceiling and its config key.",
+                "Turn ceiling provenance is explicit",
             )
             default_handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
             tuned_handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"], max_turns=8)
@@ -1920,12 +1892,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_refuses_negative_max_turns(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Refuse a negative turn ceiling outright",
-                goal_reframe="Reject max_turns below zero instead of passing it upstream.",
-                success_criteria=["Negative max turns is refused"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Refuse a negative turn ceiling outright",
+                "Reject max_turns below zero instead of passing it upstream.",
+                "Negative max turns is refused",
             )
 
             with self.assertRaises(ValueError) as ctx:
@@ -1935,12 +1905,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_does_not_mutate_the_loop_cycle(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep the driver builder a pure read",
-                goal_reframe="Render the driver handoff without touching cycle state.",
-                success_criteria=["Builder performs no mutation"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Keep the driver builder a pure read",
+                "Render the driver handoff without touching cycle state.",
+                "Builder performs no mutation",
             )
             before = read_loop_cycle(paths, cycle["loop_id"])
             build_loop_goal_driver_handoff(paths, cycle["loop_id"], gate_commands=["true"])
@@ -1952,12 +1920,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_renders_an_external_wait_with_a_wait_state_caveat(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Keep driving while an external observation is outstanding",
-                goal_reframe="Render the driver during an external wait with an explicit caveat.",
-                success_criteria=["External wait renders with a caveat"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Keep driving while an external observation is outstanding",
+                "Render the driver during an external wait with an explicit caveat.",
+                "External wait renders with a caveat",
             )
             record_loop_feedback(paths, cycle["loop_id"], external_wait="Waiting for the public launch response")
             handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"])
@@ -1968,11 +1934,10 @@ class GoalLoopTests(unittest.TestCase):
 
     def test_goal_driver_handoff_refuses_a_permission_gated_cycle(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Loop that still needs authority before any driver text",
-                goal_reframe="Wait until the wrapper records what this loop is allowed to do.",
-                success_criteria=["Permission gate is explicit"],
+            cycle = _single_criterion_cycle(
+                paths, "Loop that still needs authority before any driver text",
+                "Wait until the wrapper records what this loop is allowed to do.",
+                "Permission gate is explicit",
                 permission_profile="custom",
             )
             self.assertEqual(cycle["wait_reason"], "permission_required")
@@ -1985,12 +1950,10 @@ class GoalLoopTests(unittest.TestCase):
     def test_goal_driver_handoff_refuses_a_blocked_phase_cycle(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Block the loop before rendering any driver text",
-                goal_reframe="Refuse the driver handoff while a blocker is unresolved.",
-                success_criteria=["Blocked phase refuses the driver"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Block the loop before rendering any driver text",
+                "Refuse the driver handoff while a blocker is unresolved.",
+                "Blocked phase refuses the driver",
             )
             ticked = tick_loop_runtime(paths, cycle["loop_id"])
             queue_id = ticked["runtime"]["queue"][0]["queue_id"]
@@ -2003,12 +1966,10 @@ class GoalLoopTests(unittest.TestCase):
         for exhausted_kwargs in ({"context_exhausted": True}, {"budget_exhausted": True}):
             with self.subTest(**exhausted_kwargs), TemporaryDirectory() as tmp:
                 paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-                cycle = create_loop_cycle(
-                    paths,
-                    goal_summary="Exhaust the loop before rendering any driver text",
-                    goal_reframe="Refuse the driver handoff while a budget is exhausted.",
-                    success_criteria=["Exhausted waits refuse the driver"],
-                    permission_profile="handoff_only",
+                cycle = _single_criterion_cycle(
+                    paths, "Exhaust the loop before rendering any driver text",
+                    "Refuse the driver handoff while a budget is exhausted.",
+                    "Exhausted waits refuse the driver",
                 )
                 record_loop_feedback(paths, cycle["loop_id"], **exhausted_kwargs)
 
@@ -2021,12 +1982,10 @@ class GoalLoopTests(unittest.TestCase):
         goals.py run_gate; add_gate checks only non-emptiness), where a
         newline is a shell command separator, not formatting."""
         with temporary_omh_paths(resolve_paths) as paths:
-            cycle = create_loop_cycle(
-                paths,
-                goal_summary="Refuse malformed gate commands outright",
-                goal_reframe="Reject newline-bearing or blank gate commands instead of truncating.",
-                success_criteria=["Malformed gate commands are refused"],
-                permission_profile="handoff_only",
+            cycle = _single_criterion_cycle(
+                paths, "Refuse malformed gate commands outright",
+                "Reject newline-bearing or blank gate commands instead of truncating.",
+                "Malformed gate commands are refused",
             )
             for bad_command in (
                 "make test\nrm -rf /",
