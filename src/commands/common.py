@@ -13,7 +13,6 @@ from ..ingress import extract_message_text, extract_source_metadata
 from ..core.errors import OmhError
 from ..system.tracker_content import loads_tracker_event_json
 from ..routing.action_copy import next_action_label, next_action_label_with_id
-from ..setup_profiles import read_setup_profile
 from ..targets import TARGET_METADATA_KEYS
 from .bare_launch import _paths as _paths  # one definition, shared with the bare launch
 
@@ -284,6 +283,8 @@ def _resolved_executor(args: argparse.Namespace, *, default: str) -> str:
     explicit = getattr(args, "executor", None)
     if explicit:
         return str(explicit)
+    from ..setup_profiles import read_setup_profile
+
     try:
         profile = read_setup_profile(_paths(args))
     except (OSError, json.JSONDecodeError, ValueError):

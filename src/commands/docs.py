@@ -8,13 +8,7 @@ from typing import TypedDict
 
 from ..catalogs.roles import roles_reference_markdown
 from ..core.errors import OmhError
-from ..install.manifest import read_manifest
 from ..local_store import atomic_write_text
-from ..skill_pack import builtin_skill_reference_templates, builtin_skill_templates
-from ..skills.catalog import omh_skill_display_name
-from ..skills.context_cost import skill_context_cost_markdown, skill_context_cost_payload
-from ..skills.render import workflow_reference_markdown, workflow_reference_payload
-from ..skills.validation import harness_inspection_payload, harness_summary_payload, validate_catalog_contract
 from .common import (
     _paths,
     _print_json,
@@ -98,6 +92,9 @@ def cmd_docs_agent_skills(args: argparse.Namespace) -> int:
 
 
 def _installed_workflow_reference_markdown(args: argparse.Namespace) -> str:
+    from ..install.manifest import read_manifest
+    from ..skills.render import workflow_reference_payload
+
     paths = _paths(args)
     manifest = read_manifest(paths.manifest_path)
     if not manifest:
@@ -130,6 +127,8 @@ def _installed_workflow_reference_markdown(args: argparse.Namespace) -> str:
 
 
 def cmd_docs_workflows(args: argparse.Namespace) -> int:
+    from ..skills.render import workflow_reference_markdown, workflow_reference_payload
+
     if args.installed:
         if args.json or args.check:
             raise OmhError("docs workflows --installed cannot be combined with --json or --check")
@@ -148,70 +147,44 @@ def cmd_docs_workflows(args: argparse.Namespace) -> int:
             raise OmhError("docs workflows --json cannot be combined with --output")
         _print_json(workflow_reference_payload())
         return 0
-    content = workflow_reference_markdown()
-    output = Path(args.output).expanduser().resolve() if args.output else Path("docs/WORKFLOWS.md").resolve()
-    if args.check:
-        try:
-            current = output.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise OmhError(f"workflow docs check failed: {exc}") from exc
-        if current != content:
-            raise OmhError(f"workflow docs are stale: {output}")
-        tap_skills = _tap_skills_check_payload(Path("skills"))
-        if not tap_skills["ok"]:
-            stale = ", ".join(tap_skills["missing"] + tap_skills["stale"] + tap_skills["extra"])
-            raise OmhError(f"tap skills are stale: {stale}")
-        _print_json({"ok": True, "checked": str(output), "tap_skills": tap_skills})
-        return 0
-    if args.output:
-        atomic_write_text(output, content)
-        _print_json({"written": str(output)})
-        return 0
-    print(content.rstrip())
-    return 0
+    return _sync_reference(args, workflow_reference_markdown(), "docs/WORKFLOWS.md", "workflow", check_skills=True)
 
 
 def cmd_docs_roles(args: argparse.Namespace) -> int:
-    content = roles_reference_markdown()
-    output = Path(args.output).expanduser().resolve() if args.output else Path("docs/ROLES.md").resolve()
+    return _sync_reference(args, roles_reference_markdown(), "docs/ROLES.md", "role")
+
+
+def _sync_reference(
+    args: argparse.Namespace, content: str, default: str, name: str, *, check_skills: bool = False,
+) -> int:
+    output = Path(args.output).expanduser().resolve() if args.output else Path(default).resolve()
     if args.check:
         try:
             current = output.read_text(encoding="utf-8")
         except OSError as exc:
-            raise OmhError(f"role docs check failed: {exc}") from exc
+            raise OmhError(f"{name} docs check failed: {exc}") from exc
         if current != content:
-            raise OmhError(f"role docs are stale: {output}")
-        _print_json({"ok": True, "checked": str(output)})
-        return 0
-    if args.output:
+            raise OmhError(f"{name} docs are stale: {output}")
+        result: dict[str, object] = {"ok": True, "checked": str(output)}
+        if check_skills:
+            tap_skills = _tap_skills_check_payload(Path("skills"))
+            if not tap_skills["ok"]:
+                stale = ", ".join(tap_skills["missing"] + tap_skills["stale"] + tap_skills["extra"])
+                raise OmhError(f"tap skills are stale: {stale}")
+            result["tap_skills"] = tap_skills
+        _print_json(result)
+    elif args.output:
         atomic_write_text(output, content)
         _print_json({"written": str(output)})
-        return 0
-    print(content.rstrip())
+    else:
+        print(content.rstrip())
     return 0
 
 
 def cmd_docs_capability_families(args: argparse.Namespace) -> int:
     from ..capabilities.families import standalone_capability_families_json
 
-    content = standalone_capability_families_json()
-    output = (
-        Path(args.output).expanduser().resolve()
-        if args.output
-        else _default_capability_families_path()
-    )
-    if args.check:
-        try:
-            current = output.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise OmhError(f"capability families sidecar check failed: {exc}") from exc
-        if current != content:
-            raise OmhError(f"capability families sidecar is stale: {output}")
-        _print_json({"ok": True, "checked": str(output)})
-        return 0
-    atomic_write_text(output, content)
-    _print_json({"written": str(output)})
-    return 0
+    return _sync_sidecar(args, standalone_capability_families_json(), "capability_families.json", "capability families")
 
 
 def cmd_docs_ulw_inventory(args: argparse.Namespace) -> int:
@@ -308,6 +281,8 @@ def cmd_docs_skill_trigger_report(args: argparse.Namespace) -> int:
 
 
 def cmd_docs_skill_context_cost(args: argparse.Namespace) -> int:
+    from ..skills.context_cost import skill_context_cost_markdown, skill_context_cost_payload
+
     if args.json:
         _print_json(skill_context_cost_payload())
         return 0
@@ -368,28 +343,23 @@ def _print_internal_error(exc: BaseException) -> None:
 def cmd_docs_skill_shortlist(args: argparse.Namespace) -> int:
     from ..routing.skill_shortlist_sidecar import standalone_skill_shortlist_json
 
-    content = standalone_skill_shortlist_json()
-    output = (
-        Path(args.output).expanduser().resolve()
-        if args.output
-        else _default_plugin_tools_path("skill_shortlist.json")
-    )
+    return _sync_sidecar(args, standalone_skill_shortlist_json(), "skill_shortlist.json", "skill shortlist")
+
+
+def _sync_sidecar(args: argparse.Namespace, content: str, filename: str, name: str) -> int:
+    output = Path(args.output).expanduser().resolve() if args.output else _default_plugin_tools_path(filename)
     if args.check:
         try:
             current = output.read_text(encoding="utf-8")
         except OSError as exc:
-            raise OmhError(f"skill shortlist sidecar check failed: {exc}") from exc
+            raise OmhError(f"{name} sidecar check failed: {exc}") from exc
         if current != content:
-            raise OmhError(f"skill shortlist sidecar is stale: {output}")
+            raise OmhError(f"{name} sidecar is stale: {output}")
         _print_json({"ok": True, "checked": str(output)})
-        return 0
-    atomic_write_text(output, content)
-    _print_json({"written": str(output)})
+    else:
+        atomic_write_text(output, content)
+        _print_json({"written": str(output)})
     return 0
-
-
-def _default_capability_families_path() -> Path:
-    return _default_plugin_tools_path("capability_families.json")
 
 
 def _default_plugin_tools_path(name: str) -> Path:
@@ -409,6 +379,8 @@ class TapSkillsCheckPayload(TypedDict):
 
 
 def _tap_skills_check_payload(skills_root: Path) -> TapSkillsCheckPayload:
+    from ..skill_pack import builtin_skill_reference_templates, builtin_skill_templates
+    from ..skills.catalog import omh_skill_display_name
     from ..skills.support_files import builtin_skill_support_templates
     templates = {omh_skill_display_name(template.name): template for template in builtin_skill_templates()}
     reference_templates = {
@@ -482,6 +454,8 @@ def _print_harness_list_text(payload: dict[str, object]) -> None:
 
 
 def cmd_harness_list(args: argparse.Namespace) -> int:
+    from ..skills.validation import harness_summary_payload
+
     payload = harness_summary_payload()
     if _wants_legacy_pipe_json(args):
         _print_json(payload)
@@ -491,6 +465,8 @@ def cmd_harness_list(args: argparse.Namespace) -> int:
 
 
 def cmd_harness_inspect(args: argparse.Namespace) -> int:
+    from ..skills.validation import harness_inspection_payload
+
     try:
         _print_json(harness_inspection_payload(args.name))
     except KeyError as exc:
@@ -501,6 +477,8 @@ def cmd_harness_inspect(args: argparse.Namespace) -> int:
 
 
 def cmd_harness_validate(args: argparse.Namespace) -> int:
+    from ..skills.validation import validate_catalog_contract
+
     result = validate_catalog_contract()
     _print_json(result)
     return 0 if result["ok"] else 1
