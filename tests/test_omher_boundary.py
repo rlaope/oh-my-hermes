@@ -2168,6 +2168,15 @@ class TheOneInstaller(unittest.TestCase):
         self.assertIn(f"`{UNIX_RUN}`", doc)
         self.assertIn(f"`{WINDOWS_RUN}`", doc)
 
+    def test_the_programs_tests_make_are_in_test_builds_only(self) -> None:
+        # test_program.rs starts `sh` and `cp` to make a test's stand-ins; the app never holds or calls it
+        lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("#[cfg(all(test, unix))]\nmod test_program;\n", lib)
+        self.assertEqual(lib.count("test_program"), 1)
+        for path in sorted(SHELL_SRC.glob("*.rs")):
+            if path.name != "lib.rs":
+                self.assertNotIn("test_program", path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0].split("\nmod tests {", 1)[0], path.name)
+
     def test_only_three_places_in_the_shell_start_a_process(self) -> None:
         spawns = {}
         for path in sorted(SHELL_SRC.glob("*.rs")):
@@ -4824,7 +4833,15 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         launched = self.mark.split("pub fn launched(home: Option<PathBuf>)", 1)[1].split("\n}\n", 1)[0]
         # without the lock: a clean end, and no Run, so nothing is written, cleared or written again later
         self.assertLess(launched.index("take_lock_at_start(&h)"), launched.index("launch_in(&home"))
-        self.assertIn("        take_lock(home)\n", self.mark.split("fn take_lock_at_start(home: &Path)", 1)[1].split("\n}\n", 1)[0])
+        # a start gets the lock only through its tries, and each try only through take_lock on this home
+        start = self.mark.split("fn take_lock_at_start(home: &Path) -> Option<std::fs::File> {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(start.strip(), "take_lock_in_five(home, || std::thread::sleep(std::time::Duration::from_millis(10)))")
+        tries = self.mark.split("fn take_lock_in_five(home: &Path, mut pause: impl FnMut()) -> Option<std::fs::File> {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("        take_lock(home)\n    })", tries)
+        self.assertEqual(re.findall(r"[\w.:]+\(", tries), [".find_map(", "pause(", "take_lock("])
+        code = "\n".join(line for line in self.mark.splitlines() if not line.lstrip().startswith("//"))
+        for only, calls in (("take_lock_at_start(", 2), ("take_lock_in_five(", 2)):  # its own line and one caller
+            self.assertEqual(code.count(only), calls, only)
         # who only asks (rule 120) takes no exclusive lock and makes no file
         held = self.mark.split("pub fn held(home: &Path)", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("libc::LOCK_SH | libc::LOCK_NB", held)
@@ -11146,7 +11163,8 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "only a phone page that said `secure.ready` gets their cards",
             "waits for a phone only when a push service took the notice of it",
             "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
-            "refuses `secure.ready` and `secure.respond` on any way but `tailscale`",
+            "refuses `secure.ready` and `secure.respond` on any way that is not in `SECURE_WAYS`",
+            "Today that is only `local`, a browser on this computer, so no phone can type a login or a code yet",
             "Closing the sheet answers nothing",
             "a notice says only that the bot waits for one",
             "A bot of another computer (rule 13) gets no card here",
@@ -11160,7 +11178,12 @@ class SecurePromptsAreRule121(unittest.TestCase):
         self.assertEqual(ast.literal_eval(self._const("SECURE_TIMEOUTS")), self.KINDS)
         self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
                          "frozenset({'vault.save_login', 'vault.code'})")
-        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'tailscale', 'local'})")
+        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'local'})")
+        # the web server only says which way it is; no second list there
+        for name in ("server.mjs", "push.mjs"):
+            self.assertNotIn("takesLogins", (UI_SRC.parent / "remote" / name).read_text(encoding="utf-8"))
+        self.assertIn("self._phone_way(ws) in SECURE_WAYS", ast.unparse(self.fns["_secure_push"]))
+        self.assertIn("self._is_push_ws(ws) and self._phone_way(ws) not in SECURE_WAYS", ast.unparse(self.fns["_secure_frames"]))
         self.assertEqual(ast.literal_eval(self._const("SECURE_MAX")), 8)
         self.assertEqual(ast.literal_eval(self._const("SECURE_BOT_MAX")), 32)
         self.assertLessEqual({"secure.respond", "secure.hold"}, set(ast.literal_eval(self._const("PEER_REFUSED"))))

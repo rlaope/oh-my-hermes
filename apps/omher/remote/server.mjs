@@ -365,8 +365,8 @@ function directLoopback(req) {
 }
 
 /**
- * The way a phone came in, for what may be typed on it (rule 121): `tailscale` and `local` end the encryption on this
- * computer. Behind Cloudflare it ends at Cloudflare, which can read what passes. `unknown`: any other address or proxy.
+ * The way a phone came in. The bridge decides by it what may be typed there (rule 121). `tailscale` and `local` end the
+ * encryption on this computer. Behind Cloudflare it ends at Cloudflare, which can read what passes. `unknown`: any other address or proxy.
  * It goes by the server's own settings first; a phone can only make its own way look worse.
  */
 export function wayIn(req, origin, access) {
@@ -375,7 +375,8 @@ export function wayIn(req, origin, access) {
   return way === "local" && !directLoopback(req) ? "unknown" : way;
 }
 
-/** The way by the server's settings alone: the best a phone that opens this address can have. */
+/** The way by the server's settings alone: the best a phone that opens this address can have. The push watcher tells it
+ *  to the bridge, which passes on no login or code where no phone could answer. */
 export function setUpWay(origin, access) {
   if (access) return "cloudflare";
   const at = new URL(origin);
@@ -424,9 +425,9 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
   const findBridge = bridgeOf ?? (() => relay.invokeAsServer("bridge_url"));
   const effectiveStateDir = stateDir || process.env.OMHER_STATE_DIR || path.join(os.homedir(), ".omher", "remote");
   const push = createPushService({
-    stateDir: effectiveStateDir, log, takesLogins: ["tailscale", "local"].includes(setUpWay(origin, access)), phoneHere: () => phonePages.size > 0, ...(pushOpts || {}),
+    stateDir: effectiveStateDir, log, phoneHere: () => phonePages.size > 0, ...(pushOpts || {}),
   });
-  const pushWatcher = watchPush ? startPushWatcher({ push, findBridge, log }) : null;
+  const pushWatcher = watchPush ? startPushWatcher({ push, findBridge, log, way: setUpWay(origin, access) }) : null;
   const sockets = new Set();
   const phonePages = new Set(); // the sockets that carry a phone page to the bridge
   const MAX_PUSH_BODY_BYTES = 64 * 1024;
@@ -768,7 +769,7 @@ if (isMain) {
   const need = (k) => { const v = process.env[k]; if (!v) throw new Error(`omher remote: ${k} is not set`); return v; };
   // Access is required unless explicitly turned off (a local test): this server hands out the bots.
   const access = process.env.OMHER_ACCESS === "off" ? null : createAccessVerifier({ team: need("OMHER_ACCESS_TEAM"), aud: need("OMHER_ACCESS_AUD") });
-  if (!access) console.log("omher remote: Cloudflare Access check is OFF (OMHER_ACCESS=off)");
+  if (!access) console.log("omher remote: Cloudflare Access check is OFF (OMHER_ACCESS=off): everyone who can open this address can use the bots");
   // Compared with the browser's Origin header (scheme, host and port only): anything more refuses every phone.
   const origin = need("OMHER_WEB_ORIGIN");
   if (!URL.canParse(origin) || new URL(origin).origin !== origin) throw new Error(`omher remote: OMHER_WEB_ORIGIN must be scheme://host[:port], not ${origin}`);

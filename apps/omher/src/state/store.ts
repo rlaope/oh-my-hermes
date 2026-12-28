@@ -813,6 +813,9 @@ export interface Chat {
   pendingTurn?: string | null;
   /** The bridge dropped: the chat is re-read (chat.open) before anything held goes out. */
   stale?: boolean;
+  /** A restored checkpoint took messages out of the history: when (ms), and the ids of the rows shown then that may
+   *  go with them (`ofTurns`). Until a read that started after it said which. */
+  restored?: { at: number; shown: Set<string> };
   /** The held row being steered right now: nothing goes out until Hermes answers. */
   steering?: string | null;
   /** Rows steered into the running turn that it has not read yet (no tool step ended and no message came since):
@@ -1809,6 +1812,13 @@ function resumedAnswer(chat: Chat, turn: Turn | UnobservedEnd, messages: Msg[]):
   return crossed || id === turn.answerId ? updated : patchTurnById(updated, turn.id, (t) => ({ ...t, answerId: id }));
 }
 
+/** The ids of the rows that are part of some turn. Not a message that is held, was refused or waits in Hermes' queue,
+ *  not an ask still open, and not what omher or a routine said beside the turns. */
+const ofTurns = (items: ChatItem[]) => items.flatMap((i) =>
+  (i.kind === "user" && (i.held || i.error || i.waiting)) || i.kind === "routine" || i.kind === "briefNotice" ||
+  (i.kind === "system" && !i.notice) || ((i.kind === "approval" || i.kind === "clarify" || i.kind === "secure") && askOpen(items, i))
+    ? [] : [i.id]);
+
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity, botChat = true): Chat {
   // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
@@ -1865,7 +1875,25 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const removed = new Set(chat.items.flatMap((i) => i.kind === "assistant" && i.workLog && !byId.has(i.id) ? [i.id] : []));
   const removedTurns = new Set(removed.size ? chat.items.flatMap((i) =>
     i.kind === "activity" && i.turn.outcome === "done" && i.turn.answerId && removed.has(i.turn.answerId) ? [i.id] : []) : []);
+  // the first read after a restored checkpoint: of the rows noted at the restore, a message of the person below the
+  // history's last row (or the task a thread began with) was taken out, with all after it. What stands before that
+  // message (a card under the answer that stays) stays. By row, not time: the clocks may differ.
+  const takenOut = new Set<string>();
+  const counts = !!chat.restored && since >= chat.restored.at;
+  if (counts) {
+    const after: string[] = [];
+    for (let at = chat.items.length - 1; at >= 0; at--) {
+      const i = chat.items[at];
+      if (!chat.restored?.shown.has(i.id)) continue;
+      if ((i.kind === "user" ? sends.get(i) : byId.get(i.id) ?? teammates.get(i.id)) || streamed.has(i.id)) break;
+      after.push(i.id);
+      if (i.kind === "user" || i.kind === "splitTask") for (const id of after.splice(0)) takenOut.add(id);
+    }
+    // a question saved with a later time than its turn's start stands below that turn's steps
+    for (const i of chat.items) if (i.kind === "activity" && i.turn.answerId && takenOut.has(i.turn.answerId)) takenOut.add(i.id);
+  }
   const keep = chat.items.filter((i) => {
+    if (takenOut.has(i.id)) return false;
     if (i.kind === "activity" && removedTurns.has(i.id)) return false;
     if (i.kind === "approval" && i.turnId && i.resolved && removedTurns.has(i.turnId)) return false;
     // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
@@ -1915,7 +1943,9 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   let next: Chat = {
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
     unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
-    ...(chat.lastTurn && removedTurns.has(chat.lastTurn.id) ? { lastTurn: null, lastDone: undefined } : {}),
+    // a read that was out at the restore may give the rows shown then their saved ids
+    restored: counts || !chat.restored ? undefined : { ...chat.restored, shown: new Set([...chat.restored.shown, ...ofTurns(serverAll)]) },
+    ...(chat.lastTurn && (removedTurns.has(chat.lastTurn.id) || takenOut.has(chat.lastTurn.id)) ? { lastTurn: null, lastDone: undefined } : {}),
     modelRestore: sameSession && (staleRoute || chat.modelDecision?.status === "deferred") ? chat.modelRestore : undefined,
     modelDecision: sameSession ? chat.modelDecision : undefined,
     model: staleRoute ? chat.model : res.model,
@@ -2056,6 +2086,7 @@ export type Action =
   | { type: "secure.way"; way: SecureWay | null }
   | { type: "select"; bot: string; keepView?: boolean; restoring?: boolean }
   | { type: "ui.kanbanBoard"; show: boolean }
+  | { type: "chat.restored"; bot: string; now: number; before: ChatItem[] }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
   | { type: "chat.persistent"; bot: string; session: string; present: boolean }
   | { type: "persistent.submit"; bot: string; session: string; id: number; phase: "begin" | "settle"; key?: string }
@@ -2238,6 +2269,11 @@ export function chatTarget(key: string, known: Iterable<string> = []): { bot: st
 }
 /** The bot names a chat key can start with: the listed bots and the bots whose threads are listed. */
 export const botNames = (s: AppState): string[] => [...s.bots.map((b) => b.name), ...Object.keys(s.threads)];
+/** The name a person knows the bot of a chat by. A thread's or a folder chat's key is never shown. */
+export function botShown(s: AppState, key: string): string {
+  const { bot } = chatTarget(key, botNames(s));
+  return s.bots.find((b) => b.name === bot)?.display_name ?? bot;
+}
 
 /** The bots whose "will brief you here" line was already shown (`localStorage["omher.briefNoticed"]`). */
 export function briefNoticed(): string[] {
@@ -3205,6 +3241,14 @@ function reduceAction(state: AppState, a: Action): AppState {
       return a.count > 0 && a.bot !== openChatKey(state)
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
+    case "chat.restored":
+      return touchChat(state, a.bot, (c) => {
+        // what the person sent (or sent again) while the restore ran came after it, with all below that was not there
+        const had = new Set(ofTurns(a.before));
+        const ids = ofTurns(c.items);
+        const sent = ids.findIndex((id) => id.startsWith("local-") && !had.has(id));
+        return { ...c, restored: { at: a.now, shown: new Set(ids.filter((id, at) => sent < 0 || at < sent || had.has(id))) } };
+      });
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
     case "persistent.submit":
@@ -4192,7 +4236,7 @@ export function lateMessage(it: ClarifyItem): string {
 /** Who an ask comes from, as the Needs-you list names it: the bot's name, or for a SESSIONS chat its route's
  *  label (the session's folder and agent, "web-app · Claude Code"). */
 export function askFrom(state: AppState, key: string): string {
-  return chatRoute(key)?.label ?? state.bots.find((b) => b.name === key)?.display_name ?? key;
+  return chatRoute(key)?.label ?? botShown(state, key);
 }
 
 /** An approval's title in the person's language. Hermes words it in English (its pattern's description, or the
@@ -7471,12 +7515,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
     rollbackRestore: async (bot, hash, opts) => {
-      const at = navigation;
+      const thread = opts?.session;
+      const key = thread ? threadKey(bot, thread) : bot;
+      const before = state.chats[key]?.items ?? [];
       const res = await bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) });
-      if (res.success && res.history_removed > 0) {
-        if (opts?.session) {
-          if (at === navigation) void actions.openThread(bot, opts.session); // not over a view opened meanwhile
-        } else void readChat(bot).catch(() => {});
+      // read it again behind whatever is on screen by now; a read already out may still bring the old history
+      if (res.success && res.history_removed > 0 && state.chats[key]?.loaded) {
+        dispatch({ type: "chat.restored", bot: key, now: now(), before });
+        if (thread) {
+          if (threadOpens.has(key)) threadResyncPending.add(key);
+          else void openOnce(bot, thread);
+        } else if (reading.has(key)) rereadPending.add(key);
+        else void readChat(key).catch(() => {});
       }
       return res;
     },
@@ -7690,8 +7740,7 @@ const noteGate = createNoteGate();
 export function notifySessionEvent(ev: BridgeEvent, state: AppState): void {
   if (!notifyEnabled()) return;
   const watching = (bot: string) => watchingChat(state, bot);
-  const name = (bot: string) => chatRoute(bot)?.label ?? state.bots.find((b) => b.name === bot)?.display_name ?? bot;
-  const note = noteFor(ev, { name, watching, errors: notifyErrorsEnabled() });
+  const note = noteFor(ev, { name: (key) => askFrom(state, key), watching, errors: notifyErrorsEnabled() });
   if (!note) return;
   const asks = ev.event === "approval.request" || ev.event === "clarify.request" || ev.event === "secure.request";
   const empty = ev.event === "clarify.request" && !ev.question.trim();

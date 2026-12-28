@@ -131,7 +131,12 @@ Terminals stay this computer's own, apart from a terminal opened on that server 
 
 omher includes an opt-in Remote Web Mode (`apps/omher/remote/server.mjs` and `relay.mjs`) so you can reach your running
 omher instance from a phone or tablet browser and install it as a standalone `omher` PWA (over a tunnel such as
-Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
+Cloudflare Tunnel or Tailscale; the web server itself listens on this computer only).
+
+> **Without Cloudflare Access there is no sign-in.** With `OMHER_ACCESS=off`, which Tailscale needs today, the web server
+> gives the page and its token to everyone who can open the address. They can read the chats, talk to the bots and approve
+> what a bot asks to run on your computer. So use Tailscale Serve only in a Tailscale network that is yours alone, share
+> this computer with nobody there, and never turn on Tailscale Funnel, which puts the address on the public internet.
 
 - **Coexist or headless host**: launch the desktop app with `OMHER_REMOTE_RELAY` (and `OMHER_REMOTE_COEXIST=1` to keep
   the desktop window open alongside a hidden `"remote-host"` webview). Phone clients authenticate via a bearer token or
@@ -144,11 +149,10 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
   resizes no terminal there. A web link opens in the browser and pictures, video and sound show in the chat; any other
   file a bot sent opens on the computer. Bots of a computer you connected over SSH show in the
   list too; omher on the computer makes that connection.
-- **Logins and codes**: when a bot needs a site login or a one-time code, a phone can enter it, but only where the
-  encryption ends on your computer: over Tailscale (`OMHER_WEB_ORIGIN` is the `https` name under `ts.net`), or on the
-  computer itself. Behind Cloudflare, Cloudflare could read what you type, so the page and the bridge take none there;
-  any other address is refused too. A password manager's password, a skill's key and the sudo password are always
-  entered on the computer. A notice says only that a bot waits, not for which site ([rule 121](../../docs/OMHER-BOUNDARY.md)).
+- **Logins and codes**: typing a site login or a one-time code on a phone is coming soon. For now you enter them on the
+  computer, whichever way the phone comes in, and no notice about them goes to the phone. While omher is open on the
+  computer, the phone says that a bot waits for one, not for which site. A password manager's password, a skill's key and
+  the sudo password are always entered on the computer ([rule 121](../../docs/OMHER-BOUNDARY.md)).
 - **An allow list**: a phone may use only the commands and bridge ops that `remote/phone-allow.json` names, each group
   with its reason. Everything else is refused by the web server, by the app and by the bridge, a new op too. A phone
   cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`), give a goal a shell check
@@ -156,7 +160,7 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
   `/undo`, `/context`, `/title`, `/btw`, `/deny`, `/compress` and `/goal` with plain words, `status`, `show`, `pause` or
   `clear`; a bot's skills work by name. Everything else, a new Hermes command too, is for the computer. It writes in a
   bot's chat and threads, not in a chat you opened in a folder. A login, code, key or password a bot asks for is entered
-  on the computer; a phone shows no card for it yet. It can still have a bot run things: by asking in a chat,
+  on the computer. It can still have a bot run things: by asking in a chat,
   where a bot can also be asked to add an automation, and by allowing a command once or for the session. Give the
   address and sign-in only to people you would let do that ([rule 113](../../docs/OMHER-BOUNDARY.md)).
 - **Notifications**: self-hosted Web Push tells of a bot's approvals, questions, failures and finished turns, and a tap
