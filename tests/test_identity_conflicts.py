@@ -26,11 +26,10 @@ from __future__ import annotations
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
-from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _installed_home import InstalledHomeTests
+from _installed_home import DelayedInstallTests
 from _assertions import assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.commands import setup as setup_commands
@@ -163,17 +162,11 @@ def _ownership_map(conflict: dict[str, object]) -> dict[str, str]:
     return {str(source["location"]): str(source["ownership"]) for source in conflict["sources"]}  # type: ignore[index]
 
 
-class _InstalledConflicts(InstalledHomeTests):
+class _InstalledConflicts(DelayedInstallTests):
     @classmethod
     def _home_folder(cls) -> Path:
         # Keep the OS spelling for external directories. OMH resolves its own pair.
         return Path(cls.enterClassContext(TemporaryDirectory()))
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        super().setUpClass()
-        cls._fixture_count = 0
-        cls.addClassCleanup(setattr, cls, "_pristine", None)
 
     @contextmanager
     def fixture(self) -> Iterator[_Fixture]:
@@ -182,18 +175,7 @@ class _InstalledConflicts(InstalledHomeTests):
                 root.mkdir(mode=0o700)
                 return _Fixture(root)
 
-            # A single selected test needs no template or copy. Never cache a used home.
-            type(self)._fixture_count += 1
-            if self._fixture_count == 1:
-                yield install()
-                return
-
-            def seed() -> None:
-                type(self)._pristine = install()
-
-            self.restore_install(seed)
-            # The manifest and configured directories are mutable, just like the on-disk tree.
-            yield deepcopy(self._pristine)
+            yield self.install_fixture(install)
 
 
 class ContractShapeTests(_InstalledConflicts):

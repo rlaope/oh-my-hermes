@@ -3,10 +3,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
+from typing import TypeVar
 import unittest
+
+_T = TypeVar("_T")
 
 
 class InstalledHomeTests(unittest.TestCase):
@@ -36,3 +40,24 @@ class InstalledHomeTests(unittest.TestCase):
             self._working.rename(self._installed)
         # copy2 preserves modes and mtimes. No links back into the saved installation.
         shutil.copytree(self._installed, self._working, symlinks=True)
+
+
+class DelayedInstallTests(InstalledHomeTests):
+    """Use the first install directly. Only repeated fixtures need a pristine template."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls._first_install = True
+        cls.addClassCleanup(setattr, cls, "_pristine", None)
+
+    def install_fixture(self, install: Callable[[], _T]) -> _T:
+        if self._first_install:
+            type(self)._first_install = False
+            return install()
+
+        def seed() -> None:
+            type(self)._pristine = install()
+
+        self.restore_install(seed)
+        return deepcopy(self._pristine)
