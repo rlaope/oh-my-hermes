@@ -90,8 +90,7 @@ class HereticToolkitWiringTests(unittest.TestCase):
 
     def test_skill_text_references_the_toolkit(self) -> None:
         text = " ".join(contracts.definition(SKILL).quality_bar)
-        self.assertIn("toolkit/scripts/marker_rate.py", text)
-        self.assertIn("toolkit/scripts/pareto_pick.py", text)
+        assert_contains(self, text, "toolkit/scripts/marker_rate.py", "toolkit/scripts/pareto_pick.py")
         self.assertIn("skill_view(name='omh-heretic', file_path='toolkit/README.md')", text)
 
     def test_uncensor_runbook_is_registered_and_delivered(self) -> None:

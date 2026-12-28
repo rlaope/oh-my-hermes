@@ -727,8 +727,7 @@ class WrapperSessionTests(unittest.TestCase):
             prepared = prepare_wrapper_session_handoff(paths, session_id, message)
 
             self.assertEqual(prepared["session"]["status"], "prompt_handoff_prepared")
-            self.assertEqual(prepared["session"]["current_run_id"], "")
-            self.assertEqual(prepared["session"]["selected_executor_profile"], "claude-code")
+            assert_fields(self, prepared, "session", current_run_id="", selected_executor_profile="claude-code")
             self.assertEqual(prepared["handoff"]["runtime"]["run_created"], False)
             self.assertEqual(prepared["handoff"]["prompt_handoff"]["schema_version"], "coding_prompt_handoff/v1")
             self.assertEqual(prepared["handoff"]["prompt_handoff"]["local_capability_report_contract"]["profile"], "claude-code")
@@ -923,8 +922,7 @@ class WrapperSessionTests(unittest.TestCase):
             prepared = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
 
             self.assertEqual(prepared["session"]["status"], "runtime_handoff_prepared")
-            self.assertEqual(prepared["session"]["current_run_id"], "")
-            self.assertEqual(prepared["session"]["selected_executor_profile"], "hermes")
+            assert_fields(self, prepared, "session", current_run_id="", selected_executor_profile="hermes")
             self.assertEqual(prepared["handoff"]["runtime"]["run_created"], False)
             self.assertEqual(prepared["handoff"]["runtime_handoff"]["schema_version"], "coding_runtime_handoff/v1")
             self.assertEqual(prepared["handoff"]["runtime_handoff"]["local_capability_report_contract"]["profile"], "hermes")
@@ -954,8 +952,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(prepared["status"]["coding_briefing"]["runtime_milestones"][0]["state"], "pending")
             prepared_actions = {action["id"] for action in prepared["status"]["chat_response"]["actions"]}
             self.assertIn("show_coding_team_path", prepared_actions)
-            self.assertIn("start_hermes_coding", prepared_actions)
-            self.assertIn("record_runtime_observation", prepared_actions)
+            assert_contains(self, prepared_actions, "start_hermes_coding", "record_runtime_observation")
             self.assertEqual(prepared["status"]["next_action"], "show_runtime_handoff")
             self.assertEqual(validate_runtime(paths)["runs"], [])
 
@@ -1216,8 +1213,7 @@ class WrapperSessionTests(unittest.TestCase):
                 card = status["status_card"]
                 chat_response = status["chat_response"]
                 self.assertEqual(card["executor_next_action"], "show_status")
-                self.assertEqual(card["executor_next_action_label"], "Show status")
-                self.assertEqual(card["executor_actions"], [])
+                assert_fields(self, card, executor_next_action_label="Show status", executor_actions=[])
                 self.assertTrue(forbidden_action_ids.isdisjoint({action["id"] for action in chat_response["actions"]}))
                 self.assertTrue(forbidden_action_ids.isdisjoint({action["id"] for action in status["executor_session_status"]["actions"]}))
                 self.assertNotIn("Open Unselected executor", json.dumps(status))
@@ -1291,8 +1287,7 @@ class WrapperSessionTests(unittest.TestCase):
 
             opened_status = opened["status"]
             self.assertEqual(opened_status["coding_agent"], "running(codex)")
-            self.assertEqual(opened_status["executor_session"], "attached")
-            self.assertEqual(opened_status["dispatch"], "observed")
+            assert_fields(self, opened_status, executor_session="attached", dispatch="observed")
             self.assertEqual(opened_status["codex_session"]["session_ref"], "codex-session-1")
             self.assertEqual(opened_status["codex_session"]["thread_ref"], "codex-thread-1")
             self.assertEqual(opened_status["codex_session"]["resume"]["argv_template"], ["codex", "exec", "resume", "codex-session-1"])

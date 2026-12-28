@@ -92,8 +92,7 @@ class ModelInventoryTests(unittest.TestCase):
             inventory["families_present"], ["claude", "gemini", "glm", "gpt", "kimi"]
         )
         self.assertEqual(inventory["sources"]["runtime_agent_config"]["status"], "present")
-        self.assertEqual(inventory["sources"]["runtime_agent_config"]["model_count"], 5)
-        self.assertEqual(inventory["sources"]["runtime_agent_config"]["rejected"], 0)
+        assert_fields(self, inventory, "sources", "runtime_agent_config", model_count=5, rejected=0)
 
     def test_no_secret_value_ever_reaches_the_payload(self) -> None:
         # Precedent: tests/test_executor_auth_signals.py — plant a secret in
@@ -688,8 +687,7 @@ class ModelInventoryCliTests(unittest.TestCase):
         self.assertEqual(status, 0)
         route = json.loads(stdout)
         self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["catalog_kind"], "local_inventory")
-        self.assertEqual(route["selected_model"], "opencode/gemini-3.1-pro")
+        assert_fields(self, route, catalog_kind="local_inventory", selected_model="opencode/gemini-3.1-pro")
 
     def test_cli_plain_text_default_and_json_optin(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -700,8 +698,7 @@ class ModelInventoryCliTests(unittest.TestCase):
                 )
                 self.assertEqual(status, 0)
                 self.assertIn("Local model inventory", stdout)
-                self.assertIn("opencode/kimi-k3 [kimi]", stdout)
-                self.assertIn("x_platform_data work favors grok", stdout)
+                assert_contains(self, stdout, "opencode/kimi-k3 [kimi]", "x_platform_data work favors grok")
                 status, stdout, _stderr = run_cli(["coding", "model-inventory", "--json"])
                 self.assertEqual(status, 0)
                 payload = json.loads(stdout)

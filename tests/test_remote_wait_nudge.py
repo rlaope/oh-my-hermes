@@ -34,6 +34,7 @@ from pathlib import Path
 from unittest import mock
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_fields
 from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
@@ -165,14 +166,11 @@ class UnarmedWaitTests(RemoteWaitTestCase):
 
     def test_a_push_with_nothing_armed_gets_the_directive(self) -> None:
         text = self.directive("git push origin HEAD")
-        self.assertIn("[OMH unarmed wait]", text)
-        self.assertIn("git push", text)
+        assert_contains(self, text, "[OMH unarmed wait]", "git push")
         # The fact the model cannot look up.
         self.assertIn("A session resumes only when a person writes to it", text)
         # Both exits, each with something to do, and neither forced.
-        self.assertIn("notify=true", text)
-        self.assertIn("gh pr checks", text)
-        self.assertIn("say plainly that the session has stopped", text)
+        assert_contains(self, text, "notify=true", "gh pr checks", "say plainly that the session has stopped")
         self.assertIn("Do not poll in the foreground", text)
 
     def test_the_claim_is_narrowed_to_background_processes(self) -> None:
@@ -201,8 +199,7 @@ class UnarmedWaitTests(RemoteWaitTestCase):
         carried = self.fire("git push")
         payload = json.loads(str(carried))
         # The host result must keep parsing, and keep every field it had.
-        self.assertEqual(payload["status"], "ok")
-        self.assertEqual(payload["exit_code"], 0)
+        assert_fields(self, payload, status="ok", exit_code=0)
         self.assertIn(REMOTE_WAIT_NUDGE_KEY, payload)
 
     def test_a_watcher_armed_by_this_session_suppresses_it(self) -> None:
@@ -840,8 +837,7 @@ class ApprovalGateTests(RemoteWaitTestCase):
     def test_a_command_held_at_the_approval_gate_says_so(self) -> None:
         text = self.directive("uv run python -m unittest", result=APPROVAL_RESULT)
         self.assertIn("[OMH approval gate]", text)
-        self.assertIn("This command did not run", text)
-        self.assertIn("say that as your last words", text)
+        assert_contains(self, text, "This command did not run", "say that as your last words")
 
     def test_it_reads_the_hosts_field_not_the_command(self) -> None:
         # The trigger is the result the host built, so a command with no

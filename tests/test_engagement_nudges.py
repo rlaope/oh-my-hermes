@@ -383,8 +383,7 @@ class NudgeCostTests(EngagementNudgeTestCase):
         text = nudges.DELEGATION_NUDGE_TEXT.format(count=5)
 
         self.assertIn("omh_delegate_route picks the model for the next dispatch", text)
-        self.assertIn("delegate_task spawns the subagent", text)
-        self.assertIn("Never wait or poll", text)
+        assert_contains(self, text, "delegate_task spawns the subagent", "Never wait or poll")
         self.assertNotIn("keep working while it runs", text)
         # And it must not tell the model to pass a parameter the host does not
         # advertise: the schema-level `background` is unadvertised and ignored

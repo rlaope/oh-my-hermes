@@ -187,8 +187,7 @@ class ChangeClassificationTests(unittest.TestCase):
         self.assertEqual(row["change_class"], "changed")
         self.assertNotEqual(row["change_class"], "added")
         self.assertEqual(row["previous_content_revision"], "rev-1")
-        self.assertEqual(row["content_revision"], "rev-2")
-        self.assertEqual(row["changed_fields"], ["content_revision"])
+        assert_fields(self, row, content_revision="rev-2", changed_fields=["content_revision"])
         self.assertEqual(payload["previous_snapshot"]["catalog_revision"], "catalog-rev-1")
 
     def test_a_capability_change_is_changed_and_names_the_field_that_moved(self) -> None:

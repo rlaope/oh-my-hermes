@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.external_effect_receipts import read_external_effect_receipts
 from omh.paths import resolve_paths
@@ -91,8 +91,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["user_report"]["default_format"], "plain_text")
-        self.assertFalse(summary["user_report"]["json_default"])
-        self.assertFalse(summary["user_report"]["code_block_default"])
+        assert_each_field(self.assertFalse, summary, "json_default", "code_block_default", path=("user_report",))
         status_report = render_status_report(summary)
 
         for rendered in (progress, completion, status_report):
@@ -121,8 +120,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["schema_version"], "work_observation_summary/v1")
         self.assertTrue(summary["privacy"]["metadata_only"])
-        self.assertFalse(summary["privacy"]["raw_prompt_stored"])
-        self.assertFalse(summary["privacy"]["raw_logs_stored"])
+        assert_each_field(self.assertFalse, summary, "raw_prompt_stored", "raw_logs_stored", path=("privacy",))
         self.assertEqual(summary["source"]["message_length"], len(secret_message))
         self.assertRegex(summary["source"]["message_sha256"], r"^[0-9a-f]{64}$")
         self.assertIn("prepared_not_observed", summary["evidence_boundary"]["not_evidence_until_observed"])
@@ -181,8 +179,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertNotIn("```", learning["notes"])
         self.assertEqual(len(learning["evidence_refs"]), 8)
         self.assertEqual(learning["omitted"]["evidence_ref_count"], 12)
-        self.assertFalse(learning["raw_logs_included"])
-        self.assertFalse(learning["raw_prompt_included"])
+        assert_each_field(self.assertFalse, learning, "raw_logs_included", "raw_prompt_included")
         self.assertEqual(validate_work_observation_summary(summary), [])
 
     def test_status_integration_keeps_prepared_boundaries_plain(self) -> None:
@@ -332,8 +329,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(summary["evidence_boundary"]["active_not_observed_gaps"], ["ci"])
         self.assertIn("Still waiting on observed proof for: ci.", rendered)
         self.assertNotIn("Still waiting on observed proof for: prepared_not_observed", rendered)
-        self.assertNotIn("execution, verification, review", rendered)
-        self.assertNotIn("ci-placeholder", rendered)
+        assert_excludes(self, rendered, "execution, verification, review", "ci-placeholder")
 
     def test_status_projection_rejects_terminal_completion_when_verification_failed(self) -> None:
         status_payload = {
@@ -687,10 +683,8 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIsNotNone(rendered)
         assert rendered is not None
-        self.assertIn("Checks: 1 pending, 2 pass.", rendered)
-        self.assertIn("- DCO: pass (4s).", rendered)
-        self.assertIn("- unit tests: pass (2m10s).", rendered)
-        self.assertIn("- Codex review: pending.", rendered)
+        assert_contains(self, rendered, "Checks: 1 pending, 2 pass.", "- DCO: pass (4s).")
+        assert_contains(self, rendered, "- unit tests: pass (2m10s).", "- Codex review: pending.")
         self.assertNoLinkOrFakeCitation(rendered)
         assert_excludes(self, rendered,
             "Refreshing checks status", "Press Ctrl+C", "Background process", "Here's the final output",
@@ -726,8 +720,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         )
 
         self.assertIn("- xcodebuild: pass (1m).", rendered)
-        self.assertIn("- x86 tests: pass (2m).", rendered)
-        self.assertIn("- legacy marker: fail (3m).", rendered)
+        assert_contains(self, rendered, "- x86 tests: pass (2m).", "- legacy marker: fail (3m).")
         self.assertNoLinkOrFakeCitation(rendered)
         assert_excludes(self, rendered, "- codebuild", "- 86 tests")
 
@@ -793,8 +786,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         )
 
         self.assertIn("Checks: 1 pending, 1 pass.", rendered)
-        self.assertIn("- DCO: pass (3s).", rendered)
-        self.assertIn("- integration tests: pending (1m).", rendered)
+        assert_contains(self, rendered, "- DCO: pass (3s).", "- integration tests: pending (1m).")
         self.assertNoLinkOrFakeCitation(rendered)
 
     def test_structured_check_completed_without_success_conclusion_is_unknown(self) -> None:
@@ -945,8 +937,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertIn("내부 OMH 상태는 확인했고", rendered)
         self.assertNotIn("[OMH Awareness]", rendered)
-        self.assertNotIn("Native bridge status context", rendered)
-        self.assertNotIn("Evidence boundary: prepared handoffs", rendered)
+        assert_excludes(self, rendered, "Native bridge status context", "Evidence boundary: prepared handoffs")
 
 
 class WorkArtifactCopyTests(unittest.TestCase):

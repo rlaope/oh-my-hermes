@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _cli_harness import run_cli
 
 from omh.coding.model_portfolio_qualification import (  # noqa: E402
@@ -146,12 +146,10 @@ class PortfolioTests(unittest.TestCase):
                "nvidia/nemotron-3-super-120b-a12b", "sakana/fugu-ultra")
         for row in rows_for(*ids).values():
             self.assertEqual(row["calibration_coverage"], "intentional_exclusion")
-            self.assertEqual(row["disposition"], "unmeasured")
-            self.assertEqual(row["evidence_state"], "unmeasured")
+            assert_fields(self, row, disposition="unmeasured", evidence_state="unmeasured")
             self.assertEqual(row["calibration_resolution"], {"composition": "generic", "high_effort": "generic"})
             assert_fields(self, row, "decision", scope="qualification_hold", dimension="calibration_evidence")
-            self.assertTrue(row["decision"]["reason"])
-            self.assertTrue(row["decision"]["evidence_pointers"])
+            assert_each_field(self.assertTrue, row, "reason", "evidence_pointers", path=("decision",))
             self.assertFalse(row["recommendation_eligibility"])
             for evidence in row["evidence"].values():
                 assert_fields(self, evidence, state="unmeasured", evidence_pointers=[])

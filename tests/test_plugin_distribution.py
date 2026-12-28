@@ -20,7 +20,7 @@ from unittest import mock
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_path, temporary_root
 from _installed_home import InstalledHomeTests
 from _cli_harness import (
@@ -226,8 +226,7 @@ class PluginHermesCompatRangeTests(SmallReleaseTests):
         self.assertEqual((status, stderr), (0, ""))
         payload = json.loads(stdout)
         self.assertTrue(payload["plugin_distribution_ready"])
-        self.assertFalse(payload["plugin_runtime_observed"])
-        self.assertFalse(payload["native_integration_claim_ready"])
+        assert_each_field(self.assertFalse, payload, "plugin_runtime_observed", "native_integration_claim_ready")
 
 
 class PluginHermesCompatMatrixTests(unittest.TestCase):
@@ -316,8 +315,7 @@ class PluginHermesAdmissionTests(unittest.TestCase):
                 context = FakeHermesContext()
                 with self.assertRaises(RuntimeError):
                     plugin.register(context)
-                self.assertEqual(context.tools, {})
-                self.assertEqual(context.hooks, {})
+                assert_attributes(self, context, tools={}, hooks={})
 
     def test_in_process_admission_accepts_and_validates_registration(self) -> None:
         from omh.install.plugin_pack import _register_smoke
@@ -349,8 +347,7 @@ class PluginHermesAdmissionTests(unittest.TestCase):
                     context = FakeHermesContext()
                     with self.assertRaises(RuntimeError):
                         plugin.register(context)
-                    self.assertEqual(context.tools, {})
-                    self.assertEqual(context.hooks, {})
+                    assert_attributes(self, context, tools={}, hooks={})
 
     def test_rejection_message_is_bounded_and_metadata_only(self) -> None:
         from omh.plugin_bundle.omh.host_compat import admission_error
@@ -941,8 +938,7 @@ print(json.dumps(observed, ensure_ascii=False))
         # Returning an empty comparison here would read as "Hermes remembers
         # nothing" when OMH simply could not read the file.
         self.assertEqual(error_payload["source_backend"], "bundle_memory_error")
-        self.assertEqual(error_payload["status"], "unavailable")
-        self.assertEqual(error_payload["reason"], "RuntimeError")
+        assert_fields(self, error_payload, status="unavailable", reason="RuntimeError")
         self.assertNotIn("bundle-memory-boom", json.dumps(error_payload, sort_keys=True))
         for absent in ("files", "already_in_hermes", "promotable", "approved_records"):
             self.assertNotIn(absent, error_payload)
@@ -1388,8 +1384,7 @@ print(json.dumps(observed, ensure_ascii=False))
             assert_fields(self, role_payload,
                 schema_version="omh_role_context/v1", status="available", role="planner", resolved_role="planner",
             )
-            self.assertIn("Planner", role_payload["context"])
-            self.assertIn("OMH Role Context", role_payload["context"])
+            assert_contains_at(self, role_payload, ("context",), "Planner", "OMH Role Context")
             self.assertIn("OMH workflow-layer responsibility context", role_payload["context"])
             self.assertIn("not runtime delegation", role_payload["claim_boundary"])
             legacy_role_payload = json.loads(role_handler({"action": "read", "role": "planning-lead"}))
@@ -1457,14 +1452,12 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertIsNotNone(hook_payload)
             context = hook_payload["context"]
             context_brief = hook_payload["omh_context_brief"]
-            self.assertIn("[OMH Awareness]", context)
-            self.assertIn("Hermes-native workflow guidance", context)
+            assert_contains(self, context, "[OMH Awareness]", "Hermes-native workflow guidance")
             self.assertIn("durable, evidence-bounded artifact or handoff", context)
             self.assertIn("tracks prepared against observed", context)
             self.assertNotIn("consider OMH before generic tools", context)
             self.assertIn("The first skill the per-message skill line names", context)
-            self.assertIn("not observed execution", context)
-            self.assertIn("the omh-routing skill, omh_status", context)
+            assert_contains(self, context, "not observed execution", "the omh-routing skill, omh_status")
             assert_excludes(self, context,
                 "omh_capabilities", "Native bridge status context", "Pattern cards:", "Common cues:", "Tools:",
             )

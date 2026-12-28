@@ -237,8 +237,7 @@ class CoordinationBoardEvidenceTests(unittest.TestCase):
             payload = build_coordination_board(paths, now=_NOW)
 
         unit = _item_by_id(payload, f"{_FANOUT_ID}/alpha")
-        self.assertEqual(unit["lane"], "active")
-        self.assertEqual(unit["evidence_observed"], ["execution", "verification"])
+        assert_fields(self, unit, lane="active", evidence_observed=["execution", "verification"])
         self.assertEqual(unit["missing_evidence"], ["review", "ci", "merge"])
 
     def test_a_journal_event_that_was_not_observed_is_not_evidence(self) -> None:

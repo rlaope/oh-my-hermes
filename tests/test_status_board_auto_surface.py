@@ -24,7 +24,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_fields
+from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock
@@ -244,8 +244,7 @@ class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
 
             plugin_entry = ledger["runs"]["__pre_llm_running_work_board__"]
             self.assertEqual(plugin_entry["emitted_bytes"], 18)
-            self.assertEqual(plugin_entry["call_count"], 2)
-            self.assertEqual(plugin_entry["surfaces"], {"pre_llm_call_running_work_board": 2})
+            assert_fields(self, plugin_entry, call_count=2, surfaces={"pre_llm_call_running_work_board": 2})
             self.assertEqual(
                 plugin_entry["payload_fingerprints"]["pre_llm_call_running_work_board"],
                 "plugin-latest",
@@ -328,8 +327,7 @@ class PreLlmCallAutoSurfaceTests(unittest.TestCase):
             self.assertIsNotNone(result)
             context = str(result["context"])
             self.assertIn("Running coding work: 2 running of 2 observed", context)
-            self.assertIn("fanout-0123456789ab/core", context)
-            self.assertIn("fanout-0123456789ab/docs", context)
+            assert_contains(self, context, "fanout-0123456789ab/core", "fanout-0123456789ab/docs")
 
     def test_an_unchanged_board_is_suppressed_on_the_second_call(self) -> None:
         with temporary_project(_paths) as paths:

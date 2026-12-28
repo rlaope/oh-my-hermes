@@ -405,8 +405,7 @@ class LanguageDiagnosticCliTests(unittest.TestCase):
         ))
         self.assertFalse(stdout.lstrip().startswith("{"))
         self.assertIn("Verdict: no_new_diagnostics_observed", stdout)
-        self.assertIn("No new diagnostics were observed", stdout)
-        self.assertIn("Does not support: verification", stdout)
+        assert_contains(self, stdout, "No new diagnostics were observed", "Does not support: verification")
         self.assertNotIn("Verified", stdout)
 
     def test_a_stale_check_reports_stale_on_the_cli(self) -> None:

@@ -29,8 +29,7 @@ class DagReplanTests(unittest.TestCase):
         assert_contains(self, reference, "If there are no calls, check the state", "If no safe work remains")
         self.assertIn("only on explicit request", loop)
         self.assertIn("once for previously unattempted independent work", reference)
-        self.assertIn("Availability alone dispatches nothing", reference)
-        self.assertIn("Exhausted nodes stay failed", reference)
+        assert_contains(self, reference, "Availability alone dispatches nothing", "Exhausted nodes stay failed")
 
     def test_only_last_default_repair_carries_failure_evidence_and_new_approach_instruction(self) -> None:
         with homes(with_slots=True):

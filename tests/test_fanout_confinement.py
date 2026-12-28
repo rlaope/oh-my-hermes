@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains_at, assert_fields
 from _fanout_fixtures import _linked_worktree
 from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _local_package import load_local_package
@@ -1578,12 +1579,9 @@ class UnconfinedDispatchRefusalTests(unittest.TestCase):
             summary, outside = self._dispatch(Path(temporary).resolve(), allow_unconfined=False)
             self.assertFalse(outside.exists(), "the unit ran with the operator's full write access")
         (unit,) = summary["units"]  # type: ignore[misc]
-        self.assertEqual(unit["status"], "worktree_failed")
-        self.assertEqual(unit["reason_code"], "filesystem_confinement_unavailable")
-        self.assertEqual(unit["failure_kind"], "workspace_blocked")
-        self.assertEqual(unit["unit_state"], "permission_blocked")
-        self.assertIn("--allow-unconfined", unit["reason"])
-        self.assertIn("sandbox_backend_unavailable", unit["reason"])
+        assert_fields(self, unit, status="worktree_failed", reason_code="filesystem_confinement_unavailable")
+        assert_fields(self, unit, failure_kind="workspace_blocked", unit_state="permission_blocked")
+        assert_contains_at(self, unit, ("reason",), "--allow-unconfined", "sandbox_backend_unavailable")
         self.assertEqual(unit["filesystem_confinement"]["reason_code"], "sandbox_backend_unavailable")
         self.assertFalse(unit["filesystem_confinement"]["unconfined_opt_in"])
         self.assertEqual(summary["unconfined_units"], [])

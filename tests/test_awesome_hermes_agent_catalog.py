@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _awesome_hermes_fixture import synthetic_item as _synthetic_item
 from omh.catalogs.awesome_hermes_agent import (
@@ -32,10 +32,8 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
         self.assertEqual(summary["schema_version"], "awesome_hermes_agent_coverage/v1")
         self.assertEqual(summary["source_repo"], SOURCE_REPO)
         self.assertEqual(summary["source_commit"], UPSTREAM_SOURCE_COMMIT)
-        self.assertEqual(summary["source_commit"], "27389ad544f923ee67b455457c214c679f26ad8a")
-        self.assertEqual(summary["item_count"], 216)
-        self.assertEqual(summary["plugin_count"], 35)
-        self.assertEqual(summary["status_counts"], {"covered": 2, "partial": 214})
+        assert_fields(self, summary, source_commit="27389ad544f923ee67b455457c214c679f26ad8a", item_count=216)
+        assert_fields(self, summary, plugin_count=35, status_counts={"covered": 2, "partial": 214})
 
         coverage = awesome_hermes_coverage()
         self.assertEqual(len({item.item.id for item in coverage}), 216)
@@ -44,8 +42,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
     def test_lintlang_metadata_matches_current_upstream_contract(self) -> None:
         lintlang = awesome_hermes_item("lintlang").item
 
-        self.assertEqual(lintlang.author, "Hermes Labs")
-        self.assertEqual(lintlang.author_url, "https://github.com/hermes-labs-ai")
+        assert_attributes(self, lintlang, author="Hermes Labs", author_url="https://github.com/hermes-labs-ai")
         self.assertEqual(
             lintlang.summary,
             "Static analysis for AI agent configs, tool descriptions, and system prompts, "
@@ -55,16 +52,14 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
 
     def test_plugin_coverage_maps_high_value_gaps_to_existing_omh_surfaces(self) -> None:
         web_search = awesome_hermes_item("hermes-web-search-plus")
-        self.assertEqual(web_search.status, "partial")
-        self.assertEqual(web_search.rule_set_version, "awesome_hermes_agent_rules/v1")
+        assert_attributes(self, web_search, status="partial", rule_set_version="awesome_hermes_agent_rules/v1")
         self.assertEqual(web_search.matched_rule_id, "web_research")
         self.assertIn("research", web_search.omh_surfaces)
         self.assertIn("source-finder", web_search.omh_surfaces)
 
         live_discord = awesome_hermes_item("hermes-live-discord-agent-plugin")
         self.assertEqual(live_discord.status, "partial")
-        self.assertEqual(live_discord.priority, "high")
-        self.assertEqual(live_discord.matched_rule_id, "live_media_gateway")
+        assert_attributes(self, live_discord, priority="high", matched_rule_id="live_media_gateway")
         self.assertIn("voice-operator", live_discord.omh_surfaces)
         self.assertIn("media-input-operator", live_discord.omh_surfaces)
         self.assertIn("visual-qa", live_discord.omh_surfaces)

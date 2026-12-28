@@ -199,8 +199,7 @@ class CronProofTests(unittest.TestCase):
             jobs = {j["id"]: j for j in profiles["default"]["jobs"]}
             self.assertEqual(len(jobs["job_ok_1"]["executions"]), 10)
             self.assertEqual(jobs["job_ok_1"]["health_state"], "healthy_quiet")
-            self.assertEqual(jobs["job_ok_1"]["execution_state"], "completed")
-            self.assertEqual(jobs["job_ok_1"]["delivery_state"], "delivered")
+            assert_fields(self, jobs, "job_ok_1", execution_state="completed", delivery_state="delivered")
 
             self.assertEqual(jobs["job_no_row"]["execution_state"], "no_recorded_execution")
             self.assertEqual(jobs["job_no_row"]["health_state"], "healthy_quiet")
@@ -360,8 +359,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(jobs["silent_stop"]["monitor_signal"]["reason"], "state_unreadable")
 
             self.assertEqual(jobs["retry_job"]["health_state"], "retrying_transient")
-            self.assertEqual(jobs["retry_job"]["execution_state"], "failed")
-            self.assertEqual(jobs["retry_job"]["delivery_state"], "pending")
+            assert_fields(self, jobs, "retry_job", execution_state="failed", delivery_state="pending")
 
     def test_a_watch_that_ended_on_its_own_is_not_a_silent_failure(self) -> None:
         # pr_watch.py prints these when the PR merged or closed, or the deadline passed (src/skills/pr_watch_toolkit)

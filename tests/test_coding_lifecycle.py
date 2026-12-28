@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains_at, assert_each_field, assert_fields
 from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 from omh.coding_lifecycle import (
@@ -110,8 +111,7 @@ class CodingLifecycleTests(unittest.TestCase):
             policy = payload["status"]["progress_reporting_policy"]
             self.assertEqual(policy["schema_version"], "coding_progress_reporting_policy/v1")
             self.assertEqual(policy["mode"], "event_triggered")
-            self.assertIn("workflow_started", policy["reportable_events"])
-            self.assertIn("dispatch_to_executor", policy["reportable_events"])
+            assert_contains_at(self, policy, ("reportable_events",), "workflow_started", "dispatch_to_executor")
 
     def test_progress_policy_guides_lifecycle_transitions_without_final_only_silence(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -166,9 +166,7 @@ class CodingLifecycleTests(unittest.TestCase):
             self.assertEqual(evaluation["schema_version"], "omh_memory_replay_evaluation/v1")
             self.assertTrue(evaluation["eligible"])
             self.assertEqual(evaluation["reason_code"], "eligible")
-            self.assertEqual(item["revision"], 1)
-            self.assertEqual(item["admission_mode"], "approved_auto_safe")
-            self.assertEqual(item["source_class"], "omh_local")
+            assert_fields(self, item, revision=1, admission_mode="approved_auto_safe", source_class="omh_local")
             self.assertEqual(item["retention_class"], "standard")
             self.assertNotIn("observed", evaluation)
             self.assertIn("not execution", pack["claim_boundary"])
@@ -188,8 +186,7 @@ class CodingLifecycleTests(unittest.TestCase):
             strategy = record["executor_handoff"]["executor_local_capability_strategy"]
             self.assertEqual(strategy["schema_version"], "executor_local_capability_strategy/v1")
             self.assertEqual(strategy["profile"], "codex")
-            self.assertFalse(strategy["installation_observed"])
-            self.assertFalse(strategy["execution_observed"])
+            assert_each_field(self.assertFalse, strategy, "installation_observed", "execution_observed")
             self.assertIn("plain Codex", strategy["fallback"])
             self.assertFalse(payload["status"]["execution"]["observed"])
             self.assertNotIn(message, json.dumps(payload))

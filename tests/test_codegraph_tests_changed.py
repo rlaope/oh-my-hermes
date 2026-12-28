@@ -153,16 +153,13 @@ class TestSelectionTests(unittest.TestCase):
         )
         self.assertEqual(payload["selected_test_paths"], ["tests/test_importer.py", "tests/test_leaf.py"])
         self.assertEqual(payload["reached_source_files"], ["src/pkg/importer.py", "src/pkg/test_support.py"])
-        self.assertEqual(payload["unreferenced_paths"], [])
-        self.assertEqual(payload["unscanned_paths"], [])
-        self.assertEqual(payload["scanner_warnings"], [])
+        assert_fields(self, payload, unreferenced_paths=[], unscanned_paths=[], scanner_warnings=[])
         [entry] = payload["changed_paths"]
         assert_fields(self, entry, path="src/pkg/leaf.py", resolved_path="src/pkg/leaf.py", status="scanned")
         self.assertFalse(entry["is_test_module"])
         assert_fields(self, entry, direct_importer_count=3, reached_file_count=4, selected_test_count=2, reason="")
         self.assertEqual(payload["stats"]["selected_test_count"], 2)
-        self.assertEqual(payload["stats"]["reached_source_file_count"], 2)
-        self.assertEqual(payload["stats"]["scanner_warning_count"], 0)
+        assert_fields(self, payload, "stats", reached_source_file_count=2, scanner_warning_count=0)
         self.assertIn("under a directory named tests or test", payload["test_module_rule"])
         self.assertIn("run a selected path by file", payload["test_module_rule"])
         self.assertIn("never a substitute for the full suite", payload["claim_boundary"])
@@ -173,14 +170,10 @@ class TestSelectionTests(unittest.TestCase):
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/orphan.py"])
 
-        self.assertEqual(payload["selected_tests"], [])
-        self.assertEqual(payload["selected_test_paths"], [])
-        self.assertEqual(payload["reached_source_files"], [])
+        assert_fields(self, payload, selected_tests=[], selected_test_paths=[], reached_source_files=[])
         self.assertEqual(payload["unreferenced_paths"], ["src/pkg/orphan.py"])
         [entry] = payload["changed_paths"]
-        self.assertEqual(entry["status"], "scanned")
-        self.assertEqual(entry["direct_importer_count"], 0)
-        self.assertEqual(entry["selected_test_count"], 0)
+        assert_fields(self, entry, status="scanned", direct_importer_count=0, selected_test_count=0)
         self.assertEqual(entry["reason"], "nothing in the graph imports this module")
         assert_fields(self, payload, "stats", selected_test_count=0, unreferenced_path_count=1)
 
@@ -518,8 +511,7 @@ class TestSelectionCliTests(unittest.TestCase):
         )
         self.assertNotIn("Scanner warnings", text)
         self.assertIn("Blind spots", text)
-        self.assertIn("spec_from_file_location", text)
-        self.assertIn("never a substitute for the full suite", text)
+        assert_contains(self, text, "spec_from_file_location", "never a substitute for the full suite")
         self.assertIn("For machine-readable output, rerun with `--json`.", text)
 
     def test_missing_and_non_python_paths_still_exit_zero(self) -> None:

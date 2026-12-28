@@ -119,8 +119,7 @@ class FakeModeTests(unittest.TestCase):
     def test_fake_mode_receipt_declares_the_fake_tier_and_no_observation(self) -> None:
         receipt = _run()["receipt"]
         self.assertEqual(receipt["evidence_authenticity"], "fake_adapter")
-        self.assertEqual(receipt["controller_observed_fixture_ids"], [])
-        self.assertEqual(receipt["observations"], [])
+        assert_fields(self, receipt, controller_observed_fixture_ids=[], observations=[])
         self.assertEqual(
             sorted(receipt["simulated_fixture_ids"]),  # type: ignore[arg-type]
             sorted((*controller.COMMAND_FIXTURES, *controller.DISPATCH_FIXTURES)),

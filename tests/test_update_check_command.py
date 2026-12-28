@@ -37,7 +37,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 
@@ -379,8 +379,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
                 main_module._run_startup_update_check(args)
             output = buffer.getvalue()
             self.assertIn("rlaope/oh-my-hermes@main history rewritten", output)
-            self.assertIn("cursor_unreachable", output)
-            self.assertIn("coverage gap", output)
+            assert_contains(self, output, "cursor_unreachable", "coverage gap")
             self.assertNotIn("OMH update available", output)
 
     def test_auto_mode_never_auto_updates_across_unverified_ancestry(self) -> None:
@@ -430,8 +429,7 @@ class WatchRecoveryCliTests(unittest.TestCase):
             last_check = payload["last_check"]
             self.assertEqual(last_check["schema_version"], "omh_update_check_cache/v2")
             self.assertEqual(last_check["ancestry"], "cursor_unreachable")
-            self.assertEqual(last_check["watched_branch"], "main")
-            self.assertEqual(last_check["branch_generation"], 0)
+            assert_fields(self, last_check, watched_branch="main", branch_generation=0)
             self.assertEqual(last_check["gap"]["status"], "open")
             self.assertTrue(last_check["gap"]["since"])
             self.assertTrue(last_check["recovery_attempts"])

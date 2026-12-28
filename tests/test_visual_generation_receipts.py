@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
 import json
 import unittest
 from copy import deepcopy
@@ -157,8 +158,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
         )
         evidence = route_evidence(receipt)
         self.assertEqual(evidence["schema_version"], VISUAL_GENERATION_ROUTE_EVIDENCE_SCHEMA_VERSION)
-        self.assertEqual(evidence["mismatched_route_fields"], ["model"])
-        self.assertEqual(evidence["unknown_route_fields"], ["quality"])
+        assert_fields(self, evidence, mismatched_route_fields=["model"], unknown_route_fields=["quality"])
         self.assertEqual(evidence["warnings"], ["route_mismatch:model", "unknown_observed_route:quality"])
         self.assertEqual(evidence["requested_route"]["model"], "gpt-image-1")
         self.assertEqual(evidence["observed_route"]["model"], "gpt-image-1-mini")
@@ -169,8 +169,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
         card = _card()
         receipt = _receipt(card)
         evidence = route_evidence(receipt)
-        self.assertEqual(evidence["attested_route_fields"], [])
-        self.assertEqual(evidence["mismatched_route_fields"], [])
+        assert_fields(self, evidence, attested_route_fields=[], mismatched_route_fields=[])
         self.assertEqual(
             evidence["warnings"],
             [
@@ -534,8 +533,7 @@ class VisualGenerationReceiptStoreTests(unittest.TestCase):
             report = validate_visual_generation_receipt_store(path)
             self.assertFalse(report["ok"])
             joined = " ".join(report["errors"])
-            self.assertIn("receipt_id is not unique", joined)
-            self.assertIn("forks the chain", joined)
+            assert_contains(self, joined, "receipt_id is not unique", "forks the chain")
 
     def test_one_provider_response_credited_to_two_attempts_is_reported(self) -> None:
         card = _card()

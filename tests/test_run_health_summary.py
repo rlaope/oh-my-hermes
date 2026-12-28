@@ -374,8 +374,7 @@ class AcceptanceCriterionTwoUnavailableTests(unittest.TestCase):
         )
         text = render_run_health_summary_text(summary)
 
-        self.assertIn("- dispatch: 0 ms", text)
-        self.assertIn("- verification: unknown (phase_not_observed)", text)
+        assert_contains(self, text, "- dispatch: 0 ms", "- verification: unknown (phase_not_observed)")
         self.assertIn("Total duration: unavailable (boundary_event_carried_no_timestamp)", text)
 
 

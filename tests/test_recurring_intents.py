@@ -6,6 +6,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
 from _cli_harness import assert_cli_clean_json, assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.chat_router import route_chat_message
@@ -199,9 +200,7 @@ class RecurringIntentPreparationTests(unittest.TestCase):
         self.assertEqual(preview["save"]["user_action"], "confirm_or_correct_the_summary")
         self.assertEqual(preview["save"]["entry_action"], "prepare_scheduled_ops_blueprint")
         self.assertEqual(preview["intent"], intent)
-        self.assertIn("Weekday at 9am", preview["human_summary"])
-        self.assertIn("slack", preview["human_summary"])
-        self.assertIn("OMH runs no scheduler", preview["human_summary"])
+        assert_contains_at(self, preview, ("human_summary",), "Weekday at 9am", "slack", "OMH runs no scheduler")
         self.assertIn("name the owner accountable for this recurring work", preview["open_decisions"])
 
     def test_cadence_delivery_and_silence_come_from_the_blueprint_normalizer(self) -> None:
@@ -232,8 +231,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
     def test_fresh_intent_has_no_vocabulary_for_a_run(self) -> None:
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
-        self.assertEqual(intent["lifecycle"]["state"], "paused")
-        self.assertEqual(intent["lifecycle"]["transitions"], [])
+        assert_fields(self, intent, "lifecycle", state="paused", transitions=[])
         self.assertEqual(intent["occurrences"], [])
         self.assertFalse(intent["required_approval"]["granted"])
         self.assertTrue(intent["required_approval"]["required"])
@@ -402,8 +400,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertEqual(first["revision"]["revision_id"], second["revision"]["revision_id"])
         self.assertEqual(first["revision"]["digest_algorithm"], "sha256")
         self.assertNotIn("created_at", first["revision"]["digest_inputs"])
-        self.assertNotIn("updated_at", first["revision"]["digest_inputs"])
-        self.assertNotIn("revision.revised_at", first["revision"]["digest_inputs"])
+        assert_excludes_at(self, first, ("revision", "digest_inputs"), "updated_at", "revision.revised_at")
 
     def test_occurrence_names_the_exact_revision_it_ran_under(self) -> None:
         activated = _activated_intent()
@@ -441,8 +438,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         )
         self.assertEqual(revised["occurrences"][0]["intent_revision_id"], original_revision)
         summary = summarize_recurring_intent(revised)
-        self.assertEqual(summary["occurrence_count"], 1)
-        self.assertEqual(summary["current_revision_occurrence_count"], 0)
+        assert_fields(self, summary, occurrence_count=1, current_revision_occurrence_count=0)
         self.assertEqual(validate_recurring_intent(revised), [])
 
     def test_revising_an_activated_intent_pauses_it_until_a_new_observer_is_recorded(self) -> None:
@@ -712,8 +708,7 @@ class RecurringIntentCliTests(unittest.TestCase):
 
             listing = assert_cli_json(self, run_cli(base + ["recurring-intent-list"]))
             self.assertEqual(listing["schema_version"], "omh_ops_recurring_intent_list/v1")
-            self.assertEqual(listing["intents"][0]["occurrence_count"], 1)
-            self.assertEqual(listing["intents"][0]["current_revision_occurrence_count"], 0)
+            assert_fields(self, listing, "intents", 0, occurrence_count=1, current_revision_occurrence_count=0)
 
             stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", intent_id]))
             self.assertEqual(json.loads(stdout)["intent"]["intent_id"], intent_id)
@@ -729,8 +724,7 @@ class RecurringIntentCliTests(unittest.TestCase):
             stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent", REQUEST, "--dry-run"], output_json=False))
             self.assertFalse(stdout.lstrip().startswith("{"))
             self.assertIn("lifecycle: paused", stdout)
-            self.assertIn("overlap posture: unspecified", stdout)
-            self.assertIn("OMH runs no scheduler", stdout)
+            assert_contains(self, stdout, "overlap posture: unspecified", "OMH runs no scheduler")
 
             stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-list"], output_json=False))
             self.assertEqual(stdout.strip(), "No recurring intents recorded.")

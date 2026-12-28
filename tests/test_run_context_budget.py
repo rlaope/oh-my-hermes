@@ -56,8 +56,7 @@ class RunContextBudgetTests(unittest.TestCase):
             budget = run_context_budget(paths, "run-1")
 
             self.assertEqual(budget["emitted_bytes"], 1500)
-            self.assertEqual(budget["observe_call_count"], 2)
-            self.assertEqual(budget["surfaces"], {"runtime_show": 1, "fanout_show": 1})
+            assert_fields(self, budget, observe_call_count=2, surfaces={"runtime_show": 1, "fanout_show": 1})
             self.assertEqual(run_context_budget(paths, "run-2")["emitted_bytes"], 7)
             self.assertTrue(context_budget_ledger_path(paths).exists())
 

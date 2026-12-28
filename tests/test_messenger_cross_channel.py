@@ -141,8 +141,7 @@ class StructuredGateTests(unittest.TestCase):
             "omh_messenger_adapter_payload/v1",
         )
         self.assertEqual(rendering["chunking"]["max_recommended_chars"], 3800)
-        self.assertEqual(rendering["chunking"]["hard_limit_chars"], 4000)
-        self.assertEqual(rendering["chunking"]["limit_provenance"], "adapter_declared")
+        assert_fields(self, rendering, "chunking", hard_limit_chars=4000, limit_provenance="adapter_declared")
         self.assertIn("model: ", rendering["body_text"])
         self.assertEqual(len(rendering["follow_up_texts"]), 1)
 
@@ -153,8 +152,7 @@ class AdapterPayloadTests(unittest.TestCase):
         attachments = [{"kind": "image", "ref": "attachment:opaque", "meta": {"alt": "chart"}}]
         payload = _render(response_actions=actions, attachments=attachments)["adapter_payload"]
         self.assertEqual(payload["schema_version"], "omh_messenger_adapter_payload/v1")
-        self.assertEqual(payload["platform_id"], "whatsapp")
-        self.assertEqual(payload["transport_source"], "generic")
+        assert_fields(self, payload, platform_id="whatsapp", transport_source="generic")
         self.assertEqual(
             payload["media"],
             {

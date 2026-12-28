@@ -16,7 +16,7 @@ import string
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_contains_at
+from _assertions import assert_attributes, assert_contains, assert_contains_at
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
 from test_tui_modes import RecordingClient, drawn, make_app, timed_app, submit_text, type_text
@@ -553,12 +553,10 @@ class CtrlNPNavigationTests(unittest.TestCase):
         picker = ModelPicker(m_rows, current="m1")
 
         picker.handle_key(Key(CHAR, "n"))
-        self.assertEqual(picker.query, "n")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="n", index=0)
 
         picker.handle_key(Key(CHAR, "p"))
-        self.assertEqual(picker.query, "np")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="np", index=0)
 
         # In composer
         app, _ = make_app()
@@ -734,11 +732,9 @@ class CtrlNPNavigationTests(unittest.TestCase):
         m_rows = [ModelRow("m1", "p1", "Provider 1", True), ModelRow("m2", "p2", "Provider 2", False)]
         picker = ModelPicker(m_rows, current="m1")
         picker.handle_key(Key(CHAR, "j"))
-        self.assertEqual(picker.query, "j")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="j", index=0)
         picker.handle_key(Key(CHAR, "k"))
-        self.assertEqual(picker.query, "jk")
-        self.assertEqual(picker.index, 0)
+        assert_attributes(self, picker, query="jk", index=0)
 
         # Plain j and k in composer
         app, _ = make_app()
@@ -1746,8 +1742,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         pager.top = 5
         self.assertTrue(pager.handle_key(Key(CHAR, "f"), 24))
         self.assertTrue(pager.full)
-        self.assertEqual(pager.title, "keys (full)")
-        self.assertEqual(pager.top, 0)
+        assert_attributes(self, pager, title="keys (full)", top=0)
         self.assertEqual(len(pager.lines), len(shortcut_lines(80, DEFAULT_THEME)))
         footer_full = "".join(span.text for span in pager.footer("1-24/404", DEFAULT_THEME)[0])
         self.assertIn("f overview", footer_full)

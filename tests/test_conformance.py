@@ -138,8 +138,7 @@ class ConformanceTests(unittest.TestCase):
             report = check_runtime_run(paths, run_id)
 
             self.assertFalse(report["ok"])
-            self.assertEqual(report["claim_state"], "metadata_available")
-            self.assertEqual(report["allowed_claims"], ["metadata_available"])
+            assert_fields(self, report, claim_state="metadata_available", allowed_claims=["metadata_available"])
             self.assertEqual(report["next_action"], "fix_validation_violations")
             self.assertTrue(any("run.json" in violation for violation in report["violations"]))
 

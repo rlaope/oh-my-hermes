@@ -69,8 +69,7 @@ class AiSlopCleanerReferenceTests(unittest.TestCase):
         definition = next(d for d in builtin_definitions() if d.name == "ai-slop-cleaner")
         joined = "\n".join(definition.quality_bar)
         self.assertIn("omh-ai-slop-cleaner/references/cleanup-passes.md", joined)
-        self.assertIn("never bundling categories", joined)
-        self.assertIn("templated defaults", joined)
+        assert_contains(self, joined, "never bundling categories", "templated defaults")
         safety = "\n".join(definition.safety_rules)
         self.assertIn("never widen it silently", safety)
 
@@ -81,8 +80,7 @@ class AiSlopCleanerReferenceTests(unittest.TestCase):
         for field in ("`priority` (`P0`-`P3`)", "`path`", "`line_range`", "`ship` or `no_ship`"):
             with self.subTest(field=field):
                 self.assertIn(field, review)
-        self.assertIn("No new verdict vocabulary", review)
-        self.assertIn("separate writer pass", review)
+        assert_contains(self, review, "No new verdict vocabulary", "separate writer pass")
         self.assertIn("A reviewer who applies its own fix has turned back into a writer", review)
 
     def test_the_body_names_review_mode_the_ui_checklist_and_the_closing_record(self) -> None:
@@ -128,8 +126,7 @@ class AiSlopUiReviewChecklistTests(unittest.TestCase):
         content = _flat(self._content())
         self.assertIn("omh-frontend/references/taste-foundations.md", content)
         self.assertIn("a redesign goes to `omh-frontend`", content)
-        self.assertIn("`omh-frontend-refactor`", content)
-        self.assertIn("needs the rendered page", content)
+        assert_contains(self, content, "`omh-frontend-refactor`", "needs the rendered page")
 
 
 class LoopCleanerPassTests(unittest.TestCase):
@@ -141,9 +138,7 @@ class LoopCleanerPassTests(unittest.TestCase):
         ):
             with self.subTest(projection=projection):
                 line = next(line for line in lines if "`ai-slop-cleaner` pass" in line)
-                self.assertIn("`changed_files`", line)
-                self.assertIn("never wider", line)
-                self.assertIn("must not regress", line)
+                assert_contains(self, line, "`changed_files`", "never wider", "must not regress")
                 self.assertIn("is an explicit `skipped`, and a reverted pass is `reverted`, never `passed`", line)
                 self.assertIn("`omh runtime record --skill ai-slop-cleaner", line)
                 self.assertIn("--cleanup-outcome passed|skipped|reverted", line)

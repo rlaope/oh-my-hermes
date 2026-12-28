@@ -12,7 +12,7 @@ heavy one still says so out loud.
 
 from __future__ import annotations
 
-from _assertions import assert_contains
+from _assertions import assert_attributes, assert_contains
 import re
 import unittest
 from pathlib import Path
@@ -39,8 +39,7 @@ class StableChannelArtifactTests(unittest.TestCase):
         selection = package_url_for("stable", "1.0.6")
 
         self.assertEqual(selection.package_url, WHEEL_URL)
-        self.assertEqual(selection.artifact_kind, "release-wheel")
-        self.assertEqual(selection.source_label, "v1.0.6")
+        assert_attributes(self, selection, artifact_kind="release-wheel", source_label="v1.0.6")
 
     def test_a_v_prefixed_version_resolves_to_the_same_asset(self) -> None:
         # `--version v1.0.6` and `--version 1.0.6` were interchangeable before
@@ -73,15 +72,12 @@ class PreviewAndLocalChannelTests(unittest.TestCase):
         selection = package_url_for("preview")
 
         self.assertEqual(selection.package_url, PREVIEW_URL)
-        self.assertEqual(selection.artifact_kind, "repository-archive")
-        self.assertEqual(selection.source_label, "main")
+        assert_attributes(self, selection, artifact_kind="repository-archive", source_label="main")
 
     def test_local_channel_is_unchanged(self) -> None:
         selection = package_url_for("local")
 
-        self.assertEqual(selection.package_url, "local")
-        self.assertEqual(selection.source_label, "local")
-        self.assertEqual(selection.artifact_kind, "local")
+        assert_attributes(self, selection, package_url="local", source_label="local", artifact_kind="local")
 
     def test_an_explicit_package_url_still_wins_on_every_channel(self) -> None:
         for channel in ("stable", "preview", "local"):

@@ -122,8 +122,7 @@ class SetupProfilePackExportTests(_PackFixture):
 
         self.assertEqual(pack["schema_version"], SETUP_PROFILE_PACK_SCHEMA_VERSION)
         self.assertEqual(pack["profile"]["default_executor"], "codex")
-        self.assertEqual(pack["profile"]["operating_model_id"], "small-team")
-        self.assertEqual(pack["profile"]["memory_mode"], "auto-safe")
+        assert_fields(self, pack, "profile", operating_model_id="small-team", memory_mode="auto-safe")
         self.assertEqual(pack["capability_policy"]["disabled_families"], ["retain_knowledge"])
         assert_fields(self, pack, "mcp", status="recorded", host="codex")
         self.assertEqual(pack["model_aliases"]["aliases"], {"main": "anthropic/claude-opus-5"})
@@ -617,8 +616,7 @@ class SetupProfilePackCliTests(_PackFixture):
 
         self.assertEqual(status, 0)
         self.assertIn("[applied] default_executor = codex", stdout)
-        self.assertIn("[not applied] model_aliases", stdout)
-        self.assertIn("--apply-model-config", stdout)
+        assert_contains(self, stdout, "[not applied] model_aliases", "--apply-model-config")
 
 
 if __name__ == "__main__":

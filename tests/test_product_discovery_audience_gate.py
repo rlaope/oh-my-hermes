@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 from test_product_discovery_validation import DISCOVERY_ID, _ledger, _prepared_artifacts
 
@@ -60,8 +61,7 @@ class DiscoveryAudienceGateTests(unittest.TestCase):
 
                 # Then: nothing is blocked and no audience evidence is outstanding.
                 self.assertEqual(gate["audience_gate"], "audience_defined")
-                self.assertEqual(gate["blocked_outputs"], [])
-                self.assertEqual(gate["missing_audience_evidence_refs"], [])
+                assert_fields(self, gate, blocked_outputs=[], missing_audience_evidence_refs=[])
 
     def test_undefined_audience_cannot_persevere_or_reach_product_brief(self) -> None:
         # Given: customer evidence that would otherwise validate the precommitted test.
@@ -95,8 +95,7 @@ class DiscoveryAudienceGateTests(unittest.TestCase):
         # Then: solution work is permitted and the product-brief route opens.
         self.assertEqual((receipt["decision"], receipt["problem_gate"]), ("persevere", "validated"))
         self.assertTrue(receipt["solution_work_permitted"])
-        self.assertEqual(receipt["missing_audience_evidence_refs"], [])
-        self.assertEqual(receipt["next_route"], "product-brief")
+        assert_fields(self, receipt, missing_audience_evidence_refs=[], next_route="product-brief")
         self.assertEqual(product_brief_consumption(receipt)["target_segment_ref"], "segment-new-teams")
 
     def test_evidence_from_another_segment_needs_an_explicit_pivot_frame(self) -> None:
@@ -122,8 +121,7 @@ class DiscoveryAudienceGateTests(unittest.TestCase):
         )
 
         # Then: the framed segment stays unvalidated and a frame-only relabel is refused.
-        self.assertEqual(unmatched["decision"], "inconclusive")
-        self.assertEqual(unmatched["segment_ref"], "segment-new-teams")
+        assert_fields(self, unmatched, decision="inconclusive", segment_ref="segment-new-teams")
         with self.assertRaisesRegex(ValueError, "must match the framed target segment"):
             prepare_product_discovery(**pivoted, ledger=foreign)
 

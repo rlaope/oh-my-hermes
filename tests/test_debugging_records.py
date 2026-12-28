@@ -79,8 +79,7 @@ class ReproductionRecordTests(unittest.TestCase):
         method = _reference(APP, APP_METHOD)
         start = method.index("### When no test reaches the fault")
         table = method[start : method.index("\n## ", start)]
-        self.assertIn("`bisect_plan/v1`", table)
-        self.assertIn("the record takes them as user-observed", table)
+        assert_contains(self, table, "`bisect_plan/v1`", "the record takes them as user-observed")
         self.assertIn("nobody is asked to approve anything", table)
         self.assertIn("`competing_hypotheses/v1` waits for an observed record.", table)
         recovery = " ".join(_definition(APP).recovery_notes)

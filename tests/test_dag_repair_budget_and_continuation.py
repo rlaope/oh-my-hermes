@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_fields
+from _assertions import assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, stop  # noqa: E402
@@ -473,14 +473,12 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
         self.assertEqual(stopped["state"], "stopped")
         stall = status["stall"]
         self.assertEqual(stall["exhausted_roots"], ["verify"])
-        self.assertEqual(stall["open_roots"], [])
-        self.assertEqual(stall["unresolved_criteria"], [{"id": "c2", "status": "unmet"}])
+        assert_fields(self, stall, open_roots=[], unresolved_criteria=[{"id": "c2", "status": "unmet"}])
         self.assertIn("api", stall["producer_dependencies"])
         self.assertEqual(stall["repair_budget"], {"cap": 2, "roots": {"verify": {"used": 2, "left": 0}}})
         # Privacy check: never expose raw prompts or private handoff contents in status.
         self.assertNotIn("SECRET_PROMPT_TOKEN_991", raw_json)
-        self.assertNotIn("PRIVATE_HANDOFF_SECRET_774", raw_json)
-        self.assertNotIn("PRIVATE_VERIFY_HANDOFF_SECRET_882", raw_json)
+        assert_excludes(self, raw_json, "PRIVATE_HANDOFF_SECRET_774", "PRIVATE_VERIFY_HANDOFF_SECRET_882")
 
     def test_unchanged_strategy_without_progress_refused_and_changed_strategy_preserves_evidence(self) -> None:
         with homes(with_slots=True) as home:

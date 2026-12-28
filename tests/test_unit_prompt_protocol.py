@@ -97,8 +97,7 @@ class ProtocolContentTests(unittest.TestCase):
             unit_zone = [block.text for block in _assembled(unit).blocks if block.zone == "unit"]
             self.assertIn(TOOL_BATCHING_PROTOCOL, unit_zone, role)
         self.assertIn("independent reads and searches together", TOOL_BATCHING_PROTOCOL)
-        self.assertIn("sequential", TOOL_BATCHING_PROTOCOL)
-        self.assertIn("separator commands", TOOL_BATCHING_PROTOCOL)
+        assert_contains(self, TOOL_BATCHING_PROTOCOL, "sequential", "separator commands")
         # Nothing in the batching rule pushes the unit to keep working.
         for push in ("keep going", "to completion", "persist"):
             self.assertNotIn(push, TOOL_BATCHING_PROTOCOL)
@@ -615,8 +614,7 @@ class ModelOptiDocTests(unittest.TestCase):
         for family in HIGH_EFFORT_CALIBRATIONS:
             self.assertIn(f"### `{family}`", doc, family)
         self.assertIn("HIGH_EFFORT_CALIBRATIONS", doc)
-        self.assertIn("MAIN_AGENT_COMPOSITION_CALIBRATIONS", doc)
-        self.assertIn("UNIT_PROMPT_MAX_BYTES", doc)
+        assert_contains(self, doc, "MAIN_AGENT_COMPOSITION_CALIBRATIONS", "UNIT_PROMPT_MAX_BYTES")
 
     def test_recognized_design_families_are_calibrated(self) -> None:
         for family in ("mistral", "llama", "codestral", "solar", "gpt", "claude"):

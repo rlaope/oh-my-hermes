@@ -303,8 +303,7 @@ class SearchCoverageTests(unittest.TestCase):
         data = envelope(caps, [observation(evidence=[evidence(), evidence("conflicting", 1)])])
         row = api().assess_search_coverage(plan, data)["requirements"][0]
         self.assertEqual(row["status"], "conflicting")
-        self.assertEqual(row["candidate_ids"], ["candidate0", "candidate1"])
-        self.assertEqual(row["gap_reasons"], ["conflicting"])
+        assert_fields(self, row, candidate_ids=["candidate0", "candidate1"], gap_reasons=["conflicting"])
 
     def test_latest_requires_current_observation(self):
         spec, caps = fixture()

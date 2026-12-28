@@ -204,8 +204,7 @@ class PluginHostObservationTests(unittest.TestCase):
             payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--parity", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_distribution_ready"])
-            self.assertTrue(payload["plugin_runtime_observed"])
-            self.assertTrue(payload["plugin_runtime_active"])
+            assert_each_field(self.assertTrue, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertTrue(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "available")
             self.assertIn("session-123", caps["plugin_runtime_observed"]["message"])
@@ -238,8 +237,7 @@ class PluginHostObservationTests(unittest.TestCase):
             payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_distribution_ready"])
-            self.assertFalse(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
+            assert_each_field(self.assertFalse, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertFalse(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
             self.assertIn("not_observed", caps["plugin_runtime_observed"]["message"])
@@ -264,8 +262,7 @@ class PluginHostObservationTests(unittest.TestCase):
 
             payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
-            self.assertFalse(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
+            assert_each_field(self.assertFalse, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertFalse(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
             self.assertIn("not_observed", caps["plugin_runtime_observed"]["message"])
@@ -297,8 +294,7 @@ class PluginHostObservationTests(unittest.TestCase):
 
             payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
-            self.assertFalse(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
+            assert_each_field(self.assertFalse, payload, "plugin_runtime_observed", "plugin_runtime_active")
             self.assertFalse(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
             self.assertIn("blocked", caps["plugin_runtime_observed"]["message"])
@@ -351,8 +347,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertFalse(payload["plugin_runtime_active"])
             self.assertFalse(payload["native_integration_claim_ready"])
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "available")
-            self.assertIn("plugin_unload", caps["plugin_runtime_observed"]["message"])
-            self.assertIn("historical", caps["plugin_runtime_observed"]["message"])
+            assert_contains_at(self, caps, ("plugin_runtime_observed", "message"), "plugin_unload", "historical")
             state = json.loads((root / ".omh" / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertIsNone(state["last_plugin_runtime_observed"])
             self.assertEqual(state["last_plugin_runtime_readiness"], "historical_runtime_observed")

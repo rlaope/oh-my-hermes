@@ -157,8 +157,7 @@ class BudgetedProjectionTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], CAPABILITY_PROJECTION_SUMMARY_ONLY_SCHEMA_VERSION)
         self.assertTrue(payload["degraded"])
         self.assertEqual(payload["degraded_reason"], "capability_projection_context_budget_exhausted")
-        self.assertEqual(payload["included"], [])
-        self.assertEqual(payload["included_count"], 0)
+        assert_fields(self, payload, included=[], included_count=0)
 
         drop = payload["budget_drop"]
         self.assertEqual(set(drop["dropped_capabilities"]), set(roomy.included_capabilities()))

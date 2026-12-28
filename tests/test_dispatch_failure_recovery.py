@@ -652,8 +652,7 @@ class DispatchRecoveryChoiceTests(_RecoveryDispatchCase):
             self.assertEqual(decision["target_owner"], "claude-code")
             attempt = decision["attempt"]
             self.assertEqual(attempt["owner"], "claude-code")
-            self.assertEqual(attempt["unit_id"], "core-retarget-claude-code")
-            self.assertEqual(attempt["status"], "completed")
+            assert_fields(self, attempt, unit_id="core-retarget-claude-code", status="completed")
             self.assertEqual(attempt["retargeted_from"], {"unit_id": "core", "owner": "codex"})
             # Its own worktree, so the failed unit's directory is never reused
             # and never deleted.
@@ -1072,8 +1071,7 @@ class HermesRecoverySettlementTests(_RecoveryDispatchCase):
             head, changed = self._branch(repo)
 
         self.assertEqual(attempt["recovery_commit"]["status"], "committed")
-        self.assertEqual(attempt["recovery_commit"]["paths"], ["src/core/fix.txt"])
-        self.assertEqual(attempt["recovery_commit"]["left_uncommitted"], [".env"])
+        assert_fields(self, attempt, "recovery_commit", paths=["src/core/fix.txt"], left_uncommitted=[".env"])
         self.assertEqual(changed, ["src/core/fix.txt"])
         self.assertNotIn("verification_status", attempt)
         self.assertEqual(

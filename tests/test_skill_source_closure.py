@@ -23,6 +23,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _cli_harness import run_cli
 from omh.catalogs.skill_source_closure import (
     CLOSURE_SCHEMA,
@@ -580,8 +581,7 @@ class ShippedRegistryTests(unittest.TestCase):
         self.assertTrue(report["ok"], report["findings"])
         self.assertEqual(report["schema_version"], CLOSURE_SCHEMA)
         self.assertEqual(report["summary"]["held"], 0)
-        self.assertFalse(report["bounds"]["network"])
-        self.assertFalse(report["bounds"]["subprocess"])
+        assert_each_field(self.assertFalse, report, "network", "subprocess", path=("bounds",))
 
     def test_the_registry_documents_the_atomic_rule_and_the_migration_path(self):
         registry = (REPO_ROOT / "docs" / "SKILL-SOURCES.md").read_text(encoding="utf-8")
@@ -623,8 +623,7 @@ class ClosureVocabularyTests(ClosureFixture):
         rendered = format_skill_source_closure(self.report())
 
         self.assertIn("Skill-source closure: PASS", rendered)
-        self.assertIn("not_applicable", rendered)
-        self.assertIn("never fetches a watched repository", rendered)
+        assert_contains(self, rendered, "not_applicable", "never fetches a watched repository")
 
 
 class ClosureCommandTests(unittest.TestCase):
@@ -635,8 +634,7 @@ class ClosureCommandTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["schema_version"], CLOSURE_SCHEMA)
-        self.assertEqual(payload["registry"], "docs/SKILL-SOURCES.md")
-        self.assertEqual(payload["ledger"], "docs/skill-source-receipts.json")
+        assert_fields(self, payload, registry="docs/SKILL-SOURCES.md", ledger="docs/skill-source-receipts.json")
 
     def test_the_check_command_exits_one_on_a_broken_tree_and_never_reports_success(self):
         with TemporaryDirectory() as raw:
@@ -670,8 +668,7 @@ class ClosureCommandTests(unittest.TestCase):
             status, stdout, _ = run_cli(["docs", "skill-sources", "--root", str(root)], output_json=False)
 
         self.assertEqual(status, 0)
-        self.assertIn("NEEDS ATTENTION", stdout)
-        self.assertIn("unenrolled_registry_row", stdout)
+        assert_contains(self, stdout, "NEEDS ATTENTION", "unenrolled_registry_row")
 
 
 if __name__ == "__main__":

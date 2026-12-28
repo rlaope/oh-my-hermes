@@ -133,8 +133,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
             signal = self._signal(root)
 
             self.assertEqual(signal["status"], "unreadable")
-            self.assertEqual(signal["unreadable_sources"], ["user_config"])
-            self.assertEqual(signal["write_capability"], "not_observed")
+            assert_fields(self, signal, unreadable_sources=["user_config"], write_capability="not_observed")
 
     def test_other_platforms_are_not_applicable(self) -> None:
         with TemporaryDirectory() as tmp:

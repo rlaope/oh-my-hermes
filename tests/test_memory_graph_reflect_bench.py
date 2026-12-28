@@ -683,10 +683,8 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
 
         self.assertEqual(len(dry_report["duplicate_clusters"]), 1)
         dup = dry_report["duplicate_clusters"][0]
-        self.assertEqual(dup["scope_key"], "project:repo:app")
-        self.assertEqual(dup["record_ids"], ["rec_dup_1", "rec_dup_2"])
-        self.assertEqual(dup["recommended_keep"], "rec_dup_2")
-        self.assertEqual(dup["recommended_retire"], ["rec_dup_1"])
+        assert_fields(self, dup, scope_key="project:repo:app", record_ids=["rec_dup_1", "rec_dup_2"])
+        assert_fields(self, dup, recommended_keep="rec_dup_2", recommended_retire=["rec_dup_1"])
         # Multi-token credential text must never leak into report.
         self.assertNotIn("SuperSecretPass123", json.dumps(dry_report))
 
@@ -694,8 +692,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         assert_contains(self, kinds, "relation_transition", "subject_conflict")
         rel_cand = next(c for c in dry_report["contradiction_candidates"] if c["kind"] == "relation_transition")
         self.assertEqual(rel_cand["values"], ["python", "go"])
-        self.assertEqual(rel_cand["recommended_active"], "rec_rt_go")
-        self.assertEqual(rel_cand["recommended_supersede"], ["rec_rt_py"])
+        assert_fields(self, rel_cand, recommended_active="rec_rt_go", recommended_supersede=["rec_rt_py"])
 
         cleanup = dry_report["reflect_summary"]["stale_expiring_cleanup_plan"]
         self.assertTrue(any(item["record_id"] == "rec_exp_1" and item["status"] == "expired" for item in cleanup))

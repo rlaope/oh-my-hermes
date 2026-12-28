@@ -308,8 +308,7 @@ class DistributionReleaseContractTests(unittest.TestCase):
             PROJECT_ROOT / ".github" / "workflows" / "release.yml"
         ).read_text()
         self.assertIn('node-version: "22.14.0"', workflow)
-        self.assertIn("npm install --global npm@11.5.1", workflow)
-        self.assertIn('test "$(npm --version)" = "11.5.1"', workflow)
+        assert_contains(self, workflow, "npm install --global npm@11.5.1", 'test "$(npm --version)" = "11.5.1"')
 
     def test_release_asset_is_verified_before_npm_publication(self) -> None:
         workflow = (

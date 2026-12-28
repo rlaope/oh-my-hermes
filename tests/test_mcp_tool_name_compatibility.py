@@ -95,8 +95,7 @@ class McpToolNameCompatibilityTests(unittest.TestCase):
         for name in ("omh_status", "omh.status", "omh-status"):
             with self.subTest(name=name):
                 row = self.row(snapshot(name, observation="config_only"))
-                self.assertEqual(row["state"], "unobserved")
-                self.assertEqual(row["reason"], "config_only")
+                assert_fields(self, row, state="unobserved", reason="config_only")
                 self.assertEqual(row["evidence_refs"], ["run:required", "session:observed-0"])
         value = snapshot("omh.status")
         value["advertised_tools"] += snapshot("omh_status", observation="config_only")["advertised_tools"]

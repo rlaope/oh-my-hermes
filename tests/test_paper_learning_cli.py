@@ -140,8 +140,7 @@ class PaperLearningCliTests(unittest.TestCase):
             )
             record = payload["record"]
             self.assertEqual(record["progress_count"], 1)
-            self.assertEqual(record["reading"]["status"], "in_progress")
-            self.assertEqual(record["reading"]["covered"], ["Abstract", "Introduction"])
+            assert_fields(self, record, "reading", status="in_progress", covered=["Abstract", "Introduction"])
             self.assertEqual(record["reading"]["missing"], ["Figures, tables, and equations"])
             self.assertEqual(record["card"]["chunking_policy"]["part_index"], 2)
             self.assertEqual(record["card"]["source_state"]["observed_sections"], ["Abstract", "Introduction"])
@@ -209,8 +208,7 @@ class PaperLearningCliTests(unittest.TestCase):
             ))
             record = json.loads(stdout)["record"]
             self.assertEqual(record["reading"]["status"], "complete")
-            self.assertEqual(record["card"]["source_state"]["state"], "full_text_observed")
-            self.assertEqual(record["card"]["source_state"]["missing_sections"], [])
+            assert_fields(self, record, "card", "source_state", state="full_text_observed", missing_sections=[])
             self.assertEqual(record["card"]["source_state"]["evidence_ref"], "host-extract-2")
 
     def test_progress_refuses_bad_input_without_writing(self) -> None:
@@ -330,8 +328,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             record = json.loads(stdout)["record"]
             self.assertEqual(record["card"]["source_state"]["state"], "metadata_only")
-            self.assertEqual(record["card"]["source_state"]["observed_sections"], [])
-            self.assertEqual(record["card"]["source_state"]["evidence_ref"], "")
+            assert_fields(self, record, "card", "source_state", observed_sections=[], evidence_ref="")
             self.assertEqual(record["card"]["coverage_ledger"][0], {"paper_section": "Abstract", "status": "prepared", "explanation_status": "explained"})
             self.assertEqual(record["reading"]["covered"], ["Abstract", "Introduction"])
 

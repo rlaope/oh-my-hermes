@@ -505,8 +505,7 @@ class RiskDerivationTests(unittest.TestCase):
         self.assertEqual(entry["derivation"], "request_declared")
         policy = listed_risk["text_policy"]
         self.assertIn("_safety_preflight_target_paths", policy)
-        self.assertIn("message-sensitive", policy)
-        self.assertIn("rewrite everything under src/", policy)
+        assert_contains(self, policy, "message-sensitive", "rewrite everything under src/")
         # And the classes the envelope decides alone are named as the ones a
         # phrasing cannot move.
         for name in ("external_mutation", "publication"):

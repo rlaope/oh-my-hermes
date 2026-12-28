@@ -162,8 +162,7 @@ class CodegraphTests(unittest.TestCase):
 
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
-        self.assertIn("OMH codegraph summary", stdout)
-        self.assertIn("Files:", stdout)
+        assert_contains(self, stdout, "OMH codegraph summary", "Files:")
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", stdout)
 
     def test_handoff_context_is_compact_prepared_context(self) -> None:

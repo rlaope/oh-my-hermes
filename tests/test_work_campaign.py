@@ -102,8 +102,7 @@ class WorkCampaignTests(unittest.TestCase):
         routes = resolve_campaign_routes(omh_home=self.root, hermes_home=self.root / "hermes", owner_model="owner-choice",
                                         owner_provider="my-provider", owner_effort="low")
         self.assertEqual(routes["root"]["wire_model"], "owner-choice")
-        self.assertEqual(routes["root"]["provider"], "my-provider")
-        self.assertEqual(routes["root"]["reasoning_effort"], "low")
+        assert_fields(self, routes, "root", provider="my-provider", reasoning_effort="low")
         self.assertEqual(routes["worker"]["alias"], chains["ultrabrain"][0][0])
 
     def test_exactly_one_root_and_bounded_leaves(self):

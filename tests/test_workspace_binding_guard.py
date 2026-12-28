@@ -183,10 +183,8 @@ class TwoActiveHandoffsCannotShareOneWorkspace(unittest.TestCase):
             self.assertEqual(refusal["reason"], REFUSAL_REASONS[REFUSAL_WORKSPACE_BOUND])
             self.assertIn("two handoffs cannot share one checkout", refusal["reason"])
             # "explains who owns it" is the native-experience half of #820.
-            self.assertEqual(refusal["holder_owner"], "codex")
-            self.assertEqual(refusal["holder_handoff_ref"], "handoff-alpha")
-            self.assertEqual(refusal["holder_branch_ref"], "agent/issue-820")
-            self.assertEqual(refusal["requested_owner"], "claude-code")
+            assert_fields(self, refusal, holder_owner="codex", holder_handoff_ref="handoff-alpha")
+            assert_fields(self, refusal, holder_branch_ref="agent/issue-820", requested_owner="claude-code")
 
     def test_the_same_handoff_restating_its_own_claim_is_not_a_conflict(self) -> None:
         """Idempotence. A retry must not be refused as a collision with itself."""
@@ -811,8 +809,7 @@ class ABindingIsNotDispatchEvidence(unittest.TestCase):
 
             self.assertEqual(record["claim_boundary"], CLAIM_BOUNDARY)
             self.assertIn("not evidence that the workspace exists", CLAIM_BOUNDARY)
-            self.assertIn("any executor was dispatched", CLAIM_BOUNDARY)
-            self.assertIn("any work ran or finished", CLAIM_BOUNDARY)
+            assert_contains(self, CLAIM_BOUNDARY, "any executor was dispatched", "any work ran or finished")
 
     def test_the_decision_carries_the_same_boundary(self) -> None:
         with TemporaryDirectory() as tmp:

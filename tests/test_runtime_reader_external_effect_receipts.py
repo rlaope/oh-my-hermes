@@ -87,8 +87,7 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
             self.assertNotIn(
                 summary["observation_status"], {"review_observed", "ci_observed", "merge_observed"}
             )
-            self.assertFalse(summary["lifecycle"]["ci_observed"])
-            self.assertFalse(summary["lifecycle"]["merge_observed"])
+            assert_each_field(self.assertFalse, summary, "ci_observed", "merge_observed", path=("lifecycle",))
             self.assertFalse(summary["lifecycle"]["review_observed"])
             self.assertEqual(summary["external_effect_claims"]["unreceipted"], ["ci", "merge", "review"])
             self.assertEqual(summary["external_effect_claims"]["receipt_backed"], [])

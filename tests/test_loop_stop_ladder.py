@@ -177,8 +177,7 @@ class StopLadderRungTests(unittest.TestCase):
 
         ladder = stopped["runtime"]["stop_ladder"]
         self.assertEqual(ladder["planned_action"], "executor_dispatch")
-        self.assertEqual(ladder["stop_reason"], "auth_failure_signal")
-        self.assertEqual(ladder["stop_rung"], 3)
+        assert_fields(self, ladder, stop_reason="auth_failure_signal", stop_rung=3)
         self.assertEqual(stopped["next_action"], "confirm_executor_login_or_retarget")
         # The stop names the marker for what it is and claims nothing about
         # the provider, which is the whole reason the rung is allowed to fire.

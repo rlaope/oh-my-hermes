@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_attributes
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 from fixtures.kanban_full.build_fixture import SCHEMA_SQL
 from omh.tui.kanban_guards import (
@@ -278,8 +279,7 @@ class PinningAndNoFlagLeakTests(_PinnedBoardTests):
         with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
             r_status = self._execute_pinned("comment", ["t_1111aaaa", "--", "hi"])
         run_mock.assert_not_called()
-        self.assertEqual(r_status.outcome, "conflict")
-        self.assertEqual(r_status.conflict_code, "status_mismatch")
+        assert_attributes(self, r_status, outcome="conflict", conflict_code="status_mismatch")
         self.assertFalse(r_status.db_committed)
 
         # Restore status; 2. Claim mismatch
@@ -287,8 +287,7 @@ class PinningAndNoFlagLeakTests(_PinnedBoardTests):
         with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
             r_claim = self._execute_pinned("comment", ["t_1111aaaa", "--", "hi"])
         run_mock.assert_not_called()
-        self.assertEqual(r_claim.outcome, "conflict")
-        self.assertEqual(r_claim.conflict_code, "claim_mismatch")
+        assert_attributes(self, r_claim, outcome="conflict", conflict_code="claim_mismatch")
 
         # Restore claim; 3. Parents mismatch (pin has an expected parent, then link is removed)
         self._mutate_board(
@@ -304,8 +303,7 @@ class PinningAndNoFlagLeakTests(_PinnedBoardTests):
                 "demo", "comment", ["t_1111aaaa", "--", "hi"], task_id="t_1111aaaa", pin=parent_pin
             )
         run_mock.assert_not_called()
-        self.assertEqual(r_parents.outcome, "conflict")
-        self.assertEqual(r_parents.conflict_code, "parents_mismatch")
+        assert_attributes(self, r_parents, outcome="conflict", conflict_code="parents_mismatch")
 
         # 4. Revision mismatch (new comment)
         self._mutate_board(
@@ -314,16 +312,14 @@ class PinningAndNoFlagLeakTests(_PinnedBoardTests):
         with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
             r_rev = self._execute_pinned("comment", ["t_1111aaaa", "--", "hi"])
         run_mock.assert_not_called()
-        self.assertEqual(r_rev.outcome, "conflict")
-        self.assertEqual(r_rev.conflict_code, "revision_mismatch")
+        assert_attributes(self, r_rev, outcome="conflict", conflict_code="revision_mismatch")
 
         # 5. Missing task
         self._mutate_board("DELETE FROM tasks WHERE id = 't_1111aaaa'")
         with patch("omh.tui.kanban_guards.subprocess.run") as run_mock:
             r_missing = self._execute_pinned("comment", ["t_1111aaaa", "--", "hi"])
         run_mock.assert_not_called()
-        self.assertEqual(r_missing.outcome, "not_found")
-        self.assertEqual(r_missing.conflict_code, "task_not_found")
+        assert_attributes(self, r_missing, outcome="not_found", conflict_code="task_not_found")
 
 
 class AttachRmOwnershipTests(_PinnedBoardTests):

@@ -134,8 +134,7 @@ class LifecycleWorkflowMutationTests(unittest.TestCase):
         route = route_lifecycle_workflow_mutation(self._safety(workflow_content_state="production_read_only"))
 
         self.assertEqual(route["verdict"], "HOLD")
-        self.assertEqual(route["content_view_state"], "view_only")
-        self.assertEqual(route["mutation_target"], "development_draft")
+        assert_fields(self, route, content_view_state="view_only", mutation_target="development_draft")
         self.assertIn("production workflow content is view-only; route the edit to a development draft", route["reason_codes"])
 
     def test_given_draft_without_promotion_decision_when_routed_then_hold_until_explicit_promotion(self) -> None:

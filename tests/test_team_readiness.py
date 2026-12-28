@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import unittest
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 
@@ -31,9 +32,7 @@ class TeamReadinessTests(unittest.TestCase):
             readiness = build_team_worker_readiness(paths, target_limit=None)
             observed = readiness["observed_runtime"]
 
-            self.assertEqual(observed["status"], "not_observed")
-            self.assertEqual(observed["record_count"], 1)
-            self.assertEqual(observed["observed_events"], [])
+            assert_fields(self, observed, status="not_observed", record_count=1, observed_events=[])
             self.assertEqual(observed["next_action"], "record_runtime_observation:runtime_start")
             self.assertEqual(observed["worker_event_count"], 0)
 
@@ -85,8 +84,7 @@ class TeamReadinessTests(unittest.TestCase):
             readiness = build_team_worker_readiness(paths, target_limit=None)
             observed = readiness["observed_runtime"]
 
-            self.assertEqual(observed["status"], "not_observed")
-            self.assertEqual(observed["observed_events"], [])
+            assert_fields(self, observed, status="not_observed", observed_events=[])
             self.assertEqual(observed["next_action"], "record_runtime_observation:runtime_start")
 
     def test_default_scan_keeps_recent_observation_on_older_target(self) -> None:
@@ -133,8 +131,7 @@ class TeamReadinessTests(unittest.TestCase):
             readiness = build_team_worker_readiness(paths, target_limit=None)
             observed = readiness["observed_runtime"]
 
-            self.assertEqual(observed["status"], "not_observed")
-            self.assertEqual(observed["record_count"], 0)
+            assert_fields(self, observed, status="not_observed", record_count=0)
             self.assertTrue(any("malformed" in error for error in observed["errors"]))
 
 

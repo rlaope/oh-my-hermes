@@ -137,8 +137,7 @@ class SourceCheckoutIdentityTests(unittest.TestCase):
             identity = _probe(package_root)
 
             self.assertEqual(identity["install_kind"], "source_checkout")
-            self.assertEqual(identity["identity_status"], "verified")
-            self.assertEqual(identity["identity_source"], "git_command")
+            assert_fields(self, identity, identity_status="verified", identity_source="git_command")
             self.assertEqual(identity["commit_sha"], _head_sha(root))
             self.assertIs(identity["dirty"], False)
             assert_fields(self, identity, dirty_status="clean", reason="")
@@ -253,8 +252,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root)
 
             self.assertEqual(identity["install_kind"], "installed_package")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertEqual(identity["identity_source"], "none")
+            assert_fields(self, identity, identity_status="unavailable", identity_source="none")
             assert_each_field(self.assertIsNone, identity, "commit_sha", "dirty")
             assert_fields(self, identity, dirty_status="unknown", reason="no_stamped_identity")
             self.assertEqual(
@@ -274,8 +272,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root)
 
             self.assertEqual(identity["install_kind"], "installed_package")
-            self.assertEqual(identity["identity_status"], "verified")
-            self.assertEqual(identity["identity_source"], "stamped_artifact")
+            assert_fields(self, identity, identity_status="verified", identity_source="stamped_artifact")
             self.assertEqual(identity["commit_sha"], _SHA_A)
             self.assertEqual(identity["dirty_status"], "clean")
             self.assertEqual(
@@ -379,8 +376,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root, frozen=True)
 
             self.assertEqual(identity["install_kind"], "standalone_artifact")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertEqual(identity["reason"], "no_stamped_identity")
+            assert_fields(self, identity, identity_status="unavailable", reason="no_stamped_identity")
             self.assertIn("standalone artifact", identity["summary"])
 
     def test_a_source_archive_without_git_metadata_is_unavailable(self) -> None:
@@ -427,8 +423,7 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             identity = _probe(package_root, which=lambda name: None)
 
             self.assertEqual(identity["install_kind"], "source_checkout")
-            self.assertEqual(identity["identity_status"], "verified")
-            self.assertEqual(identity["identity_source"], "git_refs")
+            assert_fields(self, identity, identity_status="verified", identity_source="git_refs")
             self.assertEqual(identity["commit_sha"], _SHA_A)
             self.assertIsNone(identity["dirty"])
             self.assertEqual(identity["dirty_status"], "unknown")
@@ -506,8 +501,7 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             )
 
             self.assertEqual(identity["install_kind"], "source_checkout")
-            self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertEqual(identity["reason"], "git_probe_failed")
+            assert_fields(self, identity, identity_status="unavailable", reason="git_probe_failed")
 
 
 class CommandPathIdentityTests(unittest.TestCase):

@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _cli_harness import assert_cli_json, run_cli
 from omh.operator_productivity import (
     build_agent_operator_productivity_card,
@@ -23,11 +24,9 @@ class OperatorProductivityTests(unittest.TestCase):
         )
 
         self.assertEqual(card["schema_version"], "agent_operator_productivity/v1")
-        self.assertEqual(card["kind"], "agent-ops-review")
-        self.assertEqual(card["observation_status"], "prepared")
+        assert_fields(self, card, kind="agent-ops-review", observation_status="prepared")
         self.assertEqual(card["projection"]["authority"], "projection_only")
-        self.assertEqual(card["manager_view"]["role"], "third_party_operator")
-        self.assertEqual(card["manager_view"]["focus"], "mixed")
+        assert_fields(self, card, "manager_view", role="third_party_operator", focus="mixed")
         self.assertIn("quality", card["manager_view"]["goal"])
         lane_ids = [lane["lane"] for lane in card["workflow_quality"]["lanes"]]
         self.assertEqual(lane_ids, ["intake", "research", "coding", "review", "status"])
@@ -105,8 +104,7 @@ class OperatorProductivityTests(unittest.TestCase):
             limit=3,
         )
 
-        self.assertEqual(recommendations[0]["skill"], "agent-ops-review")
-        self.assertEqual(recommendations[0]["next_action"], "prepare_agent_ops_review")
+        assert_fields(self, recommendations, 0, skill="agent-ops-review", next_action="prepare_agent_ops_review")
         self.assertIn("manager-facing", recommendations[0]["wrapper_guidance"])
         self.assertIn("not source retrieval", recommendations[0]["evidence_boundary"])
 

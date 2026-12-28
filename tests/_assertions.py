@@ -23,6 +23,16 @@ def assert_fields(
             raise
 
 
+def assert_attributes(case: TestCase, record: object, /, **expected: object) -> None:
+    """Read and compare each attribute independently, in the specified order."""
+    for name, value in expected.items():
+        try:
+            case.assertEqual(getattr(record, name), value)
+        except case.failureException as error:
+            error.add_note(f"Attribute {name!r}")
+            raise
+
+
 def assert_each_field(
     check: Callable[[Any], None], record: Any, *keys: str, path: tuple[str, ...] = (),
 ) -> None:

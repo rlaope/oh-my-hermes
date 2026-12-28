@@ -17,6 +17,7 @@ and deleting an enforcer while leaving the declaration standing fails too.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
 import builtins
 import importlib
 import inspect
@@ -249,8 +250,7 @@ class HandoffSafetyContractShapeTests(unittest.TestCase):
         self.assertEqual(contract["prohibited_actions"], envelope["blocked_actions"])
         self.assertEqual(contract["allowed_executors"], envelope["allowed_executors"])
         self.assertEqual(contract["allowed_targets"], envelope["allowed_targets"])
-        self.assertEqual(contract["merge_authority"], "disabled")
-        self.assertEqual(contract["external_action_authority"], "prepare_only")
+        assert_fields(self, contract, merge_authority="disabled", external_action_authority="prepare_only")
         self.assertEqual(contract["safety_profile_revision"], "rev-frozen")
         self.assertEqual(validate_handoff_safety_contract(contract, envelope=envelope), [])
 
@@ -377,8 +377,7 @@ class AntiDecorationTests(unittest.TestCase):
     def test_the_network_boundary_scopes_itself_and_names_the_real_exception(self) -> None:
         network = _boundary(_contract(), "network")
         statement = network["statement"]
-        self.assertIn("The coding delegation lane holds no network client", statement)
-        self.assertIn("prepare_only", statement)
+        assert_contains(self, statement, "The coding delegation lane holds no network client", "prepare_only")
         # The exception is named exactly, not rounded away. The path is read
         # from the tree so the sentence cannot outlive the call it describes.
         self.assertIn("omh setup --star", statement)
@@ -414,8 +413,7 @@ class AntiDecorationTests(unittest.TestCase):
         # sentence has to name what now exists *and* keep stating the gap, or a
         # reader takes the ordered chain for a required one.
         start_evidence = _boundary(contract, "start_evidence")["statement"]
-        self.assertIn("no observed start", start_evidence)
-        self.assertIn("run_lineage_checkpoint/v1", start_evidence)
+        assert_contains(self, start_evidence, "no observed start", "run_lineage_checkpoint/v1")
         self.assertIn("does not do is make the start required", start_evidence)
         # The recovery row is the one that names a contract that *does* exist,
         # so the sentence has to keep saying which half is missing. Without this
@@ -714,8 +712,7 @@ class EvidenceRequirementTests(unittest.TestCase):
         self.assertIn(Claim.REVIEW_OBSERVED, allowed_runtime_claims(status, validation_failed=False))
 
         review_receipt = _boundary(_contract(), "review_receipt")
-        self.assertEqual(review_receipt["enforcement"], "enforced")
-        self.assertEqual(review_receipt["blocked_by"], "")
+        assert_fields(self, review_receipt, enforcement="enforced", blocked_by="")
         self.assertIn("omh.runtime.claims._receipt_cited", review_receipt["enforced_by"])
 
     def test_a_failed_validation_collapses_every_claim_to_metadata(self) -> None:

@@ -136,8 +136,7 @@ class IntegrationContractTests(unittest.TestCase):
 class ReducedMotionTests(unittest.TestCase):
     def test_the_option_is_described_by_what_it_actually_does(self) -> None:
         content = _unwrapped(_reference())
-        self.assertIn("`respectReducedMotion` defaults to `true`", content)
-        self.assertIn("`lerp` is forced to `1`", content)
+        assert_contains(self, content, "`respectReducedMotion` defaults to `true`", "`lerp` is forced to `1`")
         self.assertIn("programmatic scrolls, including anchor links, jump instantly", content)
 
     def test_the_option_is_not_mistaken_for_covering_the_projects_animations(self) -> None:
@@ -145,8 +144,7 @@ class ReducedMotionTests(unittest.TestCase):
         # library honest and leaves every hand-written reveal untouched.
         content = _unwrapped(_reference())
         self.assertIn("What it does not do is touch the animations *you* wrote", content)
-        self.assertIn("lenis.prefersReducedMotion", content)
-        self.assertIn("never a default the implementation picks", content)
+        assert_contains(self, content, "lenis.prefersReducedMotion", "never a default the implementation picks")
 
 
 class LimitationsAndCostTests(unittest.TestCase):
@@ -166,8 +164,7 @@ class LimitationsAndCostTests(unittest.TestCase):
     def test_the_metric_is_named_and_the_budget_comes_first(self) -> None:
         content = _unwrapped(_reference())
         self.assertIn("INP is the metric it moves", content)
-        self.assertIn("references/web-vitals-budgets.md", content)
-        self.assertIn("before the change, not after", content)
+        assert_contains(self, content, "references/web-vitals-budgets.md", "before the change, not after")
 
     def test_the_behavioral_bill_names_the_states_someone_will_hit(self) -> None:
         content = _reference()
@@ -200,8 +197,7 @@ class FrontendSkillHookTests(unittest.TestCase):
     def test_the_body_carries_the_pointer_and_the_native_first_order(self) -> None:
         body = _body("frontend")
         self.assertIn("references/scroll-motion-libraries.md", body)
-        self.assertIn("Lenis is the reviewed", body)
-        self.assertIn("scroll-driven animations", body)
+        assert_contains(self, body, "Lenis is the reviewed", "scroll-driven animations")
 
     def test_the_safety_rule_blocks_a_handoff_with_no_reduced_motion_branch(self) -> None:
         rules = _unwrapped(" ".join(self._definition().safety_rules))

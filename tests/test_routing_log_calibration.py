@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_fields
 from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import run_cli
 
@@ -79,9 +79,7 @@ class ParseCoverageTests(unittest.TestCase):
                         decoder.loads.side_effect = decode
                         records, coverage = collect_routing_records(runs)
                     self.assertEqual(records, list(valid.values()))
-                    self.assertEqual(coverage.run_dirs_seen, 3)
-                    self.assertEqual(coverage.routing_records_found, 3)
-                    self.assertEqual(coverage.parsed, 2)
+                    assert_attributes(self, coverage, run_dirs_seen=3, routing_records_found=3, parsed=2)
                     self.assertEqual(coverage.skipped, {"unreadable_json": 1})
                     self.assertEqual(coverage.to_payload()["skipped_total"], 1)
                     self.assertEqual(coverage.to_payload()["parse_coverage_percent"], 66.7)

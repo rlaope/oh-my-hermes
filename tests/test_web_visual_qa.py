@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -117,8 +118,7 @@ class WebVisualQaTests(unittest.TestCase):
 
         self.assertEqual(matching["schema_version"], "web_visual_qa_package/v2")
         self.assertEqual(matching["required_viewports"], ["desktop-1440", "mobile-390"])
-        self.assertEqual(matching["verdict"], "pass")
-        self.assertEqual(matching["blocking_violations"], [])
+        assert_fields(self, matching, verdict="pass", blocking_violations=[])
         self.assertEqual(validate_web_visual_qa_package(matching), [])
 
         missing_target_lineage = build_web_visual_qa_package(
@@ -198,8 +198,7 @@ class WebVisualQaTests(unittest.TestCase):
             criteria_results=[{**result, "evidence_refs": ["desktop"]}],
             verdict="pass",
         )
-        self.assertEqual(missing_viewport["verdict"], "hold")
-        self.assertEqual(missing_viewport["blocking_violations"], ["required_viewport_missing"])
+        assert_fields(self, missing_viewport, verdict="hold", blocking_violations=["required_viewport_missing"])
 
     def test_v1_package_remains_readable_but_cannot_pass(self) -> None:
         package = _passing_desktop_package("checkout-legacy")
@@ -269,8 +268,7 @@ class WebVisualQaTests(unittest.TestCase):
         )
 
         self.assertEqual(package["schema_version"], "web_visual_qa_package/v2")
-        self.assertEqual(package["status"], "verdict_recorded")
-        self.assertEqual(package["verdict"], "hold")
+        assert_fields(self, package, status="verdict_recorded", verdict="hold")
         self.assertEqual(package["routing"]["route"], "request_operator_review")
         self.assertEqual(package["routing"]["cost_policy"], "risk_first_cost_aware_host_observed_only")
         self.assertEqual(package["attachment_projection"]["schema_version"], "message_attachment_projection/v1")
@@ -323,8 +321,7 @@ class WebVisualQaTests(unittest.TestCase):
 
         self.assertEqual(package["status"], "prepared")
         self.assertEqual(package["routing"]["route"], "prepare_capture")
-        self.assertEqual(package["routing"]["decision_inputs"]["capture_count"], 0)
-        self.assertEqual(package["routing"]["decision_inputs"]["blocking_unresolved_count"], 1)
+        assert_fields(self, package, "routing", "decision_inputs", capture_count=0, blocking_unresolved_count=1)
 
     def test_auto_routing_counts_missing_declared_blocking_results(self) -> None:
         package = build_web_visual_qa_package(

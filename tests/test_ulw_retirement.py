@@ -295,8 +295,7 @@ class MigrationErrorTests(unittest.TestCase):
     def test_migration_error_names_the_target_capability(self) -> None:
         error = retired_skill_migration_error("ulw-team")
         self.assertEqual(error["error"], "retired_skill")
-        self.assertEqual(error["target_contract_id"], "ultrawork")
-        self.assertEqual(error["selected_capability"], "coordinated_scope")
+        assert_fields(self, error, target_contract_id="ultrawork", selected_capability="coordinated_scope")
         self.assertIn("ulw-work", error["message"])
         self.assertNotIn("deprecat", error["message"].lower())
 

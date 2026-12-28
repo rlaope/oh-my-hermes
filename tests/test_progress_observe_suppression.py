@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.executor_progress import compact_suppressed_observation
@@ -93,9 +94,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
             repeated = self._observe(base, run_id)
             self.assertFalse(repeated["reported"])
             self.assertEqual(repeated["reporting_action"], "suppress")
-            self.assertEqual(repeated["suppressed_reason"], "duplicate_transition")
-            self.assertEqual(repeated["event"], {})
-            self.assertEqual(repeated["report"], {})
+            assert_fields(self, repeated, suppressed_reason="duplicate_transition", event={}, report={})
             self.assertIn("not result", repeated["claim_boundary"])
 
     def test_full_returns_the_complete_binding(self) -> None:
@@ -146,8 +145,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
         }
         compacted = compact_suppressed_observation(payload)
         self.assertNotIn("binding", compacted)
-        self.assertEqual(compacted["binding_ref"]["report_count"], 3)
-        self.assertEqual(compacted["binding_ref"]["executor_profile"], "codex")
+        assert_fields(self, compacted, "binding_ref", report_count=3, executor_profile="codex")
         for key in ("reported", "suppressed_reason", "reporting_action", "event", "report", "claim_boundary"):
             with self.subTest(key=key):
                 self.assertEqual(compacted[key], payload[key])

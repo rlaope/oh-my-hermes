@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
+from _assertions import assert_contains
 from _test_temp_root import temporary_project_from_name
 from _cli_harness import run_cli
 from omh.paths import resolve_paths  # noqa: E402
@@ -217,10 +218,8 @@ class ChangedInputsAndInheritedRefsTests(unittest.TestCase):
 
             self.assertIn("Changed inputs:", text)
             self.assertIn("coding_owner | selected executor: codex -> claude-code", text)
-            self.assertIn("Inherited references:", text)
-            self.assertIn("Re-evaluate before any handoff:", text)
-            self.assertIn("Which plan should become the next handoff", text)
-            self.assertIn("prepared_not_observed", text)
+            assert_contains(self, text, "Inherited references:", "Re-evaluate before any handoff:")
+            assert_contains(self, text, "Which plan should become the next handoff", "prepared_not_observed")
 
 
 class NoReplayToolNetworkOrDispatchTests(unittest.TestCase):
@@ -305,8 +304,7 @@ class AVariantIsNotThePlanTests(unittest.TestCase):
             )
 
     def test_the_claim_boundary_denies_the_plan_and_every_evidence_class(self) -> None:
-        self.assertIn("not the accepted plan", PLAN_VARIANT_CLAIM_BOUNDARY)
-        self.assertIn("not plan acceptance", PLAN_VARIANT_CLAIM_BOUNDARY)
+        assert_contains(self, PLAN_VARIANT_CLAIM_BOUNDARY, "not the accepted plan", "not plan acceptance")
         for word in ("replay", "dispatch", "execution", "verification", "review", "CI", "merge"):
             self.assertIn(word, PLAN_VARIANT_CLAIM_BOUNDARY)
 

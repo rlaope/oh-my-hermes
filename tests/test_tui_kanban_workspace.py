@@ -1,6 +1,7 @@
 """Tests for /kanban inline workspace: 10k/archive query, board pinning, focus/resume, seams, and 40x12/80x24/120x36 layout."""
 from __future__ import annotations
 
+from _assertions import assert_attributes, assert_contains
 import shutil
 import tempfile
 import time
@@ -85,9 +86,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
         page1 = client.query(BoardQuery(board="default", lens="all", limit=50))
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         self.assertTrue(page1.exact_totals)
-        self.assertEqual(page1.total_matching, 9300)
-        self.assertEqual(page1.board_total, 9300)
-        self.assertEqual(page1.archive_count, 750)
+        assert_attributes(self, page1, total_matching=9300, board_total=9300, archive_count=750)
         self.assertTrue(page1.has_more)
         self.assertEqual(len(page1.tickets), 50)
         self.assertIsNotNone(page1.next_cursor)
@@ -139,9 +138,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
 
         boards = client.boards()
         slugs = [b.slug for b in boards]
-        self.assertIn("default", slugs)
-        self.assertIn("alpha-ops", slugs)
-        self.assertIn("beta-release", slugs)
+        assert_contains(self, slugs, "default", "alpha-ops", "beta-release")
         self.assertNotIn("legacy-board", slugs)
 
         app, _ = make_app()
@@ -163,8 +160,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("    default (") for line in menu))
         key(app, ENTER)
         settled(view, wake)
-        self.assertEqual(view.board, "alpha-ops")
-        self.assertEqual(view.page, "list")
+        assert_attributes(self, view, board="alpha-ops", page="list")
         screen = "\n".join(drawn(app))
         self.assertIn("alpha-ops (pinned)", screen)
 
@@ -183,8 +179,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
                 query = BoardQuery(board="default", lens="all", limit=1, cursor=cursor)
                 page = query_board_sqlite(db, query, None, TASK_ID, Ticket, TicketRef)
                 self.assertEqual([ticket.ref.id for ticket in page.tickets], [expected])
-                self.assertEqual(page.total_matching, 2)
-                self.assertEqual(page.board_total, 2)
+                assert_attributes(self, page, total_matching=2, board_total=2)
                 cursor = page.next_cursor
             self.assertIsNone(cursor)
 
@@ -537,8 +532,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
                     wake.clear()
                     key(app, CHAR, "a")
                     settled(view, wake)
-                    self.assertEqual(view.page, "actions")
-                    self.assertEqual(view.problem, "")
+                    assert_attributes(self, view, page="actions", problem="")
                     keys = {opt.action.key for opt in view._action_options()}
                     self.assertTrue({"drilldown", "edit", "link", "attach"}.issubset(keys))
                     self.assertTrue({"comment", "unblock", "archive"}.issubset(keys))

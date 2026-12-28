@@ -234,8 +234,7 @@ class SessionUsageCountTests(unittest.TestCase):
         # The prefix is read at the start of the description only: a marker
         # later in a description whose name the catalog does not render is not
         # a signal.
-        self.assertEqual(desktop["skill_views"], 6)
-        self.assertEqual(desktop["omh_skill_views"], 4)
+        assert_fields(self, desktop, skill_views=6, omh_skill_views=4)
         self.assertEqual(desktop["omh_skill_names"], {"(unparsed)": 2, "omh-imported-notes": 1, "omh-routing": 1})
 
     def test_non_json_content_counts_by_its_frontmatter_name_then_by_the_marker(self) -> None:
@@ -250,8 +249,7 @@ class SessionUsageCountTests(unittest.TestCase):
 
         # A host that returns the file itself still names the skill; the
         # fixture's own `loaded [omh] guidance as text` row is the marker fallback.
-        self.assertEqual(desktop["skill_views"], 5)
-        self.assertEqual(desktop["omh_skill_views"], 3)
+        assert_fields(self, desktop, skill_views=5, omh_skill_views=3)
         self.assertEqual(desktop["omh_skill_names"], {"(unparsed)": 1, "omh-routing": 1, "ulw-work": 1})
 
     def test_a_name_only_result_counts_when_the_name_is_a_catalog_skill(self) -> None:

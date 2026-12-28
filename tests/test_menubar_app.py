@@ -332,8 +332,7 @@ class MenubarAppTests(unittest.TestCase):
         source = menubar_app_module._SWIFT_SOURCE
 
         self.assertIn('fixedWidth((row["right"] as? String) ?? "", 24)', source)
-        self.assertIn('item.toolTip = rowToolTip(row)', source)
-        self.assertIn('return fixedWidth(value, 24)', source)
+        assert_contains(self, source, 'item.toolTip = rowToolTip(row)', 'return fixedWidth(value, 24)')
         tooltip_start = source.index("    private func rowToolTip")
         tooltip_end = source.index("\n    private func menuCards", tooltip_start)
         tooltip_source = source[tooltip_start:tooltip_end]
@@ -468,8 +467,7 @@ class MenubarAppTests(unittest.TestCase):
 
         self.assertIn('watchPaths = (payload["watch_paths"] as? [String]) ?? []', source)
         self.assertIn("attributesOfItem(atPath: path)", source)
-        self.assertIn("attributes[.modificationDate]", source)
-        self.assertIn("attributes[.size]", source)
+        assert_contains(self, source, "attributes[.modificationDate]", "attributes[.size]")
         # Stats only. A read here would pay for the very thing the tick
         # exists to avoid, and state.db is 500MB on the owner machine.
         watch_start = source.index("private func watchStamp()")
@@ -675,10 +673,8 @@ class MenubarAppTests(unittest.TestCase):
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
-        self.assertIn("OMH menu bar stop", stdout)
-        self.assertIn("Status: failed", stdout)
-        self.assertIn("Boot-out failed: 5: Input/output error", stdout)
-        self.assertIn("Run `omh menubar status`", stdout)
+        assert_contains(self, stdout, "OMH menu bar stop", "Status: failed")
+        assert_contains(self, stdout, "Boot-out failed: 5: Input/output error", "Run `omh menubar status`")
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
 

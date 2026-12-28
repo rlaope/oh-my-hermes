@@ -97,8 +97,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             review_record = approved["review"]
             self.assertEqual(approved["decision"], "approved")
             self.assertEqual(profile["schema_version"], "domain_intelligence_profile/v1")
-            self.assertEqual(profile["revision"], 1)
-            self.assertEqual(profile["status"], "active")
+            assert_fields(self, profile, revision=1, status="active")
             self.assertEqual(profile["payload_digest"], review_record["payload_digest"])
             self.assertEqual(profile["payload_digest"], canonical_profile_digest(profile))
 

@@ -86,8 +86,7 @@ class McpBridgeTests(unittest.TestCase):
                 base + ["mcp", "config-recipe", "--host", "claude_code", "--command", "/tmp/omh"]
             ))
             self.assertEqual(claude["schema_version"], "omh_mcp_host_config_recipe/v1")
-            self.assertEqual(claude["host"], "claude-code")
-            self.assertEqual(claude["config_format"], "json")
+            assert_fields(self, claude, host="claude-code", config_format="json")
             assert_contains_at(self, claude, ("target_paths",), ".mcp.json", "~/.claude.json")
             assert_fields(self, claude, "snippet", "mcpServers", "omh", command="/tmp/omh", type="stdio")
             self.assertEqual(claude["snippet"]["mcpServers"]["omh"]["args"][-2:], ["mcp", "serve"])
@@ -101,8 +100,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(codex["config_format"], "toml")
             self.assertEqual(codex["server"]["args"], ["mcp", "serve"])
             self.assertIn("[mcp_servers.omh]", codex["snippet_text"])
-            self.assertIn('command = "omh"', codex["snippet_text"])
-            self.assertIn('args = ["mcp", "serve"]', codex["snippet_text"])
+            assert_contains_at(self, codex, ("snippet_text",), 'command = "omh"', 'args = ["mcp", "serve"]')
             self.assertIn(
                 'enabled_tools = ["omh_status", "omh_recommend", "omh_probe", "omh_dag_plan", "omh_dag_status", "omh_worktree_list", "omh_evidence_summary", "omh_memory_recall", "omh_memory_read", "omh_memory_status", "omh_memory_capture"]',
                 codex["snippet_text"],

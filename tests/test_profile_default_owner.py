@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_attributes, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import run_cli  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
@@ -73,8 +74,7 @@ class ProfileDefaultEntryPointTests(unittest.TestCase):
         with temporary_project(_Homes) as homes:
             payload = homes.cli("chat", "interact", "--json", "--source", "discord", "--executor", "codex", CODING)
             stored = homes.store.exists()
-        self.assertEqual(payload["executor_resolution"]["source"], "explicit")
-        self.assertEqual(payload["executor_resolution"]["resolved_executor_target"], "codex")
+        assert_fields(self, payload, "executor_resolution", source="explicit", resolved_executor_target="codex")
         self.assertEqual(payload["coding_route_decision"]["source"], "request_named_executor")
         self.assertEqual(payload["coding_route_decision"]["owner_preference_reason_code"], "owner_named_in_request")
         self.assertTrue(stored)
@@ -270,14 +270,12 @@ class ProfileOwnerDecisionTests(unittest.TestCase):
     def test_a_profile_owner_bypasses_the_question_and_says_why(self) -> None:
         decision = owner_preference_decision(None, route_family="ulw-coding-delivery", profile_owner=True)
         self.assertEqual(decision.action, "bypass_owner_learning")
-        self.assertEqual(decision.reason_code, "owner_set_in_setup_profile")
-        self.assertEqual(decision.selected_owner, "")
+        assert_attributes(self, decision, reason_code="owner_set_in_setup_profile", selected_owner="")
 
     def test_safety_gates_outrank_a_profile_owner(self) -> None:
         decision = owner_preference_decision(
             None, route_family="ulw-coding-delivery", profile_owner=True, authority_blocked=True)
-        self.assertEqual(decision.action, "ask_explicit_owner")
-        self.assertEqual(decision.reason_code, "authority_requires_choice")
+        assert_attributes(self, decision, action="ask_explicit_owner", reason_code="authority_requires_choice")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_attributes, assert_each_field, assert_fields
 import unittest
 from unittest import mock
 
@@ -32,8 +33,7 @@ class StructuralSearchDetectionTests(unittest.TestCase):
         self.assertEqual(inspection["tool"], "ast-grep")
         self.assertTrue(inspection["found"])
         self.assertEqual(inspection["path"], _FAKE_PATH)
-        self.assertTrue(inspection["observed"])
-        self.assertTrue(inspection["read_only"])
+        assert_each_field(self.assertTrue, inspection, "observed", "read_only")
         self.assertEqual(inspection["reason_code"], "ast_grep_present_not_executed")
         self.assertEqual(inspection["claim_boundary"], STRUCTURAL_SEARCH_CLAIM_BOUNDARY)
         self.assertIn("does not execute", STRUCTURAL_SEARCH_CLAIM_BOUNDARY)
@@ -48,8 +48,7 @@ class StructuralSearchDetectionTests(unittest.TestCase):
 
         capability = _structural_search_capability(which=_which_present)
         self.assertEqual(capability.name, "structural_code_search")
-        self.assertEqual(capability.status, "unverified")
-        self.assertEqual(capability.evidence, "ast_grep_present_not_executed")
+        assert_attributes(self, capability, status="unverified", evidence="ast_grep_present_not_executed")
 
     def test_absent_branch_is_not_a_warning(self) -> None:
         inspection = inspect_structural_search(which=_which_absent)
@@ -59,17 +58,14 @@ class StructuralSearchDetectionTests(unittest.TestCase):
 
         check = _structural_search_check(which=_which_absent)
         self.assertTrue(check.ok)
-        self.assertEqual(check.severity, "ok")
-        self.assertEqual(check.next_action, "")
-        self.assertEqual(check.remediation, "")
+        assert_attributes(self, check, severity="ok", next_action="", remediation="")
         self.assertIn("grep/ripgrep", check.message)
         for token in _PACKAGE_MANAGER_TOKENS:
             self.assertNotIn(token, check.message.lower())
             self.assertNotIn(token, check.next_action.lower())
 
         capability = _structural_search_capability(which=_which_absent)
-        self.assertEqual(capability.status, "missing")
-        self.assertEqual(capability.evidence, "ast_grep_missing")
+        assert_attributes(self, capability, status="missing", evidence="ast_grep_missing")
 
     def test_absence_does_not_move_warnings_or_flip_the_optional_group(self) -> None:
         baseline = [
@@ -92,8 +88,7 @@ class StructuralSearchDetectionTests(unittest.TestCase):
     def test_check_groups_into_optional_surfaces_and_nothing_else(self) -> None:
         summary = _setup_module._doctor_operator_summary([_structural_search_check(which=_which_absent)])
         groups = {group["name"]: group for group in summary["groups"]}
-        self.assertEqual(groups["optional_surfaces"]["total"], 1)
-        self.assertEqual(groups["optional_surfaces"]["passing"], 1)
+        assert_fields(self, groups, "optional_surfaces", total=1, passing=1)
         for name, group in groups.items():
             if name == "optional_surfaces":
                 continue

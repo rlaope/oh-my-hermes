@@ -250,8 +250,7 @@ class MaestroObserveToTerminalStateTests(unittest.TestCase):
         combined = " ".join(_maestro_definition().quality_bar)
         self.assertIn(self._WATCHER, combined)
         self.assertIn("background=true", combined)
-        self.assertIn("notify=true", combined)
-        self.assertIn("omh coding fanout status --fanout-id <fanout-id> --json", combined)
+        assert_contains(self, combined, "notify=true", "omh coding fanout status --fanout-id <fanout-id> --json")
         # The interval-polling instruction this replaced must not come back
         # beside it: one run would then carry both instructions.
         assert_excludes(self, combined, "60 seconds", "on every poll")

@@ -100,8 +100,7 @@ class LiveIncidentCatalogTests(unittest.TestCase):
         contract = " ".join(mine.safety_rules + mine.quality_bar + mine.final_checklist)
 
         self.assertIn("Do not call the incident recovered because a mitigation was applied", contract)
-        self.assertIn("healthy value", contract)
-        self.assertIn("never the mitigation alone", contract)
+        assert_contains(self, contract, "healthy value", "never the mitigation alone")
 
     def test_a_temporary_mitigation_names_what_removes_it(self) -> None:
         mine = _definition(SKILL)

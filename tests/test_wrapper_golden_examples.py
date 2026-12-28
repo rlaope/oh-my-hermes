@@ -750,8 +750,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
                 )
                 payload = self._shim_payload(result)
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
-                self.assertEqual(payload["source"], "telegram")
-                self.assertEqual(payload["redaction_policy"], "metadata_only")
+                assert_fields(self, payload, source="telegram", redaction_policy="metadata_only")
                 self.assertEqual(payload["response"]["kind"], "plan")
                 self.assertTrue(payload["response"]["headline"])
                 self.assertTrue(payload["response"]["headline"].startswith("[omh] "))
@@ -777,9 +776,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
         raw_message = "make an image explaining the cron feature"
 
         self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
-        self.assertEqual(payload["source"], "telegram")
-        self.assertEqual(payload["mode"], "route_hint")
-        self.assertEqual(payload["redaction_policy"], "metadata_only")
+        assert_fields(self, payload, source="telegram", mode="route_hint", redaction_policy="metadata_only")
         self.assertEqual(payload["response"]["kind"], "workflow_route_hint")
         self.assertEqual(payload["route_hint"]["primary_workflow"], "img-summary")
         self.assertEqual(payload["messenger_rendering"]["schema_version"], "messenger_route_hint_rendering/v1")

@@ -39,6 +39,7 @@ from unittest.mock import patch
 import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import todo_reconciliation
+from _assertions import assert_contains, assert_excludes
 from _turn_plan_home import SESSION, DeferrablePlanHomeTest
 from omh.plugin_bundle.omh.hooks import nudge_budget, verify_hooks
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
@@ -156,8 +157,7 @@ class MessageOpenedTurnTest(_PlanHomeTest):
         )
         # The clause that made the resume the default is gone, and so is the
         # one that framed the alternative as an argument to be won.
-        self.assertNotIn("Then resume the plan", line)
-        self.assertNotIn("rather than arguing for the next item", line)
+        assert_excludes(self, line, "Then resume the plan", "rather than arguing for the next item")
 
     def test_a_turn_no_message_opened_renders_exactly_what_it_did_before(self):
         # The regression pin for every session OMH drives by itself. Equality,
@@ -418,8 +418,7 @@ class PlanLineForceTest(_PlanHomeTest):
         ):
             with self.subTest(turn=index):
                 self.assertIn(REDIRECTED, line)
-                self.assertIn("not asking you to advance the next item", line)
-                self.assertIn("Do what they asked for", line)
+                assert_contains(self, line, "not asking you to advance the next item", "Do what they asked for")
                 self.assertNotIn(self.DRIVE_CLAUSE, line)
 
     def test_the_reconciliation_instruction_is_on_every_turn_of_every_variant(self):
@@ -437,8 +436,7 @@ class PlanLineForceTest(_PlanHomeTest):
                 for line in self._turns(
                     todo_reconciliation.TODO_RECONCILIATION_FULL_TURNS + 3, **kwargs
                 ):
-                    self.assertIn("reconcile the checklist:", line)
-                    self.assertIn("keep exactly one item active", line)
+                    assert_contains(self, line, "reconcile the checklist:", "keep exactly one item active")
 
 
 class AnswerFirstTurnBudgetTest(_PlanHomeTest):

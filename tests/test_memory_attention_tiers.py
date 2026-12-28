@@ -93,9 +93,7 @@ class AttentionTierPreviewTests(unittest.TestCase):
 
             self.assertTrue(preview["eligible"])
             self.assertFalse(preview["applied"])
-            self.assertEqual(preview["reason_code"], "planned")
-            self.assertEqual(preview["current_tier"], "active")
-            self.assertEqual(preview["requested_tier"], "archive")
+            assert_fields(self, preview, reason_code="planned", current_tier="active", requested_tier="archive")
             self.assertEqual(preview["leaving_working_context"], [first["record_id"]])
             self.assertEqual(preview["working_context_after"]["record_ids"], [second["record_id"]])
             self.assertIn("Nothing has changed yet", preview["next_action"])

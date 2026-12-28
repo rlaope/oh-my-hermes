@@ -193,8 +193,7 @@ class RecordContractTests(unittest.TestCase):
         self.assertEqual(record["failure_class"], "http_403")
         self.assertEqual(record["route"], RECOVERY_CAPABILITY)
         self.assertEqual(record["retrieved_at"], "2026-10-01T09:00:00Z")
-        self.assertEqual(record["evidence_class"], "historical_capture")
-        self.assertEqual(record["outcome"], "recovered")
+        assert_fields(self, record, evidence_class="historical_capture", outcome="recovered")
         self.assertTrue(record["residual_uncertainty"])
         self.assertEqual(record["claim_boundary"], CLAIM_BOUNDARY)
 

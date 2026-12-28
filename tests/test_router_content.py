@@ -8,7 +8,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.chat_router import public_route_payload, route_chat_message
 from omh.routing import recommend as recommend_module
@@ -217,10 +217,8 @@ class RouterContentTests(unittest.TestCase):
 
         self.assertEqual(omh_skill_display_name("context"), "ulw-context")
         self.assertIn("context", installable_skill_names())
-        self.assertEqual(definition.hermes_role, "planner")
-        self.assertEqual(definition.category, "clarification")
-        self.assertEqual(definition.phase, "terminology-alignment")
-        self.assertEqual(definition.capability_family, "")
+        assert_attributes(self, definition, hermes_role="planner", category="clarification")
+        assert_attributes(self, definition, phase="terminology-alignment", capability_family="")
         self.assertIn("PROJECT_TERMS.md", " ".join(definition.required_inputs))
         self.assertIn("prepared_not_observed", " ".join(definition.final_checklist))
 
@@ -453,8 +451,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("selected executor/runtime profile", router.content)
         self.assertIn("prepared_not_observed", router.content)
         self.assertIn("operator_maintenance_command", maintenance)
-        self.assertIn("run_requested_command", maintenance)
-        self.assertIn("compact human summaries", maintenance)
+        assert_contains(self, maintenance, "run_requested_command", "compact human summaries")
         assert_contains(self, evidence, "Multi-Agent Target Awareness", "omh_target_topology/v1", "single_to_multi")
         self.assertIn("skills_list", router.content)
         self.assertIn("skill_view", router.content)
@@ -611,8 +608,7 @@ class RouterContentTests(unittest.TestCase):
 
         self.assertEqual(roles_doc, roles_reference_markdown())
         self.assertIn("request-to-handoff", roles_doc)
-        self.assertIn("OMH Role Context", roles_doc)
-        self.assertIn("OMH workflow-layer responsibility context", roles_doc)
+        assert_contains(self, roles_doc, "OMH Role Context", "OMH workflow-layer responsibility context")
         self.assertIn("Normal users talk to Hermes", roles_doc)
         self.assertIn("roles are responsibility descriptors, not runtime agents", roles_doc.lower())
         for role in role_definitions():
@@ -623,8 +619,7 @@ class RouterContentTests(unittest.TestCase):
             if plugin_role_file.exists():
                 self.assertEqual(plugin_role_file.read_text(encoding="utf-8"), role_file_markdown(role))
             self.assertIn("responsibility descriptor, not a runtime agent", text)
-            self.assertIn("OMH Role Context", text)
-            self.assertIn("prepared guidance only", text)
+            assert_contains(self, text, "OMH Role Context", "prepared guidance only")
             self.assertIn(role.evidence_boundary, text)
             self.assertNotIn("secretly", text.lower())
             if role.id == "handoff-guide":
@@ -1996,8 +1991,7 @@ class RouterContentTests(unittest.TestCase):
         wiki = definitions["wiki"]
         content = templates["wiki"].content
 
-        self.assertEqual(wiki.category, "knowledge")
-        self.assertEqual(wiki.hermes_role, "memory-keeper")
+        assert_attributes(self, wiki, category="knowledge", hermes_role="memory-keeper")
         self.assertIn("external knowledge store", wiki.triggers)
         self.assertIn("Obsidian", wiki.triggers)
         self.assertTrue(any("destination or existing store" in item for item in wiki.required_inputs))
@@ -3337,8 +3331,7 @@ class RouterContentTests(unittest.TestCase):
         }[("ultrawork", "references/tdd-red-green.md")]
         self.assertIn("Output that was not pasted did not happen.", tdd_reference)
         self.assertIn("a non-zero (red) run precedes a zero (green) run", tdd_reference)
-        self.assertIn("fix the code, not the test", tdd_reference)
-        self.assertIn("No upstream text is reproduced.", tdd_reference)
+        assert_contains(self, tdd_reference, "fix the code, not the test", "No upstream text is reproduced.")
         self.assertIn("Blocking issues and warnings", skills["doctor"].content)
         self.assertIn("plugin register smoke", skills["doctor"].content)
 
@@ -3431,8 +3424,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("license-declared-but-no-file is a named drift class", reference)
         self.assertIn("README/CI/context-file divergence is a named failure class", reference)
         self.assertIn("roughly 150 lines", reference)
-        self.assertIn("Cache-stable: zero volatile bytes", reference)
-        self.assertIn("prepared_not_observed", reference)
+        assert_contains(self, reference, "Cache-stable: zero volatile bytes", "prepared_not_observed")
         self.assertIn("## When to skip", reference)
 
         # Origin discipline: generic public standards only, no upstream repo
@@ -3481,8 +3473,7 @@ class RouterContentTests(unittest.TestCase):
             with self.subTest(skill=name):
                 content = templates[name]
                 self.assertIn("Executor readiness:", content)
-                self.assertIn("executor_readiness/v1", content)
-                self.assertIn("retry only after that state changes", content)
+                assert_contains(self, content, "executor_readiness/v1", "retry only after that state changes")
                 self.assertIn("not dispatch, implementation, verification, review, CI, merge-readiness, or merge evidence", content)
 
     def test_harnesses_define_runtime_evidence_contract(self) -> None:
@@ -3558,13 +3549,11 @@ class RouterContentTests(unittest.TestCase):
 
         self.assertEqual(reference, workflow_reference_markdown())
         self.assertIn("This file is generated from `src/skills/catalog.py`", reference)
-        self.assertIn("omh_target_topology/v1", reference)
-        self.assertIn("Exposure is the install contract", reference)
+        assert_contains(self, reference, "omh_target_topology/v1", "Exposure is the install contract")
         self.assertIn("router-only, harness-only, and agent-context surfaces stay routable references", reference)
         self.assertIn("## CLI Reference Surfaces", reference)
         self.assertIn("### dynamic-workflow", reference)
-        self.assertIn("- Exposure: `cli_reference`", reference)
-        self.assertIn("- Install visibility: `false`", reference)
+        assert_contains(self, reference, "- Exposure: `cli_reference`", "- Install visibility: `false`")
         self.assertIn("`dynamic_coding_workflow/v1` metadata-only contract", reference)
         for definition in builtin_definitions():
             exposure = skill_exposure_payload(definition.name)
@@ -3755,8 +3744,7 @@ class RouterContentTests(unittest.TestCase):
         site_css = Path("site/styles.css").read_text(encoding="utf-8")
         profile_map = Path("assets/omh-profile-interaction-map.svg").read_text(encoding="utf-8")
 
-        self.assertIn("Hermes skill tap path", readme)
-        self.assertIn("hermes skills tap add rlaope/oh-my-hermes", readme)
+        assert_contains(self, readme, "Hermes skill tap path", "hermes skills tap add rlaope/oh-my-hermes")
         self.assertIn("hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes", readme)
         self.assertIn("hermes skills tap add rlaope/oh-my-hermes", installation)
         self.assertIn("hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes", installation)
@@ -3770,8 +3758,7 @@ class RouterContentTests(unittest.TestCase):
         # intro; the trust claim it must keep is that OMH never patches or
         # replaces Hermes.
         self.assertIn("**oh-my-hermes** is an operating layer for [Hermes Agent]", readme)
-        self.assertIn("never patches or replaces Hermes", readme)
-        self.assertIn("| Intelligence | What OMH adds |", readme)
+        assert_contains(self, readme, "never patches or replaces Hermes", "| Intelligence | What OMH adds |")
         # Renamed from "Model-aware routing" when the highlights table was
         # refreshed to name the shipped capability: per-dispatch mixture
         # routing with chain fallback.
@@ -3863,8 +3850,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertNotIn("assets/friren-agent-omh-callout.png", readme)
         self.assertIn("contrib.rocks/image?repo=rlaope/oh-my-hermes", readme)
         self.assertNotIn("assets/artengine-friren-profile-card.png", readme)
-        self.assertNotIn("assets/omh-core-workflows.png", readme)
-        self.assertNotIn("assets/omh-skill-magic-promo.png", readme)
+        assert_excludes(self, readme, "assets/omh-core-workflows.png", "assets/omh-skill-magic-promo.png")
         self.assertIn("img.shields.io/github/v/release/rlaope/oh-my-hermes", readme)
         self.assertNotIn("### Img Summary Skill", readme)
         self.assertNotIn("assets/omh-img-summary-card.png", readme)
@@ -3914,15 +3900,13 @@ class RouterContentTests(unittest.TestCase):
         self.assertNotIn("## What Gets Recorded", readme)
         assert_excludes(self, readme, "omh docs workflows --json", "Useful local and wrapper-debug commands")
         self.assertIn("Install Path A: Hermes-Native Skill Tap", installation)
-        self.assertIn("Agent Install Protocol", installation)
-        self.assertIn("hermes_native_setup/v2", installation)
+        assert_contains(self, installation, "Agent Install Protocol", "hermes_native_setup/v2")
         self.assertNotIn("OMH_WITH_PLUGIN=1", installation)
         self.assertIn("omh setup --profile-pack cto-loop --profile-pack startup-delivery", installation)
         self.assertIn("omh setup --default-executor claude-code", installation)
         self.assertIn("OMH_RUN_SETUP=1 OMH_SETUP_ARGS=\"--dry-run\"", installation)
         self.assertIn("The installer also prints the installed `omh` command path", installation)
-        self.assertIn("isolated OMH virtual environment", installation)
-        self.assertIn("add the printed directory to", installation)
+        assert_contains(self, installation, "isolated OMH virtual environment", "add the printed directory to")
         self.assertIn("Use OMH request-to-handoff for: I want to safely add a feature to this repo.", installation)
         # Bot profiles are independent Hermes homes; the docs must say that each
         # decides for itself, and carry the per-profile opt-out command, the one
@@ -3933,8 +3917,7 @@ class RouterContentTests(unittest.TestCase):
             installation,
         )
         self.assertIn("hermes -p <name> skills list", install_for_agents)
-        self.assertIn("decides for itself", install_for_agents)
-        self.assertIn("omh apply --profile <name>", install_for_agents)
+        assert_contains(self, install_for_agents, "decides for itself", "omh apply --profile <name>")
         assert_contains(self, installation,
             "First-value packs are the stronger first-use paths once setup is done", "Frontend Rescue",
             "Failure-to-Fix", "Toolbelt Readiness", "They do not", "execution, visual QA, CI, deployment",
@@ -3960,8 +3943,7 @@ class RouterContentTests(unittest.TestCase):
         # the pasteable request names the step, and the report template asks
         # for its result.
         self.assertIn("## Model-Chain Interview (Run Right After Setup)", install_for_agents)
-        self.assertIn("omh model-chains show", install_for_agents)
-        self.assertIn("omh model-chains set", install_for_agents)
+        assert_contains(self, install_for_agents, "omh model-chains show", "omh model-chains set")
         self.assertIn("model-chain interview, and doctor steps", install_for_agents)
         self.assertIn("- model-chain interview result:", install_for_agents)
         self.assertLess(
@@ -3991,8 +3973,7 @@ class RouterContentTests(unittest.TestCase):
         )
         assert_contains(self, harness_quality, "wrapper_actions", "overclaim_guards", "harness_progress/v1")
         self.assertIn("This is an operator reference, not an `omh` command.", runbook)
-        self.assertIn("Hermes-agent wrapper", runbook)
-        self.assertIn("Prepared handoff is not execution evidence", runbook)
+        assert_contains(self, runbook, "Hermes-agent wrapper", "Prepared handoff is not execution evidence")
         self.assertIn("examples/wrapper-golden/hermes-agent-integration.json", runbook)
         assert_contains(self, docs_readme,
             "Hermes Agent Integration Runbook", "Hermes Agent Architecture Guide", "[Roles](ROLES.md)",
@@ -4172,10 +4153,8 @@ class RouterContentTests(unittest.TestCase):
             "visual_prompt_card/v1", "visual_observation/v1", "image_generation_setup/v1", "connected image tool",
             "They are not generated image evidence.",
         )
-        self.assertIn("Company and product ops", site_product_ops)
-        self.assertIn("feedback-triage", site_product_ops)
-        self.assertIn("source-specific Image gen cards", site_product_ops)
-        self.assertIn('href="/docs/image-gen/"', site_product_ops)
+        assert_contains(self, site_product_ops, "Company and product ops", "feedback-triage")
+        assert_contains(self, site_product_ops, "source-specific Image gen cards", 'href="/docs/image-gen/"')
         assert_contains(self, site_handoff, "Executor-ready handoff", "Codex, Claude Code")
         self.assertIn("Hermes Agent Anatomy", site_architecture_post)
         self.assertIn('aria-current="page" href="/docs/hermes-agent-architecture/">Hermes Deepdive</a>', site_architecture_post)
@@ -4199,8 +4178,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("#arch-lang-ko:checked ~ .architecture-post-shell .lang-panel--ko", site_css)
         self.assertIn('#arch-lang-en:focus-visible ~ .architecture-post-shell label[for="arch-lang-en"]', site_css)
         self.assertIn(".feature-section--split .usecase-grid", site_css)
-        self.assertIn(".feature-section--split .feature-flow", site_css)
-        self.assertIn("@media (max-width: 1120px)", site_css)
+        assert_contains(self, site_css, ".feature-section--split .feature-flow", "@media (max-width: 1120px)")
         assert_excludes(self, site_css, ".message-board", ".loop-spotlight")
         assert_contains(self, site_architecture_post,
             "Hermes Agent is not just a chat box", "Hermes Agent는 단순 채팅창",
@@ -4269,8 +4247,7 @@ class RouterContentTests(unittest.TestCase):
         assert_excludes(self, article_body, "OMH Layer", "OMH 포지션", "Use OMH", "workflow lens")
         topbar = site.split('<header class="topbar topbar--glass"', 1)[1].split("</header>", 1)[0]
         self.assertIn('href="docs/"', topbar)
-        self.assertIn('class="nav__icon"', topbar)
-        self.assertIn('href="https://github.com/rlaope/oh-my-hermes"', topbar)
+        assert_contains(self, topbar, 'class="nav__icon"', 'href="https://github.com/rlaope/oh-my-hermes"')
         self.assertNotIn(">GitHub<", topbar)
         # The language switcher sits at the far left of the topbar.
         self.assertIn('data-lang-switch', topbar)
@@ -4285,8 +4262,7 @@ class RouterContentTests(unittest.TestCase):
         # The third install path is a paste-ready prompt for the visitor's own
         # coding agent, pointing at the repository.
         self.assertIn("https://github.com/rlaope/oh-my-hermes", install_section)
-        self.assertIn("refs/heads/main", install_section)
-        self.assertIn("{resolved-commit-sha}/INSTALL_FOR_AGENTS.md", install_section)
+        assert_contains(self, install_section, "refs/heads/main", "{resolved-commit-sha}/INSTALL_FOR_AGENTS.md")
         self.assertTrue(Path("site/assets/omh-loop-engineering.png").is_file())
         self.assertTrue(Path("site/assets/omh-img-summary-card.png").is_file())
         self.assertNotIn("github.com/rlaope/oh-my-hermes/tree/main/docs", site)
@@ -4395,8 +4371,7 @@ class RouterContentTests(unittest.TestCase):
             "One user goal should normally produce one PR.", "Keep users command-agnostic in chat.",
             "The goal is parity of seriousness, not parity of implementation shape.", "Skill-first distribution.",
         )
-        self.assertIn("This directory is the public operating map", docs_index)
-        self.assertIn("prepared_not_observed", docs_index)
+        assert_contains(self, docs_index, "This directory is the public operating map", "prepared_not_observed")
         self.assertIn("Wrapper UX should present actions, status, and evidence states", docs_index)
         self.assertIn("Harness Quality Contract", docs_index)
         assert_contains(self, agents,
@@ -4742,8 +4717,7 @@ class UltraperfCatalogContractTests(unittest.TestCase):
         self.assertIn("ultraperf", definitions)
         row = definitions["ultraperf"]
         self.assertEqual(row.category, "optimization")
-        self.assertEqual(row.reasoning_demand, "heavy")
-        self.assertEqual(row.quality_tier, "measurement-gated")
+        assert_attributes(self, row, reasoning_demand="heavy", quality_tier="measurement-gated")
         joined = " ".join(row.do_not_use_when)
         # `performance-goal` retired into this skill (#1691), so a declared
         # metric starts from its baseline here rather than being handed away.
@@ -4791,8 +4765,7 @@ class HermesSetupHarnessContractTests(unittest.TestCase):
         harnesses = {harness.name: harness for harness in builtin_harnesses()}
         self.assertIn("hermes-setup", harnesses)
         harness = harnesses["hermes-setup"]
-        self.assertEqual(harness.quality_tier, "hermes-setup-gated")
-        self.assertEqual(harness.privacy_default, "metadata_only")
+        assert_attributes(self, harness, quality_tier="hermes-setup-gated", privacy_default="metadata_only")
         self.assertEqual(
             harness.verification,
             (

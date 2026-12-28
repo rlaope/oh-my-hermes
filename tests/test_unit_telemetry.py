@@ -138,9 +138,7 @@ class ClaudeCodeOwnerTests(unittest.TestCase):
         payload = parse_unit_telemetry("claude-code", jsonl(CLAUDE_RESULT_EVENT))
 
         self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["source"], "claude_json")
-        self.assertEqual(payload["input_tokens"], 912)
-        self.assertEqual(payload["output_tokens"], 2734)
+        assert_fields(self, payload, source="claude_json", input_tokens=912, output_tokens=2734)
         self.assertEqual(payload["session_ref"], "5f0c1d2e-3a4b-4c5d-9e6f-7a8b9c0d1e2f")
 
     def test_claude_reports_no_total_so_none_is_invented_from_the_parts(self) -> None:

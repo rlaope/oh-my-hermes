@@ -305,10 +305,8 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
 
             receipts = read_external_effect_receipts(paths)
             self.assertEqual(len(receipts), 1)
-            self.assertEqual(receipts[0]["action"], "message_sent")
-            self.assertEqual(receipts[0]["acting_surface"], "adapter_quality_delivery")
-            self.assertEqual(receipts[0]["observed_result"], "succeeded")
-            self.assertEqual(receipts[0]["external_ref"], "slack:message-1")
+            assert_fields(self, receipts, 0, action="message_sent", acting_surface="adapter_quality_delivery")
+            assert_fields(self, receipts, 0, observed_result="succeeded", external_ref="slack:message-1")
 
     def test_unobserved_and_not_required_gates_mint_nothing(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -1684,8 +1682,7 @@ class ReceiptCliTests(unittest.TestCase):
             stdout = assert_cli_clean(self, run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False))
             self.assertNotIn("{", stdout)
             self.assertIn("External effect receipts (1 shown)", stdout)
-            self.assertIn("ci_run — failed — runtime_ci_record", stdout)
-            self.assertIn("failed 1", stdout)
+            assert_contains(self, stdout, "ci_run — failed — runtime_ci_record", "failed 1")
 
             payload = assert_cli_clean_json(self, run_cli(base + ["runtime", "receipts", "--run", run_id, "--json"]))
             self.assertEqual(payload["schema_version"], "runtime_external_effect_receipts_view/v1")

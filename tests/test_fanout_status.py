@@ -176,9 +176,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
             self.assertEqual([unit["unit_id"] for unit in roster["units"]], ["core", "docs", "flaky"])
             core, docs, flaky = roster["units"]
             self.assertEqual(core["lifecycle_state"], "unit_verification_observed")
-            self.assertEqual(core["owner"], "codex")
-            self.assertEqual(core["worktree_path"], "/tmp/wt/core")
-            self.assertEqual(core["evidence_ref_count"], 2)
+            assert_fields(self, core, owner="codex", worktree_path="/tmp/wt/core", evidence_ref_count=2)
             self.assertGreaterEqual(core["last_event_age_seconds"], 3600)
             assert_fields(self, docs, lifecycle_state="process_succeeded", owner="claude-code")
             self.assertEqual(flaky["lifecycle_state"], "dispatched_not_succeeded")

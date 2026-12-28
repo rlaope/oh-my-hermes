@@ -858,8 +858,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             payload = json.loads(output)
             self.assertEqual(status, 1)
             self.assertEqual(payload["missing"], ["ulw-work/SKILL.md"])
-            self.assertEqual(payload["extra"], ["extra.txt"])
-            self.assertEqual(payload["stale"], ["omh-frontend/SKILL.md"])
+            assert_fields(self, payload, extra=["extra.txt"], stale=["omh-frontend/SKILL.md"])
 
     def test_cli_ancestor_fixture_leaves_cold_import_tempfile_aliases_unmocked(self):
         import os

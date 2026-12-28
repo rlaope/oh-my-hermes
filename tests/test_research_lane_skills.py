@@ -35,16 +35,13 @@ class ResearchLaneSkillTextTests(unittest.TestCase):
 
     def test_data_analysis_computes_with_code_and_guards_statistics(self) -> None:
         body = self.bodies["data-analysis"] + "\n" + self.refs.get(("data-analysis", "references/full-contract.md"), "")
-        self.assertIn("loaded with code", body)
-        self.assertIn("n per group", body)
-        self.assertIn("report association as association", body)
+        assert_contains(self, body, "loaded with code", "n per group", "report association as association")
         self.assertIn("flagging that five per group makes the result fragile", body)
 
     def test_geospatial_refuses_web_mercator_in_the_text_and_names_the_input_format(self) -> None:
         body = self.bodies["geospatial-analysis"]
         self.assertIn("refuses them for real layers", body)
-        self.assertIn("Never add or edit `data_class` or `fixture_id`", body)
-        self.assertIn("reads GeoJSON only", body)
+        assert_contains(self, body, "Never add or edit `data_class` or `fixture_id`", "reads GeoJSON only")
 
     def test_systematic_review_states_the_same_model_limit_and_deduplication(self) -> None:
         body = self.bodies["systematic-review"]
@@ -58,8 +55,7 @@ class ResearchLaneSkillTextTests(unittest.TestCase):
     def test_live_info_runs_the_lookup_and_names_loadable_recovery_skills(self) -> None:
         body = self.bodies["live-info-operator"]
         self.assertIn("The lookup was run with an available tool", body)
-        self.assertIn("`omh-toolbelt-readiness`", body)
-        self.assertIn("`omh-apps`", body)
+        assert_contains(self, body, "`omh-toolbelt-readiness`", "`omh-apps`")
 
     def test_docs_do_not_pre_write_the_product_identity(self) -> None:
         text = "".join(c for (s, _), c in self.refs.items() if s == "product-docs")

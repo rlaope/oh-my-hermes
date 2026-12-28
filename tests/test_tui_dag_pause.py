@@ -169,8 +169,7 @@ class RunRowTests(unittest.TestCase):
             answer_call(app, client, "subagent.interrupt", which, {"found": True})
         said = notices(app)[-1]
         self.assertIn("Paused dag run sweep", said)
-        self.assertIn("Hermes took the interrupt for 3 children", said)
-        self.assertIn("r on the run row resumes", said)
+        assert_contains(self, said, "Hermes took the interrupt for 3 children", "r on the run row resumes")
         self.assertNotIn("stopped 3", said)
         self.assertEqual([text for text in notices(app) if "keep running" in text], [], "the Esc line is not said")
 
@@ -246,8 +245,7 @@ class RunRowTests(unittest.TestCase):
         self.assertEqual([text for text in notices(app) if "Paused dag run" in text], [])
         app._settle_lost_calls()
         said = notices(app, NOTICE_WARN)[-1]
-        self.assertIn("Paused dag run sweep", said)
-        self.assertIn("Hermes took the interrupt for 1 child", said)
+        assert_contains(self, said, "Paused dag run sweep", "Hermes took the interrupt for 1 child")
         self.assertIn("2 were not interrupted (Hermes went away before it answered)", said)
         self.assertEqual(app.pause_tallies, [])
         app._settle_lost_calls()

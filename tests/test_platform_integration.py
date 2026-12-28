@@ -32,7 +32,7 @@ import json
 import unittest
 from pathlib import Path
 
-from _assertions import assert_excludes, assert_excludes_at
+from _assertions import assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import assert_cli_error, assert_cli_json, cli_homes, run_cli
 
@@ -86,10 +86,8 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         )
 
         envelope = payload["platform"]
-        self.assertEqual(envelope["schema_version"], "omh_platform_envelope/v1")
-        self.assertEqual(envelope["platform_id"], "whatsapp")
-        self.assertEqual(envelope["transport_source"], "generic")
-        self.assertEqual(envelope["session_scope"], "conversation")
+        assert_fields(self, envelope, schema_version="omh_platform_envelope/v1", platform_id="whatsapp")
+        assert_fields(self, envelope, transport_source="generic", session_scope="conversation")
         self.assertEqual(
             envelope["identity"],
             {

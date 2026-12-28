@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_contains_at, assert_excludes
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes
 import json
 from pathlib import Path
 import unittest
@@ -143,9 +143,7 @@ class WrapperDeliveryObligationGoldenTests(unittest.TestCase):
                 self.assertTrue(obligation["not_delivered_until_wrapper_observed"])
                 self.assertEqual(obligation["evidence_policy"], "metadata_only")
                 self.assertIn(obligation["trigger"], DELIVERY_OBLIGATION_TRIGGERS)
-                self.assertTrue(item["claim_boundary"])
-                self.assertTrue(item["observed_evidence"])
-                self.assertTrue(item["not_evidence"])
+                assert_each_field(self.assertTrue, item, "claim_boundary", "observed_evidence", "not_evidence")
                 self.assertNotIn(obligation["obligation_state"], {"delivered", "delivery_observed"})
 
     def test_golden_matches_live_builder_output(self) -> None:

@@ -787,8 +787,7 @@ class ProjectTermsExplicitSelectionTests(_WorkspaceCase):
         self.assertEqual(first["excluded_items"], [])
         self.assertEqual(len(first["items"]), 1)
         item = first["items"][0]
-        self.assertEqual(item["item_kind"], "file")
-        self.assertEqual(item["selector"], {"kind": "path", "expression": "PROJECT_TERMS.md"})
+        assert_fields(self, item, item_kind="file", selector={"kind": "path", "expression": "PROJECT_TERMS.md"})
         self.assertEqual(item["provenance"]["local_ref"], "PROJECT_TERMS.md")
         self.assertEqual(item["byte_cost"], len(source.encode("utf-8")))
         self.assertEqual(item["inclusion_reason"], "explicit_selection")

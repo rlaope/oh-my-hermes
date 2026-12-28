@@ -163,12 +163,10 @@ class GoalLoopTests(unittest.TestCase):
 
         self.assertEqual(card["schema_version"], LOOP_START_CARD_SCHEMA)
         self.assertEqual(card["status"], "interview_required")
-        self.assertEqual(card["goal_summary"], "{message}")
-        self.assertEqual(card["next_action"], "reframe_north_star")
+        assert_fields(self, card, goal_summary="{message}", next_action="reframe_north_star")
         self.assertEqual(card["loopability_assessment"]["schema_version"], "loopability_assessment/v1")
         self.assertEqual(card["loopability_assessment"]["goal_kind"], "ambition")
-        self.assertEqual(card["loopability_assessment"]["loopability"], "needs_reframe")
-        self.assertEqual(card["loopability_assessment"]["north_star"], "{message}")
+        assert_fields(self, card, "loopability_assessment", loopability="needs_reframe", north_star="{message}")
         self.assertIn("first-run experience", card["loopability_assessment"]["next_loop_goal"])
         self.assertEqual(card["backend_contract"]["operation"], "loop.start")
         self.assertIn("goal_reframe", card["backend_contract"]["required_fields"])
@@ -232,8 +230,7 @@ class GoalLoopTests(unittest.TestCase):
     def test_loopability_assessment_classifies_task_project_and_ambition(self) -> None:
         direct = assess_loopability("./loop change the button color", expose_goal=True)
         self.assertEqual(direct["goal_kind"], "task")
-        self.assertEqual(direct["loopability"], "direct_task")
-        self.assertEqual(direct["recommended_next_action"], "route_direct_task")
+        assert_fields(self, direct, loopability="direct_task", recommended_next_action="route_direct_task")
 
         start_server = assess_loopability("./loop start the dev server", expose_goal=True)
         self.assertNotEqual(start_server["goal_kind"], "ambition")
@@ -252,10 +249,8 @@ class GoalLoopTests(unittest.TestCase):
             "Long-term star-worthy OSS: in this loop, reduce install-to-first-value friction and verify with a clean smoke test.",
             expose_goal=True,
         )
-        self.assertEqual(project["goal_kind"], "project")
-        self.assertEqual(project["loopability"], "loopable")
-        self.assertEqual(project["recommended_next_action"], "choose_permission_profile")
-        self.assertEqual(project["required_inputs"], [])
+        assert_fields(self, project, goal_kind="project", loopability="loopable")
+        assert_fields(self, project, recommended_next_action="choose_permission_profile", required_inputs=[])
         self.assertIn("first value", project["next_verification"])
 
     def test_recurring_requests_reach_the_three_non_loop_surfaces(self) -> None:
@@ -412,8 +407,7 @@ class GoalLoopTests(unittest.TestCase):
             card = build_loop_status_card(paths, cycle["loop_id"])
 
         self.assertEqual(cycle["phase"], "waiting")
-        self.assertEqual(cycle["wait_reason"], "permission_required")
-        self.assertEqual(cycle["next_action"], "request_permission")
+        assert_fields(self, cycle, wait_reason="permission_required", next_action="request_permission")
         self.assertEqual(card["next_action"], "request_permission")
 
     def test_permission_grant_clears_stale_request_permission_action(self) -> None:
@@ -735,8 +729,7 @@ class GoalLoopTests(unittest.TestCase):
         assessment = card["constraint_assessment"]
         binding = assessment["binding_constraint"]
         self.assertEqual(binding["constraint_class"], "observation_backlog")
-        self.assertEqual(binding["rank"], 1)
-        self.assertEqual(binding["evidence_source"], "runtime_summary.pending_queue_count")
+        assert_fields(self, binding, rank=1, evidence_source="runtime_summary.pending_queue_count")
         self.assertEqual(validate_loop_constraint_assessment(assessment), [])
 
     def test_loop_run_once_prepares_one_queue_item_without_execution(self) -> None:
@@ -758,8 +751,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertTrue(first_result["run_once"]["advanced"])
         self.assertEqual(first["runtime"]["heartbeat_count"], 1)
         self.assertEqual(first["runtime"]["queue"][0]["trigger"], "automation")
-        self.assertEqual(first["runtime"]["queue"][0]["cadence"], "run-once")
-        self.assertEqual(first["runtime"]["queue"][0]["status"], "prepared_not_observed")
+        assert_fields(self, first, "runtime", "queue", 0, cadence="run-once", status="prepared_not_observed")
         self.assertEqual(first["runtime"]["queue"][0]["verification_plan"]["tier"], "inner")
         self.assertFalse(first["runtime"]["queue"][0]["worktree_plan"]["created"])
         self.assertFalse(first["runtime"]["queue"][0]["subagent_plan"]["dispatched"])
@@ -778,8 +770,7 @@ class GoalLoopTests(unittest.TestCase):
         generic = loop_executor_capability("generic")
 
         self.assertEqual(claude["schema_version"], "executor_loop_capability/v1")
-        self.assertEqual(claude["loop_mode"], "native")
-        self.assertEqual(claude["dispatch_owner"], "executor")
+        assert_fields(self, claude, loop_mode="native", dispatch_owner="executor")
         self.assertIn("native_loop_or_goal", claude["observability"])
         assert_fields(self, codex, loop_mode="omh_managed", dispatch_owner="omh_wrapper")
         self.assertIn("codex_progress_summary/v1", codex["observability"])
@@ -919,10 +910,8 @@ class GoalLoopTests(unittest.TestCase):
 
         self.assertEqual(stored, first)
         session = stored["runtime"]["queue"][0]["executor_session"]
-        self.assertEqual(session["executor"], "codex")
-        self.assertEqual(session["session_ref"], "codex-session-1")
-        self.assertEqual(session["thread_ref"], "codex-thread-1")
-        self.assertEqual(session["dispatch_evidence_refs"], ["wrapper:dispatch:1"])
+        assert_fields(self, session, executor="codex", session_ref="codex-session-1")
+        assert_fields(self, session, thread_ref="codex-thread-1", dispatch_evidence_refs=["wrapper:dispatch:1"])
         self.assertEqual(len(session["dispatch_attempts"]), 1)
 
     def test_loop_queue_dispatch_recovery_preserves_attempt_history(self) -> None:
@@ -1192,8 +1181,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(attempts[0]["session_ref"], "codex-session-1")
         self.assertEqual(attempts[0]["dispatch_evidence_refs"], ["wrapper:dispatch:1"])
         self.assertEqual(attempts[0]["delivery_outcome"], "delivery_unknown")
-        self.assertEqual(attempts[0]["outcome_evidence_refs"], ["wrapper:ack-timeout:1"])
-        self.assertEqual(attempts[0]["recorded_at"], "")
+        assert_fields(self, attempts, 0, outcome_evidence_refs=["wrapper:ack-timeout:1"], recorded_at="")
         self.assertEqual(session["active_attempt_id"], attempts[1]["attempt_id"])
         self.assertEqual(validate_loop_cycle(recovered), {"ok": True, "errors": []})
 
@@ -1355,8 +1343,7 @@ class GoalLoopTests(unittest.TestCase):
 
         item = observed["runtime"]["queue"][0]
         assert_fields(self, listing, schema_version="loop_queue_list/v1", pending_queue_count=1)
-        self.assertEqual(listing["queue"][0]["workflow_pattern"], "single_step")
-        self.assertEqual(listing["queue"][0]["pipeline_step"], "task_discovery")
+        assert_fields(self, listing, "queue", 0, workflow_pattern="single_step", pipeline_step="task_discovery")
         self.assertEqual(inspected["queue_item"]["queue_id"], queue_id)
         self.assertEqual(
             inspected["queue_item"]["subagent_plan"]["result_contract"]["required_fields"],
@@ -1886,8 +1873,7 @@ class GoalLoopTests(unittest.TestCase):
             tuned_handoff = build_loop_goal_driver_handoff(paths, cycle["loop_id"], max_turns=8)
 
         self.assertEqual(default_handoff["max_turns_guidance"]["upstream_default"], 20)
-        self.assertEqual(default_handoff["max_turns_guidance"]["recommended"], 20)
-        self.assertEqual(default_handoff["max_turns_guidance"]["config_key"], "goals.max_turns")
+        assert_fields(self, default_handoff, "max_turns_guidance", recommended=20, config_key="goals.max_turns")
         self.assertEqual(tuned_handoff["max_turns_guidance"]["recommended"], 8)
 
     def test_goal_driver_handoff_refuses_negative_max_turns(self) -> None:

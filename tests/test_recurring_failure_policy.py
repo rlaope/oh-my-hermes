@@ -15,7 +15,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
 from omh.paths import OmhPaths
 from omh.workflows.recurring_intents import (
@@ -470,8 +470,7 @@ class DeterministicFailurePauseTests(unittest.TestCase):
         transition = record["lifecycle"]["transitions"][-1]
         self.assertEqual(transition["transition"], "paused_by_failure_policy")
         self.assertEqual(transition["intent_revision_id"], record["revision"]["revision_id"])
-        self.assertIn("paused itself", transition["reason"])
-        self.assertIn("3 consecutive failed occurrences", transition["reason"])
+        assert_contains_at(self, transition, ("reason",), "paused itself", "3 consecutive failed occurrences")
         self.assertIn("reaching the declared threshold of 3", transition["reason"])
         self.assertEqual(record["status_card"]["headline"], "Recurring intent paused by its own failure policy")
         self.assertIn("paused itself", record["human_summary"])
@@ -678,8 +677,7 @@ class FailurePolicyCliTests(unittest.TestCase):
             ))
             decision = json.loads(stdout)["decision"]
             self.assertEqual(decision["decision"], "skip")
-            self.assertEqual(decision["record_occurrence_as"], "skipped")
-            self.assertEqual(decision["decided_at"], "2026-06-17T09:00:00Z")
+            assert_fields(self, decision, record_occurrence_as="skipped", decided_at="2026-06-17T09:00:00Z")
 
             stdout = assert_cli_ok(self, run_cli(
                 base
@@ -743,8 +741,7 @@ class FailurePolicyCliTests(unittest.TestCase):
             stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", intent_id], output_json=False))
             self.assertIn("lifecycle: paused", stdout)
             self.assertIn("failure pause: pause_after_consecutive_failures (threshold 2)", stdout)
-            self.assertIn("consecutive failures at this revision: 2", stdout)
-            self.assertIn("paused itself", stdout)
+            assert_contains(self, stdout, "consecutive failures at this revision: 2", "paused itself")
 
             stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-list"], output_json=False))
             self.assertIn("failure_policy=complete", stdout)

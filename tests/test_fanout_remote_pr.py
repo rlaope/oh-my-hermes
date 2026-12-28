@@ -29,6 +29,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_attributes, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _fanout_fixtures import _git, _make_repo
 import _load_local_omh  # noqa: F401
@@ -245,8 +246,7 @@ class BatchRefusalTests(unittest.TestCase):
             )
         # §6 step 1: a flag with zero eligible lanes is an error, not a no-op.
         assert refusal is not None
-        self.assertEqual(refusal.remote_pr_declared_unit_ids, ())
-        self.assertEqual(refusal.refused_unit_ids, ("core",))
+        assert_attributes(self, refusal, remote_pr_declared_unit_ids=(), refused_unit_ids=("core",))
         self.assertTrue(refusal.allow_remote_pr)
 
     def test_a_truthy_non_boolean_flag_does_not_refuse(self) -> None:
@@ -515,8 +515,7 @@ class DispatchRefusalTests(unittest.TestCase):
             worktree = repo.parent / "repo-fanout-core"
         self.assertTrue(summary["refused"], summary)
         self.assertEqual(summary["refusal_reason"], REFUSAL_REMOTE_PR_NOT_AVAILABLE)
-        self.assertEqual(summary["remote_pr"]["declared_unit_ids"], [])
-        self.assertEqual(summary["remote_pr"]["refused_unit_ids"], ["core"])
+        assert_fields(self, summary, "remote_pr", declared_unit_ids=[], refused_unit_ids=["core"])
         self.assertFalse(worktree.exists())
 
     def test_both_opt_ins_are_refused_and_the_lane_is_named(self) -> None:
@@ -530,8 +529,7 @@ class DispatchRefusalTests(unittest.TestCase):
         self.assertEqual(summary["remote_pr"]["declared_unit_ids"], ["core"])
         self.assertIn("no cloud executor was launched", summary["reason"])
         # No stdout, no transcript, no URL: a refusal carries none of them.
-        self.assertNotIn("stdout", summary)
-        self.assertNotIn("output", summary)
+        assert_excludes(self, summary, "stdout", "output")
         self.assertNotIn("session_url", summary["remote_pr"])
 
     def test_a_dry_run_is_refused_rather_than_planned_as_a_submit(self) -> None:

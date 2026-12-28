@@ -22,7 +22,7 @@ import unittest
 from unittest import mock
 from unittest.mock import patch
 
-from _assertions import assert_contains
+from _assertions import assert_attributes, assert_contains
 from _tui_gateway_replay import Scenario, spans
 from _tui_lines import composer_text, INFO_INSET, line_text, lines_text, rule_edges, RULE_ROW, without_badge
 from test_tui_app import (
@@ -339,8 +339,7 @@ class SteerTests(unittest.TestCase):
         app._on_server_request(ServerRequest("srq-1", "vault.code", {}))
         now[0] += SLOT_ARM_SECONDS
         submit_with_ctrl_enter(app, "123456")
-        self.assertEqual(client.answers, [("srq-1", {"result": {"value": "123456"}})])
-        self.assertEqual(client.calls, [])
+        assert_attributes(self, client, answers=[("srq-1", {"result": {"value": "123456"}})], calls=[])
 
     def test_the_steer_command_steers_a_running_turn_and_sends_a_prompt_when_idle(self) -> None:
         app, client = make_app(busy=True)
@@ -1904,8 +1903,7 @@ class ModeCycleTests(unittest.TestCase):
                 opened(app)
                 now[0] += SLOT_ARM_SECONDS
                 app._on_input(SHIFT_TAB)
-                self.assertEqual(client.calls, [])
-                self.assertEqual(client.answers, [])
+                assert_attributes(self, client, calls=[], answers=[])
                 self.assertEqual(app.mode, MODE_NORMAL)
 
     def test_only_shift_tab_itself_cycles_a_ctrl_or_alt_chord_on_it_does_nothing(self) -> None:
@@ -2854,8 +2852,7 @@ class EffortTests(unittest.TestCase):
         self.assertEqual(client.calls, [effort_call("medium"), effort_call("high")])
         app._on_response(Response(1, effort_set("medium"), None))
         # Stale superseded effort callback (seq 1 while seq 2 is pending) is ignored
-        self.assertEqual(app.effort, "low")
-        self.assertEqual(app.effort_asked, "high")
+        assert_attributes(self, app, effort="low", effort_asked="high")
         app._on_response(Response(2, effort_set("high"), None))
         self.assertEqual(app.effort, "high")
         app._on_input(CTRL_T)

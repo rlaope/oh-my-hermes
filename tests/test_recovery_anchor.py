@@ -335,8 +335,7 @@ class BoundedDirtyStateTests(unittest.TestCase):
             untracked_paths=("notes.md",),
         )
         self.assertEqual(state["changed_file_count"], 2)
-        self.assertEqual(state["untracked_file_count"], 1)
-        self.assertEqual(state["paths"], ["notes.md", "src/a.py", "src/b.py"])
+        assert_fields(self, state, untracked_file_count=1, paths=["notes.md", "src/a.py", "src/b.py"])
 
     def test_a_path_that_is_not_project_relative_is_stored_as_a_handle(self) -> None:
         unsafe = (

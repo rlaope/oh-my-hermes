@@ -266,8 +266,7 @@ class KnownUnmetCapabilityTests(unittest.TestCase):
             now=WITHIN_WINDOW,
         )
         self.assertEqual(report["recommended_owners"], ["claude-code"])
-        self.assertEqual(report["blocked_owners"], ["codex"])
-        self.assertEqual(report["next_action"], "choose_from_recommended_owners")
+        assert_fields(self, report, blocked_owners=["codex"], next_action="choose_from_recommended_owners")
 
     def test_the_built_delegation_payload_never_recommends_a_blocked_owner(self) -> None:
         # The surface Hermes reads, not the raw function: a real delegation
@@ -545,9 +544,7 @@ class UnknownIsItsOwnStateTests(unittest.TestCase):
             owners=[("codex", None)],
             now=WITHIN_WINDOW,
         )
-        self.assertEqual(report["recommended_owners"], [])
-        self.assertEqual(report["blocked_owners"], [])
-        self.assertEqual(report["unproven_owners"], ["codex"])
+        assert_fields(self, report, recommended_owners=[], blocked_owners=[], unproven_owners=["codex"])
         self.assertEqual(report["next_action"], "record_capability_evidence")
 
     def test_the_freshness_horizon_is_the_one_837_already_enforces(self) -> None:
@@ -613,8 +610,7 @@ class NamedOwnerGuardTests(unittest.TestCase):
             now=WITHIN_WINDOW,
         )
         self.assertEqual(report["named_owner_gap"], "")
-        self.assertEqual(report["next_action"], "prepare_handoff_for_named_owner")
-        self.assertEqual(report["recommended_owners"], ["codex"])
+        assert_fields(self, report, next_action="prepare_handoff_for_named_owner", recommended_owners=["codex"])
 
     def test_a_report_cannot_name_an_owner_it_does_not_carry(self) -> None:
         with self.assertRaises(OwnerFitError):

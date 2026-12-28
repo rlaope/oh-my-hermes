@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import assert_attributes, assert_contains, assert_excludes
 import _load_local_omh  # noqa: F401
 
 from _delegation_graphs import graph as make_graph, lane, root  # noqa: E402
@@ -261,10 +261,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             )
             corrupt = read_step_evidence(omh_home, "sess-1", "d:r1:api")
             assert corrupt is not None
-            self.assertEqual(corrupt.attempt_count, 2)
-            self.assertEqual(corrupt.attempt_n, 0)
-            self.assertEqual(corrupt.token, "")
-            self.assertEqual(corrupt.attempt_criteria, ())
+            assert_attributes(self, corrupt, attempt_count=2, attempt_n=0, token="", attempt_criteria=())
             corrupt_text = _rendered(evidence_lines(*evidence(node, corrupt.handoff, step=corrupt), 100, THEME))
             self.assertIn("Attempt unavailable of 2 (malformed latest attempt)", corrupt_text)
             self.assertIn("Not recorded for this attempt", corrupt_text)
@@ -323,10 +320,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             )
             step = read_step_evidence(omh_home, "sess-1", "d:r1:api")
             assert step is not None
-            self.assertEqual(step.attempt_n, 2)
-            self.assertEqual(step.attempt_count, 2)
-            self.assertEqual(step.token, "new222")
-            self.assertEqual(step.attempt_criteria, ())
+            assert_attributes(self, step, attempt_n=2, attempt_count=2, token="new222", attempt_criteria=())
             rendered = _rendered(evidence_lines(
                 *evidence({"id": "d:r1:api", "dag_node": "api", "title": "Export API", "state": "done"}, step.handoff, step=step),
                 100,

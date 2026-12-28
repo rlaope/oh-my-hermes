@@ -106,8 +106,7 @@ class DocumentationClaimsTests(unittest.TestCase):
 
         rows = {row["id"]: row for row in report["claims"]}
         self.assertEqual(rows["release.checklist-prepared"]["state"], "stale")
-        self.assertEqual(rows["release.checklist-prepared"]["observed_fact"], True)
-        self.assertEqual(rows["release.checklist-prepared"]["expected_fact"], False)
+        assert_fields(self, rows, "release.checklist-prepared", observed_fact=True, expected_fact=False)
         self.assertTrue(all(row["state"] == "supported" for key, row in rows.items()
                             if key != "release.checklist-prepared" and not row["advisory"]))
 

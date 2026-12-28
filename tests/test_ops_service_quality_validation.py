@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from tests._local_package import load_local_package
@@ -78,8 +79,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
         errors = "; ".join(validate_ops_service_quality_board(board))
 
         self.assertIn("kind must be ops_service_quality_board", errors)
-        self.assertIn("status must remain prepared", errors)
-        self.assertIn("observation_status must remain prepared", errors)
+        assert_contains(self, errors, "status must remain prepared", "observation_status must remain prepared")
         self.assertIn("accepted_input_contracts contains unsupported contracts: legacy_dashboard/v0", errors)
 
     def test_board_validation_rejects_tampered_gap_claims(self) -> None:
@@ -207,8 +207,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
         self.assertIn("metric_providers[1] must be an object", errors)
         self.assertIn("provider_adapters[0] must be an object", errors)
-        self.assertIn("downgrade_gaps[", errors)
-        self.assertIn("must be an object", errors)
+        assert_contains(self, errors, "downgrade_gaps[", "must be an object")
 
     def test_board_validation_rejects_missing_or_non_list_top_level_lists(self) -> None:
         provider = build_external_metric_provider(
@@ -257,8 +256,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
         errors = "; ".join(validate_external_metric_provider(provider))
 
-        self.assertIn("metrics[0].name is required", errors)
-        self.assertIn("metrics[1] must be an object", errors)
+        assert_contains(self, errors, "metrics[0].name is required", "metrics[1] must be an object")
 
 
 if __name__ == "__main__":

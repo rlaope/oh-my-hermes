@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_excludes, assert_excludes_at, assert_fields
 from copy import deepcopy
 import json
 import unittest
@@ -192,9 +192,7 @@ class VisualSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(card["schema_version"], "visual_prompt_card/v1")
-        self.assertEqual(card["source_kind"], "github_pr")
-        self.assertEqual(card["copy_mode"], "structured")
-        self.assertEqual(card["languages"], ["en", "ko"])
+        assert_fields(self, card, source_kind="github_pr", copy_mode="structured", languages=["en", "ko"])
         self.assertFalse(card["requires_human_or_hermes_review"])
         assert_fields(self, card, aspect_ratio="square_1_1", visual_format="pr_review_infographic")
         self.assertEqual(card["domain_key"], NOT_SPECIFIED)
@@ -202,8 +200,7 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertEqual(card["poster_archetype"], "technical_brutalist")
         self.assertEqual(card["poster_archetype_profile"]["schema_version"], "poster_archetype/v1")
         self.assertEqual(card["poster_archetype_profile"]["id"], "technical_brutalist")
-        self.assertEqual(card["layout"]["type"], "pr_review_infographic")
-        self.assertEqual(card["layout"]["poster_archetype"], "technical_brutalist")
+        assert_fields(self, card, "layout", type="pr_review_infographic", poster_archetype="technical_brutalist")
         self.assertEqual(card["style_direction"]["domain_key"], NOT_SPECIFIED)
         self.assertEqual(card["style_direction"]["poster_archetype"], "technical_brutalist")
         self.assertIn("Review focus", card["format_profile"]["structure"])
@@ -286,14 +283,12 @@ class VisualSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(report["source_kind"], "report_summary")
-        self.assertEqual(report["visual_format"], "report_digest_card")
-        self.assertEqual(report["aspect_ratio"], "long_scroll")
+        assert_fields(self, report, visual_format="report_digest_card", aspect_ratio="long_scroll")
         self.assertIn("units, time periods and uncertainty", report["format_profile"]["theme_direction"])
         self.assertIn("long vertical document-style canvas", report["generation_prompt"])
         self.assertIn("uncertainty beside each measure", report["generation_prompt"])
         self.assertIn("Add no other text or invented data", report["generation_prompt"])
-        self.assertNotIn("glass dashboard", report["generation_prompt"])
-        self.assertNotIn("high-fidelity photographic", report["generation_prompt"])
+        assert_excludes_at(self, report, ("generation_prompt",), "glass dashboard", "high-fidelity photographic")
 
     def test_poster_archetypes_are_explicit_visual_grammar_not_source_kind(self) -> None:
         self.assertEqual(resolve_poster_archetype(), NOT_SPECIFIED)

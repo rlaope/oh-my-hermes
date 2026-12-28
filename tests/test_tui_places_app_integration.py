@@ -406,8 +406,7 @@ class PlacesAppTests(unittest.TestCase):
         self.assertEqual(app._places_signals, 2)
         before = screen_text(app)
         self.assertIn("Cron incident (runtime): nightly-backup", before)
-        self.assertIn("Pending suggestion: Add weekly digest", before)
-        self.assertIn("daily-report", before)
+        assert_contains(self, before, "Pending suggestion: Add weekly digest", "daily-report")
 
         def resize_terminal() -> None:
             app.terminal.screen.resize(40, 120)

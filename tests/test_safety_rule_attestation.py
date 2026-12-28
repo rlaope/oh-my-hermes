@@ -192,8 +192,7 @@ class AValidTagActivates(AttestationFixture):
         assert trust is not None
         self.assertEqual(trust["schema_version"], SAFETY_RULE_TRUST_STATE_SCHEMA_VERSION)
         self.assertEqual(trust["revision"], "org-1")
-        self.assertEqual(trust["denied_remote_target_kinds"], ["public_internet"])
-        self.assertEqual(trust["max_target_paths"], 4)
+        assert_fields(self, trust, denied_remote_target_kinds=["public_internet"], max_target_paths=4)
         self.assertEqual(trust["attested_at"], ATTESTED_AT)
         self.assertEqual(len(str(trust["content_sha256"])), 64)
 
@@ -300,9 +299,7 @@ class AFailedAttestationDoesNotActivate(AttestationFixture):
         self.write_source(revision="org-2")
         activation = self.activate(attestation_key_path=self.root / "absent.key")
         self.assertEqual(activation["signature_state"], "unverifiable")
-        self.assertEqual(activation["status"], "retained")
-        self.assertEqual(activation["effective_revision"], "org-1")
-        self.assertEqual(activation["rejected_revision"], "org-2")
+        assert_fields(self, activation, status="retained", effective_revision="org-1", rejected_revision="org-2")
 
     def test_a_failed_verification_leaves_the_trust_file_byte_identical(self) -> None:
         self.attest_first_revision()

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unicodedata
 import unittest
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_attributes, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _standalone_bundle import _load_standalone_bundle_awareness
 
@@ -176,8 +176,7 @@ class CodingRouteActionVocabularyTests(unittest.TestCase):
         automatic = _decision("implement the dark mode toggle in a worktree with parallel workers")
 
         self.assertEqual(automatic.source, "request_capability_match")
-        self.assertEqual(automatic.confidence, "medium")
-        self.assertEqual(automatic.selected_route_family, "runtime_handoff")
+        assert_attributes(self, automatic, confidence="medium", selected_route_family="runtime_handoff")
         self.assertTrue(automatic.reason.strip())
         self.assertTrue(automatic.matched_cues)
         self.assertFalse(automatic.choice_required)
@@ -189,11 +188,9 @@ class CodingRouteActionVocabularyTests(unittest.TestCase):
         recorded = _decision("implement the dark mode toggle and open a pr", recorded_owner="omx-runtime")
 
         self.assertEqual(named.selected_owner, "codex")
-        self.assertEqual(named.source, "request_named_executor")
-        self.assertEqual(named.confidence, "high")
+        assert_attributes(self, named, source="request_named_executor", confidence="high")
         self.assertEqual(recorded.selected_owner, "omx-runtime")
-        self.assertEqual(recorded.source, "recorded_setup_preference")
-        self.assertEqual(recorded.confidence, "high")
+        assert_attributes(self, recorded, source="recorded_setup_preference", confidence="high")
 
     def test_caller_fixed_executor_target_is_a_named_executor_state(self) -> None:
         decision = _decision("implement the dark mode toggle and open a pr", requested_owner="claude-code")
@@ -451,8 +448,7 @@ class CodingRouteActionGuardTests(unittest.TestCase):
         self.assertEqual(fourth.next_action, USER_CHOICE_NEXT_ACTION)
         self.assertEqual(fourth.source, "user_choice_required")
         self.assertTrue(fourth.choice_required)
-        self.assertEqual(fourth.selected_owner, "")
-        self.assertEqual(fourth.owner_preference_action, "ask_explicit_owner")
+        assert_attributes(self, fourth, selected_owner="", owner_preference_action="ask_explicit_owner")
         self.assertEqual(fourth.owner_preference_reason_code, "explicit_choice_required")
         self.assertEqual(fourth.owner_preference_evidence_count, 3)
         self.assertFalse(fourth.owner_preference_override_available)
@@ -508,8 +504,7 @@ class CodingRouteActionGuardTests(unittest.TestCase):
             coding_delivery=False,
         )
         self.assertEqual(bypass.owner_preference_action, "bypass_owner_learning")
-        self.assertEqual(bypass.owner_preference_reason_code, "non_coding_workflow")
-        self.assertEqual(bypass.selected_owner, "")
+        assert_attributes(self, bypass, owner_preference_reason_code="non_coding_workflow", selected_owner="")
 
     def test_embedded_pi_family_substrings_never_name_the_pi_family_runtime_owner(self) -> None:
         # Word-boundary guard: as raw substrings a word ending in the runtime's

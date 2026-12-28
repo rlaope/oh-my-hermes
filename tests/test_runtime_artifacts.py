@@ -350,10 +350,8 @@ class RuntimeArtifactTests(unittest.TestCase):
                 {"skill": "ai-slop-cleaner", "harness": "coding-handling", "trigger": "coding:discord:delegate"},
             )
 
-            self.assertEqual(run["status"], "prepared")
-            self.assertEqual(run["artifact_kind"], "prepared_coding_delegation")
-            self.assertEqual(run["phase"], "prepared")
-            self.assertEqual(run["observation_status"], "prepared_not_observed")
+            assert_fields(self, run, status="prepared", artifact_kind="prepared_coding_delegation")
+            assert_fields(self, run, phase="prepared", observation_status="prepared_not_observed")
             self.assertEqual(validate_run_record(run), [])
             shown = show_run(paths, run["run_id"])
             self.assertTrue(shown["lifecycle"]["prepared_handoff"])
@@ -1191,11 +1189,9 @@ class RuntimeArtifactTests(unittest.TestCase):
             status = summarize_delegated_coding_status(paths, run["run_id"])
 
             self.assertEqual(status["next_action"], "record_review_evidence")
-            self.assertEqual(status["runtime_observation"]["source"], "lifecycle_projection")
-            self.assertEqual(status["runtime_observation"]["next_action"], "record_review_evidence")
-            self.assertEqual(
-                status["runtime_observation"]["observed_events"],
-                ["worker_dispatch", "worker_result", "verification"],
+            assert_fields(self, status, "runtime_observation",
+                source="lifecycle_projection", next_action="record_review_evidence",
+                observed_events=["worker_dispatch", "worker_result", "verification"],
             )
             self.assertNotIn("runtime_start", status["runtime_observation"]["missing_events"])
 
@@ -1634,10 +1630,8 @@ class RuntimeArtifactTests(unittest.TestCase):
             rendered = json.dumps({"shown": shown, "exported": exported})
 
             assert_fields(self, shown, "executor_progress", latest_event={}, latest_report={})
-            self.assertNotIn("secret raw executor output", rendered)
-            self.assertNotIn("secret hidden executor reasoning", rendered)
-            self.assertNotIn("unsafe progress summary", rendered)
-            self.assertNotIn("unsafe report summary", rendered)
+            assert_excludes(self, rendered, "secret raw executor output", "secret hidden executor reasoning")
+            assert_excludes(self, rendered, "unsafe progress summary", "unsafe report summary")
 
     def test_show_run_and_export_report_malformed_executor_progress_binding(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -1869,8 +1863,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             states = {step["id"]: step["state"] for step in progress["steps"]}
 
             self.assertEqual(progress["schema_version"], "harness_progress/v1")
-            self.assertEqual(progress["harness"], "coding-handling")
-            self.assertEqual(progress["completed"], 1)
+            assert_fields(self, progress, harness="coding-handling", completed=1)
             self.assertFalse(progress["complete"])
             self.assertEqual(progress["next_step"], "executor_dispatch_observed")
             self.assertEqual(states["coding_delegation_prepared"], "complete")
@@ -1890,8 +1883,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(progress["completed"], progress["total"])
             self.assertEqual(progress["next_step"], "")
             self.assertEqual(states["executor_dispatch_observed"], "complete")
-            self.assertEqual(states["executor_result_observed"], "complete")
-            self.assertEqual(states["verification_recorded"], "complete")
+            assert_fields(self, states, executor_result_observed="complete", verification_recorded="complete")
             self.assertEqual(states["review_ci_merge_recorded_when_required"], "complete")
 
     def test_export_runtime_redacts_sensitive_text_and_preserves_evidence_booleans(self) -> None:

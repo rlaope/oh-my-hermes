@@ -40,8 +40,7 @@ class SelfEvaluationLoopsReferenceTests(unittest.TestCase):
     def test_an_executable_check_outranks_a_judge(self) -> None:
         content = self._content()
         self.assertIn("**An executable check outranks a judge whenever one exists.**", content)
-        self.assertIn("A test that\nfails is a fact", content)
-        self.assertIn("confident garbage", content)
+        assert_contains(self, content, "A test that\nfails is a fact", "confident garbage")
 
     def test_all_three_stop_rules_survive(self) -> None:
         content = self._content()
@@ -69,8 +68,7 @@ class SelfEvaluationLoopsReferenceTests(unittest.TestCase):
 
     def test_the_evidence_boundary_survives(self) -> None:
         content = self._content()
-        self.assertIn("is prepared analysis", content)
-        self.assertIn("a refined output is not a\nverified output", content)
+        assert_contains(self, content, "is prepared analysis", "a refined output is not a\nverified output")
         self.assertIn("an improved score is a statement about the rubric, not\nabout the world", content)
 
     def test_the_bands_state_that_they_are_unverified_here(self) -> None:

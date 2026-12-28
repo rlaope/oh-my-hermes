@@ -549,8 +549,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(health.asdict(report.gateways[0]).get("overdue"), True)
             self.assertIn("find what started PID 5100:", "\n".join(report.next_actions))
             text = "\n".join(report.lines)
-            self.assertIn("has not exited after more than 3600 s", text)
-            self.assertIn("started 2026-11-21T11:06:39Z", text)
+            assert_contains(self, text, "has not exited after more than 3600 s", "started 2026-11-21T11:06:39Z")
             self.assertIn("sets the value to 0 or when Hermes detects a supervisor", text)
             self.assertIn("an idle check of its own fails", text)
 
@@ -819,8 +818,7 @@ class DoctorRow(unittest.TestCase):
                 _print_doctor_summary(payload)
             text = out.getvalue()
             self.assertIn("Hermes gateways (read-only)", text)
-            self.assertIn("PID 5100 runs `hermes gateway run`", text)
-            self.assertIn("Fix: find what started PID 5100", text)
+            assert_contains(self, text, "PID 5100 runs `hermes gateway run`", "Fix: find what started PID 5100")
             self.assertNotIn("- gateway_health:", text)
 
     def test_a_reader_that_raises_costs_only_this_row(self) -> None:

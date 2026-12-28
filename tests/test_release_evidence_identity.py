@@ -9,7 +9,7 @@ verdict across the origin taxonomy (`git_checkout`, `source_archive`,
 from __future__ import annotations
 
 from _test_temp_root import temporary_project_from_name
-from _assertions import assert_fields
+from _assertions import assert_contains_at, assert_fields
 import hashlib
 import json
 import unittest
@@ -100,8 +100,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         self.assertEqual(payload["status"], "ready")
         # A source binding alone does not establish curated publication notes.
         self.assertFalse(payload["publication_ready"])
-        self.assertIn("source_revision_bound", payload["claims"])
-        self.assertIn("input_manifest_digest_recorded", payload["claims"])
+        assert_contains_at(self, payload, ("claims",), "source_revision_bound", "input_manifest_digest_recorded")
 
     def test_verify_matching_on_unchanged_inputs(self) -> None:
         with temporary_project_from_name(make_paths) as paths:
@@ -224,8 +223,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
     def test_source_archive_with_digest_binds_and_verifies(self) -> None:
         with temporary_project_from_name(make_paths) as paths:
             bundle = digest_bundle(ARCHIVE_DIGEST, kind="source_archive", paths=paths)
-            self.assertEqual(bundle["source_identity"]["origin"], "source_archive")
-            self.assertEqual(bundle["source_identity"]["identity_status"], "available")
+            assert_fields(self, bundle, "source_identity", origin="source_archive", identity_status="available")
 
             matching = verify_release_evidence_bundle(bundle, paths=paths, archive_digest=ARCHIVE_DIGEST)
             self.assertEqual(matching["verification"], "matching")

@@ -34,7 +34,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_project
 import _load_local_omh  # noqa: F401
 from omh.coding.action_gate import (
@@ -999,8 +999,7 @@ class CancelledSurvivesEveryProjection(unittest.TestCase):
         )
         self.assertTrue(projection["cancelled"])
         self.assertEqual(projection["observation_status"], "cancelled")
-        self.assertFalse(projection["blocked"])
-        self.assertFalse(projection["failed"])
+        assert_each_field(self.assertFalse, projection, "blocked", "failed")
 
     def test_the_four_statuses_project_to_four_different_answers(self) -> None:
         projected = {}
@@ -1283,8 +1282,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         self.assertEqual(verdict["outcome"], "deny")
         self.assertEqual(verdict["denial"]["rule_id"], "safety_profile_revision_drift")
         decision = decision_from_action_gate(verdict, owner="hermes", safety_profile_revision="", request=_request())
-        self.assertEqual(decision["outcome"], "blocked")
-        self.assertEqual(decision["reason_code"], "safety_preflight_denied")
+        assert_fields(self, decision, outcome="blocked", reason_code="safety_preflight_denied")
         self.assertEqual(decision["reason_domain"], "action_gate_exclusion")
         self.assertTrue(decision_reason_text(decision["reason_domain"], decision["reason_code"]))
 
@@ -1297,8 +1295,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         )
         self.assertEqual(decision["reason_domain"], "action_gate_exclusion")
         self.assertEqual(decision["reason_code"], "withheld_pending_approval")
-        self.assertEqual(decision["source"], "action_gate")
-        self.assertEqual(decision["recovery_action"], "request_approval")
+        assert_fields(self, decision, source="action_gate", recovery_action="request_approval")
 
     def test_the_decision_block_carries_every_key_a_recording_surface_reads(self) -> None:
         # `wrapper.contract` reads `recovery_action` off this block. It did not
@@ -1347,8 +1344,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         response = build_chat_response_from_delegation(payload)
         state = response["state"]
         self.assertEqual(state["work_lifecycle_state"], "paused")
-        self.assertEqual(state["work_claim"], "not_attempted")
-        self.assertEqual(state["recovery_action"], "remove_prohibited_content")
+        assert_fields(self, state, work_claim="not_attempted", recovery_action="remove_prohibited_content")
         self.assertTrue(state["recovery_action_copy"])
         self.assertIn(state["recovery_action_copy"], response["body"])
         self.assertFalse(state["dispatchable"])

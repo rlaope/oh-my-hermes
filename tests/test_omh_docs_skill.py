@@ -176,8 +176,7 @@ class OmhDocsSkillTests(unittest.TestCase):
             self.assertIn(home_contract, local)
 
         self.assertIn("installed manifest", capabilities)
-        self.assertIn("`omh docs workflows --json`", capabilities)
-        self.assertIn("public catalog", capabilities)
+        assert_contains(self, capabilities, "`omh docs workflows --json`", "public catalog")
 
         combined_sources = "\n".join((product, capabilities, local, memory))
         for source in (

@@ -356,8 +356,7 @@ class FanoutUnitResultTests(unittest.TestCase):
         )
 
         row = result["checks"][0]
-        self.assertEqual(row["reported_by"], "executor")
-        self.assertEqual(row["observed_by"], "dispatcher")
+        assert_fields(self, row, reported_by="executor", observed_by="dispatcher")
         self.assertEqual(row["observation_source"], "journal:unit_verification_observed:core")
 
     def test_rejects_observation_source_without_observed_by(self) -> None:

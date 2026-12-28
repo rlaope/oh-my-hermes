@@ -375,10 +375,8 @@ class CommandLineTests(unittest.TestCase):
     def test_dry_run_prints_the_table(self) -> None:
         code, out, _ = _run(bench, ["--dry-run", "--fixture", str(FIXTURE)])
         self.assertEqual(code, 0)
-        self.assertIn("no model called", out)
-        self.assertIn("| arm | false-alarm rate (traps) | hit rate (controls) |", out)
-        self.assertIn("| omh-on |", out)
-        self.assertIn("| omh-off |", out)
+        assert_contains(self, out, "no model called", "| arm | false-alarm rate (traps) | hit rate (controls) |")
+        assert_contains(self, out, "| omh-on |", "| omh-off |")
 
     def test_analyze_matches_the_dry_run_table(self) -> None:
         _, dry, _ = _run(bench, ["--dry-run", "--fixture", str(FIXTURE)])

@@ -305,8 +305,7 @@ class DeterministicOwnerFixtureTests(unittest.TestCase):
     def test_an_absent_source_event_is_absent_not_unmapped_guesswork(self) -> None:
         record = normalize_owner_progress_event("codex", "   ")
         self.assertEqual(record["source_event"], "")
-        self.assertEqual(record["mapping_confidence"], "absent")
-        self.assertEqual(record["mapping_note"], "no_source_event_reported")
+        assert_fields(self, record, mapping_confidence="absent", mapping_note="no_source_event_reported")
         self.assertEqual(record["normalized_event"], UNMAPPED_NORMALIZED_EVENT)
 
 
@@ -1413,8 +1412,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
         )
         record = progress_event_normalization(event)
         self.assertEqual(record["schema_version"], OWNER_PROGRESS_NORMALIZATION_SCHEMA_VERSION)
-        self.assertEqual(record["source_event"], "turn.completed")
-        self.assertEqual(record["mapping_confidence"], "unmapped")
+        assert_fields(self, record, source_event="turn.completed", mapping_confidence="unmapped")
         self.assertEqual(record["mapping_note"], "self_reported_end_state_not_corroborated")
         self.assertEqual(record["source_evidence_tier"], "result_claimed")
         self.assertEqual(record["normalized_evidence_tier"], "preparation")

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_excludes_at, assert_fields
+from _assertions import assert_each_field, assert_excludes_at, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -18,9 +18,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
 
         self.assertEqual(validate_hermes_coding_harness(harness), [])
         self.assertEqual(harness["schema_version"], "hermes_coding_harness/v1")
-        self.assertEqual(harness["status"], "prepared_not_observed")
-        self.assertEqual(harness["selected_owner"], "hermes")
-        self.assertEqual(harness["start_mode"], "solo")
+        assert_fields(self, harness, status="prepared_not_observed", selected_owner="hermes", start_mode="solo")
         self.assertIn("read-only projection", harness["claim_boundary"])
         self.assertEqual(
             [stage["id"] for stage in harness["workflow_graph"]],
@@ -311,8 +309,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
 
         lanes = {lane["id"]: lane for lane in harness["lanes"]}
         self.assertEqual(lanes["builder_lane"]["state"], "observed")
-        self.assertTrue(lanes["builder_lane"]["worker_ref_required"])
-        self.assertTrue(lanes["builder_lane"]["evidence_gap"])
+        assert_each_field(self.assertTrue, lanes, "worker_ref_required", "evidence_gap", path=("builder_lane",))
 
 
 if __name__ == "__main__":

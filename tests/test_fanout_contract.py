@@ -172,8 +172,7 @@ class FanoutEngineTests(unittest.TestCase):
         self.assertTrue(is_degenerate_single_unit(units))
         redirect = single_unit_redirect(units)
         self.assertEqual(redirect["schema_version"], "fanout_redirect/v1")
-        self.assertEqual(redirect["status"], "redirect_to_run")
-        self.assertEqual(redirect["next_command"], "omh coding run")
+        assert_fields(self, redirect, status="redirect_to_run", next_command="omh coding run")
 
     def test_single_unit_is_no_longer_a_hard_validation_floor(self) -> None:
         """`validate_fanout_units` accepts one unit; only `fanout prepare` redirects it.
@@ -991,8 +990,7 @@ class FanoutCliTests(unittest.TestCase):
             for unit in board["units"].values():
                 self.assertEqual(unit["observed_run_status"], "not_observed")
             self.assertEqual(board["context_budget"]["history_limit"], 20)
-            self.assertEqual(board["context_budget"]["watched_run_count"], 0)
-            self.assertEqual(board["context_budget"]["budget_exhausted_units"], [])
+            assert_fields(self, board, "context_budget", watched_run_count=0, budget_exhausted_units=[])
             self.assertEqual(board["context_budget"]["next_action"], "wait_for_executor_evidence")
 
     def test_fanout_show_history_limit_is_bounded_and_validated(self) -> None:
@@ -1077,8 +1075,7 @@ class FanoutCliTests(unittest.TestCase):
                 ]
             ))
             self.assertEqual(payload["schema_version"], "coding_run/v1")
-            self.assertEqual(payload["owner"], "claude-code")
-            self.assertEqual(payload["isolation"], "isolated_worktree")
+            assert_fields(self, payload, owner="claude-code", isolation="isolated_worktree")
             dispatch = payload["dispatch"]
             self.assertTrue(dispatch["dry_run"])
             self.assertEqual(len(dispatch["units"]), 1)

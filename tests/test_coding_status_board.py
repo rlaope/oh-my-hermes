@@ -192,8 +192,7 @@ class StatusBoardBuildTests(unittest.TestCase):
             with patch.object(status_board, "read_inflight_markers", return_value=[_marker()]):
                 payload = build_status_board(paths, now=_NOW)
         self.assertEqual(payload["unit_count"], 2)
-        self.assertEqual(payload["running_count"], 1)
-        self.assertEqual(payload["sources_used"], ["inflight_markers", "dispatch_summary"])
+        assert_fields(self, payload, running_count=1, sources_used=["inflight_markers", "dispatch_summary"])
         statuses = [unit["status"] for unit in payload["units"]]
         labels = [unit["label"] for unit in payload["units"]]
         self.assertEqual(statuses, ["running", "completed"])

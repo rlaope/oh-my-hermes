@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
+from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
 from _module_patch import patch_modules
 from _toolkit_path_guard import (POSIX_ONLY, assert_alias_does_not_exempt_links_below,
@@ -52,8 +53,7 @@ class PrerequisiteTests(unittest.TestCase):
             ])
             self.assertEqual(code, 0)
             manifest = json.loads((output / "preflight.json").read_text())
-            self.assertEqual(manifest["execution_status"], "not_observed")
-            self.assertEqual(manifest["status"], "prerequisites_validated")
+            assert_fields(self, manifest, execution_status="not_observed", status="prerequisites_validated")
             self.assertEqual(manifest["backend"], "standalone-autodock-vina-python")
             self.assertFalse(manifest["tooluniverse_execution"])
             self.assertNotIn("scores", manifest)
@@ -410,15 +410,13 @@ class NativeDockingTests(unittest.TestCase):
             self.assertFalse(manifest["tooluniverse_execution"])
             self.assertEqual(manifest["backend_version"], "1.2.7")
             self.assertEqual(manifest["platform"], platform.platform())
-            self.assertEqual(manifest["settings"]["seed"], 20261022)
-            self.assertEqual(manifest["settings"]["cpu"], 1)
+            assert_fields(self, manifest, "settings", seed=20261022, cpu=1)
             self.assertIn("--output-dir", manifest["replay_argv"])
             scores = json.loads((output / "scores.json").read_text())
             self.assertEqual(scores["units"], "kcal/mol")
             self.assertTrue(all(math.isfinite(n) for row in scores["energies"] for n in row))
             pose = (output / "poses.pdbqt").read_text()
-            self.assertIn("ENDMDL", pose)
-            self.assertIn("ATOM", pose)
+            assert_contains(self, pose, "ENDMDL", "ATOM")
             pose_score = float(next(line.split()[3] for line in pose.splitlines() if line.startswith("REMARK VINA RESULT:")))
             self.assertAlmostEqual(pose_score, scores["energies"][0][0], places=3)
             for name, record in manifest["outputs"].items():

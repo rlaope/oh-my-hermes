@@ -18,6 +18,7 @@ from typing import Any
 import unicodedata
 import unittest
 
+from _assertions import assert_attributes
 from _vim_word_pty import assert_word_motions_pty
 from test_tui_modes import SID, answer, make_app, type_text
 from test_tui_rewind import Clock
@@ -401,8 +402,7 @@ class TestWM(unittest.TestCase):
 
         # Delete chip + space + image + space via `d2W`
         assert_text_after(self, c, "d2W", "start end")
-        self.assertEqual(c.pastes, {})
-        self.assertEqual(c.images, {})
+        assert_attributes(self, c, pastes={}, images={})
         self.assertEqual(len(c._undo), undo_before + 1)
         self.assert_atom_aligned(c)
 
@@ -413,9 +413,7 @@ class TestWM(unittest.TestCase):
 
         # Redo re-applies the deletion
         c.handle(Key(CHAR, "r", ctrl=True))
-        self.assertEqual(c.text, "start end")
-        self.assertEqual(c.pastes, {})
-        self.assertEqual(c.images, {})
+        assert_attributes(self, c, text="start end", pastes={}, images={})
 
         # Put restores both the chip and the image attachment
         send_keys(c, "P")

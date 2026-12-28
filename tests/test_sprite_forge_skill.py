@@ -1,6 +1,7 @@
 """Offline contracts for the sprite-forge skill definition and closed toolkit inventory."""
 from __future__ import annotations
 
+from _assertions import assert_attributes, assert_contains
 import hashlib
 import importlib
 import json
@@ -23,11 +24,8 @@ class SpriteForgeDefinitionTests(unittest.TestCase):
     def test_definition_fields(self):
         definition = self.api().sprite_forge_definition()
         self.assertIs(definition, self.api().DEFINITION)
-        self.assertEqual(definition.name, "sprite-forge")
-        self.assertEqual(definition.hermes_role, "operator")
-        self.assertEqual(definition.category, "analysis")
-        self.assertEqual(definition.phase, "sprite-production")
-        self.assertEqual(definition.quality_tier, "execution-evidence-gated")
+        assert_attributes(self, definition, name="sprite-forge", hermes_role="operator", category="analysis")
+        assert_attributes(self, definition, phase="sprite-production", quality_tier="execution-evidence-gated")
         self.assertTrue(definition.progressive_disclosure)
         self.assertTrue(definition.description.removeprefix("[omh] ").startswith("Character art to animate in a game"))
         self.assertEqual(set(definition.triggers), {"sprite-forge", "sprite sheet", "pixel sprite", "pixel art character",
@@ -129,8 +127,7 @@ print('inert resources: PASS')
         from omh.skills.render import workflow_skill_from_definition
         definition = self.api().DEFINITION
         rendered = workflow_skill_from_definition(definition, definition.name).content
-        self.assertIn("toolkit/README.md", rendered)
-        self.assertIn("references/execution-and-qa.md", rendered)
+        assert_contains(self, rendered, "toolkit/README.md", "references/execution-and-qa.md")
         self.assertLess(len(rendered.encode()), 9000)
 
 

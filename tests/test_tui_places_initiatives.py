@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_attributes
 from _test_temp_root import temporary_root
 import json
 import os
@@ -485,8 +486,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         card = cards[0]
         self.assertFalse(card.structured_diagnosis)
-        self.assertEqual(card.commit_sha, "")
-        self.assertEqual(card.attribution, "github_actions/work/run-99")
+        assert_attributes(self, card, commit_sha="", attribution="github_actions/work/run-99")
         self.assertEqual(card.summary, "ERROR raw stderr line\nsecond line")
         self.assertNotIn("\x1b", card.summary)
         self.assertNotIn("\u202e", card.summary)
@@ -1075,8 +1075,7 @@ class TestPlacesReader(unittest.TestCase):
             held = reader.set_hold("quiet hours")
             self.assertIsNotNone(held)
             assert held is not None
-            self.assertEqual(held.status, "hold")
-            self.assertEqual(held.banner, "quiet hours")
+            assert_attributes(self, held, status="hold", banner="quiet hours")
 
             # 6. Healthy refresh while held -> remains hold (not no_change)
             reader.refresh("inbox")
@@ -1151,8 +1150,7 @@ class TestPlacesReader(unittest.TestCase):
             self.assertTrue(fresh.wait_idle())
             empty = fresh.take("signals")
             assert empty is not None
-            self.assertEqual(empty.status, "absent")
-            self.assertEqual(empty.initiatives, ())
+            assert_attributes(self, empty, status="absent", initiatives=())
             fresh.stop()
 
     def test_slow_plugin_rpcs_never_stack_and_coalesce_to_one_more(self) -> None:

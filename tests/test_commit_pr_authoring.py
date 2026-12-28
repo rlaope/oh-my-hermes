@@ -76,8 +76,7 @@ class CommitPrAuthoringCatalogTests(unittest.TestCase):
         self.assertIn("the repository's log uses that prefix", rule)
         self.assertTrue(rule.endswith("never as a default."))
         reference = contracts.reference(SKILL, REFERENCE_PATH)
-        self.assertIn("It is never a default", reference)
-        self.assertIn("the reviewer's own verdict, not the author's", reference)
+        assert_contains(self, reference, "It is never a default", "the reviewer's own verdict, not the author's")
 
 
 class CommitPrAuthoringRoutingTests(unittest.TestCase):

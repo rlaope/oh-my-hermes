@@ -252,8 +252,7 @@ class KanbanDagVerdictTests(unittest.TestCase):
         self.assertEqual(cancelled["status"], "ok", cancelled)
         stale_cancelled = self._lookup(dag_run_id="cancelled-run")
         self.assertEqual(stale_cancelled["status"], "rejected")
-        self.assertEqual(stale_cancelled["error_code"], "stale")
-        self.assertEqual(stale_cancelled["reason_codes"], ["dag_run_cancelled"])
+        assert_fields(self, stale_cancelled, error_code="stale", reason_codes=["dag_run_cancelled"])
 
         # Define an active run, then supersede the Kanban dispatch with a newer task_runs.id -> stale.
         active = self._call_dag(action="define", run="live", nodes=[node("api", scope=("api.py",))])
@@ -267,8 +266,7 @@ class KanbanDagVerdictTests(unittest.TestCase):
         )
         stale_superseded = self._lookup(dag_run_id="live")
         self.assertEqual(stale_superseded["status"], "rejected")
-        self.assertEqual(stale_superseded["error_code"], "stale")
-        self.assertEqual(stale_superseded["reason_codes"], ["superseded_kanban_run"])
+        assert_fields(self, stale_superseded, error_code="stale", reason_codes=["superseded_kanban_run"])
 
         # Unauthorized: unknown task, unknown run, invalid board, invalid task/run id, session mismatch, symlink db.
         self.assertEqual(self._lookup(task_id="t_99999999")["error_code"], "unauthorized")
@@ -284,8 +282,7 @@ class KanbanDagVerdictTests(unittest.TestCase):
             self.assertEqual(foreign["status"], "ok", foreign)
         mismatch = self._lookup(kanban_run_id=43, dag_run_id="spoof")
         self.assertEqual(mismatch["status"], "rejected")
-        self.assertEqual(mismatch["error_code"], "unauthorized")
-        self.assertEqual(mismatch["reason_codes"], ["session_mismatch"])
+        assert_fields(self, mismatch, error_code="unauthorized", reason_codes=["session_mismatch"])
 
         # Symlinked board DB is rejected as unauthorized.
         sym_dir = self.fx.root / "kanban" / "boards" / "linked"

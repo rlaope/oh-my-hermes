@@ -198,8 +198,7 @@ class CodexProgressTests(unittest.TestCase):
         summary = summarize_codex_jsonl_text(raw, evidence_refs=["codex-jsonl"], source="codex-run.jsonl")
 
         self.assertEqual(summary["schema_version"], "codex_progress_summary/v1")
-        self.assertEqual(summary["event_count"], 6)
-        self.assertEqual(summary["malformed_event_count"], 0)
+        assert_fields(self, summary, event_count=6, malformed_event_count=0)
         self.assertGreater(summary["activity_counts"]["inspecting"], 0)
         self.assertGreater(summary["activity_counts"]["editing"], 0)
         self.assertGreater(summary["activity_counts"]["testing"], 0)

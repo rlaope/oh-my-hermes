@@ -48,8 +48,7 @@ class LoopReplanTests(unittest.TestCase):
         ladder = runtime["stop_ladder"]
         self.assertTrue(ladder["stop"])
         self.assertEqual(ladder["stop_reason"], "no_progress_cap")
-        self.assertEqual(ladder["stop_rung"], 4)
-        self.assertEqual(ladder["next_action"], "replan_stuck_loop_once")
+        assert_fields(self, ladder, stop_rung=4, next_action="replan_stuck_loop_once")
         self.assertEqual(stopped["next_action"], "replan_stuck_loop_once")
         self.assertEqual(runtime["stuck_marker"]["next_action"], "replan_stuck_loop_once")
         self.assertIn("re-plan once", ladder["detail"].lower())

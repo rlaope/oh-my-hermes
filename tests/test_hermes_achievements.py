@@ -258,8 +258,7 @@ class ObserveAchievementsTests(HermesAchievementsTestCase):
         self.assertIn("- Unlocked: 2 / 4", first)
         self.assertIn("## debugging", first)
         self.assertIn("| Badge | Tier | State | Progress | Unlocked at |", first)
-        self.assertIn("Red Text Connoisseur (`red-text`)", first)
-        self.assertIn("Boundary:", first)
+        assert_contains(self, first, "Red Text Connoisseur (`red-text`)", "Boundary:")
 
 
 class PluginDataLayoutTests(HermesAchievementsTestCase):
@@ -499,9 +498,7 @@ class AgentProfileTests(HermesAchievementsTestCase):
         self.assertEqual(profile["schema_version"], "hermes_achievements_agent_profile/v1")
         self.assertTrue(profile["observed"])
         self.assertEqual(profile["derivation"], "derived_from_observed_badges")
-        self.assertEqual(profile["strengths"], ["debugging", "lifestyle"])
-        self.assertEqual(profile["gaps"], ["toolchain"])
-        self.assertEqual(profile["top_tier"], "gold")
+        assert_fields(self, profile, strengths=["debugging", "lifestyle"], gaps=["toolchain"], top_tier="gold")
 
     def test_agent_summary_file_is_not_read(self) -> None:
         # The bundled plugin has no writer for this file, so a leftover copy
@@ -514,8 +511,7 @@ class AgentProfileTests(HermesAchievementsTestCase):
         profile = observe_achievements(self.paths)["agent_profile"]
 
         self.assertEqual(profile["derivation"], "derived_from_observed_badges")
-        self.assertEqual(profile["strengths"], ["debugging", "lifestyle"])
-        self.assertEqual(profile["top_tier"], "gold")
+        assert_fields(self, profile, strengths=["debugging", "lifestyle"], top_tier="gold")
         self.assertNotIn("source", profile)
 
     def test_profile_without_artifacts_is_unobserved(self) -> None:

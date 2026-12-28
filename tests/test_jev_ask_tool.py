@@ -1084,8 +1084,7 @@ class LocalEndpointTests(_ConsentedCase):
             self.assertEqual(request.full_url, "http://10.0.2.2:11434/v1/systemone")
             self.assertEqual(json.loads(request.data)["model"], "clef-flash:latest")
             self.assertEqual(result["model_requested"], "clef-flash:latest")
-            self.assertEqual(result["served_model"], "clef-flash:latest")
-            self.assertEqual(result["contract_resolution"], "unresolved")
+            assert_fields(self, result, served_model="clef-flash:latest", contract_resolution="unresolved")
             self.assertEqual(result["usage"]["cost_source"], "unknown")
             self.assertNotIn(SENTINEL, home.every_written_byte())
 

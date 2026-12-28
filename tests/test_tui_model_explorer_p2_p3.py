@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 import unittest
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import assert_attributes, assert_contains, assert_excludes
 from _test_temp_root import make_test_tempdir
 from _tui_lines import lines_text
 from test_tui_model_explorer import RICH_OPTIONS, make_explorer
@@ -361,8 +361,7 @@ class Phase3InlineConnectDisconnectTests(unittest.TestCase):
 
         # Esc cancels key entry back to browsing without closing picker, and wipes buffer.
         self.assertIsNone(picker.handle_key(Key(ESCAPE)))
-        self.assertEqual(picker.key_entry_slug, "")
-        self.assertEqual(picker.key_buffer, "")
+        assert_attributes(self, picker, key_entry_slug="", key_buffer="")
 
         # `c` on right pane also opens key entry; Enter submits SAVE_KEY and wipes buffer immediately.
         picker.handle_key(Key(CHAR, "c"))
@@ -374,8 +373,7 @@ class Phase3InlineConnectDisconnectTests(unittest.TestCase):
         self.assertEqual(action.provider_slug, "deepseek")
         self.assertEqual(action.secret, secret)
         self.assertNotIn("sk-super", repr(action))
-        self.assertEqual(picker.key_buffer, "")
-        self.assertEqual(picker.key_entry_slug, "")
+        assert_attributes(self, picker, key_buffer="", key_entry_slug="")
 
     def test_app_inline_connect_merges_live_provider_and_handles_older_hermes_error(self) -> None:
         app, client = make_app(rows=36, cols=120)
@@ -554,8 +552,7 @@ class ReviewRegressionTests(unittest.TestCase):
 
         # Model changes without naming provider -> stale provider must be cleared so speed isn't misattributed.
         app._on_event(Event("session.info", SID, {"model": "gpt-5.4"}))
-        self.assertEqual(app.model, "gpt-5.4")
-        self.assertEqual(app.model_provider, "")
+        assert_attributes(self, app, model="gpt-5.4", model_provider="")
 
         app._send_prompt("hi")
         app._on_event(Event("message.start", SID, {}))
@@ -643,8 +640,7 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertTrue(picker.key_buffer)
         app._adopt_session({"session_id": "live-2", "info": {"model": "claude-opus-5-5", "provider": "anthropic"}})
         self.assertIsNone(app.model_picker)
-        self.assertEqual(picker.key_buffer, "")
-        self.assertEqual(picker.key_entry_slug, "")
+        assert_attributes(self, picker, key_buffer="", key_entry_slug="")
 
     def test_speed_rounding_floor_and_compact_tps_bounds(self) -> None:
         self.assertEqual(compact_tps(0.01), "~<0.1t/s")
@@ -692,8 +688,7 @@ class ReviewRegressionTests(unittest.TestCase):
             "models": ["deepseek-chat"],
         })
         ds = next(p for p in picker.providers if p.slug == "deepseek")
-        self.assertEqual(ds.key_env, "DEEPSEEK_API_KEY")
-        self.assertEqual(ds.auth_type, "api_key")
+        assert_attributes(self, ds, key_env="DEEPSEEK_API_KEY", auth_type="api_key")
 
 
 # ── Connect / Disconnect Sync, Secret Safety, and Polish Regression Tests ────────────────────────
@@ -737,8 +732,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
 
         self.assertIsNone(app.exit_code)
         self.assertIsNone(app.model_picker)
-        self.assertEqual(picker.key_entry_slug, "")
-        self.assertEqual(picker.key_buffer, "")
+        assert_attributes(self, picker, key_entry_slug="", key_buffer="")
         self.assertEqual(app.held_input, [])
         self.assertFalse(app._respawn_drop_input)
         self.assertFalse(app.decoder.holding)
@@ -784,8 +778,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
 
         crash(app, old)
 
-        self.assertEqual(app.exit_code, 1)
-        self.assertEqual(app.held_input, [])
+        assert_attributes(self, app, exit_code=1, held_input=[])
         self.assertNotIn(secret, app._unsent_text())
         self.assertNotIn(secret, app.farewell)
         self.assertTrue(any("API key entry was cancelled for safety" in line for line in notices(app)))
@@ -803,8 +796,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         app._lose_gateway("the Hermes gateway exited (code 0)")
 
         self.assertEqual(app.exit_code, 1)
-        self.assertEqual(picker.key_entry_slug, "")
-        self.assertEqual(picker.key_buffer, "")
+        assert_attributes(self, picker, key_entry_slug="", key_buffer="")
         self.assertEqual(app.held_input, [])
         self.assertNotIn(secret, app._unsent_text())
         self.assertNotIn(secret, app.farewell)
@@ -858,9 +850,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         # Anthropic MUST remain ○ unconfigured (NOT resurrected as ● connected!) and preserve selection/pane/notice.
         anthropic = next(p for p in app.model_picker.providers if p.slug == "anthropic")
         self.assertFalse(anthropic.authenticated)
-        self.assertEqual(anthropic.model_count, 0)
-        self.assertEqual(anthropic.key_env, "ANTHROPIC_API_KEY")
-        self.assertEqual(anthropic.auth_type, "api_key")
+        assert_attributes(self, anthropic, model_count=0, key_env="ANTHROPIC_API_KEY", auth_type="api_key")
         self.assertNotIn("anthropic", {r.provider for r in app.model_picker.rows})
         self.assertEqual(app.model_picker.selected_provider, "anthropic")
         self.assertEqual(app.model_picker.pane, PANE_PROVIDERS)
@@ -1261,8 +1251,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
 
         # `_on_gap_resumed` tip rollover (`answered != self.sid`) clears `_provider_ops_inflight` and picker busy state!
         app._on_gap_resumed("live-2", app.lifecycle_seen, {"session_id": "live-3"}, app.pending_queue, app.pending_queue.rows)
-        self.assertEqual(app.sid, "live-3")
-        self.assertEqual(app._provider_ops_inflight, {})
+        assert_attributes(self, app, sid="live-3", _provider_ops_inflight={})
         assert app.model_picker is not None
         self.assertEqual(app.model_picker.busy_provider, "")
         self.assertEqual(app.model_picker.busy_message, "")
@@ -1299,8 +1288,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         dec._late_paste_until = 999.0
         dec.clear_pending()
         self.assertFalse(dec.holding)
-        self.assertEqual(dec._settled_start, b"")
-        self.assertEqual(dec._drop_until, 0.0)
+        assert_attributes(self, dec, _settled_start=b"", _drop_until=0.0)
         self.assertEqual(dec._late_paste_until, float("-inf"))
 
         # 3) `refresh_from_options` infers `current_provider` when `provider` is omitted, and

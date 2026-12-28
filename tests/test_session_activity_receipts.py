@@ -258,8 +258,7 @@ class ExposureAndActivationAreSeparate(unittest.TestCase):
     def test_exposed_but_unused_is_derived_from_complete_name_lists(self) -> None:
         receipt = admit_session_activity_receipt(_payload())["receipt"]
         exposure = skill_exposure_summary(receipt)
-        self.assertEqual(exposure["derivation"], "names")
-        self.assertEqual(exposure["exposed_unused_count"], 3)
+        assert_fields(self, exposure, derivation="names", exposed_unused_count=3)
         self.assertEqual(exposure["exposed_unused_names"], ["research", "review", "wiki"])
 
     def test_exposed_but_unused_falls_back_to_counters_when_a_list_is_truncated(self) -> None:

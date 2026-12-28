@@ -103,8 +103,7 @@ class ResearchRoleTests(unittest.TestCase):
             "claude-code", role="research", requested_model="opus", requested_effort="high"
         )
         self.assertEqual(route["provenance"], "request_named_model")
-        self.assertEqual(route["selected_model"], "opus")
-        self.assertEqual(route["selected_reasoning_effort"], "high")
+        assert_fields(self, route, selected_model="opus", selected_reasoning_effort="high")
 
 
 class FamilyPrefixParityTests(unittest.TestCase):
@@ -444,8 +443,7 @@ class NonGenerativeModelTests(unittest.TestCase):
             "hermes", requested_model="jev-latest", active_models=("jev-latest", "kimi-k3")
         )
         self.assertEqual(route["status"], "model_refused")
-        self.assertEqual(route["selected_model"], "")
-        self.assertEqual(route["catalog_kind"], "editorial_recommendations")
+        assert_fields(self, route, selected_model="", catalog_kind="editorial_recommendations")
 
     def test_an_operator_recommendation_naming_one_at_the_head_is_skipped(self) -> None:
         # The other half of the Hermes lane. With no requested model the
@@ -691,16 +689,13 @@ class LocalCatalogRouteTests(unittest.TestCase):
             requested_model="opencode/glm-5",
             local_catalog=_LOCAL_CATALOG,
         )
-        self.assertEqual(route["provenance"], "request_named_model")
-        self.assertEqual(route["selected_model"], "opencode/glm-5")
-        self.assertEqual(route["model_family"], "glm")
-        self.assertEqual(route["catalog_kind"], "local_inventory")
+        assert_fields(self, route, provenance="request_named_model", selected_model="opencode/glm-5")
+        assert_fields(self, route, model_family="glm", catalog_kind="local_inventory")
 
     def test_unchained_role_on_local_catalog_is_explicit_choice(self) -> None:
         route = resolve_model_route("pi-family-runtime", role="docs", local_catalog=_LOCAL_CATALOG)
         self.assertEqual(route["status"], "choice_required")
-        self.assertEqual(route["provenance"], "role_unchained")
-        self.assertEqual(route["catalog_kind"], "local_inventory")
+        assert_fields(self, route, provenance="role_unchained", catalog_kind="local_inventory")
 
     def test_declared_domain_reorders_local_chain_without_removal(self) -> None:
         """The user's example made concrete: X-platform data work declared on
@@ -960,8 +955,7 @@ class EffortLadderTests(unittest.TestCase):
         route = resolve_model_route("codex", requested_model="gpt-6-terra", requested_effort="none")
         self.assertEqual(route["selected_reasoning_effort"], "off")
         self.assertEqual(route["effort_change"]["requested"], "none")
-        self.assertEqual(route["effort_change"]["selected"], "off")
-        self.assertEqual(route["effort_change"]["kind"], "legacy_alias_normalized")
+        assert_fields(self, route, "effort_change", selected="off", kind="legacy_alias_normalized")
 
     def test_auto_passes_through_when_catalog_has_no_contract_for_it(self) -> None:
         route = resolve_model_route("codex", requested_model="gpt-5.6-sol", requested_effort="auto")
@@ -1427,10 +1421,8 @@ class IdentityRoutingTests(unittest.TestCase):
             requested_identity="script-coding",
             identity_config=self._IDENTITY_CONFIG,
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "identity_chain_head")
-        self.assertEqual(route["selected_model"], "deepseek-flash")
-        self.assertEqual(route["selected_reasoning_effort"], "high")
+        assert_fields(self, route, status="routed", provenance="identity_chain_head")
+        assert_fields(self, route, selected_model="deepseek-flash", selected_reasoning_effort="high")
         self.assertEqual(route["effort_change"]["requested"], "high")
 
     def test_identity_wins_over_role_category_depth_and_scale(self) -> None:
@@ -1443,10 +1435,8 @@ class IdentityRoutingTests(unittest.TestCase):
             requested_identity="review",
             identity_config=self._IDENTITY_CONFIG,
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "identity_chain_head")
-        self.assertEqual(route["selected_model"], "gpt-6-astra")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
+        assert_fields(self, route, status="routed", provenance="identity_chain_head")
+        assert_fields(self, route, selected_model="gpt-6-astra", selected_reasoning_effort="xhigh")
         # Declared dials stay on the record as metadata even though the
         # identity chain won.
         assert_fields(self, route, role="brain", category="quick", depth="deep")
@@ -1493,10 +1483,8 @@ class IdentityRoutingTests(unittest.TestCase):
         route = resolve_model_route(
             "generic", requested_identity="script-coding", identity_config=self._IDENTITY_CONFIG
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "identity_chain_head")
-        self.assertEqual(route["selected_model"], "deepseek-flash")
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
+        assert_fields(self, route, status="routed", provenance="identity_chain_head")
+        assert_fields(self, route, selected_model="deepseek-flash", catalog_kind="user_identity_config")
 
     def test_identity_on_hermes_lane_wins_over_recommendation(self) -> None:
         route = resolve_model_route(
@@ -1505,10 +1493,8 @@ class IdentityRoutingTests(unittest.TestCase):
             identity_config=self._IDENTITY_CONFIG,
             active_models=("deepseek-flash", "glm-5.3-flash"),
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "identity_chain_head")
-        self.assertEqual(route["selected_model"], "deepseek-flash")
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
+        assert_fields(self, route, status="routed", provenance="identity_chain_head")
+        assert_fields(self, route, selected_model="deepseek-flash", catalog_kind="user_identity_config")
 
     def test_identity_route_provenance_is_v2_vocabulary(self) -> None:
         route = resolve_model_route(

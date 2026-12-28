@@ -69,8 +69,7 @@ class AnalysisRunStateTests(unittest.TestCase):
 
         assert_fields(self, status, run_state="queued", delay_state="delayed")
         self.assertEqual(result["analysis_run_state"], "queued")
-        self.assertEqual(result["analysis_delay_state"], "delayed")
-        self.assertEqual(result["analysis_observed_at"], "2026-09-08T09:00:00Z")
+        assert_fields(self, result, analysis_delay_state="delayed", analysis_observed_at="2026-09-08T09:00:00Z")
         self.assertNotIn(result["analysis_run_state"], ("failed", "canceled", "completed", "not_started"))
         self.assertEqual(result["disposition"], "review")
 

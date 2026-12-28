@@ -25,8 +25,7 @@ class SkillGovernanceTests(unittest.TestCase):
         self.assertEqual(result["selected_skills"], ["project"])
         assert_fields(self, result, "selected_policy", priority="project", runtime_priority="user")
         self.assertEqual(result["runtime_priority_observed"], False)
-        self.assertEqual(result["native_recommendations"], ["native"])
-        self.assertEqual(result["selected_native_skills"], [])
+        assert_fields(self, result, native_recommendations=["native"], selected_native_skills=[])
 
     def test_native_cannot_override_omh(self) -> None:
         result = resolve_skill_governance(

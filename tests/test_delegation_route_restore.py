@@ -994,8 +994,7 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
         exhausted = self.call(action="fallback", category="quick")
 
         self.assertEqual(exhausted["status"], "exhausted_to_inherit")
-        self.assertEqual(exhausted["route_provenance"], "recorded")
-        self.assertEqual(exhausted["position_source"], "provenance")
+        assert_fields(self, exhausted, route_provenance="recorded", position_source="provenance")
         self.assertEqual(self.current(), {})
         origins = [
             record["origin"]

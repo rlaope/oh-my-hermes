@@ -239,8 +239,7 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
     def test_schema_and_core_fields(self) -> None:
         envelope = _envelope(conversation_ref="conv_1")
         self.assertEqual(envelope["schema_version"], "omh_platform_envelope/v1")
-        self.assertEqual(envelope["platform_id"], "discord")
-        self.assertEqual(envelope["transport_source"], "discord")
+        assert_fields(self, envelope, platform_id="discord", transport_source="discord")
         assert_contains(self, envelope,
             "render_profile", "render_profile_provenance", "format_family", "capabilities",
         )
@@ -326,8 +325,7 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
             user_ref="u_456",
         )
         self.assertEqual(envelope["identity"]["conversation_ref"], "conv_123")
-        self.assertEqual(envelope["identity"]["thread_ref"], "thread:abc")
-        self.assertEqual(envelope["identity"]["user_ref"], "u_456")
+        assert_fields(self, envelope, "identity", thread_ref="thread:abc", user_ref="u_456")
 
     def test_identity_omits_refs_not_provided(self) -> None:
         envelope = _envelope()

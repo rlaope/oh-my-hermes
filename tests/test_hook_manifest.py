@@ -472,8 +472,7 @@ class HookManifestTests(unittest.TestCase):
         serialized = str(payload)
 
         self.assertEqual(payload["schema_version"], "omh_route_hint/v1")
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "img-summary")
+        assert_fields(self, payload, status="hinted", primary_workflow="img-summary")
         self.assertTrue(payload["message_sha256"])
         self.assertEqual(payload["message_length"], len(message))
         self.assertFalse(payload["privacy"]["raw_prompt_stored"])
@@ -998,8 +997,7 @@ class HookManifestTests(unittest.TestCase):
         context = context_result["context"] if context_result else ""
 
         self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "workflow-learning")
-        self.assertEqual(payload["selected_workflow"], "workflow-learning")
+        assert_fields(self, payload, primary_workflow="workflow-learning", selected_workflow="workflow-learning")
         self.assertIn(payload["intent_class"], {"meta_discussion", "feedback_signal"})
         # The legacy spelling is accepted as input and reported under the name
         # the installed skill answers to (#1249); the runtime term is
@@ -1018,8 +1016,7 @@ class HookManifestTests(unittest.TestCase):
         context = context_result["context"] if context_result else ""
 
         self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "workflow-learning")
-        self.assertEqual(payload["selected_workflow"], "workflow-learning")
+        assert_fields(self, payload, primary_workflow="workflow-learning", selected_workflow="workflow-learning")
         self.assertIn(payload["intent_class"], {"meta_discussion", "feedback_signal"})
         self.assertIn("ulw-process", payload["mentioned_workflows"])
         self.assertIn("Codex", payload["mentioned_runtime_terms"])

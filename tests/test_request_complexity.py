@@ -163,8 +163,7 @@ class ChainResolutionTests(unittest.TestCase):
         )
         recommendation = recommend_model_for_complexity(complexity, chains=_USER_CHAINS)
         self.assertEqual(recommendation["schema_version"], COMPLEXITY_MODEL_RECOMMENDATION_SCHEMA_VERSION)
-        self.assertEqual(recommendation["model_class"], "deep")
-        self.assertEqual(recommendation["chain_status"], "resolved")
+        assert_fields(self, recommendation, model_class="deep", chain_status="resolved")
         self.assertEqual(recommendation["resolved"], {"model": "user-large", "reasoning_effort": "xhigh"})
         self.assertEqual(
             recommendation["chain"],

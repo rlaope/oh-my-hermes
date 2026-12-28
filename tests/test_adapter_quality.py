@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 
@@ -162,8 +163,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
 
             delivery = self._deliver(paths, preparation)
 
-            self.assertEqual(delivery["observation_status"], "observed")
-            self.assertEqual(delivery["delivery_result"], "delivered")
+            assert_fields(self, delivery, observation_status="observed", delivery_result="delivered")
             self.assertTrue(journal.is_file(), "the obstruction is still there; nothing was written")
 
             # Clearing the obstruction and re-reporting the same delivery mints
@@ -175,8 +175,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
 
             receipts = read_external_effect_receipts(paths)
             self.assertEqual(len(receipts), 1)
-            self.assertEqual(receipts[0]["action"], "message_sent")
-            self.assertEqual(receipts[0]["acting_surface"], "adapter_quality_delivery")
+            assert_fields(self, receipts, 0, action="message_sent", acting_surface="adapter_quality_delivery")
             self.assertEqual(receipts[0]["observed_result"], "succeeded")
 
     def test_a_busy_store_lock_records_the_unminted_effect_instead_of_raising(self) -> None:
@@ -209,8 +208,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
             # the store, and `omh runtime receipts` reports it.
             failures = read_external_effect_mint_failures(store_path)
             self.assertEqual(len(failures), 1)
-            self.assertEqual(failures[0]["outcome"], "not_written")
-            self.assertEqual(failures[0]["acting_surface"], "adapter_quality_delivery")
+            assert_fields(self, failures, 0, outcome="not_written", acting_surface="adapter_quality_delivery")
             self.assertEqual(failures[0]["effect_id"], f"delivery:{preparation['preparation_id']}")
 
             replayed = self._deliver(paths, preparation)

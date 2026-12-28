@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_excludes, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.capabilities.families import capability_family_projection  # noqa: E402
 from omh.routing.compound_intent import compound_request_segments  # noqa: E402
@@ -392,8 +392,7 @@ class NoComposablePathTests(unittest.TestCase):
 
         self.assertEqual(validate_workflow_composition(payload), [])
         self.assertEqual(payload["state"], "no_composable_path")
-        self.assertEqual(payload["steps"], [])
-        self.assertEqual(payload["next_action"], "ask_which_outcomes_to_compose")
+        assert_fields(self, payload, steps=[], next_action="ask_which_outcomes_to_compose")
         self.assertTrue(payload["compound_intent"]["recognized"])
         reason = str(payload["compound_intent"]["reason"])
         self.assertIn(DELEGATED_CODING_FAMILY, reason)
@@ -452,8 +451,7 @@ class CompoundIntentSegmentationTests(unittest.TestCase):
     def test_a_single_clause_request_stays_whole(self) -> None:
         segments = compound_request_segments("fix the login bug")
 
-        self.assertEqual(segments.segments, ("fix the login bug",))
-        self.assertEqual(segments.connectors, ())
+        assert_attributes(self, segments, segments=("fix the login bug",), connectors=())
         self.assertFalse(segments.segmented)
 
     def test_a_request_with_no_routable_token_yields_no_segment(self) -> None:
@@ -552,8 +550,7 @@ class CompositionSurfaceTests(unittest.TestCase):
             output_json=False,
         ))
         self.assertEqual(payload["constraints"], ["no new dependencies"])
-        self.assertEqual(payload["coding_owner"], "codex")
-        self.assertEqual(payload["next_action"], "present_ordered_workflow")
+        assert_fields(self, payload, coding_owner="codex", next_action="present_ordered_workflow")
 
     def test_cli_refuses_hermes_as_the_coding_owner(self) -> None:
         with self.assertRaises(SystemExit) as caught:

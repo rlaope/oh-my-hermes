@@ -73,9 +73,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                 observed_at="2026-07-26T04:28:50Z", omh_home=tmp,
             )
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["delivery_count"], 1)
-            self.assertEqual(record["route_hint_count"], 1)
-            self.assertEqual(record["last_context_chars"], 2768)
+            assert_fields(self, record, delivery_count=1, route_hint_count=1, last_context_chars=2768)
             self.assertEqual(record["first_delivered_at"], "2026-07-26T04:28:50Z")
             self.assertEqual(record["schema_version"], AWARENESS_DELIVERY_SCHEMA_VERSION)
 
@@ -87,9 +85,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                 observed_at="2026-07-26T04:27:20Z", omh_home=tmp,
             )
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["suppressed_count"], 1)
-            self.assertEqual(record["delivery_count"], 0)
-            self.assertEqual(record["last_delivered_at"], "")
+            assert_fields(self, record, suppressed_count=1, delivery_count=0, last_delivered_at="")
             self.assertEqual(record["first_attempted_at"], "2026-07-26T04:27:20Z")
 
     def test_route_hints_are_counted_only_when_present(self) -> None:

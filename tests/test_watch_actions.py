@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_attributes
 import json
 import os
 from pathlib import Path
@@ -134,11 +135,9 @@ class WatchActionsTests(unittest.TestCase):
         client = WatchActions(self.root, environ=self.base_env)
         snap = client.snapshot("default", "job123")
         self.assertIsInstance(snap, WatchSnapshot)
-        self.assertEqual(snap.profile, "default")
-        self.assertEqual(snap.job_id, "job123")
+        assert_attributes(self, snap, profile="default", job_id="job123")
         self.assertTrue(snap.enabled)
-        self.assertEqual(snap.open_incident_ids, ("inc-1",))
-        self.assertEqual(snap.latest_execution_id, "exec-1")
+        assert_attributes(self, snap, open_incident_ids=("inc-1",), latest_execution_id="exec-1")
         json.dumps(snap.to_dict())
 
         stale = (False,) + snap.checkpoint[1:]
@@ -250,16 +249,14 @@ class WatchActionsTests(unittest.TestCase):
             res = client.execute("doctor", "default")
         self.assertEqual(res.status, "findings")
         self.assertFalse(res.changed)
-        self.assertEqual(res.returncode, 1)
-        self.assertEqual(res.findings, ("[WARN] job123: stale claimed execution",))
+        assert_attributes(self, res, returncode=1, findings=("[WARN] job123: stale claimed execution",))
 
         with patch(
             "omh.tui.watch_actions.subprocess.run",
             return_value=subprocess.CompletedProcess([], 0, stdout="All checks passed.\n", stderr=""),
         ):
             ok_res = client.execute("doctor", "default")
-        self.assertEqual(ok_res.status, "ok")
-        self.assertEqual(ok_res.findings, ())
+        assert_attributes(self, ok_res, status="ok", findings=())
 
     def test_timeout_returns_timed_out_status(self) -> None:
         client = WatchActions(self.root, environ=self.base_env)

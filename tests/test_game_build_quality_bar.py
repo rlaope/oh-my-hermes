@@ -10,7 +10,7 @@ console errors.
 
 from __future__ import annotations
 
-from _assertions import assert_contains
+from _assertions import assert_contains, assert_contains_at
 from pathlib import Path
 import unittest
 
@@ -51,8 +51,7 @@ class ObserveEachChangeTests(unittest.TestCase):
         ]
         self.assertEqual(len(lines), 1)
         self.assertIn("references/screenshot-loop.md", lines[0])
-        self.assertIn("During implementation", lines[0])
-        self.assertIn("Capture the affected state", lines[0])
+        assert_contains_at(self, lines, (0,), "During implementation", "Capture the affected state")
 
     def test_the_section_comes_before_the_loop(self) -> None:
         content = _reference(LOOP)
@@ -61,8 +60,7 @@ class ObserveEachChangeTests(unittest.TestCase):
         section = _unwrapped(content.split("## During implementation")[1].split("## The loop")[0])
         self.assertIn("default camera and each declared preset", section)
         self.assertIn("A batch of unseen edits compounds", section)
-        self.assertIn("does not replace the loop", section)
-        self.assertIn("1440/768/375", section)
+        assert_contains(self, section, "does not replace the loop", "1440/768/375")
 
 
 class PlayableCheckTests(unittest.TestCase):

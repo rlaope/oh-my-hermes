@@ -14,6 +14,7 @@ import unicodedata
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_attributes
 from _tui_lines import line_text, lines_text
 from omh.tui.composer import (
     CANCEL,
@@ -351,8 +352,7 @@ class NewlineAndSubmitTests(unittest.TestCase):
                 self.assertEqual(composer.handle(Key(ENTER, **{modifier: True})), ComposerAction(NONE))
                 typed(composer, "b")
                 # The backslash stays: only a plain Enter trades it for the newline.
-                self.assertEqual(composer.text, "a\\\nb")
-                self.assertEqual(composer.history, [])
+                assert_attributes(self, composer, text="a\\\nb", history=[])
 
     def test_ctrl_enter_submits_as_enter_does(self) -> None:
         for key in (Key(ENTER), Key(ENTER, ctrl=True)):
@@ -896,9 +896,7 @@ class VimCharSearchTests(_VimComposerCase):
         # a2b2c at 0: 2f holds pending at 0; final 2 lands 3
         composer = self.normal("a2b2c", 0, command="2f")
         self.assertTrue(composer.pending)
-        self.assertEqual(composer.caret, 0)
-        self.assertEqual(composer._prefix, "f")
-        self.assertEqual(composer._count, "2")
+        assert_attributes(self, composer, caret=0, _prefix="f", _count="2")
         composer.handle(Key(CHAR, "2"))
         self.assertEqual((composer.text, composer.caret, composer.normal), ("a2b2c", 3, True))
         self.cleared(composer)
@@ -1425,8 +1423,7 @@ class VimCharSearchTests(_VimComposerCase):
         composer = self.normal("xabcxabcx", 0, command="fx")
         composer.history = ["x---x---x"]
         composer.handle(Key(UP))
-        self.assertEqual(composer.text, "x---x---x")
-        self.assertEqual(composer._last_search, ("f", "x"))
+        assert_attributes(self, composer, text="x---x---x", _last_search=("f", "x"))
         self.assert_motion(composer, "0;", 4)
 
         # Count not retained

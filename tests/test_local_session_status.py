@@ -226,17 +226,14 @@ class LocalSessionStatusTests(unittest.TestCase):
         assert_fields(self, status, requested_model="qwen:7b", reported_model="group/qwen-v2")
         self.assertIs(status["model_match"], False)
         self.assertEqual(status["configured_context_tokens"], 32768)
-        self.assertEqual(status["reported_context_tokens"], 8192)
-        self.assertEqual(status["response_status"], "received")
+        assert_fields(self, status, reported_context_tokens=8192, response_status="received")
         self._respond(SimpleNamespace(model="qwen:7b", usage={"total_tokens": 27}))
         status = self._status()
         self.assertIs(status["model_match"], True)
         self.assertIsNone(status["reported_context_tokens"])
         self._respond({"usage": {"prompt_tokens": 1024}, "max_tokens": 4096})
         status = self._status()
-        self.assertIsNone(status["model_match"])
-        self.assertIsNone(status["reported_model"])
-        self.assertIsNone(status["reported_context_tokens"])
+        assert_each_field(self.assertIsNone, status, "model_match", "reported_model", "reported_context_tokens")
 
     def test_interrupted_request_stream_and_late_reply_do_not_reuse_an_earlier_result(self):
         self._respond({"model": "prior", "num_ctx": 1024})
@@ -267,8 +264,7 @@ class LocalSessionStatusTests(unittest.TestCase):
         self._respond({"model": "reviewer-actual"}, model="reviewer")
         status = self._status()
         self.assertEqual(status["last_edit_requested_model"], "editor")
-        self.assertEqual(status["last_edit_reported_model"], "editor-actual")
-        self.assertEqual(status["reported_model"], "reviewer-actual")
+        assert_fields(self, status, last_edit_reported_model="editor-actual", reported_model="reviewer-actual")
 
     def test_stale_execution_and_tool_callback_never_attribute_a_change_to_a_newer_model(self):
         old = dict(self._request(model="previous"), api_request_id="old")
@@ -358,8 +354,7 @@ class LocalSessionStatusTests(unittest.TestCase):
             self._respond({"model": label, "num_ctx": True}, model=label)
             status = self._status()
             self.assertIsNone(status["reported_model"])
-            self.assertIsNone(status["requested_model"])
-            self.assertIsNone(status["reported_context_tokens"])
+            assert_each_field(self.assertIsNone, status, "requested_model", "reported_context_tokens")
 
     def test_bounded_session_history_drops_oldest(self):
         self._request()

@@ -595,8 +595,7 @@ class NativeReviewContractTests(unittest.TestCase):
 
     def test_neither_shape_turns_raw_text_or_a_matched_shape_into_a_verdict(self) -> None:
         content = _flat(self._native())
-        self.assertIn("**Mining the raw text for a verdict.**", content)
-        self.assertIn("No verdict was observed", content)
+        assert_contains(self, content, "**Mining the raw text for a verdict.**", "No verdict was observed")
         self.assertIn("**Reading a matched shape as a verdict on the code.**", content)
         self.assertIn("`output_schema`", content)
 

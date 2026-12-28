@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_fields
+from _assertions import assert_contains, assert_fields
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
@@ -320,11 +320,9 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(executors[0]["model"]["icon_id"], "model.unknown")
             self.assertTrue(executors[0]["handoff"]["dispatchable"])
             self.assertEqual(executors[0]["handoff"]["dispatch_policy"], "ask_before_dispatch")
-            self.assertEqual(executors[0]["evidence"]["state"], "prepared_not_observed")
-            self.assertEqual(executors[0]["evidence"]["next_action"], "dispatch_to_executor")
-            self.assertEqual(
-                executors[0]["evidence"]["next_action_label"],
-                "dispatching to the selected coding agent",
+            assert_fields(self, executors, 0, "evidence",
+                state="prepared_not_observed", next_action="dispatch_to_executor",
+                next_action_label="dispatching to the selected coding agent",
             )
             self.assertNotIn("Codex", [agent["name"] for agent in hermes_agents])
             current = payload["current_external_coding_executor"]
@@ -387,8 +385,7 @@ class MenubarStatusTests(unittest.TestCase):
             stdout = assert_cli_clean(self, run_cli(_menubar_args(omh_home, hermes_home), output_json=False))
             self.assertTrue(stdout.startswith("OMH menu bar status\n"))
             self.assertIn("Summary\n", stdout)
-            self.assertIn("  Sessions: live 1 / total 2\n", stdout)
-            self.assertIn("  Processes: not observed\n", stdout)
+            assert_contains(self, stdout, "  Sessions: live 1 / total 2\n", "  Processes: not observed\n")
             self.assertIn("Sessions\n  Hermes session       Count\n  live                 1\n  total                2\n", stdout)
             self.assertIn(
                 "Models\n"

@@ -204,8 +204,7 @@ class PlanTests(unittest.TestCase):
                 plan = build_local_setup_plan([model], selected_model="custom-quant")
                 self.assertEqual(plan["preset"], expected)
                 self.assertEqual(plan["selection"]["model_basis"], "explicit")
-                self.assertEqual(plan["selection"]["preset_basis"], "estimated_params")
-                self.assertEqual(plan["selection"]["threshold_params_b"], 20)
+                assert_fields(self, plan, "selection", preset_basis="estimated_params", threshold_params_b=20)
                 self.assertEqual(plan["verification"]["active_model"], "not_observed")
 
     def test_explicit_model_and_preset_override_auto(self) -> None:

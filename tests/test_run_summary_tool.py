@@ -209,8 +209,7 @@ class RunSummaryToolTest(unittest.TestCase):
         db.close()
         result = self._call()
         self.assertEqual(result["models_used_scope"], "session_bound")
-        self.assertEqual(result["models_used"], ["gpt-5.6-sol", "glm-5.2-ultrafast"])
-        self.assertEqual(result["model_usage"], [])
+        assert_fields(self, result, models_used=["gpt-5.6-sol", "glm-5.2-ultrafast"], model_usage=[])
         self.assertIn("Session models (usage unknown):", result["summary_text"])
 
     def test_the_cache_line_shows_the_read_share_of_all_prompt_tokens(self):

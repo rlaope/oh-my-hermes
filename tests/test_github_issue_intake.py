@@ -8,7 +8,7 @@ observed), authority boundaries, and capability/awareness exposure.
 
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import assert_attributes, assert_contains, assert_excludes
 from dataclasses import replace
 import inspect
 import unittest
@@ -89,8 +89,7 @@ class CatalogDefinitionTests(unittest.TestCase):
         # Given/When: the catalog is loaded
         definition = _definition("github-issue-intake")
         # Then: the workflow keeps the canonical name, category, and exposure
-        self.assertEqual(definition.category, "github-ops")
-        self.assertEqual(definition.phase, "issue-intake")
+        assert_attributes(self, definition, category="github-ops", phase="issue-intake")
         exposure = skill_exposure_payload("github-issue-intake")
         self.assertEqual(exposure["exposure"], "workflow_skill")
         self.assertTrue(exposure["install_visibility"])
@@ -234,8 +233,7 @@ class DirectionCheckTests(unittest.TestCase):
         # Then: it carries type, user-visible problem, source summary, smallest
         # desired outcome, included/excluded scope, observed-vs-inferred
         # evidence, and duplicate status
-        self.assertEqual(check.report_type, "bug")
-        self.assertEqual(check.user_visible_problem, "omh setup fails on Windows.")
+        assert_attributes(self, check, report_type="bug", user_visible_problem="omh setup fails on Windows.")
         self.assertEqual(check.source_summary, "Public support-chat report of a Windows setup failure.")
         self.assertEqual(check.smallest_desired_outcome, artifact.desired_outcome)
         self.assertEqual(check.scope_included, artifact.scope_included)
@@ -403,8 +401,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
         intake, artifact = _prepared_artifact()
         # Then: intent, authority, and approval are recorded; nothing is observed
         self.assertEqual(artifact.schema, "github_issue_intake/v1")
-        self.assertEqual(artifact.intended_mutation, "create_issue")
-        self.assertEqual(artifact.repository, "rlaope/oh-my-hermes")
+        assert_attributes(self, artifact, intended_mutation="create_issue", repository="rlaope/oh-my-hermes")
         self.assertEqual(artifact.approval_authority, "public_reporter_scoped")
         self.assertEqual(artifact.confirmation_state, "pending")
         self.assertIsNone(artifact.observed_result)

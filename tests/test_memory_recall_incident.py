@@ -222,8 +222,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
                 # count corroborates it but is never relabelled as per-record evidence.
                 self.assertEqual(result['reason_code'], reason)
                 self.assertEqual(result['stage'], 'stale_expired_or_archived')
-                self.assertEqual(result['last_proven_stage'], 'stored')
-                self.assertEqual(result['evidence_basis'], 'local_inspection')
+                assert_fields(self, result, last_proven_stage='stored', evidence_basis='local_inspection')
                 self.assertEqual(result['evidence_surfaces']['live_prefetch_receipt'],
                                  {'status': 'observed', 'basis': 'canonical_1452_receipt_bound'})
                 self.assertEqual(result['configuration_identity']['receipt_id'], receipt['receipt_id'])
@@ -240,16 +239,13 @@ class MemoryRecallIncidentTests(unittest.TestCase):
         # Then: rendering and return are proven; host delivery and model use stay unknown.
         self.assertEqual(result['reason_code'], 'rendered_delivery_not_observed')
         self.assertEqual(result['stage'], 'rendered_delivery_not_observed')
-        self.assertEqual(result['last_proven_stage'], 'rendered')
-        self.assertEqual(result['evidence_basis'], 'live_prefetch_receipt')
+        assert_fields(self, result, last_proven_stage='rendered', evidence_basis='live_prefetch_receipt')
         assert_each_field(self.assertIsNone, result, 'delivery_observed', 'model_use_observed')
         _, omitted = self.selected_not_rendered()
         result = api.build_memory_recall_incident(self.paths, api.RecallIncidentRequest(
             record_id=omitted, session_id=SESSION, query=RELEASE_QUERY))
-        self.assertEqual(result['reason_code'], 'selected_not_rendered')
-        self.assertEqual(result['stage'], 'selected_not_rendered')
-        self.assertEqual(result['last_proven_stage'], 'selected')
-        self.assertEqual(result['evidence_basis'], 'live_prefetch_receipt')
+        assert_fields(self, result, reason_code='selected_not_rendered', stage='selected_not_rendered')
+        assert_fields(self, result, last_proven_stage='selected', evidence_basis='live_prefetch_receipt')
         # Delivered and used have no record-bound surface; only the synthetic oracle names them.
         for reason in ('delivered_model_use_unknown', 'used'):
             self.assertEqual(api.diagnose_synthetic_recall_stage(reason)['evidence_basis'], 'synthetic')
@@ -306,8 +302,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
 
                 self.assertEqual(result['reason_code'], reason)
                 self.assertEqual(result['stage'], stage)
-                self.assertEqual(result['last_proven_stage'], 'selected')
-                self.assertEqual(result['evidence_basis'], 'live_prefetch_receipt')
+                assert_fields(self, result, last_proven_stage='selected', evidence_basis='live_prefetch_receipt')
                 self.assertEqual(result['evidence_surfaces']['live_prefetch_receipt'],
                                  {'status': 'observed', 'basis': 'canonical_1452_receipt_bound'})
                 self.assertEqual(result['configuration_identity']['receipt_id'], receipt['receipt_id'])
@@ -405,8 +400,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
             record_id=omitted, session_id=SESSION, query=RELEASE_QUERY))
         # Then: provider evidence, no OMH correction, no mutation authority.
         self.assertEqual(result['stage'], 'selected_not_rendered')
-        self.assertEqual(result['fault_domain'], 'provider')
-        self.assertEqual(result['evidence_basis'], 'live_prefetch_receipt')
+        assert_fields(self, result, fault_domain='provider', evidence_basis='live_prefetch_receipt')
         assert_each_field(self.assertFalse, result, 'omh_correction_proposed', 'authorizes_mutation')
         self.assertEqual(result['remediation']['action'], 'inspect_provider_rendering')
         # An aggregate count beside the receipt still proves nothing about delivery.
@@ -488,8 +482,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
                     path.write_text(content)
                 result = api.build_memory_recall_incident(self.paths, request)
                 self.assertEqual(result['evidence_surfaces']['live_prefetch_receipt'], {'status': 'unavailable', 'basis': basis})
-                self.assertEqual(result['reason_code'], 'selected_live_evidence_unavailable')
-                self.assertEqual(result['stage'], 'unresolved')
+                assert_fields(self, result, reason_code='selected_live_evidence_unavailable', stage='unresolved')
                 self.assertNotIn('receipt_id', result['configuration_identity'])
 
     def test_delivery_classifier_uses_observations_not_stage_labels(self) -> None:

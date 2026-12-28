@@ -575,8 +575,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 printed = output.getvalue()
                 if restoring:
                     self.assertIn("OMH rollback complete", printed)
-                    self.assertIn("Oh-My-Hermes Rollback", printed)
-                    self.assertIn("Restored release: 2.0.2", printed)
+                    assert_contains(self, printed, "Oh-My-Hermes Rollback", "Restored release: 2.0.2")
                     self.assertNotIn("update complete", printed.lower())
                     self.assertNotIn("Installed release", printed)
                 else:
@@ -715,9 +714,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 else:
                     self.assertEqual(result["recovery"]["status"], "required")
                     self.assertEqual(result["recovery"].get("action"), "restore_failed")
-                    self.assertEqual(result["rollback"]["status"], "failed")
-                    self.assertEqual(result["rollback"]["restored"], "")
-                    self.assertEqual(result["rollback"]["reason"], "post failed")
+                    assert_fields(self, result, "rollback", status="failed", restored="", reason="post failed")
                     self.assertTrue(candidate.is_dir())
                     pending = _object(marker, "pending interrupted rollback")
                     self.assertIs(pending["restore_required"], True)

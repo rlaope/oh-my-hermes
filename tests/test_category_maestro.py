@@ -237,10 +237,8 @@ class CategoryMaestroResolverTests(unittest.TestCase):
 
     def test_explicit_category_selects_operator_chain_and_records_basis(self) -> None:
         route = resolve_model_route("codex", requested_category="ultrabrain", category_config=_CONFIG)
-        self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["provenance"], "category_chain_head")
-        self.assertEqual(route["catalog_kind"], "operator_category_config")
+        assert_fields(self, route, selected_model="gpt-5.6-sol", selected_reasoning_effort="xhigh")
+        assert_fields(self, route, provenance="category_chain_head", catalog_kind="operator_category_config")
         self.assertEqual(route["catalog_fingerprint"]["digest"], "feedfacefeedface")
         stages = [entry["stage"] for entry in route["attempted"]]
         self.assertIn("category_config", stages)
@@ -251,8 +249,7 @@ class CategoryMaestroResolverTests(unittest.TestCase):
         # dropped as a repeat; the tail is not overridden.
         route = resolve_model_route("codex", role="brain", category_config=_CONFIG)
         self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["provenance"], "role_chain_head")
+        assert_fields(self, route, selected_reasoning_effort="xhigh", provenance="role_chain_head")
         chain_models = [entry["model_id"] for entry in route["chain"]]
         # The overridden head, then the built-in unspecified-low tail.
         self.assertEqual(chain_models, ["gpt-5.6-sol", "gpt-6.2-sol"])
@@ -325,8 +322,7 @@ class CategoryMaestroFanoutTests(unittest.TestCase):
         )
         route = contract["units"][0]["handoff"]["model_route"]
         self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["catalog_kind"], "operator_category_config")
+        assert_fields(self, route, selected_reasoning_effort="xhigh", catalog_kind="operator_category_config")
 
     def test_unit_category_routes_the_builtin_chain_without_config(self) -> None:
         contract = build_fanout_contract(

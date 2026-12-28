@@ -180,8 +180,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             active_models=[_OPUS],
         )
 
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "recommendation_chain_head")
+        assert_fields(self, route, status="routed", provenance="recommendation_chain_head")
         self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(
             [entry["model_id"] for entry in route["chain"]],
@@ -257,8 +256,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             active_models=[_OPUS],
         )
 
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "recommendation_chain_head")
+        assert_fields(self, route, status="routed", provenance="recommendation_chain_head")
         self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
@@ -422,8 +420,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             with self.subTest(**kwargs):
                 route = resolve_model_route("hermes", active_models=[_KIMI], **kwargs)
                 self.assertEqual(route["selected_model"], "apitopia/kimi-k3.1-pro")
-                self.assertEqual(route["selected_reasoning_effort"], "high")
-                self.assertEqual(route["category"], "deep")
+                assert_fields(self, route, selected_reasoning_effort="high", category="deep")
 
     def test_a_non_generative_ultrabrain_candidate_does_not_stop_the_step(self) -> None:
         overrides = {
@@ -445,8 +442,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             "hermes", role="brain", active_models=[jev, _OPUS], recommendation_overrides=overrides
         )
         self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
-        self.assertEqual(route["selected_reasoning_effort"], "high")
-        self.assertEqual(route["category"], "deep")
+        assert_fields(self, route, selected_reasoning_effort="high", category="deep")
 
     def test_requested_category_is_never_widened(self) -> None:
         sol = _active("gpt-6.2-sol", "openai-codex", "gpt")
@@ -480,8 +476,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             "hermes", role="brain", active_models=[_OPUS], recommendation_overrides=overrides
         )
         self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
-        self.assertEqual(route["selected_reasoning_effort"], "medium")
+        assert_fields(self, route, selected_model="ccapi/claude-opus-5-6", selected_reasoning_effort="medium")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         self.assertEqual(route["category"], "ultrabrain")
         self.assertEqual(
@@ -500,8 +495,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         haiku = _active("claude-haiku-5-5", "ccapi", "claude")
         research = resolve_model_route("hermes", role="research", active_models=[haiku, _OPUS])
         self.assertEqual(research["selected_model"], "ccapi/claude-opus-5-6")
-        self.assertEqual(research["selected_reasoning_effort"], "medium")
-        self.assertEqual(research["category"], "unspecified-low")
+        assert_fields(self, research, selected_reasoning_effort="medium", category="unspecified-low")
         self.assertEqual(research["recommendation"]["source"], "last_resort_chain")
         self.assertEqual(
             [entry["stage"] + ":" + entry["outcome"] for entry in research["attempted"]],

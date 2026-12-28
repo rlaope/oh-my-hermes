@@ -4,7 +4,7 @@ from dataclasses import replace
 import json
 import unittest
 
-from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 from _cli_harness import run_cli
 from omh.quality.routing_precision import build_routing_precision_demo, routing_precision_errors
 from omh.routing import recommend as recommend_module
@@ -59,8 +59,7 @@ class RoutingPrecisionTests(unittest.TestCase):
         ):
             self.assertEqual(cases[case_id]["observed"]["next_action"], "answer_directly", case_id)
         for case in cases.values():
-            self.assertFalse(case["observed"]["overrouted"])
-            self.assertFalse(case["observed"]["catalog_picker_opened"])
+            assert_each_field(self.assertFalse, case, "overrouted", "catalog_picker_opened", path=("observed",))
             # Negative controls stay out of the way as a plain fallback.
             # `clarify` is accepted only for controls that expect the
             # clarification path (the unnamed-CLI paraphrase control), so a
@@ -404,13 +403,11 @@ class TrivialMessageGuardTests(unittest.TestCase):
                 case = interventions[case_id]
                 self.assertTrue(case["passed"])
                 self.assertEqual(case["observed"]["route_action"], "clarify")
-                self.assertEqual(case["observed"]["route_confidence"], "medium")
-                self.assertEqual(case["observed"]["route_workflow"], "oh-my-hermes")
+                assert_fields(self, case, "observed", route_confidence="medium", route_workflow="oh-my-hermes")
                 self.assertEqual(case["expected"]["confidence"], "medium")
         english = interventions["keep-monitoring-opens-automation-blueprint"]["observed"]
         self.assertEqual(english["route_action"], "dispatch")
-        self.assertEqual(english["route_confidence"], "high")
-        self.assertEqual(english["route_workflow"], "automation-blueprint")
+        assert_fields(self, english, route_confidence="high", route_workflow="automation-blueprint")
 
         # And: the same zh phrase crosses the tier on segmentation alone --
         # bare it dispatches, inside a question it clarifies.

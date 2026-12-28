@@ -394,8 +394,7 @@ class DefineTests(unittest.TestCase):
             result = call(action="define", run="feat", nodes=nodes)
         self.assertEqual(result["status"], "ok", result)
         self.assertIn("missing_markers:a:DELIVERABLE,SCOPE,VERIFY,STOP_WHEN", result["lint"])
-        self.assertIn("no_verification_node", result["lint"])
-        self.assertIn("ultrabrain_more_than_once", result["lint"])
+        assert_contains_at(self, result, ("lint",), "no_verification_node", "ultrabrain_more_than_once")
         with homes():
             deep = call(action="define", run="deep", nodes=[node("a", category="deep"), node("b", category="deep-work")])
         self.assertIn("all_nodes_deep", deep["lint"])
@@ -1915,8 +1914,7 @@ class OneShotBudgetTests(unittest.TestCase):
             defined = call(action="define", run="feat", nodes=[node("a"), node("b")])
         self.assertEqual((refused["status"], refused["reason"]), ("refused", "oneshot_budget_exceeded"), refused)
         self.assertIn("at most 2 nodes", refused["say"])
-        self.assertIn("delegation.oneshot_max_children is 3", refused["say"])
-        self.assertIn("already started 1", refused["say"])
+        assert_contains_at(self, refused, ("say",), "delegation.oneshot_max_children is 3", "already started 1")
         self.assertEqual(defined["status"], "ok", defined)
         self.assertEqual(tasks_in(defined), 2)
         self.assertEqual(defined["slots"]["oneshot"], {"limit": 3, "spent": 1, "remaining": 2})
@@ -2408,8 +2406,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(still[0]["subagent_id"], "sa-api")
         self.assertIn("open_for_s", still[0])
         self.assertIn("api as subagent sa-api", result["say"])
-        self.assertIn("delegate_task action=stop", result["say"])
-        self.assertIn("never settles them", result["say"])
+        assert_contains_at(self, result, ("say",), "delegate_task action=stop", "never settles them")
 
     def test_a_repeated_cancel_still_names_the_running_child(self) -> None:
         with homes(with_slots=True) as home:

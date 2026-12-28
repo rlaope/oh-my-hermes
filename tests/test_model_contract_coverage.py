@@ -181,8 +181,7 @@ class CoverageMatrixTests(unittest.TestCase):
         generative = rows["gpt-6-astra"]["dimensions"]
         self.assertEqual(jev["data_handling"]["status"], generative["data_handling"]["status"])
         self.assertEqual(jev["calibration"]["status"], "covered")
-        self.assertEqual(jev["calibration"]["high_effort"], "family_or_generic")
-        self.assertEqual(jev["calibration"]["composition"], "family_or_generic")
+        assert_fields(self, jev, "calibration", high_effort="family_or_generic", composition="family_or_generic")
 
     def test_astra_catalog_reports_exact_declared_and_unknown_rows_by_dimension(self) -> None:
         inventory = _inventory(

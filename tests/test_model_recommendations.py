@@ -389,8 +389,7 @@ class RecommendationCatalogTests(unittest.TestCase):
             for chain in catalog[section].values():
                 for candidate in chain:
                     self.assertTrue(candidate["model_family"])
-                    self.assertTrue(candidate["preferred_provider_families"])
-                    self.assertTrue(candidate["reasoning"])
+                    assert_each_field(self.assertTrue, candidate, "preferred_provider_families", "reasoning")
                     self.assertEqual(candidate["recommendation_source"], "shipped_editorial")
 
     def test_google_ai_ultra_plan_models_never_close_a_chain(self) -> None:
@@ -573,10 +572,8 @@ class RecommendationResolverTests(unittest.TestCase):
         projection = route["projection"]
         assert_fields(self, projection, kind="hermes_native_binding", alias="main")
         # `main` leads with GPT-6.2 Sol, absent here; Opus 5.6 is next.
-        self.assertEqual(projection["provider"], "ccapi")
-        self.assertEqual(projection["model_id"], "claude-opus-5-6")
-        self.assertEqual(projection["binding"], "ccapi/claude-opus-5-6")
-        self.assertEqual(projection["apply_state"], "approval_required")
+        assert_fields(self, projection, provider="ccapi", model_id="claude-opus-5-6")
+        assert_fields(self, projection, binding="ccapi/claude-opus-5-6", apply_state="approval_required")
         self.assertNotIn("providers", projection)
         self.assertNotIn("credentials", serialize_recommendation_payload(route).casefold())
 

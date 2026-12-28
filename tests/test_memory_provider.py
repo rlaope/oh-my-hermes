@@ -180,8 +180,7 @@ class RenderTests(unittest.TestCase):
             selection = select_memory_blocks((block,), omh_home=home)
             rendered = render_memory_blocks([block], evaluations=selection.evaluations)
             self.assertIn("<memory_blocks>", rendered)
-            self.assertIn("chars_current=3 chars_limit=100", rendered)
-            self.assertIn("<value>abc</value>", rendered)
+            assert_contains(self, rendered, "chars_current=3 chars_limit=100", "<value>abc</value>")
 
     def test_an_empty_store_renders_nothing_at_all(self) -> None:
         self.assertEqual(render_memory_blocks([]), "")
@@ -848,13 +847,11 @@ class CompactionCaptureTests(unittest.TestCase):
             provider.on_turn_start(2, "carry on with the migration")
             pack = provider.prefetch("carry on with the migration")
             section = pack[pack.index("<memory_consolidation") :]
-            self.assertIn('trigger="compaction"', section)
-            self.assertIn("12 message(s) went into that summary.", section)
+            assert_contains(self, section, 'trigger="compaction"', "12 message(s) went into that summary.")
             self.assertIn("Constraints &amp; Preferences", section)
             # Task-scoped technical decisions stay out; carried-forward items are not re-asked.
             self.assertNotIn("Key Decisions", section)
-            self.assertIn("not already captured in this conversation", section)
-            self.assertIn("already_remembered", section)
+            assert_contains(self, section, "not already captured in this conversation", "already_remembered")
             self.assertIn('one omh_memory(action="capture") call per fact', section)
             self.assertNotIn("one bounded line each", section)
             self.assertLessEqual(len(section), CONSOLIDATION_RENDER_BUDGET_CHARS)
@@ -1421,8 +1418,7 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
             self.assertEqual(check["severity"], "ok")
             self.assertNotIn("due", check["message"])
             self.assertIn("Hermes memory is full", check["message"])
-            self.assertIn("reclaimable_chars=0", check["message"])
-            self.assertIn("shorten or remove an entry", check["message"])
+            assert_contains_at(self, check, ("message",), "reclaimable_chars=0", "shorten or remove an entry")
 
     def test_a_user_md_only_brief_is_not_described_by_memory_md_numbers(self) -> None:
         with temporary_root() as root:
@@ -2731,8 +2727,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
 
             pack = self._provider(root).prefetch("release")
             self.assertIn("<memory_records>", pack)
-            self.assertIn("Release cuts run the Cut Release workflow first.", pack)
-            self.assertIn('type="procedure"', pack)
+            assert_contains(self, pack, "Release cuts run the Cut Release workflow first.", 'type="procedure"')
             assert_excludes(self, pack, "nobody reviewed", "reviewer said no")
 
     def test_many_admitted_records_stay_bounded_in_prefetch_and_status(self) -> None:
@@ -3003,8 +2998,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             # Durable facts move into OMH through the model's own capture call;
             # Hermes memory is trimmed only through Hermes' own tool.
             self.assertIn('omh_memory(action="capture")', pack)
-            self.assertIn("Hermes' own memory tool", pack)
-            self.assertIn("tell the user in one short line", pack)
+            assert_contains(self, pack, "Hermes' own memory tool", "tell the user in one short line")
             # A brief is a request, not recalled memory: no indicator at all.
             self.assertIsNone(provider.recall_status())
             # With one real memory beside it, the count is that memory alone.

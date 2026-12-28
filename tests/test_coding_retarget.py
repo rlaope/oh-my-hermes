@@ -313,8 +313,7 @@ class CapabilityDeltaTests(unittest.TestCase):
         # The requirement itself is created by the owner change: an
         # external-executor owner never had to carry the workflow locally.
         self.assertEqual(delta["required_by_owner_change"], ["local_workflow"])
-        self.assertEqual(delta["unsupported"], ["local_workflow"])
-        self.assertEqual(delta["to_verdict"], "blocked")
+        assert_fields(self, delta, unsupported=["local_workflow"], to_verdict="blocked")
         self.assertIn("local_workflow", delta["statement"])
         self.assertEqual(record["next_action"], "confirm_owner_capability_gap")
         self.assertIn("local_workflow", record["reason"])

@@ -264,10 +264,8 @@ class FanoutIdentityContractTest(unittest.TestCase):
         route = units["impl"]["handoff"]["model_route"]
         self.assertEqual(route["identity_id"], "script-coding")
         self.assertEqual(route["identity_fingerprint"]["digest"], "abcd1234abcd1234")
-        self.assertEqual(route["selected_model"], "deepseek-flash")
-        self.assertEqual(route["selected_reasoning_effort"], "low")
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
-        self.assertEqual(route["provenance"], "identity_chain_head")
+        assert_fields(self, route, selected_model="deepseek-flash", selected_reasoning_effort="low")
+        assert_fields(self, route, catalog_kind="user_identity_config", provenance="identity_chain_head")
         self.assertIn("claim_boundary", route)
         self.assertNotIn("Implement small scripts", json.dumps(contract))
         self.assertNotIn("model_route", units["docs"]["handoff"])
@@ -413,8 +411,7 @@ class CodingDelegationIdentityTest(unittest.TestCase):
         )
         route = payload["model_route"]
         self.assertEqual(route["selected_model"], "custom-model")
-        self.assertEqual(route["provenance"], "request_named_model")
-        self.assertEqual(route["identity_id"], "script-coding")
+        assert_fields(self, route, provenance="request_named_model", identity_id="script-coding")
 
 
 class IdentityRouteProvenanceTest(unittest.TestCase):
@@ -825,9 +822,7 @@ class DelegateRouteIdentityProfileRoutesBackendTest(unittest.TestCase):
                 session_id="host-session",
             )
         )
-        self.assertEqual(result["status"], "not_applied")
-        self.assertEqual(result["reason"], "profile_routes_backend")
-        self.assertEqual(result["identity"], "review")
+        assert_fields(self, result, status="not_applied", reason="profile_routes_backend", identity="review")
         self.assertEqual(result["profiles"], ["coder", "researcher"])
         self.assertEqual(
             (self.homes.hermes / "config.yaml").read_text(encoding="utf-8"),

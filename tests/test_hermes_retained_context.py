@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from typing import Literal, assert_never
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_homes
 from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
@@ -25,8 +26,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_retained_context/v1")
-        self.assertEqual(payload["status"], "ready")
+        assert_fields(self, payload, schema_version="hermes_retained_context/v1", status="ready")
         self.assertEqual(payload["source_basis"]["source_repo"], "NousResearch/hermes-agent")
         self.assertEqual(payload["source_basis"]["readiness_basis_version"], "hermes_agent_source_basis/v1")
         self.assertIn("refresh_policy", payload["source_basis"])
@@ -45,8 +45,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertEqual(channels["omh_loop_artifacts"]["status"], "available")
         self.assertEqual(channels["external_knowledge_store"]["status"], "available")
         self.assertEqual(payload["summary"]["available_channels"], 9)
-        self.assertEqual(payload["summary"]["external_knowledge_channels"], 1)
-        self.assertEqual(payload["summary"]["uncategorized_channels"], 0)
+        assert_fields(self, payload, "summary", external_knowledge_channels=1, uncategorized_channels=0)
         self.assertEqual(
             payload["summary"]["total_channels"],
             payload["summary"]["hermes_native_channels"]
@@ -67,8 +66,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_retained_context/v1")
-        self.assertEqual(payload["status"], "needs_setup")
+        assert_fields(self, payload, schema_version="hermes_retained_context/v1", status="needs_setup")
         channels = {channel["id"]: channel for channel in payload["channels"]}
         self.assertEqual(channels["hermes_config"]["status"], "missing")
         self.assertEqual(channels["hermes_memory_provider"]["status"], "unknown")

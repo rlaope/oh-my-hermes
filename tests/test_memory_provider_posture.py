@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_root
 from _cli_harness import run_cli
 
@@ -78,8 +79,7 @@ class MemoryProviderPostureShapeTests(unittest.TestCase):
                     self.assertIn(field["status"], _STATUSES)
                     self.assertIn("evidence_class", field)
         self.assertEqual(posture["schema_version"], "memory_provider_posture/v1")
-        self.assertEqual(posture["state"], "prepared_not_observed")
-        self.assertEqual(posture["storage_boundary"], "hosted_api")
+        assert_fields(self, posture, state="prepared_not_observed", storage_boundary="hosted_api")
 
     def test_an_unsupplied_dimension_stays_unknown_instead_of_inheriting_a_default(self) -> None:
         posture = _posture()
@@ -185,10 +185,8 @@ class MemoryProviderPostureEvidenceTests(unittest.TestCase):
         posture = _posture(payload)
 
         export = posture["lifecycle_operations"]["export"]
-        self.assertEqual(export["status"], "ready")
-        self.assertEqual(export["evidence_class"], "observed_trial_receipt")
-        self.assertEqual(export["observed_receipt_id"], "trial-1")
-        self.assertEqual(export["observed_scope"], "user")
+        assert_fields(self, export, status="ready", evidence_class="observed_trial_receipt")
+        assert_fields(self, export, observed_receipt_id="trial-1", observed_scope="user")
         self.assertEqual(posture["lifecycle_operations"]["import"]["status"], "unknown")
         self.assertEqual(posture["rejected_trials"], [])
 

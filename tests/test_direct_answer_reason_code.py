@@ -15,6 +15,7 @@ import sys
 import unittest
 from pathlib import Path
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
 
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
@@ -217,8 +218,7 @@ class PredicatesReadTheCodeTest(unittest.TestCase):
                     route = payload["route"]
                     self.assertEqual(payload["chat_response"]["kind"], "clarification")
                     self.assertEqual(payload["chat_response"]["state"]["lookup_kind"], "direct_answer")
-                    self.assertEqual(route["action"], "fallback")
-                    self.assertEqual(route["reason_code"], "host_command_turn")
+                    assert_fields(self, route, action="fallback", reason_code="host_command_turn")
                     self.assertEqual(route["route_decision"]["reason_code"], "host_command_turn")
                     # The same body typed by a person still gets its OMH card.
                     typed = contract.build_chat_interaction_payload(body, source="discord")
@@ -336,8 +336,7 @@ class CardKindsDegradeSafelyTest(unittest.TestCase):
                     rendered = self.shim._render_route_hint(source, payload)
                     self.assertEqual(rendered["response"]["kind"], kind)
                     self.assertEqual(rendered["response"]["headline"], "[omh] no workflow needed.")
-                    self.assertEqual(rendered["actions"], [])
-                    self.assertEqual(rendered["next_action"], "answer_directly")
+                    assert_fields(self, rendered, actions=[], next_action="answer_directly")
                     self.assertEqual(rendered["usage_trace"]["visible_prefix"], "[omh] route_hint")
 
     def test_the_platform_renderers_fall_back_to_a_plain_chat_card(self) -> None:
@@ -349,8 +348,7 @@ class CardKindsDegradeSafelyTest(unittest.TestCase):
                     self.assertEqual(rendered["response_kind"], kind)
                     self.assertEqual(rendered["render_kind"], "chat_response")
                     self.assertEqual(rendered["headline"], "[omh] no workflow needed.")
-                    self.assertEqual(rendered["actions"], [])
-                    self.assertEqual(rendered["render_warnings"], [])
+                    assert_fields(self, rendered, actions=[], render_warnings=[])
 
 
 if __name__ == "__main__":

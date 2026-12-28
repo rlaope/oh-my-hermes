@@ -21,6 +21,7 @@ pointed at that, including the ones that look like style checks:
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import re
 import unittest
 from pathlib import Path
@@ -66,9 +67,7 @@ class TheWireSideDidNotMoveTests(unittest.TestCase):
         # rename what a wrapper parses.
         states = _usage_evidence_states()
         self.assertIn("prepared_not_observed", states)
-        self.assertIn("routing_not_execution", states)
-        self.assertIn("observed_partial", states)
-        self.assertIn("observed_reportable", states)
+        assert_contains(self, states, "routing_not_execution", "observed_partial", "observed_reportable")
 
     def test_the_closed_status_vocabulary_still_ships_verbatim(self) -> None:
         self.assertEqual(
@@ -182,8 +181,7 @@ class ReadyIsRefusedByTheProjectsOwnGuardTests(unittest.TestCase):
         # The owner asked for `ready`. It lives where it cannot be read as an
         # achievement: a sentence that says nothing has happened yet.
         prose = CONFIDENCE_PROSE[CONFIDENCE_NOT_RUN]
-        self.assertIn("ready to run", prose)
-        self.assertIn("nothing has run yet", prose)
+        assert_contains(self, prose, "ready to run", "nothing has run yet")
 
 
 class PhaseAxisCannotAssertActivityTests(unittest.TestCase):

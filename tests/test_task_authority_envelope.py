@@ -170,8 +170,7 @@ class TaskAuthorityEnvelopeMinimalityTests(unittest.TestCase):
         for never in ("merge", "external_posting", "pr_creation", "pr_revision", "release_note_work"):
             self.assertIn(never, envelope["blocked_actions"])
         self.assertEqual(envelope["merge_authority"], "disabled")
-        self.assertEqual(envelope["external_action_authority"], "prepare_only")
-        self.assertEqual(envelope["mutation_rights"], ["repo_edit"])
+        assert_fields(self, envelope, external_action_authority="prepare_only", mutation_rights=["repo_edit"])
         self.assertLessEqual(set(envelope["mutation_rights"]), set(MUTATING_ACTIONS))
 
     def test_every_exclusion_is_explained(self) -> None:
@@ -594,8 +593,7 @@ class SafetyDenialTests(unittest.TestCase):
         )
         envelope = _envelope_of(payload)
         self.assertEqual(envelope["permission_profile"], "observe_only")
-        self.assertEqual(envelope["allowed_actions"], ["planning", "research"])
-        self.assertEqual(envelope["mutation_rights"], [])
+        assert_fields(self, envelope, allowed_actions=["planning", "research"], mutation_rights=[])
         reasons = {entry["action"]: entry["reason_code"] for entry in envelope["exclusions"]}
         for withdrawn in ("executor_dispatch", "executor_handoff", "repo_edit"):
             self.assertEqual(reasons[withdrawn], "safety_preflight_denied")

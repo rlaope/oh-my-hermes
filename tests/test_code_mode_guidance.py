@@ -7,6 +7,7 @@ results, already-annotated results, already-served sessions — passes through
 untouched (None), because the seam replaces the result the model reads.
 """
 
+from _assertions import assert_contains, assert_fields
 import json
 import unittest
 
@@ -47,9 +48,7 @@ class GuidanceTextTest(unittest.TestCase):
 
     def test_names_the_failure_modes_it_guards(self):
         text = code_mode_guidance_text()
-        self.assertIn("exit_code 0 is not verified success", text)
-        self.assertIn("Never swallow failures", text)
-        self.assertIn("dry run", text)
+        assert_contains(self, text, "exit_code 0 is not verified success", "Never swallow failures", "dry run")
 
     def test_stays_bounded(self):
         self.assertLess(len(code_mode_guidance_text()), 1200)
@@ -69,8 +68,7 @@ class AnnotateExecuteCodeResultTest(unittest.TestCase):
         parsed = json.loads(annotated)
         self.assertEqual(parsed[CODE_MODE_GUIDANCE_KEY], code_mode_guidance_text())
         # Original result fields survive untouched.
-        self.assertEqual(parsed["exit_code"], 0)
-        self.assertEqual(parsed["output"], "12 rows\n")
+        assert_fields(self, parsed, exit_code=0, output="12 rows\n")
 
     def test_second_result_of_the_same_session_passes_through(self):
         annotate_execute_code_result(

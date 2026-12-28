@@ -181,5 +181,4 @@ class DesignStudyTests(unittest.TestCase):
                     self.assertEqual(COLOR_METHODS in ref, name in {"frontend", "show-reel", "data-analysis"})
                     if name in {"visual-qa", "ai-slop-cleaner"}:
                         self.assertIn("negation, deadlines and exceptions", ref)
-                        self.assertIn("without hue", ref)
-                        self.assertIn("omh design contrast", ref)
+                        assert_contains(self, ref, "without hue", "omh design contrast")

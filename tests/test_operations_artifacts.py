@@ -46,8 +46,7 @@ class OperationsArtifactTests(unittest.TestCase):
         )
 
         self.assertEqual(blueprint["schema_version"], "prepared_native_blueprint/v1")
-        self.assertEqual(blueprint["kind"], "scheduled-ops-blueprint")
-        self.assertEqual(blueprint["observation_status"], "prepared")
+        assert_fields(self, blueprint, kind="scheduled-ops-blueprint", observation_status="prepared")
         self.assertEqual(blueprint["projection"]["authority"], "projection_only")
         self.assertEqual(blueprint["schedule_intent"]["cadence"], "daily")
         self.assertEqual(blueprint["delivery_intent"]["surfaces"], ["slack"])
@@ -162,8 +161,7 @@ class OperationsArtifactTests(unittest.TestCase):
         )
 
         self.assertEqual(plan["schema_version"], "research_department_plan/v1")
-        self.assertEqual(plan["kind"], "research-department-workflow")
-        self.assertEqual(plan["observation_status"], "prepared")
+        assert_fields(self, plan, kind="research-department-workflow", observation_status="prepared")
         self.assertEqual(plan["projection"]["authority"], "projection_only")
         self.assertEqual([role["role"] for role in plan["roles"]], ["scout", "analyst", "briefer"])
         self.assertEqual(plan["cadence_intent"]["cadence"], "daily")

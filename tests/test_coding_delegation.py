@@ -425,8 +425,7 @@ class HermesNativeModelBindingTests(unittest.TestCase):
         payload = self._hermes_payload(recommendation)
 
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
-        self.assertEqual(binding["status"], "owner_default")
-        self.assertEqual(binding["next_action"], "use_hermes_default_model")
+        assert_fields(self, binding, status="owner_default", next_action="use_hermes_default_model")
         self.assertEqual(binding["inactive_candidates"], ["gemini-3.1-pro"])
         assert_excludes(self, binding, "kanban_task_override", "delegate_task_override")
 
@@ -464,8 +463,7 @@ class DelegationContinuityBlockTests(unittest.TestCase):
         )
         block = payload["delegation_continuity"]
         self.assertEqual(block["schema_version"], "omh_delegation_continuity/v1")
-        self.assertEqual(block["obligation"], "merge")
-        self.assertEqual(block["overall_outcome_state"], "open")
+        assert_fields(self, block, obligation="merge", overall_outcome_state="open")
         self.assertIs(block["subtask_is_not_goal"], True)
         self.assertEqual(block["durable_record"]["kind"], "goal_ledger")
         self.assertTrue(block["durable_record"]["goal_id"])

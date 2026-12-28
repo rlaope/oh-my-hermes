@@ -332,8 +332,7 @@ class CostReceiptTest(unittest.TestCase):
         self.assertEqual(fanout["count"], 4)
         self.assertAlmostEqual(fanout["cost_usd"], 0.15)
         self.assertEqual(fanout["priced_tokens"], 49_000)
-        self.assertEqual(fanout["unpriced_tokens"], 25_000)
-        self.assertEqual(fanout["cost_bases"], ["Hermes estimated", "executor reported"])
+        assert_fields(self, fanout, unpriced_tokens=25_000, cost_bases=["Hermes estimated", "executor reported"])
 
     def test_records_with_no_usage_are_missing_not_zero(self) -> None:
         missing = {item["id"]: item["reason"] for item in self._receipt()["missing"]}

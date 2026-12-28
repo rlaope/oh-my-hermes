@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_project_from_name
 import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_json
@@ -118,8 +119,7 @@ class MemoryLifecycleTests(unittest.TestCase):
         before = lifecycle_replay_status(record, now=NOW + timedelta(days=7) - timedelta(microseconds=1))
         boundary = lifecycle_replay_status(record, now=NOW + timedelta(days=7))
         self.assertTrue(before["replay_eligible"])
-        self.assertEqual(boundary["reason_code"], "expired_volatile")
-        self.assertEqual(boundary["record_id"], "mem-boundary")
+        assert_fields(self, boundary, reason_code="expired_volatile", record_id="mem-boundary")
         self.assertNotIn("summary", json.dumps(boundary))
         for ttl in (1, 7):
             self.assertEqual(governance.build_retention("volatile", record_type="fact", admitted_at=NOW, ttl_days=ttl)["ttl_days"], ttl)
@@ -416,8 +416,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             result = json.loads((paths.memory_dir / "index.json").read_text())
             self.assertEqual(result["record_files"][0]["path"], "records/mem-two.json")
             self.assertEqual(result["record_files"][1], ["records/mem-two.json"])
-            self.assertEqual(result["record_files"][2]["mixed"]["paths"], ["records/mem-two.json"])
-            self.assertEqual(result["record_files"][2]["mixed"]["state"], "keep")
+            assert_fields(self, result, "record_files", 2, "mixed", paths=["records/mem-two.json"], state="keep")
             self.assertEqual(result["record_files"][2]["unrelated"], {"nested": [{"value": "keep"}]})
             self.assertNotIn("mem-one", result["records"])
             self.assertEqual(result["records"]["mem-two"], {"nested": ["keep"]})
@@ -500,8 +499,7 @@ class MemoryLifecycleTests(unittest.TestCase):
             resumed = apply_memory_correction(paths, plan, transaction_executor=execute_memory_lifecycle)
             completed_record = json.loads(operation_path.read_text())
             self.assertTrue(resumed["applied"])
-            self.assertEqual(completed_record["state"], "completed")
-            self.assertEqual(completed_record["recovery_count"], 1)
+            assert_fields(self, completed_record, state="completed", recovery_count=1)
             self.assertEqual(
                 {outcome["target_id"] for outcome in resumed["receipt"]["outcomes"]},
                 {mutation.target_id for mutation in plan.mutations},

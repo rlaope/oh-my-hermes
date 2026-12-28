@@ -337,8 +337,7 @@ class CleanupPreviewExplainsEveryEntryTests(unittest.TestCase):
                     # to hold, so the reader can check the projection's work.
                     reason = str(record["cleanup_reason"])
                     self.assertIn("superseded by", reason)
-                    self.assertIn("no local artifact references it", reason)
-                    self.assertIn("retention window ended", reason)
+                    assert_contains(self, reason, "no local artifact references it", "retention window ended")
 
     def test_an_entry_with_no_eligibility_reason_fails_validation(self) -> None:
         with temporary_project_from_name(_paths) as paths:

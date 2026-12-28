@@ -217,8 +217,7 @@ class DeepInterviewProtocolTest(unittest.TestCase):
     def test_stop_rules_cover_resolution_explicit_stop_and_budget(self) -> None:
         body = _skill_body()
         self.assertIn("**Stop rules — the first match ends the interview.**", body)
-        self.assertIn("**All three dimensions resolved.**", body)
-        self.assertIn("**The user asks to stop.**", body)
+        assert_contains(self, body, "**All three dimensions resolved.**", "**The user asks to stop.**")
         self.assertIn(f"**Budget reached at Round {DEEP_INTERVIEW_MAX_ROUNDS}.**", body)
 
     def test_explicit_stop_is_honored_at_any_round(self) -> None:

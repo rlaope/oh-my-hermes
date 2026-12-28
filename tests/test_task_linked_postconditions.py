@@ -14,7 +14,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_fields
+from _assertions import assert_each_field, assert_fields
 from _fanout_fixtures import _commit_all, _git, _prompted_sidecar, _ready, _write
 import _load_local_omh  # noqa: F401
 
@@ -246,18 +246,15 @@ class DispatcherTests(unittest.TestCase):
 
         linked = core["task_linked_postcondition"]
         self.assertEqual(linked["status"], "tests_selected")
-        self.assertEqual(linked["changed_paths"], ["pkg/mod.py"])
-        self.assertEqual(linked["selected_test_paths"], ["tests/test_mod.py"])
+        assert_fields(self, linked, changed_paths=["pkg/mod.py"], selected_test_paths=["tests/test_mod.py"])
         self.assertEqual(
             [(row["command"], row["status"]) for row in core["verification_checks"]],
             [(_PASSING_COMMAND, "passed"), (linked["command"], "failed")],
         )
         self.assertEqual(core["verification_checks"][1]["observed_by"], "dispatcher")
         self.assertEqual(core["verification_status"], "failed")
-        self.assertEqual(core["unit_state"], "failed")
-        self.assertEqual(core["unit_state_reason"], "verification_failed")
-        self.assertFalse(core["unit_verification_observed"])
-        self.assertFalse(core["integration_ready"])
+        assert_fields(self, core, unit_state="failed", unit_state_reason="verification_failed")
+        assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
         self.assertFalse(_unit_verification_is_observed(paths, core["run_ref"]))
 
     def test_a_passing_task_linked_test_lets_the_unit_verify(self) -> None:

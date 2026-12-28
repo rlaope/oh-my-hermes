@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _platform_support import requires_posix, requires_posix_permissions, requires_symlinks
@@ -414,8 +415,7 @@ class ObservationTests(Roots):
         self.assertEqual(tree(self.project), before)
         claude = row(payload, "claude", "repo")
         self.assertEqual(claude["evidence_class"], "observed_through_installed")
-        self.assertEqual(claude["highest_observed_stage"], "installed")
-        self.assertEqual(claude["freshness"], "current")
+        assert_fields(self, claude, highest_observed_stage="installed", freshness="current")
         # The `.agents/skills` hosts scan a different path: the Claude copy is
         # not their installation.
         self.assertEqual(row(payload, "codex", "repo")["installed"], "not_observed")
@@ -640,8 +640,7 @@ class CommandTests(Roots):
         self.assertEqual(payload["unread_scan_paths"], [])
         self.assertNotIn(str(self.project), stdout)
         self.assertNotIn(str(self.home), stdout)
-        self.assertIn("observed_through_installed", text_stdout)
-        self.assertIn("Boundary:", text_stdout)
+        assert_contains(self, text_stdout, "observed_through_installed", "Boundary:")
         self.assertEqual(text_stdout.strip(), format_agent_skills_evidence(payload).strip())
 
     def test_one_scope(self):
@@ -1289,8 +1288,7 @@ class OpencodeDiscoveryProbeTests(Roots):
             ("fenced",), cwd=project, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
-        self.assertNotIn("TEST_TOKEN", env)
-        self.assertNotIn("OPENCODE_CONFIG", env)
+        assert_excludes(self, env, "TEST_TOKEN", "OPENCODE_CONFIG")
         self.assertEqual(env["OPENCODE_DISABLE_DEFAULT_PLUGINS"], "1")
         for key in ("HOME", "USERPROFILE", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             self.assertTrue(Path(env[key]).is_relative_to(project))

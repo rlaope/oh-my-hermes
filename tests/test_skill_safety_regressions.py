@@ -79,8 +79,7 @@ class SkillSafetyRegressionTests(unittest.TestCase):
         for surface, content in self.surfaces("maestro"):
             with self.subTest(surface=surface):
                 self.assertIn("Owner selection alone is not dispatch permission", content)
-                self.assertIn("prepare a Codex handoff only", content)
-                self.assertIn("do not dispatch", content)
+                assert_contains(self, content, "prepare a Codex handoff only", "do not dispatch")
                 self.assertNotIn("naming message is itself the operator's dispatch opt-in", content)
                 self.assertIn("Prepared, composed, or shown is never dispatch", content)
 

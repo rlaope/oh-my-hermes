@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
@@ -426,12 +426,10 @@ class FallbackTests(unittest.TestCase):
         answer = answer_realtime_voice_readiness(receipt)
 
         self.assertEqual(answer["dimensions"]["fallback"]["state"], "block")
-        self.assertIn(
+        assert_contains_at(self, answer, ("dimensions", "fallback", "reasons"),
             "requested_path_failed: realtime duplex stream dropped mid-response",
-            answer["dimensions"]["fallback"]["reasons"],
+            "fallback_path_served: half-duplex-turn-taking", "fallback_after_audio_became_audible",
         )
-        self.assertIn("fallback_path_served: half-duplex-turn-taking", answer["dimensions"]["fallback"]["reasons"])
-        self.assertIn("fallback_after_audio_became_audible", answer["dimensions"]["fallback"]["reasons"])
         self.assertFalse(answer["fallback"]["requested_path_ready"])
         self.assertEqual(answer["fallback"]["fallback_path_ref"], "half-duplex-turn-taking")
         self.assertEqual(answer["verdict"], "blocked")
@@ -795,8 +793,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertNotIn("{", stdout)
         self.assertIn("Verdict: blocked (actual_environment)", stdout)
-        self.assertIn("fallback: block", stdout)
-        self.assertIn("actual_environment_trial_passed: no", stdout)
+        assert_contains(self, stdout, "fallback: block", "actual_environment_trial_passed: no")
 
     def test_json_verdict_carries_the_full_payload(self) -> None:
         with TemporaryDirectory() as directory:

@@ -527,8 +527,7 @@ class KanbanWorkerUsageTests(unittest.TestCase):
         ])
         rows = {row["task_id"]: row for row in self.lanes()["rows"]}
         self.assertEqual(rows["run00001"]["usage_session_id"], "sess-one")
-        self.assertEqual(rows["run00001"]["usage_match"], "worker_prompt_title")
-        self.assertEqual(rows["run00001"]["tokens"], 1_001)
+        assert_fields(self, rows, "run00001", usage_match="worker_prompt_title", tokens=1_001)
         assert_fields(self, rows, "run00002", usage_session_id="sess-two", tokens=2_002)
 
     def test_the_prompt_title_needs_the_window_and_the_kanban_source(self) -> None:

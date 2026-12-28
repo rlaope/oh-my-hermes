@@ -2681,8 +2681,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         classes = {name for node in render["structure"] for name in node["className"].split()}
         self.assertIn("omh-pane-dv-outside", classes)
         model = self._drive()["formatters"]["outsideLanes"][0]
-        self.assertEqual(model["layers"], [["d:r:a", "d:r:b"]])
-        self.assertEqual(model["lanes"], ["d:r:a", "d:r:b"])
+        assert_fields(self, model, layers=[["d:r:a", "d:r:b"]], lanes=["d:r:a", "d:r:b"])
         self.assertEqual(model["outside"], [["s:sa-free", "Fix the typo", "done", None]])
         # The aggregates keep the whole roster: the outside lane's tokens, cost and time count like an inside
         # lane's do (47 + 31 + 9 seconds, the one priced lane its 940 tokens), even though its card is outside.
@@ -4084,8 +4083,7 @@ class DesktopDagPageNodeTests(unittest.TestCase):
                                             "opened https://github.com/acme/app/pull/42"]])
         # the handoff is preformatted text, its lines and indentation as written
         self.assertEqual(node["handoff"], [{"type": "pre", "text": "Done.\n  the PR and docs\n"}])
-        self.assertEqual(node["notes"], [])
-        self.assertEqual(node["actions"], ["Open child session"])
+        assert_fields(self, node, notes=[], actions=["Open child session"])
         assert_fields(self, report,
             childOpened={"sessions": ["20261202_100500_child001"], "notified": []},
             childRefused=[{"kind": "error", "message": "The child session did not open: Session open was superseded"}],

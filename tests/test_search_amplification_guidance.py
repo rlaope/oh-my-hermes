@@ -1,6 +1,7 @@
 """Shipped search guidance contracts; fixtures are synthetic, not retrieval."""
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 import re
 from pathlib import Path
@@ -21,8 +22,7 @@ class SearchGuidanceTests(unittest.TestCase):
                 self.assertIn(claim, compact)
             self.assertNotIn('hash-only', text.lower())
         fields = ' '.join(fields_markdown().split())
-        self.assertIn('complete response', fields)
-        self.assertIn('no state or retry reservation', fields)
+        assert_contains(self, fields, 'complete response', 'no state or retry reservation')
 
     def test_existing_research_skills_ship_progressive_search_method(self):
         from omh.skills.skill_record import project, skill_record
@@ -40,8 +40,7 @@ class SearchGuidanceTests(unittest.TestCase):
                     positions = [method.index('## ' + step) for step in steps]
                     self.assertEqual(positions, sorted(positions))
                     self.assertIn('skill-only fallback', method)
-                    self.assertIn('references/search-fields.md', method)
-                    self.assertIn('references/search-examples.md', method)
+                    assert_contains(self, method, 'references/search-fields.md', 'references/search-examples.md')
                     self.assertNotIn('/Users/', method)
                     self.assertNotIn('search_spec/v1', body)
 
@@ -75,8 +74,7 @@ class SearchGuidanceTests(unittest.TestCase):
                         self.assertEqual(result['follow_up'], 'search_once' if first else 'partial_answer')
                         self.assertEqual(result['follow_up_query_ids'], ['q1'] if first else [])
                 self.assertEqual(result['follow_up'], scenario['expected_follow_up'])
-            self.assertIn('search_once', text)
-            self.assertIn('full_text', text)
+            assert_contains(self, text, 'search_once', 'full_text')
             self.assertNotIn('/Users/', fields + text)
 
     def test_user_document_states_support_privacy_and_unmeasured_targets(self):

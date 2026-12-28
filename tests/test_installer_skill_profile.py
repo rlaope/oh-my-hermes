@@ -544,8 +544,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
 
             state = manifest["skill_profile_state"]
             self.assertEqual(state["schema_version"], "omh_skill_profile_state/v1")
-            self.assertEqual(state["requested_profile"], "core")
-            self.assertEqual(state["effective_profile"], "core")
+            assert_fields(self, state, requested_profile="core", effective_profile="core")
             self.assertTrue(state["matches_requested_profile"])
             self.assertFalse(state["retained_exception"])
             self.assertEqual(state["full_only_installed_skills"], [])

@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from _fixture_files import canonical_json_bytes as _canonical_bytes, write_json_fixture
-from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 import _chat_expectations as routes
 from _routing_assertions import assert_route_action
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_profile_paths
@@ -92,8 +92,7 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
         actions = self.actions(response["actions"])
         prepare = self.record(actions["prepare_agent_board_card"]["payload"])
         self.assertEqual(prepare.get("tool_name"), "omh_agent_board")
-        self.assertEqual(prepare["execution_policy"], "prepare_only")
-        self.assertEqual(prepare["arguments"], {"action": "prepare"})
+        assert_fields(self, prepare, execution_policy="prepare_only", arguments={"action": "prepare"})
         self.assertEqual(prepare["required_input"], ["request_id", "coordination", "operation", "board", "profile", "arguments"])
         choices = self.record(prepare["coordination_options"])
         self.assertEqual(choices, {"durable": "kanban", "bounded_research": "delegation"})
@@ -107,8 +106,7 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
             self.assertIsNone(result["native_action"])
         status = self.record(actions["refresh_status"]["payload"])
         self.assertEqual(status["tool_name"], "omh_agent_board")
-        self.assertEqual(status["arguments"], {"action": "status"})
-        self.assertEqual(status["required_input"], ["request_id"])
+        assert_fields(self, status, arguments={"action": "status"}, required_input=["request_id"])
         self.assertEqual(self.record(response["state"])["phase"], "agent_board_prepared")
 
     def test_l6_lifecycle_action_uses_current_operation_registry_and_real_cli(self) -> None:
@@ -588,9 +586,7 @@ class MergeStatusCopyCitesReceiptsTests(unittest.TestCase):
 
         self.assertEqual(headline, "This has been merged.")
         self.assertIn("receipt-runtime_merge_record-1", body)
-        self.assertIn("runtime_merge_record", body)
-        self.assertIn("receipt-runtime_ci_record-1", body)
-        self.assertIn("runtime_ci_record", body)
+        assert_contains(self, body, "runtime_merge_record", "receipt-runtime_ci_record-1", "runtime_ci_record")
 
     def test_merged_copy_without_a_receipt_does_not_assert_the_merge(self) -> None:
         headline, body = self._copy(
@@ -708,8 +704,7 @@ class WrapperContractTests(unittest.TestCase):
             )
 
         self.assertEqual(guidance["mode"], "autonomous_pattern")
-        self.assertEqual(guidance["next_action"], "continue_omh_orchestration")
-        self.assertEqual(guidance["accepted_pattern_count"], 2)
+        assert_fields(self, guidance, next_action="continue_omh_orchestration", accepted_pattern_count=2)
 
     def test_omh_orchestration_guidance_rejects_forged_or_cancelled_session_records(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -1276,9 +1271,7 @@ class WrapperContractTests(unittest.TestCase):
 
         malformed_memory = malformed_payload["chat_response"]["continuity_briefing"]["memory"]
         self.assertEqual(malformed_memory["availability"], "unknown")
-        self.assertIsNone(malformed_memory["included_count"])
-        self.assertIsNone(malformed_memory["excluded_count"])
-        self.assertIsNone(malformed_memory["truncated"])
+        assert_each_field(self.assertIsNone, malformed_memory, "included_count", "excluded_count", "truncated")
         self.assertEqual(malformed_memory["freshness"], "unknown")
         self.assertIsNone(malformed_memory["freshness_warning_count"])
 
@@ -1318,8 +1311,7 @@ class WrapperContractTests(unittest.TestCase):
 
         binding = payload["delegation"]["runtime_handoff"]["hermes_native_model_binding"]
         self.assertEqual(binding["status"], "prepared_not_observed")
-        self.assertEqual(binding["alias"], "unspecified-high")
-        self.assertEqual(binding["binding"], "apitopia/kimi-k3.1-pro")
+        assert_fields(self, binding, alias="unspecified-high", binding="apitopia/kimi-k3.1-pro")
         self.assertEqual(
             binding["kanban_task_override"]["command"],
             "set-model apitopia/kimi-k3.1-pro",
@@ -1357,8 +1349,7 @@ class WrapperContractTests(unittest.TestCase):
                 )
 
         self.assertEqual(payload["next_action"], "show_prompt_handoff")
-        self.assertEqual(payload["executor_resolution"]["source"], "explicit")
-        self.assertEqual(payload["executor_resolution"]["default_executor"], "codex")
+        assert_fields(self, payload, "executor_resolution", source="explicit", default_executor="codex")
         self.assertEqual(payload["executor_resolution"]["resolved_executor_target"], "claude-code")
         self.assertEqual(payload["delegation"]["selected_executor_profile"], "claude-code")
         self.assertNotIn("executor_handoff", payload["delegation"])
@@ -1756,8 +1747,7 @@ class WrapperContractTests(unittest.TestCase):
 
         body = payload["chat_response"]["body"]
         self.assertIn("I prepared a copyable claude-code prompt.", body)
-        self.assertIn("Prepared prompt for Claude Code:", body)
-        self.assertIn("```", body)
+        assert_contains(self, body, "Prepared prompt for Claude Code:", "```")
         # Fence is balanced: opener plus closer.
         fence_lines = [line for line in body.splitlines() if set(line.strip()) == {"`"}]
         self.assertEqual(len(fence_lines), 2)
@@ -1891,8 +1881,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(response["state"]["policy_next_action"], "prepare_ops_review")
         self.assertEqual(response["state"]["artifact_schema"], "ops_review_card/v1")
         self.assertIn("observed status", response["body"])
-        self.assertIn("release risks", response["body"])
-        self.assertIn("Unknowns stay visible", response["body"])
+        assert_contains_at(self, response, ("body",), "release risks", "Unknowns stay visible")
         self.assertTrue(actions["prepare_ops_review"]["enabled"])
         self.assertIn("prepare_report_package", actions)
         self.assertIn("source status review", response["state"]["evidence_not_observed"])
@@ -2066,14 +2055,12 @@ class WrapperContractTests(unittest.TestCase):
         # reader is shown is `ulw-research`, the installed name. `selected_harness`
         # is a lookup key, not a name, so it does not move.
         self.assertEqual(trace["visible_prefix"], "[omh] ulw-research")
-        self.assertEqual(trace["selected_harness"], "research")
-        self.assertEqual(trace["evidence_state"], "prepared_not_observed")
+        assert_fields(self, trace, selected_harness="research", evidence_state="prepared_not_observed")
         self.assertEqual(response["kind"], "web_research")
         explanation = response["state"]["workflow_explanation"]
         self.assertEqual(explanation["schema_version"], "omh_workflow_explanation/v1")
         self.assertEqual(explanation["selected_workflow"], "ulw-research")
-        self.assertEqual(explanation["selected_harness"], "research")
-        self.assertEqual(explanation["workflow_context_id"], "research_and_ops")
+        assert_fields(self, explanation, selected_harness="research", workflow_context_id="research_and_ops")
         assert_fields(self, explanation, "workflow_context_card", id="research_and_ops", label="Research and ops")
         self.assertIn("research", explanation["workflow_context_card"]["representative_workflows"])
         self.assertIn("Payment failures keep coming up", explanation["workflow_context_card"]["user_examples"])
@@ -2081,8 +2068,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(trace["workflow_context_id"], "research_and_ops")
         self.assertIn("why_this_workflow", explanation)
         self.assertEqual(explanation["next_action"], "run_hermes_research")
-        self.assertIn("source retrieval", explanation["not_evidence_yet"])
-        self.assertIn("citation verification", explanation["not_evidence_yet"])
+        assert_contains_at(self, explanation, ("not_evidence_yet",), "source retrieval", "citation verification")
         self.assertNotIn("implementation", explanation["not_evidence_yet"])
         self.assertTrue(response["headline"].startswith("[omh] ulw-research - "))
         self.assertEqual(response["plain_headline"], "출처 기반 리서치로 근거를 만들 수 있습니다.")
@@ -2290,8 +2276,7 @@ class WrapperContractTests(unittest.TestCase):
 
         self.assertEqual(rendered["body"], body)
         self.assertEqual(rendered["body_text"], "- Hermes: 강점: Gateway")
-        self.assertEqual(rendered["body_text_source"], "messenger_rendering.body_text")
-        self.assertEqual(rendered["render_warnings"], [])
+        assert_fields(self, rendered, body_text_source="messenger_rendering.body_text", render_warnings=[])
 
     def test_native_render_warns_when_messenger_safe_body_is_missing(self) -> None:
         body = _comparison_table()
@@ -2471,8 +2456,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_fields(self, trace, visible_prefix="[omh] feedback-triage", evidence_state="prepared_not_observed")
         self.assertEqual(response["plain_headline"], "I can triage this signal before anyone codes.")
         self.assertIn("cluster reports", response["body"])
-        self.assertIn("reproduction questions", response["body"])
-        self.assertIn("coding handoff only follows", response["body"])
+        assert_contains_at(self, response, ("body",), "reproduction questions", "coding handoff only follows")
         self.assertTrue(actions["triage_feedback"]["enabled"])
         self.assertFalse(actions["prepare_coding_handoff"]["enabled"])
         self.assertIn("classified bug/request/question", actions["prepare_coding_handoff"]["payload"]["requires"])
@@ -2480,8 +2464,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_contains_at(self, explanation, ("not_evidence_yet",),
             "completed feedback triage", "reproduction evidence", "coding handoff", "verification",
         )
-        self.assertIn("feedback-triage", explanation["recommended_reply"])
-        self.assertIn("triage feedback", explanation["recommended_reply"])
+        assert_contains_at(self, explanation, ("recommended_reply",), "feedback-triage", "triage feedback")
         self.assertIn("not evidence of completed feedback triage", explanation["recommended_reply"])
         self.assertNotIn("not completed feedback triage evidence", explanation["recommended_reply"])
         self.assertEqual(explanation["primary_action_label"], "Open omh-feedback-triage")
@@ -2845,8 +2828,7 @@ class WrapperContractTests(unittest.TestCase):
             self.assertEqual(payload["chat_response"]["kind"], "status")
             self.assertTrue(payload["chat_response"]["headline"].startswith("[omh] status - "))
             self.assertIn("Current status:", payload["chat_response"]["body"])
-            self.assertIn("OMH setup gaps:", payload["chat_response"]["body"])
-            self.assertIn("Next action:", payload["chat_response"]["body"])
+            assert_contains_at(self, payload, ("chat_response", "body"), "OMH setup gaps:", "Next action:")
             self.assertNotIn("- Next:", payload["chat_response"]["body"])
             self.assertIn("Boundary:", payload["chat_response"]["body"])
             rendering_blocks = payload["chat_response"]["messenger_rendering"]["body_blocks"]
@@ -2869,8 +2851,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
         self.assertEqual(payload["chat_response"]["kind"], "skill_picker")
         self.assertIn("Best default:", payload["chat_response"]["body"])
-        self.assertIn("Families:", payload["chat_response"]["body"])
-        self.assertIn("Route for me:", payload["chat_response"]["body"])
+        assert_contains_at(self, payload, ("chat_response", "body"), "Families:", "Route for me:")
         rendering_blocks = payload["chat_response"]["messenger_rendering"]["body_blocks"]
         self.assertGreaterEqual(
             sum(1 for block in rendering_blocks if block["type"] == "bullet"),
@@ -3147,8 +3128,7 @@ class WrapperContractTests(unittest.TestCase):
             routing_instruction="Use the `product-docs` workflow for this chat message.",
         )
         self.assertEqual(explanation["schema_version"], "route_explanation/v1")
-        self.assertEqual(explanation["selected_workflow"], "product-docs")
-        self.assertEqual(explanation["next_action"], "run_hermes_research")
+        assert_fields(self, explanation, selected_workflow="product-docs", next_action="run_hermes_research")
         self.assertIn("Research guidance", explanation["claim_boundary"])
         self.assertIn("source retrieval", explanation["not_evidence_yet"])
 
@@ -3207,8 +3187,7 @@ class WrapperContractTests(unittest.TestCase):
         rendered = render_native_command_response(interaction, source="discord")
 
         self.assertEqual(rendered["schema_version"], "omh_native_command_render/v1")
-        self.assertEqual(rendered["source"], "discord")
-        self.assertEqual(rendered["response_kind"], "command_preview")
+        assert_fields(self, rendered, source="discord", response_kind="command_preview")
         self.assertEqual(rendered["usage_trace"]["schema_version"], "omh_usage_trace/v1")
         self.assertEqual(rendered["messenger_rendering"]["schema_version"], "omh_messenger_rendering/v1")
         self.assertEqual(rendered["render_kind"], "fallback_card")
@@ -3223,8 +3202,7 @@ class WrapperContractTests(unittest.TestCase):
         rendered = render_native_command_response(interaction, source="discord")
 
         self.assertEqual(rendered["schema_version"], "omh_native_command_render/v1")
-        self.assertEqual(rendered["render_kind"], "workflow_picker")
-        self.assertEqual(rendered["picker_schema"], "omh_skill_picker/v1")
+        assert_fields(self, rendered, render_kind="workflow_picker", picker_schema="omh_skill_picker/v1")
         self.assertEqual(rendered["featured_options"][0]["id"], "oh-my-hermes")
         rendered_groups = {group["id"]: group for group in rendered["groups"]}
         assert_contains(self, rendered_groups, "intent_to_plan", "deliverables_and_visuals")
@@ -3255,8 +3233,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_fields(self, payload, mode="route", next_action="start_loop_cycle")
         self.assertEqual(payload["chat_response"]["kind"], "loop")
         self.assertEqual(payload["loop_start_card"]["schema_version"], "loop_start_card/v1")
-        self.assertEqual(payload["loop_start_card"]["status"], "started_prepared")
-        self.assertEqual(payload["loop_start_card"]["goal_summary"], "{message}")
+        assert_fields(self, payload, "loop_start_card", status="started_prepared", goal_summary="{message}")
         self.assertEqual(payload["loop_start_card"]["loop_invocation"]["progress_policy"], "do_not_stop_until_gate")
         self.assertEqual(payload["loop_start_card"]["loopability_assessment"]["loopability"], "needs_reframe")
         self.assertEqual(payload["chat_response"]["state"]["loop_start_card"]["schema_version"], "loop_start_card/v1")
@@ -3285,8 +3262,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(payload["loop_start_card"]["status"], "started_prepared")
         self.assertEqual(payload["loop_start_card"]["loop_invocation"]["progress_policy"], "do_not_stop_until_gate")
         self.assertIn("deep-interview", payload["loop_start_card"]["core_skills"])
-        self.assertIn("ralplan", payload["loop_start_card"]["core_skills"])
-        self.assertIn("ultrawork", payload["loop_start_card"]["core_skills"])
+        assert_contains_at(self, payload, ("loop_start_card", "core_skills"), "ralplan", "ultrawork")
         self.assertEqual(payload["chat_response"]["state"]["permission_profile_required"], False)
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         self.assertTrue(actions["start_loop"]["enabled"])
@@ -3539,10 +3515,8 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(state["multimodal_review_policy"]["allowed_source"], "host_observed_evidence")
         self.assertEqual(state["multimodal_review_policy"]["omh_model_call_authorized"], False)
         assert_contains_at(self, state, ("evidence_not_observed",), "model called by OMH", "platform delivery")
-        self.assertIn("show_capture_package", actions)
-        self.assertIn("prepare_message_attachment_projection", actions)
-        self.assertIn("record_browser_capture", actions)
-        self.assertIn("record_multimodal_review", actions)
+        assert_contains(self, actions, "show_capture_package", "prepare_message_attachment_projection")
+        assert_contains(self, actions, "record_browser_capture", "record_multimodal_review")
         self.assertIn("platform delivery", response["claim_boundary"])
         assert_excludes_at(self, response, ("body",), "screenshot has been captured", "sent to Discord")
 
@@ -4318,8 +4292,7 @@ class WrapperContractTests(unittest.TestCase):
 
         steps = {step["id"]: step["state"] for step in card["steps"]}
         self.assertEqual(card["schema_version"], "status_card/v1")
-        self.assertEqual(card["severity"], "attention")
-        self.assertEqual(card["primary_action"], "show_status")
+        assert_fields(self, card, severity="attention", primary_action="show_status")
         assert_fields(self, steps,
             handoff="complete", execution="complete", verification="complete", review="complete", ci="pending",
             merge_ready="pending",
@@ -4356,9 +4329,7 @@ class WrapperContractTests(unittest.TestCase):
         rendered = json.dumps(card)
         event = card["latest_progress_event"]
         self.assertEqual(event["schema_version"], "omh_progress_event/v1")
-        self.assertEqual(event["event_type"], "blocker_encountered")
-        self.assertEqual(event["status"], "blocked")
-        self.assertEqual(event["severity"], "blocked")
+        assert_fields(self, event, event_type="blocker_encountered", status="blocked", severity="blocked")
         self.assertLessEqual(len(event["summary"]), 220)
         self.assertLessEqual(max(len(ref) for ref in event["file_refs"]), 160)
         self.assertEqual(event["artifact_refs"][0]["schema_version"], CONTEXT_ARTIFACT_REF_SCHEMA_VERSION)

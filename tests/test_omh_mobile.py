@@ -312,8 +312,7 @@ class ProjectionTests(unittest.TestCase):
             projected["todo"],
             {"title": "Ship", "done": 1, "total": 3, "status": "active", "items": [], "updated_at": None},
         )
-        self.assertEqual(projected["open_call_count"], 2)
-        self.assertEqual(projected["evidence_boundary"], "HUD is metadata-only.")
+        assert_fields(self, projected, open_call_count=2, evidence_boundary="HUD is metadata-only.")
 
     def test_todo_items_are_the_huds_rows_bounded(self) -> None:
         items = [{"phase": "I. Scope", "state": "done", "text": "Read the repo"}]
@@ -417,8 +416,7 @@ class PayloadTests(_Homes):
             paths, platform="sunos5", run=_runner({}), read=_reader({}), which=_no_tmux, now=NOW,
         )
         self.assertEqual(set(payload), TOP_LEVEL_KEYS)
-        self.assertEqual(payload["schema_version"], "omh_mobile_status/v1")
-        self.assertEqual(payload["generated_at"], "2026-12-09T03:00:00Z")
+        assert_fields(self, payload, schema_version="omh_mobile_status/v1", generated_at="2026-12-09T03:00:00Z")
         self.assertEqual(set(payload["host"]), HOST_KEYS)
         self.assertEqual(set(payload["system"]), SYSTEM_KEYS)
         self.assertEqual(set(payload["system"]["cpu"]), {"cores", "load_1m", "load_5m", "load_15m"})

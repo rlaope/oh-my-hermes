@@ -471,10 +471,8 @@ class DelegationLaneBoundaryTests(unittest.TestCase):
             action="delegate",
         )
         self.assertEqual(prepared["data_classes"], ["workspace_metadata", "workspace_source", "user_request_text"])
-        self.assertEqual(prepared["access_intents"], ["read", "write"])
-        self.assertEqual(prepared["workspace_roots"], [])
-        self.assertEqual(prepared["approved_destinations"], [])
-        self.assertEqual(prepared["target_paths"], ["src/routing/chat.py"])
+        assert_fields(self, prepared, access_intents=["read", "write"], workspace_roots=[])
+        assert_fields(self, prepared, approved_destinations=[], target_paths=["src/routing/chat.py"])
         self.assertLessEqual(set(prepared), set(REQUEST_FIELDS))
         self.assertEqual(evaluate_safety_preflight(prepared)["status"], "allow")
 

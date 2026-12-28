@@ -140,8 +140,7 @@ class RepositoryNavigationTests(unittest.TestCase):
     def test_structure_evidence_does_not_claim_content_correctness(self) -> None:
         boundary = self.report["structure_boundary"]
         self.assertIn("not evidence that its content", boundary)
-        self.assertIn("not generated-artifact equality", boundary)
-        self.assertIn("claim auditing", boundary)
+        assert_contains(self, boundary, "not generated-artifact equality", "claim auditing")
         self.assertIn("no equivalence with GitHub", self.report["anchor_scope"])
 
     def test_scope_stays_the_declared_top_level_docs_surface(self) -> None:

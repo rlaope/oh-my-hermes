@@ -94,8 +94,7 @@ class PublicBoardReferenceTests(unittest.TestCase):
     def test_the_label_and_approval_reference_survive_compaction_and_handoff(self) -> None:
         content = self._content()
         self.assertIn("## 6. What Survives Compaction and Handoff", content)
-        self.assertIn("After the context is compacted", content)
-        self.assertIn("Copied approval text is not authority", content)
+        assert_contains(self, content, "After the context is compacted", "Copied approval text is not authority")
         self.assertIn("named by a reference the receiving side can check", content)
 
     def test_an_ambiguous_send_is_reconciled_before_any_retry(self) -> None:
@@ -120,8 +119,7 @@ class PublicBoardReferenceTests(unittest.TestCase):
     def test_the_scope_stays_on_user_requested_communication(self) -> None:
         content = self._content()
         self.assertIn("This contract applies when the user asked for board communication", content)
-        self.assertIn("do not become a publication flow", content)
-        self.assertIn("not the presence of a URL", content)
+        assert_contains(self, content, "do not become a publication flow", "not the presence of a URL")
 
 
 class PublicBoardSkillBodyTests(unittest.TestCase):
@@ -142,8 +140,7 @@ class PublicBoardSkillBodyTests(unittest.TestCase):
 
     def test_the_final_checklist_binds_the_label_and_the_approval_reference(self) -> None:
         checklist = "\n".join(_definition().final_checklist)
-        self.assertIn("public-audience label", checklist)
-        self.assertIn("through compaction and executor handoff", checklist)
+        assert_contains(self, checklist, "public-audience label", "through compaction and executor handoff")
         self.assertIn("no publication is reported without an observed connector result", checklist)
 
     def test_the_recovery_note_forbids_the_blind_retry(self) -> None:

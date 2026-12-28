@@ -5,6 +5,7 @@ import json
 import unittest
 from pathlib import Path
 
+from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import assert_cli_json, assert_cli_ok, checkout_capture_args, run_cli
 
@@ -30,13 +31,10 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         card = build_web_visual_qa_message_card(package)
 
         self.assertEqual(card["schema_version"], "web_visual_qa_message_card/v1")
-        self.assertEqual(card["source"], "discord")
-        self.assertEqual(card["headline"], "Web visual QA hold: Checkout page")
-        self.assertEqual(card["route"]["route"], "request_operator_review")
-        self.assertEqual(card["route"]["label"], "Operator review required")
+        assert_fields(self, card, source="discord", headline="Web visual QA hold: Checkout page")
+        assert_fields(self, card, "route", route="request_operator_review", label="Operator review required")
         self.assertEqual(card["route"]["next_action"], "record_operator_review")
-        self.assertEqual(card["attachment_summary"]["eligible_count"], 1)
-        self.assertEqual(card["attachment_summary"]["blocked_count"], 0)
+        assert_fields(self, card, "attachment_summary", eligible_count=1, blocked_count=0)
         self.assertFalse(card["attachment_summary"]["delivery_observed"])
         self.assertEqual(card["criteria"][0]["status"], "hold")
         self.assertEqual(card["captures"][0]["path_or_uri"], "/tmp/desktop.png")
@@ -150,8 +148,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         self.assertEqual(package["routing"]["route"], "redact_before_message")
         self.assertEqual(package["routing"]["message_delivery"], "prepare_message_card_without_attachments")
         self.assertEqual(card["route"]["label"], "Redaction required")
-        self.assertEqual(card["attachment_summary"]["eligible_count"], 0)
-        self.assertEqual(card["attachment_summary"]["blocked_count"], 1)
+        assert_fields(self, card, "attachment_summary", eligible_count=0, blocked_count=1)
         self.assertIn("sensitive_capture_requires_redaction", card["route"]["safety_flags"])
         self.assertEqual(validate_web_visual_qa_message_card(card), [])
 
@@ -187,8 +184,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertEqual(card["attachment_summary"]["eligible_count"], 1)
 
             stdout = assert_cli_ok(self, run_cli(base + ["show", "--package-id", "checkout-qa"], output_json=False))
-            self.assertIn("Web visual QA message card", stdout)
-            self.assertIn("Route: Operator review required", stdout)
+            assert_contains(self, stdout, "Web visual QA message card", "Route: Operator review required")
             self.assertIn("Attachments: 1 eligible, 0 blocked; delivery not observed", stdout)
             self.assertIn("Layout fits: hold - Desktop captured; mobile still needs review", stdout)
             self.assertIn("Boundary:", stdout)
@@ -239,8 +235,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
                 ]
             ))
             self.assertEqual(package["captures"][0]["evidence_summary"], "Status: checkout still overlaps:redacted:eligible")
-            self.assertEqual(package["captures"][0]["redaction_status"], "unknown")
-            self.assertEqual(package["captures"][0]["attachment"], "eligible")
+            assert_fields(self, package, "captures", 0, redaction_status="unknown", attachment="eligible")
 
     def test_package_command_rejects_malformed_capture_metadata_flags(self) -> None:
         with temporary_root() as root:

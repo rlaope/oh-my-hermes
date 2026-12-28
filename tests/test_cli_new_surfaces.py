@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_excludes, assert_fields
 from _cli_harness import cli_entry, cli_homes, run_cli
 from _work_artifact_shape_payloads import WorkArtifactShapeSessionPayloads
 
@@ -345,8 +345,7 @@ class CliEntryAndRecoveryTests(unittest.TestCase):
         self.assertEqual(vars(fast_install_ns), vars(full_install_ns))
         self.assertEqual(full_install_ns.omh_home, "/tmp/omh-fixture")
         self.assertIsNone(full_install_ns.scope)
-        self.assertEqual(full_install_ns.agents_scope, "repo")
-        self.assertEqual(full_install_ns.target, "agents")
+        assert_attributes(self, full_install_ns, agents_scope="repo", target="agents")
 
         # 2. Repeated global option preserves left-to-right order (/tmp/last wins).
         hud_argv = ["--omh-home", "/tmp/first", "hud", "--omh-home", "/tmp/last", "--json"]
@@ -407,8 +406,7 @@ class CliEntryAndRecoveryTests(unittest.TestCase):
         self.assertEqual(hoist_unambiguous_global_options(abbreviated_install, full), abbreviated_install)
         for parser in (full, install_fast):
             parsed = parser.parse_args(hoist_unambiguous_global_options(abbreviated_install, parser))
-            self.assertEqual(parsed.omh_home, "/tmp/fixture")
-            self.assertEqual(parsed.agents_scope, "repo")
+            assert_attributes(self, parsed, omh_home="/tmp/fixture", agents_scope="repo")
         for argv in (["--pret", "hud", "--js"], ["hud", "--js"]):
             with self.subTest(argv=argv):
                 done = self._run_omh(argv)

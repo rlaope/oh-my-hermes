@@ -186,8 +186,7 @@ class ChannelFeedbackEvaluationTests(unittest.TestCase):
     def test_opportunity_only_contradiction(self):
         result = self.evaluate([feedback_entry(), feedback_entry("opportunity_direction", "contradicts")])
         self.assertEqual(result["channel_reachability"], "supports")
-        self.assertEqual(result["opportunity_direction"], "contradicts")
-        self.assertEqual(result["rejected_channel_hypothesis_refs"], [])
+        assert_fields(self, result, opportunity_direction="contradicts", rejected_channel_hypothesis_refs=[])
         self.assertTrue(result["handoff_held"])
 
     def test_both_targets_and_determinism(self):

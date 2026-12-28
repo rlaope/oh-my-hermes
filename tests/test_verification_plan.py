@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_attributes, assert_fields
 from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -108,9 +109,7 @@ class VerificationPlanCompilationTests(unittest.TestCase):
         self.assertEqual(len(plan.nodes), 2)
         for node in plan.nodes:
             self.assertEqual(node.tier, "unit")
-            self.assertEqual(node.safety, "stateful")
-            self.assertEqual(node.depends_on, ())
-            self.assertEqual(node.claim_scope, "unit_verification")
+            assert_attributes(self, node, safety="stateful", depends_on=(), claim_scope="unit_verification")
             self.assertGreater(node.timeout, 0)
         self.assertTrue(plan.is_serial)
         self.assertIn("not", plan.claim_boundary)
@@ -158,8 +157,7 @@ class VerificationPlanCompilationTests(unittest.TestCase):
         # When compiled, Then its declared serialization resource and closed
         # integrated claim scope survive rather than falling back to unit CPU.
         node = plan.nodes[0]
-        self.assertEqual(node.resource_class, "shared_repo")
-        self.assertEqual(node.claim_scope, "integrated_verification")
+        assert_attributes(self, node, resource_class="shared_repo", claim_scope="integrated_verification")
 
     def test_check_ids_are_stable_for_identical_inputs_and_distinct_otherwise(self) -> None:
         # Given two compilations of the same unit
@@ -1047,8 +1045,7 @@ class VerificationEngineTests(unittest.TestCase):
                 "claim_boundary",
             ):
                 self.assertIn(field, receipt)
-            self.assertEqual(receipt["status"], "failed")
-            self.assertEqual(receipt["revision"], "rev1")
+            assert_fields(self, receipt, status="failed", revision="rev1")
             self.assertEqual(receipt["receipt_key"], result.outcomes[0].receipt_key)
             self.assertEqual(receipt_path(paths, result.outcomes[0].receipt_key), stored[0])
 

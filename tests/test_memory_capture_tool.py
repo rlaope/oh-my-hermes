@@ -92,8 +92,7 @@ class InProcessCaptureTests(unittest.TestCase):
         result = self.call(summary="The deploy freeze ends tomorrow.")
         self.assertEqual(result["status"], "pending_review", result)
         self.assertEqual(result["review_reason"], "relative_time_phrase")
-        self.assertEqual(result["receipt_state"], "candidate_persisted")
-        self.assertEqual(result["admission_state"], "pending_review")
+        assert_fields(self, result, receipt_state="candidate_persisted", admission_state="pending_review")
         self.assertIsNone(result["record_id"])
         self.assertTrue((self.store / "memory" / "candidates" / f"{result['candidate_id']}.json").is_file())
         # The model restates a relative date itself; no review step is named to it.

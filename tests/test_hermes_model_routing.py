@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains_at
 import json
 import unittest
 from pathlib import Path
@@ -64,11 +65,8 @@ class ModelRoutingDetectionTests(unittest.TestCase):
             self.assertEqual(preflight["base_url"]["host"], "openrouter.ai")
             self.assertEqual(len(clauses), 2)
             self.assertIn("anthropic/claude-opus-4.6", clauses[0])
-            self.assertIn("openrouter.ai", clauses[0])
-            self.assertIn("`auto`", clauses[0])
-            self.assertIn("does not change `model.default`", clauses[0])
-            self.assertIn("`copilot`, `openai-codex`", clauses[1])
-            self.assertIn("active: `openai-codex`", clauses[1])
+            assert_contains_at(self, clauses, (0,), "openrouter.ai", "`auto`", "does not change `model.default`")
+            assert_contains_at(self, clauses, (1,), "`copilot`, `openai-codex`", "active: `openai-codex`")
             self.assertIn("openrouter.ai", model_routing_next_action(preflight))
 
     def test_credential_clause_is_omitted_when_the_family_is_credentialed(self) -> None:

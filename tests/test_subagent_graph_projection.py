@@ -6,6 +6,7 @@ import unittest
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_excludes, assert_fields
 from _subagent_graph_fixture import graph_contract as _contract  # noqa: E402
 from omh.plugin_bundle.omh.subagent_graph import (  # noqa: E402
     GRAPH_SCHEMA_VERSION,
@@ -62,16 +63,13 @@ class SubagentGraphProjectionTests(unittest.TestCase):
         self.assertEqual(graph["schema_version"], GRAPH_SCHEMA_VERSION)
         self.assertEqual((graph["status"], graph["reason"]), ("active", "dependency_edges"))
         self.assertEqual(graph["edges"], [["api", "integrate"], ["ui", "integrate"]])
-        self.assertEqual(graph["edge_count"], 2)
-        self.assertEqual(graph["frontier"], ["api", "ui"])
+        assert_fields(self, graph, edge_count=2, frontier=["api", "ui"])
         self.assertIn("Prepared", graph["claim_boundary"])
         nodes = {node["node_id"]: node for node in graph["nodes"]}
         self.assertEqual(nodes["integrate"]["blocked_by"], ["api", "ui"])
         self.assertFalse(nodes["integrate"]["in_frontier"])
         encoded = json.dumps(graph, sort_keys=True)
-        self.assertNotIn("elapsed_seconds", encoded)
-        self.assertNotIn("tokens", encoded)
-        self.assertNotIn("cost", encoded)
+        assert_excludes(self, encoded, "elapsed_seconds", "tokens", "cost")
 
     def test_activation_boundaries_emit_stable_reason_tokens(self) -> None:
         valid = _contract()

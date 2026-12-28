@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from _assertions import assert_contains, assert_fields
 from _fixture_files import write_json_fixture
 import _load_local_omh  # noqa: F401
 
@@ -159,8 +160,7 @@ class ExecutorsCliTests(unittest.TestCase):
     def test_fanout_docs_record_agy_macos_fence_pty_boundary(self) -> None:
         doc = (Path(__file__).resolve().parents[1] / "docs" / "FANOUT.md").read_text(encoding="utf-8")
         self.assertIn("google-antigravity/antigravity-cli/issues/2679", doc)
-        self.assertIn("cannot run shell commands", doc)
-        self.assertIn("/dev/ttys*", doc)
+        assert_contains(self, doc, "cannot run shell commands", "/dev/ttys*")
 
     def test_custom_agy_is_reserved_and_never_overwritten(self) -> None:
         original = 'schema_version = 1\n[executors.agy]\nargv = ["agy", "-p", "{prompt}"]\n'
@@ -214,9 +214,7 @@ class ExecutorsCliTests(unittest.TestCase):
         status, checked = self.cli("executors", "check", "absent")
         self.assertNotEqual(status, 0)
         self.assertFalse(checked["ok"])
-        self.assertEqual(checked["checked"][0]["id"], "absent")
-        self.assertEqual(checked["checked"][0]["reason"], "not_installed")
-        self.assertEqual(checked["checked"][0]["status"], "missing")
+        assert_fields(self, checked, "checked", 0, id="absent", reason="not_installed", status="missing")
 
     def test_check_unknown_id_is_refused(self) -> None:
         status, _payload = self.cli("executors", "check", "nobody")

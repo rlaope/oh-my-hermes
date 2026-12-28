@@ -206,8 +206,7 @@ class AFullRunsChainIsReconstructedFromTheStoreAlone(unittest.TestCase):
             self.assertEqual(report["owner"], _OWNER)
             self.assertEqual(report["safety_profile_revision"], _PROFILE)
             self.assertEqual(report["evidence_classes"][0], "prepared_not_observed")
-            self.assertIn("dispatch_observed", report["evidence_classes"])
-            self.assertIn("verification_observed", report["evidence_classes"])
+            assert_contains_at(self, report, ("evidence_classes",), "dispatch_observed", "verification_observed")
             self.assertEqual(report["evidence_classes"][-1], "merge_observed")
 
     def test_every_link_names_its_predecessors_own_digest(self) -> None:

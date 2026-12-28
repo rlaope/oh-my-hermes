@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Iterator
 import unittest
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.quality.routing_question_corpus import (  # noqa: E402
@@ -527,8 +527,7 @@ class RoutingQuestionLaneContractTests(unittest.TestCase):
         # re-cuts every one of them.
         parser = build_parser()
         args = parser.parse_args(["chat", "route-questions", "export"])
-        self.assertEqual(args.limit, 3)
-        self.assertEqual(args.source, "discord")
+        assert_attributes(self, args, limit=3, source="discord")
         help_text = _option_help(parser, ["chat", "route-questions", "export"], "--limit")
         assert_contains(self, help_text, "candidate handoff", "digest_match")
         readme = (LANE / "README.md").read_text(encoding="utf-8")
@@ -542,8 +541,7 @@ class RoutingQuestionLaneContractTests(unittest.TestCase):
         section = readme.split("## Producing an external arm", 1)[1].split("\n## ", 1)[0]
         self.assertIn("OMH never calls the plugin", section)
         self.assertIn("never the item's `expected` or `deterministic` fields", section)
-        self.assertIn("`question.questions`", section)
-        self.assertIn("score --preflight", section)
+        assert_contains(self, section, "`question.questions`", "score --preflight")
 
     def test_the_lane_never_imports_the_package_it_measures(self) -> None:
         # The lane measures the installed product through its executable. An

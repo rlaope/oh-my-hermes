@@ -276,10 +276,8 @@ class TasteFoundationsTests(unittest.TestCase):
 
     def test_operational_fit_depends_on_legible_status_and_figures(self) -> None:
         content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
-        self.assertIn("status remains distinct", content)
-        self.assertIn("figures line up", content)
-        self.assertIn("existing palette and typeface", content)
-        self.assertIn("chosen tokens in `DESIGN.md`", content)
+        assert_contains(self, content, "status remains distinct", "figures line up")
+        assert_contains(self, content, "existing palette and typeface", "chosen tokens in `DESIGN.md`")
 
     def test_review_prompts_locate_harm_and_keep_valid_choices(self) -> None:
         content = _unwrapped(_reference("frontend", "references/taste-foundations.md"))
@@ -349,8 +347,7 @@ class ScreenshotLoopTests(unittest.TestCase):
         self.assertIn(DESIGN_NAMED_BAR, _unwrapped(content))
         self.assertIn("1440px, 768px, and 375px", _unwrapped(content))
         self.assertIn("approved differences", content)
-        self.assertIn("no unresolved defects", content)
-        self.assertIn("outstanding defects and missing evidence", content)
+        assert_contains(self, content, "no unresolved defects", "outstanding defects and missing evidence")
         # The web widths are the counterpart of the TUI's named sizes.
         self.assertIn("80x24 and 120x40", _unwrapped(content))
 
@@ -363,8 +360,7 @@ class ScreenshotLoopTests(unittest.TestCase):
         # stop — iterating toward an unstated target converges on generic.
         content = _reference("frontend", "references/screenshot-loop.md")
         self.assertIn("A user-supplied mock", content)
-        self.assertIn("Otherwise `DESIGN.md` is the target", content)
-        self.assertIn("Neither exists: stop", content)
+        assert_contains(self, content, "Otherwise `DESIGN.md` is the target", "Neither exists: stop")
 
     def test_findings_are_triaged_with_captures_attached(self) -> None:
         content = _reference("frontend", "references/screenshot-loop.md")
@@ -500,8 +496,7 @@ class SkillBodyPointerTests(unittest.TestCase):
         body = _body("frontend")
         self.assertIn(DESIGN_NAMED_BAR, body)
         self.assertIn(TASK_FIT, body)
-        self.assertIn("references/design-system-contract.md", body)
-        self.assertIn("references/taste-foundations.md", body)
+        assert_contains(self, body, "references/design-system-contract.md", "references/taste-foundations.md")
         self.assertIn("references/reference-token-extraction.md", body)
         self.assertIn("no component code before the contract exists", body)
 
@@ -522,8 +517,7 @@ class SkillBodyPointerTests(unittest.TestCase):
                 if t.skill_name == "visual-qa"}
         reference = _unwrapped(refs["references/award-judging-model.md"])
         self.assertIn("estimated axis change", reference)
-        self.assertIn("ties and uncertainty", reference)
-        self.assertIn("cannot establish that a tool caused a score", reference)
+        assert_contains(self, reference, "ties and uncertainty", "cannot establish that a tool caused a score")
         self.assertIn("applicable rules", _body("visual-qa"))
 
     def test_quality_gate_body_points_at_the_rubric(self) -> None:

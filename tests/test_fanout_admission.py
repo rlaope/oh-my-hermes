@@ -453,8 +453,7 @@ class FanoutInterruptedAdmissionTests(InterruptFlagIsolatedTestCase):
         self.assertEqual(summary["units"][0]["status"], "completed")
         self.assertEqual(receipt["observation_status"], "observed_local_process_results")
         self.assertEqual(receipt["observed_completion_count"], 1)
-        self.assertEqual(receipt["observed_clean_completion_count"], 1)
-        self.assertEqual(receipt["adjustment_count"], 1)
+        assert_fields(self, receipt, observed_clean_completion_count=1, adjustment_count=1)
 
 
 class AdaptiveAdmissionRecursionRefusalTests(unittest.TestCase):
@@ -492,8 +491,7 @@ class AdaptiveAdmissionRecursionRefusalTests(unittest.TestCase):
         for receipt in receipts:
             self.assertIsInstance(receipt, dict)
             self.assertEqual(receipt["schema_version"], "fanout_admission/v1")
-            self.assertEqual(receipt["observed_completion_count"], 0)
-            self.assertEqual(receipt["adjustments"], [])
+            assert_fields(self, receipt, observed_completion_count=0, adjustments=[])
         self.assertEqual(
             [receipt["observation_status"] for receipt in receipts],
             ["no_observed_unit_results", "not_observed_dry_run"],
@@ -534,10 +532,8 @@ class AdaptiveAdmissionDryRunTests(unittest.TestCase):
             )
 
         receipt = summary["adaptive_admission"]
-        self.assertEqual(receipt["observation_status"], "not_observed_dry_run")
-        self.assertEqual(receipt["observed_completion_count"], 0)
-        self.assertEqual(receipt["observed_provider_pressure_count"], 0)
-        self.assertEqual(receipt["adjustments"], [])
+        assert_fields(self, receipt, observation_status="not_observed_dry_run", observed_completion_count=0)
+        assert_fields(self, receipt, observed_provider_pressure_count=0, adjustments=[])
         self.assertEqual(receipt["final_window"], receipt["initial_window"])
         self.assertEqual(runner.started, [])
         self.assertIn("Dry-run plans are not observed execution", receipt["claim_boundary"])

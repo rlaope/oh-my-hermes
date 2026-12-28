@@ -21,6 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_attributes, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_root
 import _load_local_omh  # noqa: F401
 from omh.maintenance import advisory
@@ -154,8 +155,7 @@ class ConfiguredCapTests(unittest.TestCase):
             _write_memory(home, "x" * (DEFAULT_MEMORY_FILE_CAP_CHARS + 500))
 
             reading = read_hermes_memory(home)[0]
-            self.assertEqual(reading.cap, 5000)
-            self.assertEqual(reading.cap_source, "config")
+            assert_attributes(self, reading, cap=5000, cap_source="config")
             self.assertFalse(reading.over_cap)
             self.assertEqual(reading.headroom_chars, 5000 - reading.chars)
 
@@ -249,8 +249,7 @@ class ConfiguredCapTests(unittest.TestCase):
             bridge = build_hermes_memory_bridge(paths)
             # The same record does not fit under the default cap; it does under 5000.
             self.assertTrue(bridge["promotable"][0]["fits_headroom"])
-            self.assertEqual(bridge["files"][0]["cap"], 5000)
-            self.assertEqual(bridge["files"][0]["cap_source"], "config")
+            assert_fields(self, bridge, "files", 0, cap=5000, cap_source="config")
 
 
 class SimilarityTests(unittest.TestCase):
@@ -362,8 +361,7 @@ class MemoryToolTests(unittest.TestCase):
             _write_memory(root / ".hermes", "커피 원두는 밀봉 용기에 보관한다")
             payload = self._payload(root)
             self.assertEqual(payload["source_backend"], "bundle_memory")
-            self.assertEqual(payload["schema_version"], "hermes_memory_bridge/v1")
-            self.assertEqual(payload["plugin_tool"], "omh_memory")
+            assert_fields(self, payload, schema_version="hermes_memory_bridge/v1", plugin_tool="omh_memory")
 
     def test_no_memory_entry_text_reaches_the_payload(self) -> None:
         with temporary_root(resolve=True) as root:
@@ -380,8 +378,7 @@ class MemoryToolTests(unittest.TestCase):
         # Answering with an empty comparison would read as "Hermes remembers
         # nothing" when the truth is that OMH could not read the file.
         self.assertEqual(payload["source_backend"], "bundle_memory_error")
-        self.assertEqual(payload["status"], "unavailable")
-        self.assertEqual(payload["reason"], "RuntimeError")
+        assert_fields(self, payload, status="unavailable", reason="RuntimeError")
         self.assertIn("not evidence", payload["claim_boundary"])
         self.assertNotIn("boom", json.dumps(payload))
 
@@ -395,8 +392,7 @@ class ExternalContextLabelTests(unittest.TestCase):
 
             bridge = build_hermes_memory_bridge(root / ".omh", root / ".hermes")
             native = bridge["hermes_entries_without_omh_record"][0]
-            self.assertEqual(native["source_class"], "hermes_native")
-            self.assertEqual(native["admission_status"], "not_omh_reviewed")
+            assert_fields(self, native, source_class="hermes_native", admission_status="not_omh_reviewed")
             self.assertEqual(bridge["external_context"]["provider"]["admission_status"], "not_omh_reviewed")
             self.assertEqual(bridge["external_context"]["vector"]["admission_status"], "not_omh_reviewed")
             self.assertIn("may transmit rendered OMH prefetch", bridge["claim_boundary"])

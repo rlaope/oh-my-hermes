@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.coding.context_safety import (  # noqa: E402
     build_coding_progress_reporting_policy,
@@ -119,8 +119,7 @@ class HostCapabilityFallbackTests(unittest.TestCase):
             host_capabilities=("background_watcher",),
         )
 
-        self.assertEqual(strategy["mechanism"], "bounded_background_watcher")
-        self.assertEqual(strategy["observation_mode"], "bounded_watcher")
+        assert_fields(self, strategy, mechanism="bounded_background_watcher", observation_mode="bounded_watcher")
         self.assertEqual(strategy["fallback_mechanism"], "adaptive_backoff_fallback")
         self.assertTrue(strategy["selection"]["capability_degraded"])
         self.assertEqual(strategy["selection"]["missing_capabilities"], ["host_monitor_subscription"])
@@ -387,8 +386,7 @@ class ProgressPolicyWiringTests(unittest.TestCase):
         )
         self.assertEqual(wait["mechanisms"], list(WAIT_MECHANISMS))
         self.assertEqual(wait["observation_modes"], list(WAIT_OBSERVATION_MODES))
-        self.assertTrue(wait["deadline_required"])
-        self.assertTrue(wait["cancellation_path_required"])
+        assert_each_field(self.assertTrue, wait, "deadline_required", "cancellation_path_required")
         self.assertEqual(wait["selected_mechanism"], "")
 
     def test_a_dispatch_records_its_selected_mechanism_and_observation_mode(self) -> None:

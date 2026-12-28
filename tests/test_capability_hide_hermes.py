@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_each_field
 import io
 import json
 import os
@@ -186,8 +187,7 @@ class CapabilityPolicyHideInHermesTests(unittest.TestCase):
             payload = json.loads(out)
             self.assertFalse(payload["policy_after"]["files_removed"])
             self.assertEqual(payload["reverse_command"], "omh capability-policy enable retain_knowledge --unhide-in-hermes")
-            self.assertTrue(payload["hermes_skills_sync"]["written"])
-            self.assertTrue(payload["hermes_skills_sync"]["update_safe"])
+            assert_each_field(self.assertTrue, payload, "written", "update_safe", path=("hermes_skills_sync",))
             hidden = disabled_skills(read_config(config_path))
             self.assertEqual(hidden, ["user-kept-skill", *MEMORY_HERMES_SKILLS])
             core_labels = {skill_directory_name(name) for name in CORE_SKILLS}
@@ -284,8 +284,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
 
             hint = skill_footprint_reconcile_hint(paths)
             self.assertEqual(hint["status"], "advice")
-            self.assertTrue(hint["needs_hint"])
-            self.assertTrue(hint["profile_excess"])
+            assert_each_field(self.assertTrue, hint, "needs_hint", "profile_excess")
             self.assertEqual(hint["evidence_status"], "prepared_estimate_not_host_observed")
             self.assertGreater(hint["reconcile_estimated_savings_bytes"], 0)
             self.assertEqual(hint["reconcile_command"], "omh skill-profile reconcile --to core --pack jev")
@@ -326,8 +325,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             self.assertEqual(code, 0)
 
             hint = skill_footprint_reconcile_hint(paths)
-            self.assertTrue(hint["needs_hint"])
-            self.assertTrue(hint["family_excess"])
+            assert_each_field(self.assertTrue, hint, "needs_hint", "family_excess")
             self.assertEqual(hint["unhidden_disabled_families"], ["retain_knowledge"])
             self.assertGreater(hint["unhidden_disabled_estimated_bytes"], 0)
             self.assertIn("--hide-in-hermes", hint["hint"])

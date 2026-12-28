@@ -105,8 +105,7 @@ class RoutingMetricSignalTests(unittest.TestCase):
                 fallback_count=2, turn_count=3, tool_count=14, cost_usd=0.1346, tokens_per_second=45.2,
                 cache_hit_percentage=0, context_percentage=41.5,
             )
-            self.assertEqual(row["latest_event"]["routed_model"], "anthropic/claude-opus-4")
-            self.assertEqual(row["latest_event"]["tokens_total"], 12345)
+            assert_fields(self, row, "latest_event", routed_model="anthropic/claude-opus-4", tokens_total=12345)
             self.assertIn("not result", row["claim_boundary"])
 
     def test_an_unobserved_token_count_stays_absent_instead_of_becoming_zero(self) -> None:

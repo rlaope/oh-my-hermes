@@ -94,8 +94,7 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
         for artifact in collection["artifacts"]:
             with self.subTest(artifact=artifact["goal"]):
                 self.assertEqual(artifact["schema_version"], "omh_use_case_artifact/v1")
-                self.assertEqual(artifact["status"], "prepared")
-                self.assertEqual(artifact["observation_status"], "prepared_not_observed")
+                assert_fields(self, artifact, status="prepared", observation_status="prepared_not_observed")
                 self.assertEqual(artifact["wrapper_card"]["status"], "prepared_not_observed")
                 self.assertEqual(artifact["evidence"]["state"], "prepared_not_observed")
                 self.assertFalse(artifact["release_quality"]["contains_raw_user_prompt"])

@@ -449,10 +449,8 @@ class GoalJourneyValidationTests(unittest.TestCase):
     def test_validator_refuses_a_foreign_schema_and_an_unsupported_stage(self) -> None:
         errors = validate_goal_journey({"schema_version": "goal_status_card/v1", "stage": "shipped"})
 
-        self.assertIn("schema_version must be goal_journey/v1", errors)
-        self.assertIn("stage is unsupported", errors)
-        self.assertIn("goal_id is required", errors)
-        self.assertIn("objective_hash must be a sha256 hex digest", errors)
+        assert_contains(self, errors, "schema_version must be goal_journey/v1", "stage is unsupported")
+        assert_contains(self, errors, "goal_id is required", "objective_hash must be a sha256 hex digest")
 
 
 class GoalJourneyRenderTests(unittest.TestCase):

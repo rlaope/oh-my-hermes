@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains_at, assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_project, temporary_root
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.cli import build_parser
@@ -141,8 +141,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                         self.assertNotIn(lane["id"], seen_ids)
                         self.assertIn(lane["category"], HERMES_MIXTURE_CATEGORY_CHAINS)
                         self.assertTrue(lane["recommended_skills"])
-                        self.assertTrue(lane["write_scope_hint"])
-                        self.assertTrue(lane["verification_gate"])
+                        assert_each_field(self.assertTrue, lane, "write_scope_hint", "verification_gate")
                         for dep in lane["depends_on"]:
                             self.assertIn(dep, seen_ids, f"dependency {dep} must reference an earlier lane")
                         seen_ids.add(lane["id"])
@@ -417,8 +416,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertFalse(summary_resp["result"]["isError"])
             payload = summary_resp["result"]["structuredContent"]["payload"]
             self.assertEqual(payload["counts"]["runs_inspected"], 2)
-            self.assertEqual(payload["counts"]["runs_with_verification"], 1)
-            self.assertEqual(payload["counts"]["runs_without_verification"], 1)
+            assert_fields(self, payload, "counts", runs_with_verification=1, runs_without_verification=1)
             assert_fields(self, payload, "counts", "verified_stage_counts", verification=1, review=1)
             self.assertEqual(payload["counts"]["unverified_stage_counts"]["ci"], 2)
 
@@ -487,8 +485,7 @@ class McpInstallCliTests(unittest.TestCase):
                 base + _mcp_install_args("cursor", "--config-path", str(config_file), "--dry-run"),
             ))
             self.assertEqual(dry["schema_version"], "omh_mcp_host_config_install/v1")
-            self.assertEqual(dry["host"], "cursor")
-            self.assertEqual(dry["status"], "dry_run_would_write")
+            assert_fields(self, dry, host="cursor", status="dry_run_would_write")
             self.assertTrue(dry["dry_run"])
             self.assertFalse(dry["written"])
             self.assertEqual(dry["tools"], ALL_ALLOWLISTED_TOOLS)
@@ -510,8 +507,7 @@ class McpInstallCliTests(unittest.TestCase):
 
             saved = json.loads(config_file.read_text(encoding="utf-8"))
             self.assertEqual(saved["mcpServers"]["omh"]["command"], "/usr/local/bin/omh")
-            self.assertEqual(saved["mcpServers"]["omh"]["type"], "stdio")
-            self.assertEqual(saved["mcpServers"]["omh"]["args"], ["mcp", "serve"])
+            assert_fields(self, saved, "mcpServers", "omh", type="stdio", args=["mcp", "serve"])
             self.assertTrue(written["portable"])
 
             # Second run with matching scope is idempotent
@@ -690,8 +686,7 @@ class McpInstallCliTests(unittest.TestCase):
                 )
                 parsed = tomllib.loads(after)
                 self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "other"})
-                self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
-                self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
+                assert_fields(self, parsed, "mcp_servers", "omh", command="omh", args=["mcp", "serve"])
                 self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
                 self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
 
@@ -753,8 +748,7 @@ class McpInstallCliTests(unittest.TestCase):
         self.assertEqual(parsed["literal_note"], literal_note)
         self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "other"})
         self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
-        self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
-        self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
+        assert_fields(self, parsed, "mcp_servers", "omh", args=["mcp", "serve"], enabled_tools=["omh_status"])
         self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
 
     def test_ensure_codex_toml_server_replaces_inline_table_and_dotted_key_entries(self) -> None:

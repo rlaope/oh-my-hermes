@@ -279,8 +279,7 @@ class TaskScaleLocalInventoryTests(unittest.TestCase):
                 for scale in TASK_SCALES
             }
             self.assertEqual(selected["small"], "openai/gpt-5.6-luna")
-            self.assertEqual(selected["standard"], "openai/gpt-5.6-sol")
-            self.assertEqual(selected["large"], "openai/gpt-5.6-terra")
+            assert_fields(self, selected, standard="openai/gpt-5.6-sol", large="openai/gpt-5.6-terra")
 
     def test_no_dead_research_scale_chain_is_derived(self) -> None:
         # The resolver skips scale for research, so a `research:small` chain

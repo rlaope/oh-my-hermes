@@ -352,8 +352,7 @@ class MemoryContractTests(unittest.TestCase):
 
             self.assertNotIn(credential, serialized)
             self.assertEqual(recall["executor_target"], "redacted")
-            self.assertEqual(recall["session_id"], "redacted")
-            self.assertEqual(recall["scope"], {"kind": "run", "ref": "safe-run"})
+            assert_fields(self, recall, session_id="redacted", scope={"kind": "run", "ref": "safe-run"})
             self.assertEqual(recall["perspective"], {"observer": "hermes", "observed": "codex"})
 
     def test_unsafe_recall_scope_selector_cannot_alias_redacted_scope(self) -> None:

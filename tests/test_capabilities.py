@@ -437,8 +437,7 @@ class CapabilityManifestTests(unittest.TestCase):
         assert_contains(self, stdout, "OMH capabilities", "For machine-readable output")
 
         stdout = assert_cli_ok(self, run_cli(["capabilities", "summary"], output_json=False))
-        self.assertIn("OMH capability summary", stdout)
-        self.assertIn("Families are the user-facing front door", stdout)
+        assert_contains(self, stdout, "OMH capability summary", "Families are the user-facing front door")
         self.assertIn("Materials and visual summaries", stdout)
 
         summary = assert_cli_json(self, run_cli(["capabilities", "summary", "--json"], output_json=False))

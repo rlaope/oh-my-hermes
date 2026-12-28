@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_attributes, assert_contains, assert_fields
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import assert_cli_clean, run_cli
@@ -49,8 +49,7 @@ class MemorySyncSkillTests(unittest.TestCase):
     def test_memory_new_skill_registered_for_candidate_capture(self) -> None:
         self.assertIn("memory-new", installable_skill_names())
         definition = _definition("memory-new")
-        self.assertEqual(definition.category, "memory")
-        self.assertEqual(definition.hermes_role, "memory-keeper")
+        assert_attributes(self, definition, category="memory", hermes_role="memory-keeper")
         self.assertEqual(
             recommend_module._SKILL_POLICIES["memory-new"].next_action,
             "prepare_memory_new",
@@ -73,8 +72,7 @@ class MemorySyncSkillTests(unittest.TestCase):
     def test_memory_sync_skill_registered(self) -> None:
         self.assertIn("memory-sync", installable_skill_names())
         definition = _definition("memory-sync")
-        self.assertEqual(definition.category, "memory")
-        self.assertEqual(definition.hermes_role, "memory-keeper")
+        assert_attributes(self, definition, category="memory", hermes_role="memory-keeper")
         self.assertEqual(
             recommend_module._SKILL_POLICIES["memory-sync"].next_action,
             "prepare_memory_sync",

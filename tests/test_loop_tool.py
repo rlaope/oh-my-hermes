@@ -36,7 +36,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _module_patch import patch_modules
 from _standalone_bundle import run_in_no_package_host
@@ -591,8 +591,7 @@ class ToolEnvelopeTests(_LoopHome):
     def test_a_read_never_claims_a_transition(self) -> None:
         self.start_both()
         boundary = tool(action="status", loop_id=_TOOL_LOOP)["prepared_versus_observed"]
-        self.assertFalse(boundary["omh_transition_recorded"])
-        self.assertFalse(boundary["mutating_action"])
+        assert_each_field(self.assertFalse, boundary, "omh_transition_recorded", "mutating_action")
 
     def test_a_mutation_claims_an_omh_transition_and_nothing_downstream(self) -> None:
         self.start_both()
@@ -627,8 +626,7 @@ class ToolEnvelopeTests(_LoopHome):
         rows = tool(action="status", loop_id=_TOOL_LOOP)["next_actions"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["loop_next_action"], "continue_loop")
-        self.assertEqual(rows[0]["omh_loop_action"], "run_once")
-        self.assertEqual(rows[0]["cli"], "omh loop run-once")
+        assert_fields(self, rows, 0, omh_loop_action="run_once", cli="omh loop run-once")
 
     def test_the_session_binding_block_names_the_configured_home(self) -> None:
         self.start_both()

@@ -9,7 +9,7 @@ label), liveness windows, and the read_omh_hud merge.
 """
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_each_field, assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 import functools
 import hashlib
@@ -2134,8 +2134,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             usage=_answer_usage("claude-fable-5-1", billing_provider="openrouter"),
         )
         self.assertEqual(attestation["verdict"], "unknown")
-        self.assertEqual(attestation["basis"], "requested_model_not_attested")
-        self.assertEqual(attestation["answering"], "claude-fable-5-1")
+        assert_fields(self, attestation, basis="requested_model_not_attested", answering="claude-fable-5-1")
         assert_excludes(self, attestation, "requested", "requested_source", "resolved")
 
     def test_an_unattested_session_model_that_disagrees_still_attests_disagreement(self):
@@ -2218,8 +2217,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             usage=_answer_usage("claude-fable-5-1"),
         )
         self.assertEqual(attestation["verdict"], "disagreement")
-        self.assertEqual(attestation["requested"], "gpt-6-astra")
-        self.assertEqual(attestation["requested_source"], "prompt_identity")
+        assert_fields(self, attestation, requested="gpt-6-astra", requested_source="prompt_identity")
 
     def test_a_withheld_prompt_still_shows_a_session_row_disagreement(self):
         # Withholding the prompt withholds an agreement only; a session row
@@ -2231,8 +2229,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             usage=_answer_usage("claude-fable-5-1"),
         )
         self.assertEqual(attestation["verdict"], "disagreement")
-        self.assertEqual(attestation["requested"], "gpt-6-astra")
-        self.assertEqual(attestation["requested_source"], "session_model")
+        assert_fields(self, attestation, requested="gpt-6-astra", requested_source="session_model")
 
     def test_a_child_with_no_stored_prompt_is_not_attested_even_when_compacted(self):
         # No prompt is stored, so there is nothing Hermes could have rebuilt:
@@ -2285,8 +2282,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             usage=_answer_usage("claude-fable-5-1"),
         )
         self.assertEqual(attestation["verdict"], "disagreement")
-        self.assertEqual(attestation["requested"], "gpt-6-astra")
-        self.assertEqual(attestation["requested_source"], "prompt_identity")
+        assert_fields(self, attestation, requested="gpt-6-astra", requested_source="prompt_identity")
 
     def test_only_the_identity_trailer_names_the_request(self):
         # Memory and context files come before the trailer and may carry a
@@ -2550,8 +2546,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             usage=_answer_usage("deepseek/deepseek-v4.1-flash"),
         )
         self.assertEqual(attestation["verdict"], "agreement")
-        self.assertEqual(attestation["requested"], "deepseek-v4.1-flash")
-        self.assertEqual(attestation["answering"], "deepseek-v4.1-flash")
+        assert_fields(self, attestation, requested="deepseek-v4.1-flash", answering="deepseek-v4.1-flash")
 
     def test_a_dated_snapshot_of_the_requested_model_agrees(self):
         # `<base>-YYYY-MM-DD` is the base pinned to a release date, so a
@@ -2585,8 +2580,7 @@ class ServedModelAttestationTest(unittest.TestCase):
                 self.home, now=NOW, omh_home=self.home / ".omh"
             )["rows"][0]["model_attestation"]
         self.assertEqual(attestation["verdict"], "agreement")
-        self.assertEqual(attestation["requested"], "claude-fable-5-1")
-        self.assertEqual(attestation["answering"], "claude-fable-5-1-preview")
+        assert_fields(self, attestation, requested="claude-fable-5-1", answering="claude-fable-5-1-preview")
         # The requested side already spells the shared identity, so no third
         # name is added; `resolved` appears only when neither side names it.
         self.assertNotIn("resolved", attestation)
@@ -2636,8 +2630,7 @@ class ServedModelAttestationTest(unittest.TestCase):
                 self._write_delegation_model(configured)
                 attestation = self._read_attestation()
                 self.assertEqual(attestation["verdict"], "unknown")
-                self.assertEqual(attestation["basis"], "no_requested_model")
-                self.assertEqual(attestation["answering"], "claude-fable-5-1")
+                assert_fields(self, attestation, basis="no_requested_model", answering="claude-fable-5-1")
                 assert_excludes(self, attestation, "requested", "requested_source")
 
     def test_a_finished_childs_verdict_does_not_move_when_the_config_does(self):
@@ -2690,8 +2683,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # observed, and there is nothing to attest it against.
         attestation = self._attest_recent("noreq11", "", usage=_answer_usage("claude-fable-5-1"))
         self.assertEqual(attestation["verdict"], "unknown")
-        self.assertEqual(attestation["basis"], "no_requested_model")
-        self.assertEqual(attestation["answering"], "claude-fable-5-1")
+        assert_fields(self, attestation, basis="no_requested_model", answering="claude-fable-5-1")
         self.assertNotIn("requested_source", attestation)
 
     def test_the_payload_states_what_the_verdict_covers(self):
@@ -2713,8 +2705,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             payload["rows"][0]["model_attestation"]["coverage"], "delegation_child"
         )
         self.assertEqual(payload["attestation_coverage"], ATTESTATION_COVERAGE_CLAIM)
-        self.assertIn("delegation children only", payload["attestation_coverage"])
-        self.assertIn("main session", payload["attestation_coverage"])
+        assert_contains_at(self, payload, ("attestation_coverage",), "delegation children only", "main session")
 
     def test_the_comparison_separates_the_two_reasons_it_cannot_resolve(self):
         # The function's own contract, independent of the reader: the
@@ -3016,8 +3007,7 @@ class RouteProvenanceProjectionTest(unittest.TestCase):
         _write_provenance(self.home, [_record()])
         row = self._row("moonshotai/kimi-k3.1-pro")
         self.assertEqual(row["category"], "visual-engineering")
-        self.assertEqual(row["route_origin"], "fallback")
-        self.assertEqual(row["category_source"], "route_provenance")
+        assert_fields(self, row, route_origin="fallback", category_source="route_provenance")
 
     def test_an_exhausted_chain_child_reads_route_category_to_inherit(self):
         # The child runs the parent model, so the plain projection says
@@ -3028,8 +3018,7 @@ class RouteProvenanceProjectionTest(unittest.TestCase):
         )
         row = self._row("gpt-5.6-sol")
         self.assertEqual(row["category"], "inherit")
-        self.assertEqual(row["route_origin"], "exhausted_to_inherit")
-        self.assertEqual(row["route_category"], "visual-engineering")
+        assert_fields(self, row, route_origin="exhausted_to_inherit", route_category="visual-engineering")
 
     def _rows(self, children: list[dict]) -> dict:
         _build_state_db(self.home, children)

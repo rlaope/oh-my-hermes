@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_each_field, assert_fields
 from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
@@ -91,9 +92,7 @@ class CancellationRollupTests(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(rollup["cancelled"], ["a"])
-        self.assertEqual(rollup["outcome_unknown"], ["b"])
-        self.assertEqual(rollup["never_started"], ["c"])
+        assert_fields(self, rollup, cancelled=["a"], outcome_unknown=["b"], never_started=["c"])
         self.assertEqual(rollup["blocked_by_cancelled_dependency"], ["d"])
 
     def test_the_rollup_is_metadata_only(self) -> None:
@@ -114,8 +113,7 @@ class CancelledJournalTests(unittest.TestCase):
         )
 
         self.assertEqual(row["terminal_state"], TERMINAL_CANCELLED)
-        self.assertEqual(row["failure_class"], "")
-        self.assertEqual(row["failure_label"], "")
+        assert_fields(self, row, failure_class="", failure_label="")
 
     def test_the_other_three_cancellation_states_journal_distinctly(self) -> None:
         cases = {
@@ -220,8 +218,7 @@ class InterruptedRunningUnitTests(InterruptFlagIsolatedTestCase):
             killed = next(entry for entry in summary["units"] if entry["unit_id"] == "one")
             self.assertTrue(killed["interrupted"])
             self.assertNotIn("failure_kind", killed)
-            self.assertFalse(killed["process_succeeded"])
-            self.assertFalse(killed["integration_ready"])
+            assert_each_field(self.assertFalse, killed, "process_succeeded", "integration_ready")
             self.assertEqual(summary["cancellation"]["cancelled"], ["one"])
 
 

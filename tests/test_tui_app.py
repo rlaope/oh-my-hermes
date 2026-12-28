@@ -2890,8 +2890,7 @@ class KeyTests(AppTestCase):
         self.run_and_assert_clean(run)
         details = "\n".join(terminal.captures["details"])
         self.assertIn("❯ Reply with exactly the word: ok", details)
-        self.assertIn("⚚ Hermes · deepseek-v4.1-flash-ultrafast\n  ok", details)
-        self.assertIn("history · ", details)
+        assert_contains(self, details, "⚚ Hermes · deepseek-v4.1-flash-ultrafast\n  ok", "history · ")
 
     def test_ctrl_l_redraws_the_session_from_memory(self) -> None:
         run = self.prepare(

@@ -40,8 +40,7 @@ class RunEfficiencyReportTests(unittest.TestCase):
         report = build_run_efficiency_report(parse_run_efficiency_input(_input_payload()))
 
         self.assertEqual(report["schema_version"], "run_efficiency_report/v1")
-        self.assertEqual(report["run_id"], "run-123")
-        self.assertEqual(report["context_utilization_ratio"], "0.250000")
+        assert_fields(self, report, run_id="run-123", context_utilization_ratio="0.250000")
         self.assertEqual(report["surface_counts"], {"progress_status": 1, "runtime_show": 3})
         self.assertEqual(len(report["observations"]), 2)
         self.assertEqual(

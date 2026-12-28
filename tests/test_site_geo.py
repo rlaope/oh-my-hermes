@@ -192,8 +192,7 @@ class SiteGeoTests(unittest.TestCase):
             urls = self.mod.sitemap_urls(site)
             llms = (site / "llms.txt").read_text(encoding="utf-8")
             self.assertTrue(llms.startswith("# Oh My Hermes (OMH) and omher\n\n> Oh My Hermes (OMH) is "))
-            self.assertIn("plugin for Hermes Agent", llms)
-            self.assertIn("omher is the desktop app", llms)
+            assert_contains(self, llms, "plugin for Hermes Agent", "omher is the desktop app")
             self.assertIn("`irm https://omher.app/install.ps1 | iex`, then `omh setup`", llms)
             self.assertIn("curl -fsSL https://omher.app/install | sh", llms)
             self.assertIn("curl -fsSL https://omher.app/omher | sh", llms)
@@ -251,9 +250,7 @@ class SiteGeoTests(unittest.TestCase):
             '<button>Copy noise</button><script>Script noise</script></section></main><footer>Site footer</footer>'
         )
         text = page.text()
-        self.assertIn('Desktop app', text)
-        self.assertIn('omher is a desktop app for Hermes Agent.', text)
-        self.assertIn('still readable.', text)
+        assert_contains(self, text, 'Desktop app', 'omher is a desktop app for Hermes Agent.', 'still readable.')
         for noise in ('Site navigation', 'Hidden decoration', 'Copy noise', 'Script noise', 'Site footer'):
             self.assertNotIn(noise, text)
 

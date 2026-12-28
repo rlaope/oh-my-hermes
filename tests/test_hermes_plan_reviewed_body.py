@@ -116,8 +116,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
                 scaffold["wrapper_contract"]["deep_interview"]["after_answer_next_action"], "record_reviewed_plan"
             )
             text = Path(scaffold["artifact"]["path"]).read_text(encoding="utf-8")
-            self.assertIn("- Readiness: `needs_reviewed_body`", text)
-            self.assertIn("- Coding handoff ready: `false`", text)
+            assert_contains(self, text, "- Readiness: `needs_reviewed_body`", "- Coding handoff ready: `false`")
             self.assertIn("- Next action: `record_reviewed_plan`", text)
             assert_excludes(self, text, "ready_for_acceptance", "accept_or_revise_plan")
 

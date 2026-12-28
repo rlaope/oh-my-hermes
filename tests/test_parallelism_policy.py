@@ -40,8 +40,7 @@ def _paths(tmp: str) -> OmhPaths:
 class ParallelismDefaultsTests(unittest.TestCase):
     def test_defaults_mirror_the_pi_family_engine_bounds(self) -> None:
         self.assertEqual(PARALLELISM_DEFAULTS["default_concurrency"], 5)
-        self.assertEqual(PARALLELISM_DEFAULTS["global_concurrency"], 8)
-        self.assertEqual(PARALLELISM_DEFAULTS["lane_budget_default"], 5)
+        assert_fields(self, PARALLELISM_DEFAULTS, global_concurrency=8, lane_budget_default=5)
         policy = build_parallelism_policy()
         assert_fields(self, policy, default_concurrency=5, global_concurrency=8, per_owner={}, ignored_keys=[])
 

@@ -131,16 +131,14 @@ class RepeatCallBreakerTest(unittest.TestCase):
         # both ways, because the guard cannot tell a loop from a poll.
         self.assertIn("read the file directly", message.lower())
         self.assertIn("list what it does define", message)
-        self.assertIn("do other work between checks", message)
-        self.assertIn("A blocked call did not run", message)
+        assert_contains(self, message, "do other work between checks", "A blocked call did not run")
         # Two sentences this message must never contain. The host's
         # refusal said "You already have this information", false in the
         # measured case because the pattern named functions that do not
         # exist. And OMH digests ARGUMENTS, never results, so any claim
         # about what came back is unmeasured -- and wrong for a poll.
         self.assertNotIn("already have this information", message)
-        self.assertNotIn("same result", message)
-        self.assertNotIn("cannot return anything different", message)
+        assert_excludes(self, message, "same result", "cannot return anything different")
         self.assertIn("compares arguments, not results", message)
         # Still refused on the next attempt, and still reporting the number
         # of calls that reached the tool rather than the number attempted.

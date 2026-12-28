@@ -6,6 +6,7 @@ from collections import deque
 import unittest
 from unittest import mock
 
+from _assertions import assert_attributes
 from _tui_lines import line_text
 from test_tui_modes import SID, make_app, notices as transcript_notices, submit_text, type_text
 from test_tui_rewind import Clock
@@ -911,13 +912,11 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         req_new = len(client.calls)
 
         _answer(app, req_old, {"key": "reasoning", "value": "high"})
-        self.assertEqual(app.effort, "low")
-        self.assertEqual(app.effort_asked, "xhigh")
+        assert_attributes(self, app, effort="low", effort_asked="xhigh")
         self.assertEqual(client.named("prompt.submit"), [])
 
         _answer(app, req_new, {"key": "reasoning", "value": "xhigh"})
-        self.assertEqual(app.effort, "xhigh")
-        self.assertEqual(app.effort_asked, "")
+        assert_attributes(self, app, effort="xhigh", effort_asked="")
         self.assertEqual(len(client.named("prompt.submit")), 1)
 
         # Order 2: new (xhigh) answers first, then stale old (high) arrives later
@@ -929,12 +928,10 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         req_new2 = len(client2.calls)
 
         _answer(app2, req_new2, {"key": "reasoning", "value": "xhigh"})
-        self.assertEqual(app2.effort, "xhigh")
-        self.assertEqual(app2.effort_asked, "")
+        assert_attributes(self, app2, effort="xhigh", effort_asked="")
         app2.queued.append(app_module.QueuedLine("after xhigh"))
         _answer(app2, req_old2, {"key": "reasoning", "value": "high"})
-        self.assertEqual(app2.effort, "xhigh")
-        self.assertEqual(app2.effort_asked, "")
+        assert_attributes(self, app2, effort="xhigh", effort_asked="")
         self.assertEqual(client2.named("prompt.submit"), [])
 
     def test_model_non_applied_outcomes_hold_queue_even_on_busy_completion(self) -> None:
@@ -1125,14 +1122,11 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
                 # Superseded response recorded in recents, but active model/provider stay untouched.
                 self.assertEqual(rec.call_args_list, [mock.call(mock.sentinel.home, "claude-opus-5-5", "openrouter")])
                 self.assertEqual(app.model, "claude-sonnet-4")
-                self.assertEqual(app.model_provider, "anthropic")
-                self.assertEqual(app.model_asked, "claude-haiku-4@anthropic")
+                assert_attributes(self, app, model_provider="anthropic", model_asked="claude-haiku-4@anthropic")
                 app._on_response(
                     Response(second, {"key": "model", "value": "claude-haiku-4", "provider": "anthropic", "scope": "session"}, None)
                 )
-                self.assertEqual(app.model, "claude-haiku-4")
-                self.assertEqual(app.model_provider, "anthropic")
-                self.assertEqual(app.model_asked, "")
+                assert_attributes(self, app, model="claude-haiku-4", model_provider="anthropic", model_asked="")
 
     def test_enter_session_does_not_return_colon_origin_queued_prompt_to_composer(self) -> None:
         app, _client, _clock = self._make_armed_app(busy=True)
@@ -1172,11 +1166,9 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         app3, _client3, _clock3 = self._make_armed_app()
         app3._switch_model("opus-5-5")
         app3._set_effort("high")
-        self.assertEqual(app3.model_asked, "opus-5-5")
-        self.assertEqual(app3.effort_asked, "high")
+        assert_attributes(self, app3, model_asked="opus-5-5", effort_asked="high")
         app3._settle_lost_calls()
-        self.assertEqual(app3.model_asked, "")
-        self.assertEqual(app3.effort_asked, "")
+        assert_attributes(self, app3, model_asked="", effort_asked="")
         self.assertEqual(app3._pending_setting_block(), "")
 
     def test_colon_mode_blocks_alt_p_and_closes_on_ctrl_o_pager(self) -> None:

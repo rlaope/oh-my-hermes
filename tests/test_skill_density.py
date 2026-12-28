@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -108,8 +108,7 @@ class SkillDensityGateTests(unittest.TestCase):
         assert_contains(self, message, "demo", "SKILL_DENSITY_FILLER")
         self.assertIn(f"threshold {DENSITY_FILLER_HIT_CEILING}", message)
         self.assertIn("In order to run the workflow", message)
-        self.assertIn("src/quality/skill_density.py", message)
-        self.assertIn("docs/ADDING-A-SKILL.md", message)
+        assert_contains(self, message, "src/quality/skill_density.py", "docs/ADDING-A-SKILL.md")
 
     def test_repeated_content_rule_fires_on_a_body_that_repeats_itself(self) -> None:
         sentence = "Record the accepted decision before any executor handoff is prepared."
@@ -173,8 +172,7 @@ class CompressionDeltaGateTests(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "keep_original")
         self.assertGreater(verdict["delta_percent"], COMPRESSION_KEEP_ORIGINAL_DELTA_PERCENT)
         self.assertIn("modal:must", verdict["dropped_payload"])
-        self.assertIn("modal:never", verdict["dropped_payload"])
-        self.assertIn("exact_string:`--limit 3`", verdict["dropped_payload"])
+        assert_contains_at(self, verdict, ("dropped_payload",), "modal:never", "exact_string:`--limit 3`")
         self.assertFalse(verdict["trigger_changed"])
 
     def test_touching_the_trigger_keeps_the_original(self) -> None:

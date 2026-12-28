@@ -9,7 +9,7 @@ import sys
 import time
 import unittest
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import assert_attributes, assert_contains, assert_excludes
 from _test_temp_root import temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -200,8 +200,7 @@ class DagEvidenceTests(unittest.TestCase):
             self.assertNotIn("New HUD evidence", rows)
             press(app, Key(CHAR, "q"))
             self.assertIsNone(app.pager)
-            self.assertEqual(client.calls, [])
-            self.assertEqual(client.answers, [])
+            assert_attributes(self, client, calls=[], answers=[])
 
 
 class DagLiveEvidenceRefreshTests(unittest.TestCase):
@@ -278,8 +277,7 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
             assert_contains(self, updated_rows, "Attempt 2", "accepted")
             self.assertIn("c1: met (#tok2)", updated_rows)
             self.assertIn("Handoff v2", updated_rows)
-            self.assertEqual(client.calls, [])
-            self.assertEqual(client.answers, [])
+            assert_attributes(self, client, calls=[], answers=[])
 
     def test_no_unbounded_io_on_repaints_or_after_close_session_change_or_invalid_selection(self) -> None:
         with temporary_root(resolve=True) as home:

@@ -534,8 +534,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
                                 concurrency=1, max_retries=0)
             summary = json.loads(fanout_dispatch_summary_path(paths, str(contract['fanout_id'])).read_text())
             units = {unit['unit_id']: unit for unit in summary['units']}
-            self.assertTrue(units['core']['process_succeeded'])
-            self.assertTrue(units['core']['result_schema_valid'])
+            assert_each_field(self.assertTrue, units, 'process_succeeded', 'result_schema_valid', path=('core',))
             self.assertNotIn('failure_diagnostic', units['core'])
             self.assertEqual(units['docs']['failure_diagnostic']['phase'], 'dispatcher')
 
@@ -591,8 +590,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             self.assertFalse(core['result_schema_valid'])
             self.assertIn('failure_diagnostic', core)
             self.assertEqual(core['failure_diagnostic']['phase'], 'unit_result')
-            self.assertEqual(core['failure_diagnostic']['reason'], 'malformed_result')
-            self.assertEqual(core['failure_diagnostic']['returncode'], 0)
+            assert_fields(self, core, 'failure_diagnostic', reason='malformed_result', returncode=0)
 
     def test_executor_cannot_launder_a_check_as_dispatcher_observed(self) -> None:
         violations = (
@@ -1136,8 +1134,7 @@ class FanoutDispatchEngineTests(_SampleProjectMixin, unittest.TestCase):
             core = _units_by_id(summary)["core"]
             self.assertTrue(core["process_succeeded"])
             self.assertFalse(core["result_schema_valid"])
-            self.assertFalse(core["unit_verification_observed"])
-            self.assertFalse(core["integration_ready"])
+            assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
             self.assertEqual(summary["integration_ready_units"], [])
 
     def test_summary_nonzero_exit_has_no_success_or_downstream_status(self) -> None:
@@ -1146,10 +1143,8 @@ class FanoutDispatchEngineTests(_SampleProjectMixin, unittest.TestCase):
             summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner(fail_units={"Core"}))
 
             core = _units_by_id(summary)["core"]
-            self.assertFalse(core["process_succeeded"])
-            self.assertFalse(core["result_schema_valid"])
-            self.assertFalse(core["unit_verification_observed"])
-            self.assertFalse(core["integration_ready"])
+            assert_each_field(self.assertFalse, core, "process_succeeded", "result_schema_valid")
+            assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
             self.assertEqual(summary["integration_ready_units"], [])
 
     def test_integration_ready_requires_full_ladder_in_merge_order(self) -> None:
@@ -1516,10 +1511,8 @@ class FanoutWorkspacePreflightTests(unittest.TestCase):
             summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
 
             core = _units_by_id(summary)["core"]
-            self.assertEqual(core["status"], "worktree_failed")
-            self.assertEqual(core["reason_code"], "workspace_preflight_blocked")
-            self.assertEqual(core["failure_kind"], "workspace_blocked")
-            self.assertEqual(core["unit_state"], "data_missing")
+            assert_fields(self, core, status="worktree_failed", reason_code="workspace_preflight_blocked")
+            assert_fields(self, core, failure_kind="workspace_blocked", unit_state="data_missing")
             self.assertFalse(core["process_succeeded"])
             preflight = core["workspace_preflight"]
             assert_fields(self, preflight, schema_version="workspace_preflight/v1", blocking=["objects_present"])
@@ -1575,10 +1568,8 @@ class FanoutUnitRecoveryTests(_SampleProjectMixin, unittest.TestCase):
             recovery = by_unit["docs"]["recovery"]
             self.assertEqual(by_unit["docs"]["status"], "failed")
             self.assertFalse(by_unit["docs"]["integration_ready"])
-            self.assertEqual(recovery["outcome"], "recovery_available")
-            self.assertEqual(recovery["schema_version"], "fanout_unit_recovery/v1")
-            self.assertEqual(recovery["paths"], ["docs_partial.py"])
-            self.assertEqual(recovery["paths_changed"], 1)
+            assert_fields(self, recovery, outcome="recovery_available", schema_version="fanout_unit_recovery/v1")
+            assert_fields(self, recovery, paths=["docs_partial.py"], paths_changed=1)
             self.assertFalse(recovery["paths_truncated"])
             self.assertGreater(recovery["diff_bytes"], 0)
             self.assertEqual(len(recovery["diff_sha256"]), 64)
@@ -2617,8 +2608,7 @@ class FanoutMediaCapabilityDispatchTests(unittest.TestCase):
             )
             unit = summary["units"][0]
             self.assertEqual(unit["status"], "modality_unknown")
-            self.assertIn("hand the document over as extracted_text", unit["reason"])
-            self.assertIn("ocr_output", unit["reason"])
+            assert_contains_at(self, unit, ("reason",), "hand the document over as extracted_text", "ocr_output")
             # A refused spawn is a failed unit, and the batch says so with its
             # exit status: a wrapper reading only the status must not learn
             # "success" from a batch in which nothing was dispatched.
@@ -3109,8 +3099,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             # > unspecified-low, deduplicated by model).
             core = by_unit["core"]
             self.assertEqual(core["model"], "claude-opus-5-6")
-            self.assertEqual(core["model_label"], "claude-opus-5-6 xhigh")
-            self.assertEqual(core["model_alternative"], "claude-fable-5-2")
+            assert_fields(self, core, model_label="claude-opus-5-6 xhigh", model_alternative="claude-fable-5-2")
             # Single-entry chain (docs on codex): no alternative, empty string.
             self.assertEqual(by_unit["docs"]["model_alternative"], "")
 
@@ -3150,8 +3139,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             brief = assert_cli_json(self, run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])]))
             core = _units_by_id(brief)["core"]
             self.assertEqual(core["model_label"], "gpt-5.6-sol high")
-            self.assertEqual(core["model_alternative"], "")
-            self.assertEqual(core["route_schema_version"], "coding_model_route/v1")
+            assert_fields(self, core, model_alternative="", route_schema_version="coding_model_route/v1")
 
             stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "brief", str(contract["fanout_id"])], output_json=False
@@ -3420,9 +3408,7 @@ class FanoutDispatchVerificationTests(_CoreVerificationMixin, unittest.TestCase)
             self.assertEqual(core["verification_status"], "passed")
             self.assertEqual(len(core["verification_checks"]), 2)
             for row in core["verification_checks"]:
-                self.assertEqual(row["status"], "passed")
-                self.assertEqual(row["reported_by"], "dispatcher")
-                self.assertEqual(row["observed_by"], "dispatcher")
+                assert_fields(self, row, status="passed", reported_by="dispatcher", observed_by="dispatcher")
                 self.assertEqual(row["observation_source"], "dispatch_verification")
             self.assertNotIn("verification_failures", core)
             self.assertIn("not review, CI", core["verification_claim_boundary"])
@@ -4324,8 +4310,7 @@ class FanoutSpawnGuardTests(_CustomUnitsProjectMixin, unittest.TestCase):
 
         core = summary["units"][0]
         self.assertEqual(core["status"], "environment_not_ready")
-        self.assertEqual(core["failure_kind"], "workspace_blocked")
-        self.assertEqual(core["unit_state"], "permission_blocked")
+        assert_fields(self, core, failure_kind="workspace_blocked", unit_state="permission_blocked")
         self.assertEqual(runner.envs, [])
         self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
 

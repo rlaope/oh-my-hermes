@@ -611,8 +611,7 @@ class MemoryWikiExportTests(unittest.TestCase):
         assert_excludes(self, index_md, "Other project", "Alice private")
 
         room_plain = (out_no_drawer / "payments" / "stripe-webhook.md").read_text(encoding="utf-8")
-        self.assertIn('wing: "payments"', room_plain)
-        self.assertIn('room: "stripe-webhook"', room_plain)
+        assert_contains(self, room_plain, 'wing: "payments"', 'room: "stripe-webhook"')
         self.assertIn("Stripe webhooks verify signatures on raw bytes.", room_plain)
         assert_excludes(self, room_plain, "<details>", "Expired sprint flag")
 

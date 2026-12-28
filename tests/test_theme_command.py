@@ -17,7 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_fields
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 
 from omh.skin_pack import THEME_STORE_SCHEMA, theme_names, theme_store_path
@@ -53,8 +53,7 @@ class ThemeCommandTests(unittest.TestCase):
             self.assertEqual(status, 0)
             payload = json.loads(out)
             self.assertEqual(payload["schema_version"], "omh_theme_list/v2")
-            self.assertEqual(payload["active_theme"], "sky")
-            self.assertEqual(payload["active_source"], "default")
+            assert_fields(self, payload, active_theme="sky", active_source="default")
             self.assertEqual(payload["store_path"], str(self._store(tmp)))
             self.assertEqual([theme["name"] for theme in payload["themes"]], list(theme_names()))
             run_cli([*homes, "theme", "use", "amber"])
@@ -94,8 +93,7 @@ class ThemeCommandTests(unittest.TestCase):
             self.assertEqual(json.loads(run_cli([*homes, "theme", "use", "omh-mono"])[1])["theme"], "mono")
             payload = json.loads(run_cli([*homes, "theme", "use", "default"])[1])
             self.assertEqual(payload["theme"], "sky")
-            self.assertEqual(payload["previous_theme"], "mono")
-            self.assertEqual(payload["reverse_command"], "omh theme use mono")
+            assert_fields(self, payload, previous_theme="mono", reverse_command="omh theme use mono")
 
     def test_reselecting_the_active_theme_reports_no_change(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -202,8 +200,7 @@ class ThemeCommandTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             status, out, _ = run_cli([*self._homes(tmp), "theme", "wallpaper"], output_json=False)
             self.assertEqual(status, 0)
-            self.assertIn("OMH TUI living wallpaper: on", out)
-            self.assertIn("Nothing saved; on by default", out)
+            assert_contains(self, out, "OMH TUI living wallpaper: on", "Nothing saved; on by default")
             self.assertIn("puts the terminal's own back when it exits", out)
 
     def test_wallpaper_takes_only_on_or_off(self) -> None:
@@ -243,8 +240,7 @@ class ThemeCommandTests(unittest.TestCase):
             run_cli([*homes, "theme", "use", "amber"])
             payload = json.loads(run_cli([*homes, "theme", "status"])[1])
             self.assertEqual(payload["schema_version"], "omh_theme_status/v2")
-            self.assertEqual(payload["active_theme"], "amber")
-            self.assertEqual(payload["active_source"], "saved")
+            assert_fields(self, payload, active_theme="amber", active_source="saved")
             self.assertEqual(payload["store_path"], str(self._store(tmp)))
             self.assertIn("`omh`", payload["restart_note"])
             _, out, _ = run_cli([*homes, "theme", "status"], output_json=False)

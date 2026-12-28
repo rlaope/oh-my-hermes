@@ -18,6 +18,7 @@ the reader diffing the whole document to find which chain moved.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
@@ -157,8 +158,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
         )
         findings = model_chain_table_drift(text)
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn("`ultrabrain`", findings[0])
-        self.assertIn("GPT-5.6 Sol (`xhigh`)", findings[0])
+        assert_contains_at(self, findings, (0,), "`ultrabrain`", "GPT-5.6 Sol (`xhigh`)")
         self.assertIn(
             "Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`)",
             findings[0],
@@ -170,9 +170,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
         )
         findings = model_chain_table_drift(text)
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn("`quick`", findings[0])
-        self.assertIn("Tiny tasks", findings[0])
-        self.assertIn("Short tasks", findings[0])
+        assert_contains_at(self, findings, (0,), "`quick`", "Tiny tasks", "Short tasks")
 
     def test_missing_row_is_reported_as_a_missing_surface(self) -> None:
         text = _installation_text()
@@ -210,9 +208,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 chain_table_rows()
         message = str(caught.exception)
-        self.assertIn("'quick'", message)
-        self.assertIn("CHAIN_SURFACE_PURPOSES", message)
-        self.assertIn("src/catalogs/model_chain_table.py", message)
+        assert_contains(self, message, "'quick'", "CHAIN_SURFACE_PURPOSES", "src/catalogs/model_chain_table.py")
 
     def test_model_without_a_display_label_names_the_alias(self) -> None:
         labels = dict(MODEL_DISPLAY_LABELS)
@@ -222,8 +218,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
                 chain_table_rows()
         message = str(caught.exception)
         self.assertIn("'kimi-k3.1-pro'", message)
-        self.assertIn("MODEL_DISPLAY_LABELS", message)
-        self.assertIn("src/catalogs/model_chain_table.py", message)
+        assert_contains(self, message, "MODEL_DISPLAY_LABELS", "src/catalogs/model_chain_table.py")
 
     def test_generated_region_keeps_the_document_around_it(self) -> None:
         text = _installation_text()
