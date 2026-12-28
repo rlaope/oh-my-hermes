@@ -37,6 +37,43 @@ def _desktop_capture() -> dict:
     }
 
 
+def _passing_layout(evidence_refs: list[str], summary: str) -> dict:
+    return {
+        "criterion_id": "layout",
+        "status": "pass",
+        "evidence_refs": evidence_refs,
+        "checked_by": "operator",
+        "summary": summary,
+        "blocking": True,
+    }
+
+
+def _passing_desktop_package(package_id: str) -> dict:
+    return build_web_visual_qa_package(
+        package_id=package_id,
+        target="Checkout page",
+        target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
+        required_viewports=("desktop-1440",),
+        criteria=[_layout_criterion()],
+        captures=[
+            {
+                "capture_id": "desktop",
+                "role": "desktop",
+                "path_or_uri": "/tmp/desktop.png",
+                "mime_type": "image/png",
+                "viewport": "desktop-1440",
+                "source_lineage": {
+                    "repository": "https://github.com/rlaope/oh-my-hermes",
+                    "revision": "abc123",
+                },
+                "evidence_summary": "Desktop captured.",
+            }
+        ],
+        criteria_results=[_passing_layout(["desktop"], "Desktop criterion passed.")],
+        verdict="pass",
+    )
+
+
 class WebVisualQaTests(unittest.TestCase):
     def test_prepared_preview_exposes_the_validator_blocker_ids(self) -> None:
         preview = build_prepared_web_visual_qa_chat_state()
@@ -47,14 +84,7 @@ class WebVisualQaTests(unittest.TestCase):
     def test_v2_pass_requires_exact_lineage_and_all_required_viewports(self) -> None:
         target_lineage = {"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"}
         criterion = _layout_criterion()
-        result = {
-            "criterion_id": "layout",
-            "status": "pass",
-            "evidence_refs": ["desktop", "mobile"],
-            "checked_by": "operator",
-            "summary": "All required viewports passed.",
-            "blocking": True,
-        }
+        result = _passing_layout(["desktop", "mobile"], "All required viewports passed.")
         desktop = {
             "capture_id": "desktop",
             "role": "desktop",
@@ -172,40 +202,7 @@ class WebVisualQaTests(unittest.TestCase):
         self.assertEqual(missing_viewport["blocking_violations"], ["required_viewport_missing"])
 
     def test_v1_package_remains_readable_but_cannot_pass(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-legacy",
-            target="Checkout page",
-            target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
-            required_viewports=("desktop-1440",),
-            criteria=[
-                _layout_criterion()
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "source_lineage": {
-                        "repository": "https://github.com/rlaope/oh-my-hermes",
-                        "revision": "abc123",
-                    },
-                    "evidence_summary": "Desktop captured.",
-                }
-            ],
-            criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop criterion passed.",
-                    "blocking": True,
-                }
-            ],
-            verdict="pass",
-        )
+        package = _passing_desktop_package("checkout-legacy")
         package["schema_version"] = "web_visual_qa_package/v1"
         package.pop("target_lineage")
         package.pop("required_viewports")
@@ -282,40 +279,7 @@ class WebVisualQaTests(unittest.TestCase):
         self.assertEqual(validate_web_visual_qa_package(package), [])
 
     def test_pass_requires_observed_capture_and_passing_blocking_results(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-pass",
-            target="Checkout page",
-            target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
-            required_viewports=("desktop-1440",),
-            criteria=[
-                _layout_criterion()
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "source_lineage": {
-                        "repository": "https://github.com/rlaope/oh-my-hermes",
-                        "revision": "abc123",
-                    },
-                    "evidence_summary": "Desktop captured.",
-                }
-            ],
-            criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop criterion passed.",
-                    "blocking": True,
-                }
-            ],
-            verdict="pass",
-        )
+        package = _passing_desktop_package("checkout-pass")
 
         self.assertEqual(validate_web_visual_qa_package(package), [])
 
@@ -410,14 +374,7 @@ class WebVisualQaTests(unittest.TestCase):
                 _desktop_capture()
             ],
             "criteria_results": [
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop passed.",
-                    "blocking": True,
-                }
+                _passing_layout(["desktop"], "Desktop passed.")
             ],
         }
 
@@ -473,14 +430,7 @@ class WebVisualQaTests(unittest.TestCase):
             package_id="checkout-resolved-multimodal-routing",
             risk_level="low",
             criteria_results=[
-                {
-                    "criterion_id": "layout",
-                    "status": "pass",
-                    "evidence_refs": ["desktop"],
-                    "checked_by": "operator",
-                    "summary": "Desktop passed.",
-                    "blocking": True,
-                }
+                _passing_layout(["desktop"], "Desktop passed.")
             ],
             **base_kwargs,
         )
@@ -570,14 +520,7 @@ class WebVisualQaTests(unittest.TestCase):
 
         attachment_ref = dict(package)
         attachment_ref["criteria_results"] = [
-            {
-                "criterion_id": "layout",
-                "status": "pass",
-                "evidence_refs": ["attachment-eligible"],
-                "checked_by": "operator",
-                "summary": "Attachment projection is not observed visual QA evidence.",
-                "blocking": True,
-            }
+            _passing_layout(["attachment-eligible"], "Attachment projection is not observed visual QA evidence.")
         ]
 
         self.assertIn(

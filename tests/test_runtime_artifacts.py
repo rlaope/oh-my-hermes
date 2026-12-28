@@ -15,7 +15,7 @@ from _local_package import load_local_package
 from _platform_support import requires_posix_permissions
 
 load_local_package()
-from omh.paths import resolve_paths
+from omh.paths import OmhPaths, resolve_paths
 from omh.chat_router import route_chat_message, routing_record_payload
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.coding.executor_local_workflow import build_executor_local_workflow
@@ -62,6 +62,13 @@ from omh.runtime.records import (
     validate_executor_prompting_contract,
     validate_isolation_plan,
 )
+
+
+def _prepared_cleaner_run(paths: OmhPaths) -> dict[str, object]:
+    return create_prepared_coding_delegation_run(
+        paths,
+        {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
+    )
 
 
 class RuntimeArtifactTests(unittest.TestCase):
@@ -694,10 +701,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_coding_delegation_rejects_top_level_raw_prompt(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             record = write_coding_delegation(
                 paths.runtime_runs_dir / run["run_id"],
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
@@ -756,10 +760,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_write_coding_delegation_preserves_legacy_executor_handoff_without_local_capability_strategy(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             payload = build_coding_delegation_payload(
                 "risky refactor",
                 source="discord",
@@ -913,10 +914,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_runtime_accepts_legacy_executor_handoff_without_local_capability_strategy(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             payload = build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex")
             record = write_coding_delegation(
@@ -1098,10 +1096,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_journal_events_project_run_lifecycle_without_legacy_observation_file(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(
@@ -1279,10 +1274,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_runtime_rejects_malformed_journal_records(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             message = "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming"
             payload = build_coding_delegation_payload(
                 message,
@@ -1322,10 +1314,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_runtime_requires_coding_delegation_for_prepared_runs(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
 
             result = validate_runtime(paths, run["run_id"])
 
@@ -1378,10 +1367,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_runtime_rejects_prompt_only_handoff_in_prepared_run(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             payload = build_coding_delegation_payload("risky refactor", source="discord", executor_target="claude-code")
             write_coding_delegation(
@@ -1396,10 +1382,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_runtime_rejects_choice_required_payload_in_prepared_run(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             payload = build_coding_delegation_payload("risky refactor", source="discord", executor_target="choose")
             write_coding_delegation(
@@ -1421,10 +1404,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_validate_runtime_rejects_raw_top_level_coding_delegation_key(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
@@ -1811,10 +1791,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_status_reader_does_not_overclaim_contradictory_merge_artifacts(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
@@ -1861,10 +1838,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_status_reader_preserves_required_review_and_ci_gates(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
@@ -1940,10 +1914,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
     def test_status_reader_calculates_harness_quality_ladder_progress(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run = create_prepared_coding_delegation_run(
-                paths,
-                {"skill": "ai-slop-cleaner", "harness": "coding-handling"},
-            )
+            run = _prepared_cleaner_run(paths)
             run_dir = paths.runtime_runs_dir / run["run_id"]
             write_coding_delegation(
                 run_dir,
