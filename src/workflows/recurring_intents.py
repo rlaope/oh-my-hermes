@@ -1158,9 +1158,11 @@ def update_recurring_intent(
 ) -> dict[str, Any]:
     """Change a stored intent under its lock. `change` decides on what is stored now; None leaves it as it is.
 
-    An approval, an outcome or an edit is meant for the revision the command read, never for one made meanwhile.
+    An approval, an outcome or an edit is meant for the revision the command read, never for one made meanwhile. What
+    that reading refuses stays refused: an outcome read on a paused intent is no news of one activated since.
     """
     seen = show_recurring_intent(paths, intent_id)  # a wrong id leaves no lock file
+    change(seen)
 
     def checked(stored: dict[str, Any]) -> dict[str, Any] | None:
         if stored.get("revision") != seen.get("revision"):

@@ -880,7 +880,7 @@ class RecurringIntentCliTests(unittest.TestCase):
 
                 stored = show_recurring_intent(paths, intent_id)
                 self.assertEqual(status, 2, stored["required_approval"])
-                self.assertIn("changed", err)
+                self.assertIn("already activated" if before == "activated" else "changed", err)
                 self.assertEqual(stored["lifecycle"]["state"], "paused")
                 self.assertFalse(stored["required_approval"]["granted"])
                 status, _, err = run_cli(activate)  # a new look at the weekly revision may approve it
@@ -922,6 +922,34 @@ class RecurringIntentCliTests(unittest.TestCase):
                 self.assertIn("changed", err)
                 self.assertEqual(outcome("weekly-3", "failed")[0], 0)
                 self.assertEqual(show_recurring_intent(paths, intent_id)["lifecycle"]["state"], "paused")
+
+    def test_a_late_outcome_read_on_a_paused_intent_does_not_count_once_it_is_activated(self) -> None:
+        """Mutation: decide only on what is stored now: a daily failure takes the approval of the weekly schedule back."""
+        for late in ("ran", "failed"):
+            with self.subTest(late=late), TemporaryDirectory() as tmp:
+                paths = _paths_from_tmp(tmp)
+                record = build_recurring_intent(
+                    REQUEST, created_at="2026-06-16T00:00:00Z", **(COMPLETE_FAILURE_POLICY | {"failure_pause_threshold": 1}))
+                intent_id = write_recurring_intent(paths, record)["intent_id"]
+                base, look = ["--omh-home", str(paths.omh_home), "ops"], recurring_intents.show_recurring_intent
+
+                def activated_just_after(*args):
+                    seen = look(*args)
+                    with mock.patch.object(recurring_intents, "show_recurring_intent", look):
+                        status, _, err = run_cli([*base, "recurring-intent-activate", intent_id, "--observer", "hermes-runtime",
+                                                  "--approval-ref", "weekly", "--activation-surface", "hermes"])
+                    self.assertEqual(status, 0, err)
+                    return seen
+
+                with mock.patch.object(recurring_intents, "show_recurring_intent", activated_just_after):
+                    status, _, err = run_cli([*base, "recurring-intent-occurrence", intent_id, "--runtime-run-ref", "daily-1",
+                                              "--runtime-surface", "hermes", "--observer", "cron", "--outcome", late])
+
+                stored = show_recurring_intent(paths, intent_id)
+                self.assertEqual(status, 2)
+                self.assertIn("a paused recurring intent cannot record an occurrence", err)
+                self.assertEqual((stored["lifecycle"]["state"], stored["occurrences"]), ("activated", []))
+                self.assertTrue(stored["required_approval"]["granted"])
 
     def test_a_wrong_id_leaves_no_file_behind(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -169,6 +169,7 @@ def reconcile_recurring_intents(
     recorded: list[str] = []
 
     def record_pending(updated: dict[str, Any]) -> dict[str, Any] | None:
+        recorded.clear()
         if updated["revision"] != record["revision"]:
             return None  # the runs of the proof were looked up for the revision before
         # The list may be older than the lock: links and runs are looked up again.
@@ -188,7 +189,6 @@ def reconcile_recurring_intents(
     for record in selected:
         entry, pending = _reconcile_record(record, cron_proof, observed, records)
         if record_observed and pending and record["lifecycle"]["state"] == "activated":
-            recorded.clear()
             updated = update_recurring_intent(paths, record["intent_id"], record_pending)
             entry, _ = _reconcile_record(updated, cron_proof, observed, list_recurring_intents_for_reconcile(paths))
             entry["recorded_run_refs"] = list(recorded)

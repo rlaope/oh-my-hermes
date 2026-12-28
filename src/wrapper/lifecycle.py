@@ -173,7 +173,7 @@ def record_codex_result(
     participants: list[str] | tuple[str, ...] | None = None,
     evidence_refs: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, object]:
-    with _locked_run(paths, run_id) as run_dir:
+    with _locked_run(paths, run_id, proof=(DELEGATION_FILE, "observed", False)) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         if str(status.get("next_action")) != "wait_for_executor_evidence":
             raise CodingLifecycleError(f"cannot record Codex result while next_action is {status.get('next_action')}")

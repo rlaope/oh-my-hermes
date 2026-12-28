@@ -26,6 +26,7 @@ from omh.memory import capture_project_memory_candidate, memory_recall_pack_for_
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE
 from project_identity_fixture import memory_paths as resolve_paths
 from omh.profiles.setup import write_setup_profile
+from omh.runtime import artifacts
 from omh.runtime.artifacts import show_run
 from omh.system import local_store
 from omh.wrapper import lifecycle
@@ -353,7 +354,30 @@ class CodingLifecycleTests(unittest.TestCase):
 
             accepted = [outcome["delegation"] for outcome in outcomes if isinstance(outcome, dict)]
             self.assertEqual(accepted, [show_run(paths, run_id)["delegation"]])
-            self.assertEqual([type(outcome) for outcome in outcomes if not isinstance(outcome, dict)], [CodingLifecycleError])
+            (refused,) = [outcome for outcome in outcomes if not isinstance(outcome, dict)]
+            self.assertIsInstance(refused, ValueError)
+            self.assertRegex(str(refused), "changed meanwhile|cannot record Codex result")
+
+    @requires_enforced_file_lock
+    def test_a_late_result_of_work_taken_back_is_not_the_result_of_the_new_work(self) -> None:
+        """Mutation: record a result without `proof`: the old work's second answer closes the new dispatch."""
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            run_id = start_codex_delegation_lifecycle(paths, "diagnose installation health")["run"]["run_id"]
+            record_codex_dispatch(paths, run_id)
+            record_codex_result(paths, run_id, result="completed", evidence_refs=["log:1"])
+            lock = artifacts.file_lock
+
+            def started_again(path, **options):
+                with mock.patch.object(artifacts, "file_lock", lock):
+                    with artifacts.locked_run(paths, run_id) as run_dir:
+                        artifacts.write_delegation(run_dir, {"observed": False, "result": "not_observed", "participants": [], "evidence_refs": []})
+                    record_codex_dispatch(paths, run_id)
+                return lock(path, **options)
+
+            with mock.patch.object(artifacts, "file_lock", started_again), self.assertRaisesRegex(ValueError, "changed meanwhile"):
+                record_codex_result(paths, run_id, result="completed", evidence_refs=["log:1"])
+            self.assertFalse(show_run(paths, run_id)["delegation"]["observed"])
 
     @requires_enforced_file_lock
     def test_a_late_dispatch_does_not_take_a_verification_back(self) -> None:

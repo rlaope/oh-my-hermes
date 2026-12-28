@@ -2911,7 +2911,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # The running turn is one this TUI submitted (a prompt was out at its `message.start`): only such a turn goes on
         # by itself. Another client's Stop on a shared gateway, or Hermes' voice barge-in, ends one the TUI never sent.
         self.turn_ours = False
-        self.turn_id = ""  # Hermes' own of the turn last seen; "" when attached to one, or with an older Hermes
+        self.sent_at = 0.0  # when this TUI last sent a prompt into the live session (`turn_ends`)
         self.submission: _Submission | None = None
         self.auto_continue_out = False  # the TUI's own `continue` went to be sent and its turn has not started yet
         self.lifecycle_seen = 0  # the live session's `message.start` and `message.complete` events, counted
@@ -3765,7 +3765,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._invalidate_diff_pager("session changed")
         self.transcript.cwd = cwd or str(self._create_params().get("cwd", ""))
         self.turn_pending = resumed_running(result)
-        self.turn_id = ""  # Hermes' answer does not name the turn that runs
+        self.sent_at = 0.0
         self.authority_epoch = result.get("authority_epoch")
         self.interrupting = self.queue_held = self.stop_asked = self.command_cut_in = False  # about the session left
         self.sent_now = []  # steers into the session being left: theirs to settle
@@ -4748,7 +4748,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
         Hermes subscribes the new view before it answers, so the turn's own events can arrive ahead of the answer:
         the answer's `running` is then older than they are, and they decide (`lifecycle_seen`)."""
-        sid, seen, self.turn_id = self.sid, self.lifecycle_seen, ""  # another turn may run by now
+        sid, seen = self.sid, self.lifecycle_seen
         queue, pending = self.pending_queue, self.pending_queue.rows
         queue.listed = []
         queue.current = False  # an old list cannot authorize edits across a gap
@@ -5562,9 +5562,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         else:
             if event.type in ("message.start", "message.complete"):
                 self.lifecycle_seen += 1
-            named = as_text(payload.get("turn_id")) if isinstance(payload, Mapping) else ""
-            if named or event.type == "message.start":  # the text names its turn too: one attached to showed no start
-                self.turn_id = named
             steer_next = False
             if event.type == "message.complete":  # before the reply closes: a steer row goes where it went before
                 status = as_text(payload.get("status")) if isinstance(payload, Mapping) else ""
@@ -5611,7 +5608,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.auto_dag = None
                 if not self.turn_ours or self.goal is not None:
                     self.turn_dag_run = None
-                self._note_turn(TURN_OPEN)  # its end, once seen, says how it ended (`turn_ends`)
+                # Its end, once seen, says how it ended (`turn_ends`).
+                self._note_turn(TURN_OPEN, self.sent_at if self.turn_ours else 0.0)
                 if not self.turn_pending:  # a turn this TUI did not start (a resumed one, a server queue)
                     self.busy_since = self.clock()
                     self._forget_waits()  # a turn starts: the last wait and its end line were the idle session's
@@ -9222,6 +9220,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.turn_dag_run = "" if self.goal is None and self.persistent_turn is None else None
         params: dict[str, Any] = {"session_id": self.sid, "text": text}
         submission = self.submission = _Submission(queued)
+        self.sent_at = self.wall_clock()
         if queued:
             params["queued"] = True  # the busy path holds a drained prompt; it never redirects or steers it
         if truncate is not None:
@@ -9846,12 +9845,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return TURN_INTERRUPTED
         return TURN_DONE
 
-    def _note_turn(self, end: str) -> None:
+    def _note_turn(self, end: str, sent: float = 0.0) -> None:
         """Keep how the live session's last turn ended under the OMH home (`turn_ends`), for a later resume."""
         home = self._omh_home()
         if home is not None and self.stored_id and not record_turn_end(
-                home, self.stored_id, end, self.wall_clock(), self.turn_id) \
-                and end == TURN_STOPPED:
+                home, self.stored_id, end, self.wall_clock(), sent) and end == TURN_STOPPED:
             self.transcript.add_notice(STOP_NOT_KEPT_NOTICE, NOTICE_WARN)
 
     def _resume_evidence(self, result: Mapping[str, Any]) -> str:

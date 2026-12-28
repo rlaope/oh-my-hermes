@@ -365,7 +365,7 @@ def cmd_runtime_review(args: argparse.Namespace) -> int:
     paths = _paths(args)
     with _locked_run(args, (REVIEW_FILE, "status", args.status)) as run_dir:
         preflight = summarize_delegated_coding_status(paths, args.run_id)
-        allowed_preflight = {"record_review_evidence", "record_ci_evidence"} | RECORDED_GATE_PREFLIGHT_ACTIONS
+        allowed_preflight = {"record_review_evidence"} | RECORDED_GATE_PREFLIGHT_ACTIONS
         if args.status in {"passed", "not_required"} and preflight.get("next_action") not in allowed_preflight:
             raise OmhError(f"cannot record review {args.status} while next_action is {preflight.get('next_action')}")
         review_status = preflight.get("review", {})
@@ -389,7 +389,7 @@ def cmd_runtime_ci(args: argparse.Namespace) -> int:
     paths = _paths(args)
     with _locked_run(args, (CI_FILE, "status", args.status)) as run_dir:
         preflight = summarize_delegated_coding_status(paths, args.run_id)
-        allowed_preflight = {"record_ci_evidence", "record_merge_readiness"} | RECORDED_GATE_PREFLIGHT_ACTIONS
+        allowed_preflight = {"record_ci_evidence"} | RECORDED_GATE_PREFLIGHT_ACTIONS
         if args.status == "passed" and preflight.get("next_action") not in allowed_preflight:
             raise OmhError(f"cannot record passed CI while next_action is {preflight.get('next_action')}")
         ci_status = preflight.get("ci", {})

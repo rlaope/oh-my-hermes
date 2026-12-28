@@ -19,11 +19,10 @@ Kept in `<omh_home>/tui/turn-ends.json`, the newest `MAX_SESSIONS` sessions.
 A file that cannot be read is left as it is. It may hold a stop, so every
 session reads as stopped until the file is moved away. A stop never waits for
 the file: when it is busy or broken, the stop is kept in a file of its own
-(`_own_stops`), with its time and turn in the name. A stop gives way only to a
-later stop or the start of a later turn, in the record and beside it. How the
-stopped turn ended is no news, and neither is its start told late by another
-window: where Hermes names its turns, that is the same turn. Only a start brings
-a new turn: any other end that names none is of the turn the record has.
+(`_own_stops`), with its time in the name. A stop gives way only to a later stop
+or to the start of a turn whose prompt a TUI sent after it, in the record and
+beside it. Any other start may be an older turn's, told late by a window that
+hung: Hermes says neither when a turn began nor which came first, so the stop stays.
 """
 
 from __future__ import annotations
@@ -91,23 +90,17 @@ def read_turn_end(omh_home: Path, stored_id: str) -> str | None:
     return end if end in TURN_ENDS else None
 
 
-def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float, turn: str = "") -> bool:
-    """Write `end` of `turn` (Hermes' id of it, if any) for `stored_id` as its newest entry; whether it was written (an
-    unwritable home loses it)."""
+def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float, sent: float = 0.0) -> bool:
+    """Write `end` for `stored_id` as its newest entry; whether it was written (an unwritable home loses it). `sent` is
+    when this TUI sent the prompt of the turn that starts, 0 for any other turn."""
     if not stored_id or end not in TURN_ENDS:
         return False
-    turn = turn and sha256_text(turn)
-
-    def ends_stop(stopped_at: float, stopped: str) -> bool:
-        return stopped_at < at and (end == TURN_STOPPED or end == TURN_OPEN and not (turn and turn in stopped))
-
-    def of(record: dict[str, Any] | None) -> str:
-        return turn if turn or end == TURN_OPEN else str(_entry(record, stored_id).get("turn") or "")
+    ends_stops_before = at if end == TURN_STOPPED else sent
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         new = _entry(record, stored_id)
-        if new.get("end") != TURN_STOPPED or not isinstance(new.get("at"), (int, float)) or ends_stop(new["at"], str(new.get("turn"))):
-            new = {"id": stored_id, "end": end, "at": at, "turn": of(record)}
+        if new.get("end") != TURN_STOPPED or not isinstance(new.get("at"), (int, float)) or new["at"] < ends_stops_before:
+            new = {"id": stored_id, "end": end, "at": at}
         return {"schema_version": TURN_ENDS_SCHEMA,
                 "sessions": [*(entry for entry in _entries(record) if entry["id"] != stored_id), new][-MAX_SESSIONS:]}
 
@@ -115,15 +108,13 @@ def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float, turn: s
         stops = _own_stops(omh_home, stored_id)
         locked_json_update(turn_ends_path(omh_home), change, timeout_seconds=0.0 if end == TURN_STOPPED else 1.0)
         for stop, stopped_at in stops.items():
-            if ends_stop(stopped_at, stop.name):
+            if stopped_at < ends_stops_before:
                 stop.unlink(missing_ok=True)
     except OSError:
         if end != TURN_STOPPED:
             return False
-        path = turn_ends_path(omh_home)
-        stop = f"stopped-{sha256_text(stored_id)}-at{at}-{of(read_json_object_result(path)[0])}-{secrets.token_hex(6)}"
         try:
-            path.with_name(stop).touch()
+            turn_ends_path(omh_home).with_name(f"stopped-{sha256_text(stored_id)}-at{at}-{secrets.token_hex(6)}").touch()
         except OSError:
             return False
     return True

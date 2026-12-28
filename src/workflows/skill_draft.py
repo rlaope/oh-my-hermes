@@ -41,7 +41,7 @@ from ..paths import OmhPaths
 from ..skills.catalog import SkillDefinition, builtin_definitions, omh_skill_display_name
 from ..skills.render import frontmatter_description
 from ..skills.validation import validate_catalog_contract, validate_skill_definition_contract
-from .learning_candidate import detect_learning_signal, redact_learning_text, sanitize_learning_text
+from .learning_candidate import detect_learning_signal, sanitize_learning_text
 from .workflow_learning import EXPORT_FORBIDDEN_PAYLOAD_KEYS
 from .workflow_learning_errors import WorkflowLearningError
 
@@ -146,7 +146,7 @@ def build_skill_draft(
         "created_at": created_at,
         "status": SKILL_DRAFT_STATUS,
         "proposed_skill_name": name,
-        **kept_text("summary", redact_learning_text(message)[0], summary or f"Reusable workflow draft proposed as {name}."),
+        **kept_text("summary", message, summary or f"Reusable workflow draft proposed as {name}."),
         "instruction_set": sections,
         "provenance": {
             "selection": SKILL_DRAFT_SELECTION,

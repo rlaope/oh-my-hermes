@@ -164,7 +164,7 @@ class LaunchResumeTests(Home):
                     self.assertTrue(record_turn_end(self.home, STORED, TURN_STOPPED, 2.0))
 
                 with mock.patch.object(local_store, "atomic_write_json", stopped_right_after):
-                    record_turn_end(self.home, STORED, TURN_OPEN, 1.0)
+                    record_turn_end(self.home, STORED, TURN_OPEN, 1.0, 1.0)
                 app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
                 wait_out(app, now)
                 self.assertEqual((sent(client), len(list(self.home.rglob("stopped-*")))), ([], 1))
@@ -176,8 +176,9 @@ class LaunchResumeTests(Home):
         app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
         wait_out(app, now)
         self.assertEqual(sent(client), [])
-        record_turn_end(self.home, STORED, TURN_OPEN, 3.0)  # a new turn
-        self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+        for sent_at, end in ((2.0, TURN_STOPPED), (2.5, TURN_OPEN)):  # a prompt of the same tick, and a later one
+            record_turn_end(self.home, STORED, TURN_OPEN, 3.0, sent_at)
+            self.assertEqual(read_turn_end(self.home, STORED), end)
 
     @requires_enforced_file_lock
     def test_a_stop_kept_beside_the_record_outlives_an_older_end(self) -> None:
@@ -188,7 +189,7 @@ class LaunchResumeTests(Home):
         for at in (1.0, 2.0):  # it began before the stop, or in the same tick of the clock
             self.assertTrue(record_turn_end(self.home, STORED, TURN_INTERRUPTED, at))
             self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
-        self.assertTrue(record_turn_end(self.home, STORED, TURN_OPEN, 3.0))
+        self.assertTrue(record_turn_end(self.home, STORED, TURN_OPEN, 3.0, 2.5))
         self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
 
     @requires_enforced_file_lock
@@ -405,7 +406,9 @@ class TurnEndRecordTests(Home):
                 resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))  # it quit before the end
                 wait_out(resumed, now)
                 self.assertEqual(sent(client), [])
-                streaming(app, ours=True)  # a new turn: the stop is over
+                app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
+                app._send_prompt("go on")
+                streaming(app)  # a new turn: the stop is over
                 app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
                 self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
                 self.assertEqual([path.name for path in turn_ends_path(self.home).parent.glob("*stopped*")], [])
@@ -444,91 +447,53 @@ class TurnEndRecordTests(Home):
                 self.assertEqual(sent(client), [])
 
     @requires_enforced_file_lock
-    def test_a_stop_stands_until_another_turn_starts_whatever_another_window_says(self) -> None:
-        """Mutations: let the end of the stopped turn, or its start told late, take the stop back; let nothing do it."""
-        end = Event("message.complete", SID, dict(HERMES_STOPPED))
+    def test_a_stop_stands_whatever_another_window_tells_late(self) -> None:
+        """Mutations: let any start later on the clock take the stop back, or one whose turn has another id."""
+        end, done = (Event("message.complete", SID, told) for told in (dict(HERMES_STOPPED), {"text": "done", "status": "complete"}))
         for beside in (False, True):
-            for named, late in ((True, False), (True, True), (False, False)):  # an older Hermes names no turn
-                with (self.subTest(beside=beside, named=named, late=late),
-                      mock.patch.object(self, "home", self.home / f"{beside}{named}{late}")):
-                    start, later = (Event("message.start", SID, {"turn_id": turn} if named else {}) for turn in ("turn-1", "turn-2"))
-                    (app, _client, _now), (other, _client, _now) = self.app(), self.app()
-                    app._on_event(start)
-                    if not late:
-                        other._on_event(start)
+            for named in (True, False):  # an older Hermes names no turn
+                with self.subTest(beside=beside, named=named), mock.patch.object(self, "home", self.home / f"{beside}{named}"):
+                    first, second, third = (Event("message.start", SID, {"turn_id": turn} if named else {}) for turn in "abc")
+                    (app, _client, _now), (hung, _client, _now) = self.app(), self.app()
+                    for event in (first, done, second):
+                        app._on_event(event)
                     with file_lock(turn_ends_path(self.home)) if beside else nullcontext():
                         app._on_input(Key(ESCAPE))
-                    for event in (start, end) if late else (end,):  # the window hung, or it only watched
-                        other._on_event(event)
-                    self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+                    for event in (first, done, second, end, third):  # nothing says that the third is a later turn
+                        hung._on_event(event)
+                        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
                     resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
                     wait_out(resumed, now)
                     self.assertEqual(sent(client), [])
 
-                    other._on_event(later)
+                    hung._on_event(done)
+                    hung._send_prompt("go on")
+                    self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)  # Hermes may refuse it
+                    hung._on_event(third)
                     self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
-                    other._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
+                    hung._on_event(done)
                     self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
 
-    @requires_enforced_file_lock
-    def test_a_stop_of_a_turn_this_tui_only_attached_to_knows_the_turn(self) -> None:
-        """Mutations: keep the id of the turn seen before; take none from the text; take none from the record."""
-        start, later = (Event("message.start", SID, {"turn_id": turn}) for turn in ("turn-1", "turn-2"))
-
-        def launch(running: bool = True) -> App:
-            return launched(self.home, running=running)[0]
-
-        def switch() -> App:
-            app, client, _now = self.app()
-            app.stored_id = "stored-before"
-            app._on_event(Event("message.start", SID, {"turn_id": "turn-0"}))
-            app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
-            type_text(app, f"/sessions {STORED}")
-            app._on_input(Key(ENTER))
-            answer(app, client, {**answered(running=True), "session_id": "live-3"})
-            return app
-
-        def respawn() -> App:
-            app = launch(False)
-            app._on_event(Event("message.start", SID, {"turn_id": "turn-0"}))
-            app._adopt_session(answered(running=True))  # what a reconnect and a respawn do with the answer
-            return app
-
-        def gap() -> App:
-            app, client, _now = self.app()
-            app._on_event(Event("message.start", SID, {"turn_id": "turn-0"}))
-            app._on_event(Event("session.replay_gap", SID, {}))
-            answer(app, client, answered(running=True))
-            return app
-
-        def queued() -> App:  # Hermes' own queue: the start itself is seen
-            app = launch(False)
-            app._on_event(start)
-            return app
-
-        for way in (launch, switch, respawn, gap, queued):
-            for told in ("record", "text"):  # another window wrote the start down, or the reply names its turn
-                for beside in (False, True):
-                    with (self.subTest(way=way.__name__, told=told, beside=beside),
-                          mock.patch.object(self, "home", self.home / f"{way.__name__}{told}{beside}")):
-                        (other, _client, _now), (hung, _client, _now) = self.app(), self.app()
-                        app = way()
-                        if told == "record":
-                            other._on_event(start)
-                        else:
-                            app._on_event(Event("message.delta", app.sid, {"text": "so far", "turn_id": "turn-1"}))
-                        with file_lock(turn_ends_path(self.home)) if beside else nullcontext():
-                            app._on_input(Key(ESCAPE))
-                        hung._on_event(start)  # told late
-                        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
-                        app._on_event(Event("message.complete", app.sid, dict(HERMES_STOPPED)))
-                        hung._on_event(start)
-                        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
-                        resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
-                        wait_out(resumed, now)
-                        self.assertEqual(sent(client), [])
-                        hung._on_event(later)
-                        self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+    def test_a_prompt_that_started_no_turn_after_the_stop_does_not_end_it(self) -> None:
+        """Mutations: end the stop with the prompt itself, with one refused, or with one sent before the stop."""
+        start, done = Event("message.start", SID, {}), Event("message.complete", SID, {"text": "done", "status": "complete"})
+        for name in ("sent before", "refused", "another session"):
+            with self.subTest(name), mock.patch.object(self, "home", self.home / name):
+                app, client, _now = self.app()
+                if name == "sent before":
+                    app._send_prompt("go on")
+                    app._on_input(Key(ESCAPE))
+                else:
+                    streaming(app, ours=True)
+                    app._on_input(Key(ESCAPE))
+                    app._on_event(done)
+                    app._send_prompt("go on")
+                    if name == "refused":
+                        app._on_submit_error({"message": "no provider"})
+                    else:
+                        app._adopt_session(answered(running=True))  # its own turn runs, and not this prompt's
+                app._on_event(start)
+                self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
 
     def test_a_disk_that_fails_may_hold_a_stop(self) -> None:
         """Mutation: ask `exists()` first: another session's save starts from nothing, and the stop is gone."""

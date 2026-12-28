@@ -27,7 +27,6 @@ from ..plugin_bundle.omh.run_records import (
     RUN_FILE,
     WRAPPER_FILE,
     read_together,
-    stamps,
 )
 from ..context_safety import MAX_RUN_HISTORY_EVENTS, build_coding_progress_reporting_policy
 from ..coding.executor_local_workflow import validate_executor_local_workflow
@@ -224,12 +223,17 @@ def create_prepared_coding_delegation_run(paths: OmhPaths, metadata: dict[str, A
     return run
 
 
+# What a record says beside its result or its word.
+NOTES = frozenset({"message", "requested", "prompt_dispatched", "hermes_response_observed"})
+
+
 @contextmanager
 def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] | None = None) -> Iterator[Path]:
     """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves.
 
     A ``proof`` names its record, the field that decides there and what it says. It is refused when another result was
-    saved while it waited, or a newer word in its own record that is not the same. A failure outlasts either word.
+    saved while it waited, or a newer word in its own record that is not the same. A failure outlasts either word, and
+    a note is neither: `updated_at` of both records is the time of the result and of the word (`write_delegation`).
     """
     run_dir = paths.runtime_runs_dir / run_id
     (run_dir / RUN_FILE).stat()  # a wrong id leaves no lock file
@@ -237,14 +241,15 @@ def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] |
     file, field, word = proof or (DELEGATION_FILE, "", False)
 
     def seen() -> tuple[object, object]:
-        result, own = stamps(run_dir, (DELEGATION_FILE, file))
-        return result if (read_runtime_record(run_dir / DELEGATION_FILE) or {}).get("observed") else None, own
+        result, own = ({key: value for key, value in (read_runtime_record(run_dir / name) or {}).items() if key not in NOTES}
+                       for name in (DELEGATION_FILE, file))
+        return result if result.get("observed") else None, own
 
     before = proof and seen()
     with file_lock(run_dir / RUN_FILE, private=True):
         now = proof and seen()
         if now != before and (now[0] != before[0] or word not in (False, "failed", "blocked", "not_ready")
-                              and (read_runtime_record(run_dir / file) or {}).get(field) != word):
+                              and now[1].get(field) != word):
             raise ValueError("the run changed meanwhile and nothing was saved: look at its result and checks, then say it again")
         yield run_dir
 
@@ -278,8 +283,10 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     if {**record, "updated_at": stored.get("updated_at")} == stored:
         return stored
     result = ("result", "participants", "evidence_refs")
-    if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key, record[key]) for key in result):
-        raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
+    if stored.get("observed") and record["observed"]:
+        if any(record[key] != stored.get(key, record[key]) for key in result):
+            raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
+        record["updated_at"] = stored.get("updated_at", record["updated_at"])
     wrapper = read_runtime_record(run_dir / WRAPPER_FILE)
     if wrapper and record["observed"] != bool(stored.get("observed")) and (stored or wrapper.get("completion_status") != "completed"):
         write_wrapper_contract(run_dir, {"completion_status": "unknown"})
@@ -309,6 +316,8 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
             if stored.get("completion_status") in failed:
                 stored["completion_status"] = "unknown"
         record = build_wrapper_record({**stored, **wrapper, "verification_observed": not refused and (said or stands)})
+        if stored and NOTES.issuperset(wrapper):
+            record["updated_at"] = stored.get("updated_at", record["updated_at"])
         if not stands and (said is not None or refused or status != "completed"):
             (run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME).unlink(missing_ok=True)
         return record

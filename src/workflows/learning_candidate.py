@@ -395,18 +395,16 @@ def classify_learning_persistence_target(
     return "review_first"
 
 
-def redact_learning_text(text: str) -> tuple[str, list[str]]:
+def sanitize_learning_text(message: str) -> tuple[str, list[str]]:
+    text = _strip_learning_signal(message)
     redactions: list[str] = []
     for category, pattern in _TRANSIENT_PATTERNS:
         if pattern.search(text):
             redactions.append(category)
             text = pattern.sub(_replacement_for_category(category), text)
-    return text, _unique(redactions)
-
-
-def sanitize_learning_text(message: str) -> tuple[str, list[str]]:
-    text, redactions = redact_learning_text(_strip_learning_signal(message))
-    return _trim_trailing_one_off_state(_normalize_space(text))[:900].strip(), redactions
+    text = _normalize_space(text)
+    text = _trim_trailing_one_off_state(text)
+    return text[:900].strip(), _unique(redactions)
 
 
 def build_copy_ready_learn_prompt(sanitized_observed_facts: str) -> dict[str, object]:

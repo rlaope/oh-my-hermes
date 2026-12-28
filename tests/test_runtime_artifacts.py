@@ -189,7 +189,8 @@ class RunGateTests(unittest.TestCase):
         return waiting
 
     def test_a_check_that_waited_behind_a_newer_word_on_the_same_result_is_refused(self) -> None:
-        """Mutations: compare the result alone; refuse a failure too; refuse the same word said twice."""
+        """Mutations: compare the result alone; refuse a failure too; refuse the same word said twice; let a note move the
+        time of either record."""
         waiting = self.waiting()
         passed, failed = ("--postcondition-exit", "tests=0"), ("--postcondition-exit", "tests=1")
         flag = "--verification-observed", "--completion-status", "completed"
@@ -214,7 +215,11 @@ class RunGateTests(unittest.TestCase):
             self.assertEqual(self.gate("merge", run_id, "ready"), 0)
             return run_id
 
+        def note(command: str, *args: str):
+            return lambda run_id: self.runtime(command, run_id, *(args or ("--message", "a note")))
+
         plain, both = self.verified_run, lambda: self.verified_run("review", "ci")
+        reviewed = lambda: self.verified_run("review")  # noqa: E731
         cases = {  # the run, the check that waits, the word it finds, the exit code, what is stored then
             "exit 0 behind exit 1": (self.contract_run, verify(*passed), verify(*failed), 2, contract, False),
             "exit 0 behind started": (self.contract_run, verify(*passed), wrapper("--completion-status", "started"), 2, contract, False),
@@ -226,23 +231,46 @@ class RunGateTests(unittest.TestCase):
             "wrapper twice": (plain, wrapper(*flag), wrapper(*flag), 0, contract, True),
             "review behind failed": (plain, gate("review", "passed"), gate("review", "failed"), 2, status("review"), "failed"),
             "review pending behind failed": (plain, gate("review", "pending"), gate("review", "failed"), 2, status("review"), "failed"),
-            "review twice": (plain, gate("review", "passed"), gate("review", "passed"), 0, status("review"), "passed"),
             "review failed behind passed": (plain, gate("review", "failed"), gate("review", "passed"), 0, status("review"), "failed"),
             "ci pending behind failed": (both, gate("ci", "pending"), gate("ci", "failed"), 2, status("ci"), "failed"),
-            "ci twice": (both, gate("ci", "passed"), gate("ci", "passed"), 0, status("ci"), "passed"),
             "merge ready behind blocked": (both, gate("merge", "ready"), gate("merge", "blocked"), 2, status("merge"), "blocked"),
             "merge ready behind merged": (ready, gate("merge", "ready"), gate("merge", "merged"), 2, status("merge"), "merged"),
             "merge ready twice": (both, gate("merge", "ready"), gate("merge", "ready"), 0, status("merge"), "ready"),
+            "exit 1 behind a note": (self.contract_run, verify(*failed), note("delegate"), 0, contract, False),
+            "review failed behind a note": (plain, gate("review", "failed"), note("delegate"), 0, status("review"), "failed"),
+            "ci failed behind a request": (reviewed, gate("ci", "failed"), note("delegate", "--requested"), 0, status("ci"), "failed"),
+            "merge blocked behind a note": (both, gate("merge", "blocked"), note("delegate"), 0, status("merge"), "blocked"),
+            "exit 0 behind a note": (self.contract_run, verify(*passed), note("wrapper"), 0, contract, True),
+            "exit 0 behind a dispatch": (self.contract_run, verify(*passed), note("wrapper", "--prompt-dispatched"), 0, contract, True),
+            "ci behind a note": (reviewed, gate("ci", "passed"), note("delegate"), 0, status("ci"), "passed"),
         }
         for name, (run, check, newer, code, read, stands) in cases.items():
             with self.subTest(case=name), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
                 run_id = run()
                 waiting.append(lambda: self.assertEqual(newer(run_id), 0, said.getvalue()))
-                self.assertEqual((check(run_id), read(run_id)), (code, stands), said.getvalue())
+                with mock.patch.object(runtime_records, "utc_now", return_value="2099-01-01T00:00:00Z"):  # it waited a while
+                    self.assertEqual((check(run_id), read(run_id)), (code, stands), said.getvalue())
                 self.assertEqual(waiting, [])
 
+    def test_a_pass_given_again_keeps_what_the_first_one_said(self) -> None:
+        """Mutation: let review or CI be said again while the next gate is open: the reviewer and the checks are gone."""
+        waiting = self.waiting()
+        said = {"review": ((), ("--reviewer", "ann", "--summary", "read twice")), "ci": (("review",), ("--check", "unit:passed"))}
+        for gate, (before, details) in said.items():
+            for at_once in (False, True):
+                with self.subTest(gate=gate, at_once=at_once), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    run_id = self.verified_run(*before)
+
+                    def first() -> None:
+                        self.assertEqual(self.runtime(gate, run_id, "--status", "passed", *details), 0)
+
+                    waiting.append(first) if at_once else first()
+                    self.assertEqual(self.runtime(gate, run_id, "--status", "passed"), 2)
+                    kept = show_run(self.paths, run_id)[gate]
+                    self.assertTrue(kept["reviewer"] == "ann" if gate == "review" else kept["checks"], kept)
+
     def test_a_check_whose_result_cannot_be_asked_about_is_refused(self) -> None:
-        """Mutation: take every error of `stat` for a missing file: two unknown results are equal, and A's check passes B."""
+        """Mutation: take every error for a missing file: two unknown results are equal, and A's check passes B."""
         waiting, stat = self.waiting(), Path.stat
         for name in ("delegation.json", "wrapper.json"):
             with self.subTest(file=name), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
@@ -261,9 +289,11 @@ class RunGateTests(unittest.TestCase):
                     return stat(path, **options)
 
                 waiting.append(another)
-                with mock.patch.object(Path, "stat", fails):
+                with disk_fails(run_dir / name):
                     self.assertEqual(self.verify(run_id, "--postcondition-exit", "tests=0"), 2)
                     self.assertIn("Input/output error", said.getvalue())
+                with mock.patch.object(Path, "stat", fails):
+                    self.assertEqual(self.verify(run_id, "--postcondition-exit", "tests=0"), 2)
                     with self.assertRaises(OSError):  # a reader neither goes on for ever nor calls it missing
                         show_run(self.paths, run_id)
                     with self.assertRaises(OSError):
@@ -295,8 +325,8 @@ class RunGateTests(unittest.TestCase):
         }
         with redirect_stdout(io.StringIO()):
             for name, (before, check) in checks.items():
-                for taken_back in (True, False):
-                    with self.subTest(check=name, taken_back=taken_back), redirect_stderr(io.StringIO()) as said:
+                for taken_back, log in ((True, "log:2"), (False, "log:2"), (False, "log:1")):  # the last in the same words
+                    with self.subTest(check=name, taken_back=taken_back, log=log), redirect_stderr(io.StringIO()) as said:
                         run_id = self.verified_run(*before)
 
                         def take_back() -> None:
@@ -305,7 +335,8 @@ class RunGateTests(unittest.TestCase):
                         def another() -> None:
                             if not taken_back:
                                 take_back()
-                            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
+                            with mock.patch.object(runtime_records, "utc_now", return_value="2099-01-01T00:00:00Z"):
+                                self.assertEqual(self.runtime("delegate", run_id, "--observed", "--participants", "codex", "--evidence-ref", log), 0)
                             if name not in ("verify", "wrapper"):
                                 lifecycle.record_codex_verification(self.paths, run_id)
                             stored.update({path: path.read_bytes() for path in run_dir.glob("*.json")})
