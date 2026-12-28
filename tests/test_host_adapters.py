@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -46,6 +47,27 @@ SMALL_PACK = (
 
 def tree(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def checkout_snapshot(root):
+    """All files, directories, modes and bytes. Never follow links in a reused clone."""
+    result = {}
+    pending = [""]
+    while pending:
+        name = pending.pop()
+        path = os.path.join(root, name) if name else root
+        info = os.lstat(path)
+        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise AssertionError(f"Unexpected reparse point in checkout: {name}")
+        if stat.S_ISDIR(info.st_mode):
+            result[name] = (info.st_mode, None)
+            pending.extend(os.path.join(name, child) for child in os.listdir(path))
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            with open(path, "rb") as file:
+                result[name] = (info.st_mode, file.read())
+        else:
+            raise AssertionError(f"Unexpected entry in checkout: {name}")
+    return result
 
 
 FOREIGN = "my-skill/SKILL.md"
@@ -474,18 +496,35 @@ class HostAdapterTests(unittest.TestCase):
 
     def _tampering_fails_before_writes(self, shell):
         for host in ROOT_HOSTS:
-            for mutation in TAMPERING:
-                with self.subTest(host=host, mutation=mutation), tempfile.TemporaryDirectory() as tmp:
-                    clone, repo = self._own_checkout(tmp, host)
-                    tamper(self, clone, mutation, pack_dir(host))
-                    result = install(shell, clone, host, repo)
-                    self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertTrue(result.stderr)
-                    self.assertEqual(list(repo.iterdir()), [])
+            with tempfile.TemporaryDirectory() as holder:
+                ready = Path(holder).resolve() / "ready"
+                pristine = None
+                for mutation in TAMPERING:
+                    with self.subTest(host=host, mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                        clone, repo = self._own_checkout(tmp, host, ready)
+                        if pristine is None:
+                            pristine = checkout_snapshot(clone)
+                        tamper(self, clone, mutation, pack_dir(host))
+                        damaged = checkout_snapshot(clone)
+                        result = install(shell, clone, host, repo)
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertTrue(result.stderr)
+                        self.assertEqual(list(repo.iterdir()), [])
+                        # A failed assertion discards this clone. Only reuse a checkout
+                        # the installer left untouched, undoing the test's file edits.
+                        self.assertTrue(checkout_snapshot(clone) == damaged, "Installer changed its checkout")
+                        for name in damaged.keys() - pristine.keys():
+                            (clone / name).unlink()
+                        for name, original in pristine.items():
+                            if damaged.get(name) != original:
+                                shutil.copy2(ROOT / name, clone / name)
+                        clone.rename(ready)
 
-    def _own_checkout(self, tmp, host):
+    def _own_checkout(self, tmp, host, ready=None):
         clone, repo = Path(tmp).resolve() / "clone", Path(tmp).resolve() / "project"
         repo.mkdir()
+        if ready is not None and ready.exists():
+            return ready.rename(clone), repo
         # Both packs, so an installer that reads the untampered one succeeds and fails the test.
         shutil.copytree(ROOT / "agent-skills", clone / "agent-skills")
         shutil.copytree(ROOT / f".{host}", clone / f".{host}", ignore=shutil.ignore_patterns("skills"))
