@@ -60,6 +60,7 @@ from omh.coding.fanout_dispatch import (  # noqa: E402
     signal_safe_unit_runner,
 )
 from omh.coding.fanout_capacity import OwnerLaunchGate  # noqa: E402
+from omh.coding.fanout_retry import FANOUT_MAX_RETRIES  # noqa: E402
 from omh.coding.fanout_journal import (  # noqa: E402
     RESUME_RERUN_AWAITING_RETRY,
     build_fanout_run_journal,
@@ -432,7 +433,7 @@ _AUTH_FAILURE_TEXT = "Error: invalid API key. Run `codex login` and try again."
 _LIMIT_FAILURE_TEXT = "Error: you have hit your usage limit. Try again later."
 
 
-class DispatchFailureRecoveryEngineTests(unittest.TestCase):
+class _RecoveryDispatchCase(unittest.TestCase):
     def _setup(self, tmp: str, units=None):
         root = Path(tmp)
         paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
@@ -440,8 +441,10 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
         contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, list(units or _UNITS)))
         return paths, repo, sha, contract
 
-    def _dispatch(self, paths, repo, sha, contract, runner, **kwargs):
-        return dispatch_fanout(
+    def _dispatch(self, paths, repo, sha, contract, runner, *, expect_retries=False, **kwargs):
+        # Observe each requested backoff while the dispatcher still runs every attempt.
+        delays: list[float] = []
+        summary = dispatch_fanout(
             paths,
             contract,
             goal_text=_GOAL,
@@ -449,9 +452,22 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
             base_sha=sha,
             runner=runner,
             readiness=_ready,
+            sleep=delays.append,
             **kwargs,
         )
+        self.assertEqual(len(delays), FANOUT_MAX_RETRIES if expect_retries else 0)
+        if expect_retries:
+            retry = summary["units"][0]["retry"]
+            self.assertEqual(retry["attempts"], FANOUT_MAX_RETRIES + 1)
+            self.assertEqual(delays, [step["delay_seconds"] for step in retry["decisions"] if step["retry"]])
+        return summary
 
+    def _limited(self, paths, repo, sha, contract, **kwargs):
+        runner = _runner({"codex": _FakeCompleted(1, _LIMIT_FAILURE_TEXT)})
+        return self._dispatch(paths, repo, sha, contract, runner, expect_retries=not kwargs.get("dry_run"), **kwargs)
+
+
+class DispatchFailureRecoveryEngineTests(_RecoveryDispatchCase):
     def test_auth_shaped_failure_classifies_persists_and_carries_a_repair_card(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(
@@ -468,9 +484,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
 
     def test_limit_shaped_failure_keeps_its_existing_flags_and_gains_a_kind(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = self._dispatch(
-                paths, repo, sha, contract, _runner({"codex": _FakeCompleted(1, _LIMIT_FAILURE_TEXT)})
-            )
+            summary = self._limited(paths, repo, sha, contract)
             core = summary["units"][0]
             self.assertEqual(core["failure_kind"], FAILURE_KIND_LIMIT_SHAPED)
             self.assertTrue(core["limit_shaped"])
@@ -497,7 +511,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
                     return subprocess.run(argv, **kwargs)
                 raise subprocess.TimeoutExpired(argv, 1)
 
-            summary = self._dispatch(paths, repo, sha, contract, slow, sleep=lambda _s: None)
+            summary = self._dispatch(paths, repo, sha, contract, slow)
             self.assertEqual(summary["units"][0]["failure_kind"], FAILURE_KIND_TIMEOUT)
 
     def test_a_later_success_clears_the_auth_signal(self) -> None:
@@ -585,30 +599,11 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
             self.assertEqual(plan["selected_units"], ["core", "docs"])
 
 
-class DispatchRecoveryChoiceTests(unittest.TestCase):
-    def _setup(self, tmp: str):
-        root = Path(tmp)
-        paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-        repo, sha = _make_repo(root)
-        contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, list(_UNITS)))
-        return paths, repo, sha, contract
-
-    def _dispatch(self, paths, repo, sha, contract, **kwargs):
-        return dispatch_fanout(
-            paths,
-            contract,
-            goal_text=_GOAL,
-            repo_root=repo,
-            base_sha=sha,
-            runner=_runner({"codex": _FakeCompleted(1, _LIMIT_FAILURE_TEXT)}),
-            readiness=_ready,
-            **kwargs,
-        )
-
+class DispatchRecoveryChoiceTests(_RecoveryDispatchCase):
     def test_report_mode_records_the_options_and_changes_nothing(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             lines: list[str] = []
-            summary = self._dispatch(paths, repo, sha, contract, write_line=lines.append)
+            summary = self._limited(paths, repo, sha, contract, write_line=lines.append)
             recovery = summary["failure_recovery"]
             self.assertEqual(recovery["mode"], "report")
             self.assertFalse(recovery["interactive"])
@@ -622,20 +617,12 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
 
     def test_a_clean_run_carries_no_failure_recovery_block(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_runner({}),
-                readiness=_ready,
-            )
+            summary = self._dispatch(paths, repo, sha, contract, _runner({}))
             self.assertNotIn("failure_recovery", summary)
 
     def test_wait_marks_the_unit_and_the_next_resume_reruns_exactly_it(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = self._dispatch(paths, repo, sha, contract, on_failure="wait")
+            summary = self._limited(paths, repo, sha, contract, on_failure="wait")
             self.assertEqual(summary["failure_recovery"]["awaiting_retry_units"], ["core"])
             core = summary["units"][0]
             self.assertTrue(core["awaiting_retry"])
@@ -651,22 +638,14 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
 
     def test_an_observed_success_is_still_skipped_by_the_resume(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_runner({}),
-                readiness=_ready,
-            )
+            summary = self._dispatch(paths, repo, sha, contract, _runner({}))
             journal = build_fanout_run_journal(summary)
             plan = plan_fanout_resume(journal, order=["core"], depends_on={"core": []})
             assert_fields(self, plan, selected_units=[], held_units=["core"])
 
     def test_retarget_redispatches_under_the_chosen_owner_with_provenance(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = self._dispatch(
+            summary = self._limited(
                 paths, repo, sha, contract, on_failure=CHOICE_RETARGET, retarget_owner="claude-code"
             )
             decision = summary["failure_recovery"]["decisions"][0]
@@ -684,7 +663,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
 
     def test_retargeting_to_the_owner_that_just_failed_is_refused(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = self._dispatch(
+            summary = self._limited(
                 paths, repo, sha, contract, on_failure=CHOICE_RETARGET, retarget_owner="codex"
             )
             decision = summary["failure_recovery"]["decisions"][0]
@@ -700,7 +679,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             return {"status": "completed", "exit_code": 0, "run_id": kwargs["run_id"]}
 
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = self._dispatch(
+            summary = self._limited(
                 paths,
                 repo,
                 sha,
@@ -721,7 +700,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
 
     def test_hermes_choice_without_routing_degrades_to_report(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
-            summary = self._dispatch(paths, repo, sha, contract, on_failure="hermes")
+            summary = self._limited(paths, repo, sha, contract, on_failure="hermes")
             decision = summary["failure_recovery"]["decisions"][0]
             self.assertEqual(decision["choice"], CHOICE_REPORT)
             self.assertIn("--hermes-model", decision["reason"])
@@ -729,7 +708,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
     def test_the_interview_answer_drives_the_action(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             answers = iter(["3"])
-            summary = self._dispatch(
+            summary = self._limited(
                 paths,
                 repo,
                 sha,
@@ -748,7 +727,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             record_auth_failure_signal(
                 paths, "codex", run_ref="r", unit_id="core", pattern_label="http_401"
             )
-            summary = self._dispatch(paths, repo, sha, contract, dry_run=True)
+            summary = self._limited(paths, repo, sha, contract, dry_run=True)
             self.assertEqual(summary["units"][0]["status"], "dry_run_planned")
             self.assertNotIn("failure_recovery", summary)
 
@@ -826,7 +805,7 @@ def _secret_and_build_output(worktree: Path) -> None:
     (worktree / "build" / "ignored.o").write_text("object\n", encoding="utf-8")
 
 
-class HermesRecoverySettlementTests(unittest.TestCase):
+class HermesRecoverySettlementTests(_RecoveryDispatchCase):
     """The Hermes lane's child can only edit, so the dispatcher commits and then verifies (#2108)."""
 
     def _setup(self, tmp: str, commands: list[str] | None = None):
@@ -843,10 +822,9 @@ class HermesRecoverySettlementTests(unittest.TestCase):
         return paths, repo, sha, contract
 
     def _attempt(self, paths, repo, sha, contract, child, *, runner=_limit_then_real, **kwargs):
-        summary = dispatch_fanout(
-            paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha, runner=runner,
-            readiness=_ready, on_failure="hermes", hermes_routing=_HERMES_ROUTING, hermes_child=child,
-            **kwargs,
+        summary = self._dispatch(
+            paths, repo, sha, contract, runner, expect_retries=runner is _limit_then_real,
+            on_failure="hermes", hermes_routing=_HERMES_ROUTING, hermes_child=child, **kwargs,
         )
         (decision,) = summary["failure_recovery"]["decisions"]
         self.assertEqual(decision["choice"], CHOICE_HERMES)
