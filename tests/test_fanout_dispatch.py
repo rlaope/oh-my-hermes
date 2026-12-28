@@ -6070,6 +6070,30 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
                 self.assertEqual(self.spawned, ["b"])
                 self.assertEqual(_fanout_dispatch_exit_code(summary), 0)
 
+    def test_a_unit_no_test_reaches_survives_the_loss_of_its_summary(self) -> None:
+        """Mutation: say nothing when there is no check to run: the attempt waits for its checks and the work is done again."""
+        self._prepare(verification_commands=[], task_linked_test_runner="python -m unittest")
+        self._dies_before_the_summary()
+        _git(self.repo, "worktree", "remove", "--force", str(self.root / "repo-fanout-a"))
+        summary = self._dispatch(only_units=["a"])
+        self.assertEqual((self.spawned, self._row(summary)["status"]), ([], "already_completed"))
+        self.assertFalse(self._row(summary)["unit_verification_observed"])
+
+    def test_a_refused_start_takes_no_verdict_back(self) -> None:
+        """Mutation: judge the stored passes by a commit nothing is built on, or by none, and store that."""
+        self._prepare(self._PASS)
+        self._dispatch(only_units=["a"])
+        passed = self._row(self._stored())
+        self.assertTrue(passed["unit_verification_observed"])
+        for base in ("", self._commit()):
+            with self.subTest(base=base), mock.patch.object(
+                    fanout_dispatch, "_unit_capability_precheck", return_value=("codex", None, ["executor_unavailable"])):
+                self._dispatch(only_units=["b"], base_sha=base)
+                self.assertEqual((self._row(self._stored()), self._stored()["base_sha"]), (passed, self.sha))
+        self.assertEqual(self._status()[1], ["a"])
+        self.assertEqual(self._row(self._dispatch())["status"], "already_completed")
+        self.assertEqual(self.spawned, ["a", "b"])
+
     def test_a_spent_repair_budget_stays_spent_without_its_summary(self) -> None:
         self._prepare(self._FAIL, max_repair_attempts=1)
         self._dies_before_the_summary()

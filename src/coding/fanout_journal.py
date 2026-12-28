@@ -687,6 +687,16 @@ def gave_up(entry: Mapping[str, Any]) -> str:
 PASS_TAKEN_BACK = "verified_for_another_contract_or_base"
 
 
+def _stored_summary(paths: OmhPaths, contract: Mapping[str, Any]) -> dict[str, Any]:
+    fanout_id = str(contract.get("fanout_id") or "")
+    return fanout_id and read_json_object_result(fanout_dispatch_summary_path(paths, fanout_id))[0] or {}
+
+
+def stored_base(paths: OmhPaths, contract: Mapping[str, Any]) -> str:
+    """The commit the stored rows of this fan-out were built on, "" for none."""
+    return str(_stored_summary(paths, contract).get("base_sha") or "")
+
+
 def stored_rows(
     paths: OmhPaths, contract: Mapping[str, Any], base_sha: str = "", builds_on: Callable[[str], bool] = lambda _base: True,
 ) -> dict[str, dict[str, Any]]:
@@ -695,9 +705,7 @@ def stored_rows(
     A pass is taken back when the contract is another one, or when the commit to build on does not build on the one
     the pass was made for (`builds_on`). Merging a verified unit moves the base and takes nothing back.
     """
-    if not contract.get("fanout_id"):
-        return {}
-    summary = read_json_object_result(fanout_dispatch_summary_path(paths, str(contract["fanout_id"])))[0] or {}
+    summary = _stored_summary(paths, contract)
     same_contract = summary.get("contract_digest") == fanout_contract_digest(contract)
     units = summary.get("units")
     rows = {str(row.get("unit_id", "")): row for row in (units if isinstance(units, list) else []) if isinstance(row, dict)}
