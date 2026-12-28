@@ -1046,7 +1046,7 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
   // their boxes (so never through a space between two boxes under twice that: it goes round), `edge` px from the
   // drawing's side
   type Room = [lo: number, hi: number, between: boolean]; // a free space beside a row's boxes; `between` two of them, or at an end of the row
-  const beside = vrows.map(({ ids }): Room[] => { // per row, the free spaces beside its boxes
+  const beside = vrows.map(({ ids }) => { // per row, the free spaces beside its boxes
     const starts = ids.map((id) => xOf.get(id)!).sort((a, b) => a - b);
     const spans: Room[] = [];
     for (let i = 0; i <= starts.length; i++) {
@@ -1055,7 +1055,7 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       const hi = right - (right === W ? G.edge : G.keep);
       if (hi >= lo) spans.push([lo, hi, i > 0 && right !== W]);
     }
-    return spans;
+    return { spans, left: Math.min(...starts), right: Math.max(...starts) + boxW };
   });
   /** The name under which net n's line runs in channel c: its own, or the one it shares with the nets it joins there. */
   const lineOf = (n: (typeof nets)[number], c: number) => (n.end !== undefined && n.hi === c ? `>${n.end}` : n.key);
@@ -1132,21 +1132,16 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       sorted.forEach((g, i) => g.forEach((n) => port.set(`${n.key}\n${child}`, xs[i])));
     }
 
-    // per row, in order of x: the lines a place beside that row has to keep clear of. The pins of the channel above
-    // it and of the one below, and the lines that pass it or a row next to it (they reach into the same channels)
-    const lined: { x: number; net: string }[][] = vrows.map(() => []);
-    const boundary = (row: { x: number }[], x: number, afterEqual: boolean) => {
-      let [from, to] = [0, row.length];
-      while (from < to) {
-        const mid = (from + to) >> 1;
-        if (afterEqual ? row[mid].x <= x : row[mid].x < x) from = mid + 1;
-        else to = mid;
-      }
-      return from;
-    };
-    const line = (r: number, at: { x: number; net: string }) => {
+    // A clearance check spans at most two adjacent bins. Keep each pin or lane in its own bin
+    // beside every row it touches, and check the exact distance and net identity on lookup.
+    type Pin = { x: number; net: string };
+    const binWidth = 2 * clear;
+    const lined: Pin[][][] = vrows.map(() => []);
+    const line = (r: number, at: Pin) => {
       const row = lined[r];
-      if (row) row.splice(boundary(row, at.x, false), 0, at);
+      if (!row) return;
+      const bin = Math.floor(at.x / binWidth);
+      (row[bin] ??= []).push(at);
     };
     /** A net's pins in channel c: its parents' lines down from row c, and its points on the children of row c + 1. */
     // channel -> every net's pins in it, under the name its line runs by there: the nets that end at one child
@@ -1180,14 +1175,15 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       // or the rows next to it (their lines reach into the same channels), or a pin in the channel above or below.
       // A place twice that far from every such line is better still
       const rows = Array.from({ length: hi - lo }, (_, i) => lo + 1 + i);
-      const rooms = rows.map((r) => beside[r]);
+      const rooms = rows.map((r) => beside[r].spans);
       const own = lineOf(n, hi); // the name it shares with the nets it joins over its last child
       /** Whether a place at `x` beside the i-th of these rows is within `apart` of another net's line there. */
       const busy = (x: number, i: number, apart = pitch) => {
-        const taken = lined[rows[i]];
-        let from = boundary(taken, x - apart, true); // the first of them right of x - apart
-        for (; from < taken.length && taken[from].x < x + apart; from++) if (taken[from].net !== n.key && taken[from].net !== own) return true;
-        return false;
+        const row = lined[rows[i]];
+        const lo = x - apart, hi = x + apart;
+        const first = Math.floor(lo / binWidth), last = Math.floor(hi / binWidth);
+        const occupied = (p: Pin) => p.x > lo && p.x < hi && p.net !== n.key && p.net !== own;
+        return row[first]?.some(occupied) || (last !== first && !!row[last]?.some(occupied));
       };
       // per row and free space, the places nearest `to` that are not taken: the line stands as near its own ends as
       // it can while keeping `ease` from the boxes, and in the middle of a narrow space between two boxes; on a half
@@ -1202,16 +1198,13 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
         for (const apart of clear > pitch ? [clear, pitch] : [pitch]) {
           if (!busy(near, i, apart)) return [near];
           const sides: number[] = [];
-          for (let x = near + pitch; x <= b + 0.5; x += pitch)
-            if (!busy(x, i, apart)) {
+          for (const step of [pitch, -pitch]) {
+            for (let x = near + step; x >= a - 0.5 && x <= b + 0.5; x += step) {
+              if (busy(x, i, apart)) continue;
               sides.push(x);
               break;
             }
-          for (let x = near - pitch; x >= a - 0.5; x -= pitch)
-            if (!busy(x, i, apart)) {
-              sides.push(x);
-              break;
-            }
+          }
           if (sides.length) return sides;
         }
         return [];
@@ -1219,10 +1212,15 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       let options = rows.map((_, i) => rooms[i].flatMap((room) => places(i, room, ideal)));
       // a place a neighbouring row offers is offered here too where this row is free there: the line then runs
       // straight on from one row to the next (twice, so a straight run can pass three rows)
-      for (let round = 0; round < 2; round++)
+      for (let distance = 1; distance <= 2 && distance < rows.length; distance++)
         options = options.map((own, i) => {
-          const more = [...(options[i - 1] ?? []), ...(options[i + 1] ?? [])].filter((x) => !own.includes(x) && rooms[i].some(([a, b]) => x >= a - 0.5 && x <= b + 0.5) && !busy(x, i));
-          return [...own, ...new Set(more)];
+          const offered = own.slice();
+          for (const row of [options[i - 1], options[i + 1]]) {
+            if (!row) continue;
+            for (const x of row)
+              if (!offered.includes(x) && rooms[i].some(([a, b]) => x >= a - 0.5 && x <= b + 0.5) && !busy(x, i)) offered.push(x);
+          }
+          return offered;
         });
       // a row with no free place: the line shares one (the nearest it could have had), and the layout is crowded
       const full = options.some((o) => !o.length);
@@ -1243,15 +1241,13 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       let costs = options[0].map((x) => stretch(lo, x) + Math.abs(x - ideal) / 1000);
       const from: number[][] = [];
       for (let i = 1; i < rows.length; i++) {
-        const next: number[] = [];
         from[i] = [];
-        options[i].forEach((x, j) => {
+        costs = options[i].map((x) => {
           const each = options[i - 1].map((prev, q) => costs[q] + stretch(rows[i] - 1, prev, x));
           const at = each.indexOf(Math.min(...each));
-          next[j] = each[at] + Math.abs(x - ideal) / 1000;
-          from[i][j] = at;
+          from[i].push(at);
+          return each[at] + Math.abs(x - ideal) / 1000;
         });
-        costs = next;
       }
       const last = options[rows.length - 1].map((x, j) => costs[j] + stretch(hi, x));
       const chosen = new Map<number, number>();
@@ -1259,8 +1255,7 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       lanes.set(n.key, chosen);
       for (const [r, x] of chosen) {
         for (const q of [r - 1, r, r + 1]) line(q, { x, net: n.key });
-        const xs = vrows[r].ids.map((id) => xOf.get(id)!);
-        if (x < Math.min(...xs) || x > Math.max(...xs) + boxW) outer++;
+        if (x < beside[r].left || x > beside[r].right) outer++;
       }
     }
     return { port, lanes, crowded, shared, tight, outer };
