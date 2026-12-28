@@ -2070,6 +2070,20 @@ def _require(condition: bool, errors: list[str], message: str) -> None:
         errors.append(message)
 
 
+def _check_schema(record: dict[str, Any], version: str | int, label: str, errors: list[str]) -> None:
+    valid = record.get("schema_version") == version
+    message = f"{label} schema_version is invalid"
+    if not valid:
+        errors.append(message)
+
+
+def _check_prepared(record: dict[str, Any], label: str, errors: list[str]) -> None:
+    valid = record.get("status") == "prepared_not_observed"
+    message = f"{label} status must be prepared_not_observed"
+    if not valid:
+        errors.append(message)
+
+
 def _check_keys(
     record: dict[str, Any], keys: tuple[str, ...] | set[str], label: str, errors: list[str],
     *, require_all: bool = False, optional: tuple[str, ...] = (),
@@ -2077,6 +2091,8 @@ def _check_keys(
     """Report unknown keys before missing ones. Optional fields never become required."""
     actual = set(record)
     expected = keys if isinstance(keys, set) else set(keys)
+    if actual == expected:
+        return
     extra = actual - expected
     if optional:
         extra.difference_update(optional)
@@ -2088,7 +2104,7 @@ def _check_keys(
 
 def validate_run_record(run: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(run.get("schema_version") == SCHEMA_VERSION, errors, "run schema_version is invalid")
+    _check_schema(run, SCHEMA_VERSION, "run", errors)
     for key in ("run_id", "created_at", "updated_at", "skill", "harness", "status", "privacy"):
         _require(isinstance(run.get(key), str) if key != "schema_version" else True, errors, f"run {key} must be a string")
     _require(run.get("status") in RUN_STATUSES, errors, f"run status is invalid: {run.get('status')!r}")
@@ -2133,7 +2149,7 @@ def validate_run_record(run: dict[str, Any]) -> list[str]:
 
 def validate_event_record(event: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(event.get("schema_version") == SCHEMA_VERSION, errors, "event schema_version is invalid")
+    _check_schema(event, SCHEMA_VERSION, "event", errors)
     for key in ("timestamp", "event", "level", "message"):
         _require(isinstance(event.get(key), str), errors, f"event {key} must be a string")
     _require(event.get("level") in EVENT_LEVELS, errors, f"event level is invalid: {event.get('level')!r}")
@@ -2144,7 +2160,7 @@ def validate_event_record(event: dict[str, Any]) -> list[str]:
 
 def validate_delegation_record(delegation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(delegation.get("schema_version") == SCHEMA_VERSION, errors, "delegation schema_version is invalid")
+    _check_schema(delegation, SCHEMA_VERSION, "delegation", errors)
     _require(isinstance(delegation.get("requested"), bool), errors, "delegation requested must be boolean")
     _require(isinstance(delegation.get("observed"), bool), errors, "delegation observed must be boolean")
     _require(delegation.get("result") in DELEGATION_RESULTS, errors, f"delegation result is invalid: {delegation.get('result')!r}")
@@ -2159,7 +2175,7 @@ def validate_delegation_record(delegation: dict[str, Any]) -> list[str]:
 
 def validate_wrapper_record(wrapper: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(wrapper.get("schema_version") == SCHEMA_VERSION, errors, "wrapper schema_version is invalid")
+    _check_schema(wrapper, SCHEMA_VERSION, "wrapper", errors)
     for key in ("prompt_dispatched", "hermes_response_observed", "verification_observed"):
         _require(isinstance(wrapper.get(key), bool), errors, f"wrapper {key} must be boolean")
     _require(
@@ -2179,7 +2195,7 @@ def _gate_record_errors(
     errors: list[str] = []
     strings = ("run_id", "updated_at", "status", *text_fields, "summary")
     _check_keys(record, {"schema_version", "evidence_refs", *strings, *flags, *other_fields}, label, errors)
-    _require(record.get("schema_version") == SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_schema(record, SCHEMA_VERSION, label, errors)
     for key in strings:
         if not isinstance(record.get(key), str):
             errors.append(f"{label} {key} must be a string")
@@ -2277,11 +2293,7 @@ def validate_merge_record(merge: dict[str, Any]) -> list[str]:
 def validate_runtime_observation_record(observation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     _check_keys(observation, RUNTIME_OBSERVATION_RECORD_KEYS, "runtime_observation", errors)
-    _require(
-        observation.get("schema_version") == RUNTIME_OBSERVATION_SCHEMA_VERSION,
-        errors,
-        "runtime_observation schema_version is invalid",
-    )
+    _check_schema(observation, RUNTIME_OBSERVATION_SCHEMA_VERSION, "runtime_observation", errors)
     _require(observation.get("record_type") == RUNTIME_OBSERVATION_RECORD_TYPE, errors, "runtime_observation record_type is invalid")
     for key in (
         "target_type",
@@ -2327,7 +2339,7 @@ def validate_runtime_observation_record(observation: dict[str, Any]) -> list[str
 
 def validate_routing_record(routing: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _require(routing.get("schema_version") == SCHEMA_VERSION, errors, "routing schema_version is invalid")
+    _check_schema(routing, SCHEMA_VERSION, "routing", errors)
     for key in (
         "updated_at",
         "source",
@@ -2358,11 +2370,7 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
         _require(isinstance(route_decision, dict), errors, "routing route_decision must be an object")
         if isinstance(route_decision, dict):
             _check_keys(route_decision, ROUTE_DECISION_KEYS, "routing route_decision", errors)
-            _require(
-                route_decision.get("schema_version") == ROUTE_DECISION_SCHEMA_VERSION,
-                errors,
-                "routing route_decision schema_version is invalid",
-            )
+            _check_schema(route_decision, ROUTE_DECISION_SCHEMA_VERSION, "routing route_decision", errors)
             if "candidates" in route_decision:
                 _require(isinstance(route_decision.get("candidates"), list), errors, "routing route_decision candidates must be a list")
             if "fallback" in route_decision:
@@ -2387,11 +2395,7 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
 def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     _check_keys(delegation, CODING_DELEGATION_RECORD_KEYS, "coding_delegation", errors)
-    _require(
-        delegation.get("schema_version") == CODING_DELEGATION_SCHEMA_VERSION,
-        errors,
-        "coding_delegation schema_version is invalid",
-    )
+    _check_schema(delegation, CODING_DELEGATION_SCHEMA_VERSION, "coding_delegation", errors)
     _require(delegation.get("record_type") == CODING_DELEGATION_RECORD_TYPE, errors, "coding_delegation record_type is invalid")
     for key in (
         "updated_at",
@@ -2561,7 +2565,7 @@ def validate_coding_plan_artifact(value: Any) -> list[str]:
 def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     _check_keys(session, WRAPPER_SESSION_RECORD_KEYS, "wrapper_session", errors)
-    _require(session.get("schema_version") == WRAPPER_SESSION_SCHEMA_VERSION, errors, "wrapper_session schema_version is invalid")
+    _check_schema(session, WRAPPER_SESSION_SCHEMA_VERSION, "wrapper_session", errors)
     _require(session.get("record_type") == WRAPPER_SESSION_RECORD_TYPE, errors, "wrapper_session record_type is invalid")
     for key in ("session_id", "thread_key", "source", "message_sha256", "created_at", "updated_at", "status", "decision"):
         _require(isinstance(session.get(key), str), errors, f"wrapper_session {key} must be a string")
@@ -2633,11 +2637,7 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     _require(isinstance(provenance, dict), errors, "wrapper_session record_provenance must be an object")
     if isinstance(provenance, dict):
         _check_keys(provenance, WRAPPER_SESSION_PROVENANCE_KEYS, "wrapper_session record_provenance", errors)
-        _require(
-            provenance.get("schema_version") == WRAPPER_SESSION_PROVENANCE_SCHEMA_VERSION,
-            errors,
-            "wrapper_session record_provenance schema_version is invalid",
-        )
+        _check_schema(provenance, WRAPPER_SESSION_PROVENANCE_SCHEMA_VERSION, "wrapper_session record_provenance", errors)
         _require(
             provenance.get("producer") in WRAPPER_SESSION_PRODUCERS,
             errors,
@@ -2744,9 +2744,9 @@ def validate_task_prompt_contract(contract: Any, label: str, *, expected_profile
     if not isinstance(contract, dict):
         return errors
     _check_keys(contract, CODING_TASK_PROMPT_CONTRACT_KEYS, label, errors, require_all=True)
-    _require(contract.get("schema_version") == TASK_PROMPT_CONTRACT_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_schema(contract, TASK_PROMPT_CONTRACT_SCHEMA_VERSION, label, errors)
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
+    _check_prepared(contract, label, errors)
     _validate_required_strings(
         contract.get("required_sections"), TASK_PROMPT_REQUIRED_SECTIONS, f"{label} required_sections", errors, noun="sections",
     )
@@ -2770,7 +2770,7 @@ def validate_session_observation_contract(contract: Any, label: str, *, expected
     _require(expected_profile in schema_by_profile, errors, f"{label} profile is unsupported: {expected_profile!r}")
     _require(contract.get("schema_version") == schema_by_profile.get(expected_profile), errors, f"{label} schema_version is invalid")
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must be {expected_profile}")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
+    _check_prepared(contract, label, errors)
     expected_values_by_profile = {
         "codex": {
             "identity_fields": ("thread_id", "turn_id", "cwd", "git_sha", "executor_profile"),
@@ -2839,13 +2839,9 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
         contract, CODING_EXECUTOR_PROMPTING_CONTRACT_KEYS, label, errors, require_all=True,
         optional=CODING_EXECUTOR_PROMPTING_CONTRACT_OPTIONAL_KEYS,
     )
-    _require(
-        contract.get("schema_version") == EXECUTOR_PROMPTING_CONTRACT_SCHEMA_VERSION,
-        errors,
-        f"{label} schema_version is invalid",
-    )
+    _check_schema(contract, EXECUTOR_PROMPTING_CONTRACT_SCHEMA_VERSION, label, errors)
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
+    _check_prepared(contract, label, errors)
     _require(isinstance(contract.get("intent"), str), errors, f"{label} intent must be a string")
     _require(
         contract.get("strategy") in EXECUTOR_PROMPTING_STRATEGIES,
@@ -2983,11 +2979,7 @@ def _validate_executor_throughput_overlay(
         overlay_contract, CODING_EXECUTOR_THROUGHPUT_OVERLAY_KEYS, label, errors, require_all=True,
         optional=CODING_EXECUTOR_THROUGHPUT_OVERLAY_OPTIONAL_KEYS,
     )
-    _require(
-        overlay_contract.get("schema_version") == "executor_throughput_overlay/v1",
-        errors,
-        f"{label} schema_version is invalid",
-    )
+    _check_schema(overlay_contract, "executor_throughput_overlay/v1", label, errors)
     _require(overlay_contract.get("status") == "enabled", errors, f"{label} status must be enabled")
     mode = str(overlay_contract.get("mode", ""))
     specialized_mode = {
@@ -3302,11 +3294,7 @@ def validate_coding_executor_handoff(handoff: Any) -> list[str]:
     errors: list[str] = []
     if extra_keys := set(handoff) - _CODING_EXECUTOR_HANDOFF_KEYS_SET:
         errors.append(f"coding_delegation executor_handoff has unsupported keys: {sorted(extra_keys)}")
-    _require(
-        handoff.get("schema_version") == CODING_EXECUTOR_HANDOFF_SCHEMA_VERSION,
-        errors,
-        "coding_delegation executor_handoff schema_version is invalid",
-    )
+    _check_schema(handoff, CODING_EXECUTOR_HANDOFF_SCHEMA_VERSION, "coding_delegation executor_handoff", errors)
     _require(handoff.get("work_owner_mode") == "external_executor", errors, "coding_delegation executor_handoff work_owner_mode must be external_executor")
     _require(handoff.get("selected_executor_profile") == "codex", errors, "coding_delegation executor_handoff selected_executor_profile must be codex")
     _require(handoff.get("dispatch_policy") == "ask_before_dispatch", errors, "coding_delegation executor_handoff dispatch_policy must be ask_before_dispatch")
@@ -3322,11 +3310,7 @@ def validate_coding_executor_handoff(handoff: Any) -> list[str]:
     _require(handoff.get("send_action") == "send_to_executor", errors, "coding_delegation executor_handoff send_action must be send_to_executor")
     if not str(handoff.get("codex_skill", "")).startswith("$"):
         errors.append("coding_delegation executor_handoff codex_skill must start with $")
-    _require(
-        handoff.get("status") == "prepared_not_observed",
-        errors,
-        "coding_delegation executor_handoff status must be prepared_not_observed",
-    )
+    _check_prepared(handoff, "coding_delegation executor_handoff", errors)
     if "{message}" not in str(handoff.get("prompt_template", "")):
         errors.append("coding_delegation executor_handoff prompt_template must keep {message} placeholder")
     invocation = handoff.get("codex_invocation")
@@ -3395,11 +3379,7 @@ def validate_executor_local_capability_strategy(strategy: Any, label: str, *, ex
     if not isinstance(strategy, dict):
         return errors
     _check_keys(strategy, EXECUTOR_LOCAL_CAPABILITY_STRATEGY_KEYS, label, errors, require_all=True)
-    _require(
-        strategy.get("schema_version") == EXECUTOR_LOCAL_CAPABILITY_STRATEGY_SCHEMA_VERSION,
-        errors,
-        f"{label} schema_version is invalid",
-    )
+    _check_schema(strategy, EXECUTOR_LOCAL_CAPABILITY_STRATEGY_SCHEMA_VERSION, label, errors)
     _require(strategy.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
     _require(strategy.get("mode") == "discover_then_use_when_helpful", errors, f"{label} mode is invalid")
     _require(strategy.get("installation_observed") is False, errors, f"{label} installation_observed must be false")
@@ -3432,9 +3412,9 @@ def validate_local_capability_report_contract(contract: Any, label: str, *, expe
     if not isinstance(contract, dict):
         return errors
     _check_keys(contract, LOCAL_CAPABILITY_REPORT_CONTRACT_KEYS, label, errors, require_all=True)
-    _require(contract.get("schema_version") == LOCAL_CAPABILITY_REPORT_CONTRACT_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_schema(contract, LOCAL_CAPABILITY_REPORT_CONTRACT_SCHEMA_VERSION, label, errors)
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
-    _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
+    _check_prepared(contract, label, errors)
 
     list_requirements = {
         "required_fields": LOCAL_CAPABILITY_REPORT_REQUIRED_FIELDS,
@@ -3511,18 +3491,14 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     errors: list[str] = []
     if extra_keys := set(handoff) - _CODING_RUNTIME_HANDOFF_KEYS_SET:
         errors.append(f"coding_delegation runtime_handoff has unsupported keys: {sorted(extra_keys)}")
-    _require(
-        handoff.get("schema_version") == CODING_RUNTIME_HANDOFF_SCHEMA_VERSION,
-        errors,
-        "coding_delegation runtime_handoff schema_version is invalid",
-    )
+    _check_schema(handoff, CODING_RUNTIME_HANDOFF_SCHEMA_VERSION, "coding_delegation runtime_handoff", errors)
     _require(handoff.get("work_owner_mode") == "runtime_handoff", errors, "coding_delegation runtime_handoff work_owner_mode must be runtime_handoff")
     _require(handoff.get("selected_executor_profile") in CODING_RUNTIME_TARGETS, errors, "coding_delegation runtime_handoff selected_executor_profile is invalid")
     _require(handoff.get("dispatchable") is False, errors, "coding_delegation runtime_handoff dispatchable must be false")
     for key in ("status", "recording_contract", "dispatch_contract", "prompt_template"):
         if not isinstance(handoff.get(key), str):
             errors.append(f"coding_delegation runtime_handoff {key} must be a string")
-    _require(handoff.get("status") == "prepared_not_observed", errors, "coding_delegation runtime_handoff status must be prepared_not_observed")
+    _check_prepared(handoff, "coding_delegation runtime_handoff", errors)
     _require(handoff.get("recording_contract") == "runtime_prepared_not_started", errors, "coding_delegation runtime_handoff recording_contract is invalid")
     _require(
         handoff.get("dispatch_contract") == "wrapper_or_user_starts_runtime; omh_does_not_execute_runtime",
@@ -3712,9 +3688,9 @@ def validate_hermes_coding_team_path(path: Any, *, selected: str) -> list[str]:
     }
     _check_keys(path, allowed_keys, "coding_delegation runtime_handoff hermes_coding_team_path", errors)
     _require(selected == "hermes", errors, "coding_delegation runtime_handoff hermes_coding_team_path is only valid for hermes")
-    _require(path.get("schema_version") == "hermes_coding_team_path/v1", errors, "coding_delegation runtime_handoff hermes_coding_team_path schema_version is invalid")
+    _check_schema(path, "hermes_coding_team_path/v1", "coding_delegation runtime_handoff hermes_coding_team_path", errors)
     _require(path.get("profile") == "hermes", errors, "coding_delegation runtime_handoff hermes_coding_team_path profile must be hermes")
-    _require(path.get("status") == "prepared_not_observed", errors, "coding_delegation runtime_handoff hermes_coding_team_path status must be prepared_not_observed")
+    _check_prepared(path, "coding_delegation runtime_handoff hermes_coding_team_path", errors)
     for key in ("purpose", "claim_boundary"):
         _require(isinstance(path.get(key), str), errors, f"coding_delegation runtime_handoff hermes_coding_team_path.{key} must be a string")
     _validate_handoff_string_lists(
@@ -3785,11 +3761,7 @@ def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
     errors: list[str] = []
     if extra_keys := set(handoff) - _CODING_PROMPT_HANDOFF_KEYS_SET:
         errors.append(f"coding_delegation prompt_handoff has unsupported keys: {sorted(extra_keys)}")
-    _require(
-        handoff.get("schema_version") == CODING_PROMPT_HANDOFF_SCHEMA_VERSION,
-        errors,
-        "coding_delegation prompt_handoff schema_version is invalid",
-    )
+    _check_schema(handoff, CODING_PROMPT_HANDOFF_SCHEMA_VERSION, "coding_delegation prompt_handoff", errors)
     _require(handoff.get("work_owner_mode") == "prompt_only_handoff", errors, "coding_delegation prompt_handoff work_owner_mode must be prompt_only_handoff")
     _require(handoff.get("selected_executor_profile") in CODING_SELECTED_EXECUTOR_PROFILES, errors, "coding_delegation prompt_handoff selected_executor_profile is invalid")
     _require(handoff.get("selected_executor_profile") != "codex", errors, "coding_delegation prompt_handoff must not target codex")
@@ -3798,7 +3770,7 @@ def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
     for key in ("status", "recording_contract", "dispatch_contract", "prompt_template"):
         if not isinstance(handoff.get(key), str):
             errors.append(f"coding_delegation prompt_handoff {key} must be a string")
-    _require(handoff.get("status") == "prepared_not_observed", errors, "coding_delegation prompt_handoff status must be prepared_not_observed")
+    _check_prepared(handoff, "coding_delegation prompt_handoff", errors)
     _require(handoff.get("recording_contract") == "prompt_prepared_not_dispatched", errors, "coding_delegation prompt_handoff recording_contract is invalid")
     _require(handoff.get("dispatch_contract") == "prompt_only_no_dispatch", errors, "coding_delegation prompt_handoff dispatch_contract is invalid")
     _require("{message}" in str(handoff.get("prompt_template", "")), errors, "coding_delegation prompt_handoff prompt_template must keep {message} placeholder")
@@ -3872,7 +3844,7 @@ def validate_isolation_plan(value: Any, label: str) -> list[str]:
     if not isinstance(value, dict):
         return errors
     _check_keys(value, ISOLATION_PLAN_KEYS, label, errors, require_all=True)
-    _require(value.get("schema_version") == ISOLATION_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_schema(value, ISOLATION_SCHEMA_VERSION, label, errors)
     _require(value.get("status") in ISOLATION_STATUSES, errors, f"{label} status is invalid: {value.get('status')!r}")
     _require(value.get("strategy") in ISOLATION_STRATEGIES, errors, f"{label} strategy is invalid: {value.get('strategy')!r}")
     _require(value.get("risk_level") in ISOLATION_RISK_LEVELS, errors, f"{label} risk_level is invalid: {value.get('risk_level')!r}")
@@ -3928,7 +3900,7 @@ def validate_executor_readiness(value: Any, label: str, *, expected_profile: str
         "summary",
     }
     _check_keys(value, allowed_keys, label, errors)
-    _require(value.get("schema_version") == EXECUTOR_READINESS_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_schema(value, EXECUTOR_READINESS_SCHEMA_VERSION, label, errors)
     profile = str(value.get("profile", ""))
     _require(profile in ("choose", *CODING_SELECTED_EXECUTOR_PROFILES), errors, f"{label} profile is invalid: {profile!r}")
     if expected_profile:
@@ -4059,7 +4031,7 @@ def validate_harness_quality(value: Any, label: str = "harness_quality") -> list
     if not isinstance(value, dict):
         return errors
     _check_keys(value, HARNESS_QUALITY_KEYS, label, errors)
-    _require(value.get("schema_version") == HARNESS_QUALITY_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    _check_schema(value, HARNESS_QUALITY_SCHEMA_VERSION, label, errors)
     for key in ("harness", "quality_tier"):
         _require(isinstance(value.get(key), str), errors, f"{label} {key} must be a string")
         _require(bool(str(value.get(key, ""))), errors, f"{label} {key} is required")
