@@ -1002,11 +1002,12 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
     return _update(omh_home, root, close, now=moment)
 
 
-def _against(stop: Mapping[str, Any]) -> tuple[bool, bool, bool, bool]:
+def _against(stop: Mapping[str, Any]) -> tuple[bool, int, bool, bool]:
     """How much an end speaks against a helper of which nobody knows which run it ended, so that the worst one counts: it failed,
-    it ran tools but no check (`verify_ran`), it says which tools it ran, it is not only its call's."""
+    it ran tools but no check (`verify_ran`; one that only declared checks accept is in between), it says which tools it ran, it is not only its call's."""
     tools = tools_of(stop.get("tools"))
-    return stop["status"] != "completed", bool(tools) and not _dag_run.verify_ran(tools), bool(tools), not stop.get("of_call")
+    unchecked = sum(not _dag_run.verify_ran(tools, declared) for declared in (False, True)) if tools else 0
+    return stop["status"] != "completed", unchecked, bool(tools), not stop.get("of_call")
 
 
 def _resumed_now(hermes_home: Path | None, child_session: str) -> bool:

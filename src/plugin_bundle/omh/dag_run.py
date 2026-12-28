@@ -838,9 +838,16 @@ def child_tools(child: Mapping[str, Any] | None) -> dict[str, int] | None:
     return {str(k): int(v) for k, v in tools.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0} or None
 
 
-def verify_ran(tools: Mapping[str, int]) -> bool:
-    """Whether a verify child's observed tool calls include an execution/check tool (#3309)."""
-    return any(name in VERIFY_TOOLS or name.startswith("browser_") for name in tools)
+def verify_ran(tools: Mapping[str, int], declared: bool = False) -> bool:
+    """Whether a verify child's observed tool calls include an execution/check tool (#3309); OMH's own evidence tool counts
+    where the run ``declared`` its checks, for then its receipts are asked for."""
+    return declared and "omh_gather_evidence" in tools or any(name in VERIFY_TOOLS or name.startswith("browser_") for name in tools)
+
+
+def check_rule(record: Mapping[str, Any], node: Mapping[str, Any]) -> Callable[[Mapping[str, int]], bool] | None:
+    """How to tell from its tools whether a child of this node ran the check; None for a node that checks nothing."""
+    declared = any(item.get("check") for item in run_criteria(record))
+    return (lambda tools: verify_ran(tools, declared)) if is_verification(node) else None
 
 
 def lifecycle_stage(state: str) -> str:
@@ -1745,7 +1752,8 @@ def _runs(child: Mapping[str, Any]) -> bool:
     return not isinstance(child.get("stop"), Mapping) and child_exit(child) is None and not child.get("lost")
 
 
-def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]], verify: bool = False) -> Mapping[str, Any] | None:
+def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]],
+                  ran: Callable[[Mapping[str, int]], bool] | None = None) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
     before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
     ones the last to end, for it left the report, unless something speaks against one that can have ended later; a restart ended a lost one last if none began after it, unless a later
@@ -1790,11 +1798,9 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     # ended; of the newest it always does, by its last start and by its first (the other may only have been continued).
     # A check step's other helper counts only when it is known to have used tools.
     newest, least = matched[-1], bounds(chosen)[0]
-    for one in (newest, max(reversed(matched), key=first_start), *(other for other in matched if bounds(other)[1] >= least)):
-        used = child_tools(one) if verify else None
-        if cut_short(one) or used and not verify_ran(used):
-            return one
-    return newest if verify and child_tools(chosen) is None else chosen
+    rivals = (newest, max(reversed(matched), key=first_start), *(other for other in matched if bounds(other)[1] >= least))
+    against = (one for one in rivals if cut_short(one) or ran and (used := child_tools(one)) and not ran(used))
+    return next(against, newest if ran and child_tools(chosen) is None else chosen)
 
 
 def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
@@ -1870,9 +1876,9 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             info["state"] = CARRIED
         elif last.get("outcome") in OUTCOMES:
             info["state"] = str(last["outcome"])
-            info["child"] = attempt_child(last, bound.get(node_id, []), is_verification(node))
+            info["child"] = attempt_child(last, bound.get(node_id, []), check_rule(record, node))
         else:
-            child = attempt_child(last, bound.get(node_id, []), is_verification(node))
+            child = attempt_child(last, bound.get(node_id, []), check_rule(record, node))
             if child is not None and child.get("lost"):
                 child = None
                 info["lost"] = True
@@ -3494,10 +3500,7 @@ def settle(
         )
     checked = [item["id"] for item in run_criteria(record) if item.get("check")]
     tools = child_tools(child)
-    ran_verify = verify_ran(tools) if is_verification(nodes[node_id]) and tools is not None else None
-    # Only declared checks have the independent receipt gate below.
-    if ran_verify is False and checked and tools and "omh_gather_evidence" in tools:
-        ran_verify = True
+    ran_verify = ran(tools) if (ran := check_rule(record, nodes[node_id])) and tools is not None else None
     if outcome == "accepted" and ran_verify is False:
         raise DagRefusal(
             "verify_never_ran",

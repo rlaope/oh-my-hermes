@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _delegation_state import PARENT, homes, stop
+from _delegation_state import PARENT, homes, start, stop
 from test_dag_criteria import ALL_MET, CRITERIA, NODES, handoff, record_of
 from test_dag_tool import call, child_started, node, slots_table
 
@@ -280,6 +280,23 @@ class Unavailable(unittest.TestCase):
         with patch.object(receipts, "_MAX_TREE_BYTES", len(PASS) + 1):
             self.assertTrue(self.probe()["passed"])
             self.refused("missing")
+
+    def test_a_verifier_that_used_omhs_own_tool_hides_no_later_failure_of_another(self):
+        """Mutation: choose the helper by another rule for a check that ran than `settle` has."""
+        for first, last, tools, reason in (("write_file", "error", (), "child_reported_failure"), ("write_file", "completed", ("read_file",), "verify_never_ran"),
+                                           ("write_file", "completed", ("omh_gather_evidence",), None)):
+            with self.subTest(last=last, tools=tools), homes() as self.home:
+                slots_table(self.home)
+                self.open_check()
+                now, goal = time.time() - 60, "Node check [dag:feat/check]"
+                start(self.home, "child-a", "sa-a", goal, turn="", now=now + 61)
+                start(self.home, "child-b", "sa-b", goal, turn="", now=now + 62)
+                start(self.home, "child-a", "sa-a", goal, turn="", now=now + 63)
+                handoff(self.home, "feat", "check", ALL_MET)
+                self.assertTrue(self.probe("child-a")["passed"])
+                stop(self.home, "child-a", tools=("omh_gather_evidence", first), duration_ms=2000, now=now + 65)
+                stop(self.home, "child-b", last, tools=tools, duration_ms=4000, now=now + 66)
+                self.assertEqual(self.accept().get("reason"), reason)
 
     def test_child_receipt_and_mixed_status(self):
         self.open_check()
