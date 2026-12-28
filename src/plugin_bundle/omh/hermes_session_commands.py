@@ -127,6 +127,7 @@ from functools import lru_cache
 import re
 import unicodedata
 
+from . import skill_shortlist as _skill_shortlist
 from .text_fold import message_cache
 from .jev_consent import BACKFILL_SEPARATOR, HOST_BLOCK_END, HOST_BLOCK_OPENERS, SENDER_PREFIX
 from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
@@ -196,7 +197,7 @@ LOOP_TIMERS_ANSWERED_DIRECTLY = frozenset({LOOP_TIMER_NATIVE, LOOP_TIMER_CONSTRU
 
 # Set on the route hint payload when the verdict is one of those two, so the
 # candidate line, which ranks the catalog on its own, leaves the goal loop off.
-NATIVE_LOOP_CADENCE_HINT_KEY = "native_loop_cadence"
+NATIVE_LOOP_CADENCE_HINT_KEY = _skill_shortlist.NATIVE_LOOP_CADENCE_HINT_KEY
 
 # -- the gateway's material --------------------------------------------------
 # Where a host block's own close is known it is read first, so a `]` and a
@@ -1058,10 +1059,3 @@ def native_loop_prompt(text: str) -> str:
     """
     verdict, _typed_goal, prompt = _loop_timer_reading(text)
     return prompt if verdict == LOOP_TIMER_NATIVE else ""
-
-
-# Bound at the end, after this module's own definitions: `skill_shortlist`
-# imports this module, and a sibling is read through a module-scope name
-# because Hermes may evict the bundle's modules from `sys.modules` while its
-# hooks stay callable (#1979).
-from . import skill_shortlist as _skill_shortlist  # noqa: E402

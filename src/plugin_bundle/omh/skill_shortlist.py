@@ -41,7 +41,6 @@ import re
 import threading
 import unicodedata
 
-from .hermes_session_commands import NATIVE_LOOP_CADENCE_HINT_KEY
 from .pi_family_names import SCORING_ONLY_LEXICAL_TERMS
 from .plain_question_cues import plain_question, session_followup_question
 from .reference_regions import executable_routing_text
@@ -49,6 +48,7 @@ from .text_fold import message_cache, fold_for_match as _fold, routing_terms as 
 
 SIDECAR_PATH = Path(__file__).resolve().parent / "tools" / "skill_shortlist.json"
 SCHEMA_VERSION = "omh_skill_shortlist_index/v1"
+NATIVE_LOOP_CADENCE_HINT_KEY = "native_loop_cadence"
 
 _HANGUL_RUN_RE = re.compile(r"[\uac00-\ud7a3]+")
 _HANGUL_REQUEST_ENDING = "줘"
