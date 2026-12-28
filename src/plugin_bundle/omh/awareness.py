@@ -7334,8 +7334,16 @@ def generic_tool_checkpoint_routes() -> list[dict[str, object]]:
     ]
 
 
-def awareness_primer_context() -> str:
+AWARENESS_MEMORY_SENTENCE = "Durable facts: omh_remember or omh_memory(capture), not Hermes."
+
+
+def awareness_primer_context(*, include_memory: bool = True) -> str:
     payload = awareness_primer_payload()
+    expand_line = (
+        f"Expand on need: the omh-routing skill, omh_status. {AWARENESS_MEMORY_SENTENCE}"
+        if include_memory
+        else "Expand on need: the omh-routing skill, omh_status."
+    )
     return "\n".join(
         [
             "[OMH Awareness]",
@@ -7391,10 +7399,7 @@ def awareness_primer_context() -> str:
             # only there never reaches the model. Measured: with the hint in
             # `tool_hints` alone, a "remember this" turn called Hermes' native
             # `memory` tool directly and omh_memory zero times.
-            (
-                "Expand on need: the omh-routing skill, omh_status. "
-                "Durable facts: omh_remember or omh_memory(capture), not Hermes."
-            ),
+            expand_line,
         ]
     )
 

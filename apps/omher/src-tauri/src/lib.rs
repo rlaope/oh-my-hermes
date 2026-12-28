@@ -710,6 +710,13 @@ async fn shells_available(shell: State<'_, Shell>) -> Result<Vec<sessions::Shell
     tauri::async_runtime::spawn_blocking(move || sessions.shells()).await.map_err(|e| e.to_string())
 }
 
+/// Whether a terminal's folder is missing because its drive is not mounted (`sessions::unmounted_volume`): the page looks
+/// for a moment after a start was refused for it, and starts that terminal once it is there (rule 11).
+#[tauri::command]
+async fn drive_missing(folder: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || sessions::unmounted_volume(std::path::Path::new(&folder)).is_some()).await.map_err(|e| e.to_string())
+}
+
 /// How often the foreground watcher wakes: a terminal session that had output or input since its foreground program
 /// was last looked at is looked at on the next wake, an idle one every `sessions::FG_IDLE_TICKS` wakes (5 s).
 const FOREGROUND_EVERY: Duration = Duration::from_secs(1);
@@ -1900,6 +1907,7 @@ pub fn run() {
             session_start,
             shell_start,
             shells_available,
+            drive_missing,
             rterm_start,
             rterm_end,
             rterm_probe,
