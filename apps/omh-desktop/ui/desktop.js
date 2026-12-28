@@ -195,9 +195,13 @@ function render() {
   const hadTabs = !!$(".chatTabs")
   const old = $(".content")
   const bottom = painted !== s.c || !old || old.scrollHeight - old.clientHeight - old.scrollTop < 72
+  const toolFocus = painted === s.c && el?.matches?.(".toolFlow summary") ? el.parentElement.dataset.row : ""
   const opened =
     painted === s.c
-      ? Array.from(document.querySelectorAll("details[open]"), (e) => e.getAttribute("data-row"))
+      ? Array.from(document.querySelectorAll("details[open][data-row]"), (e) => ({
+        key: e.dataset.row,
+        visibleTool: e.matches(".toolStep") && !e.closest("details:not([open])"),
+      }))
       : []
   const scroll = [
     "nav .scroll",
@@ -255,9 +259,19 @@ function render() {
       if (field instanceof HTMLInputElement) field.checked = saved.checked
       field.value = saved.value
     }
-  for (const index of opened) {
-    const detail = $('details[data-row="' + index + '"]')
-    if (detail) detail.open = true
+  for (const { key, visibleTool } of opened) {
+    const detail = $('details[data-row="' + key + '"]')
+    if (!detail) continue
+    detail.open = true
+    // A second call can wrap an already expanded single step in a new batch.
+    const group = visibleTool && detail.closest(".previousSteps")
+    if (group) group.open = true
+  }
+  if (toolFocus) {
+    const detail = $('.toolFlow details[data-row="' + toolFocus + '"]')
+    const closed = detail?.parentElement.closest("details:not([open])")
+    const target = closed || detail || $('.toolFlow details[data-row="' + toolFocus.replace(/^group-/, "") + '"]')
+    target?.querySelector("summary")?.focus({ preventScroll: true })
   }
   fit()
   if (

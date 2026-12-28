@@ -396,8 +396,12 @@ versions may lack file attachments. The desktop does not upload files independen
 The chat shows **Thinking** while Hermes is preparing its response and names active
 file, command and delegation work as events arrive. Open a command to inspect available
 output, elapsed time and exit status. Copy commands and output separately. Consecutive
-commands show a count, and long runs fold earlier successful steps. A failed
-or interrupted step remains distinct. A missing result stays unconfirmed.
+calls of the same kind share a count starting with the second command, file
+operation, search, GitHub request, Git command or browser navigation. The
+summary updates as results arrive. Expand it to see every call in order.
+GitHub and Git have distinct icons. Chat messages separate groups.
+Failed, blocked or interrupted steps remain visible. A recorded call with
+no result stays unconfirmed.
 
 The overview groups session tool output, subagents and background jobs when returned.
 Review, Terminal activity and Browser activity show recorded tool calls.

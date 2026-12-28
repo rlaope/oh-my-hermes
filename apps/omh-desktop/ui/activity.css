@@ -35,6 +35,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Keep summaries compact. Reserve space for a target only on rows with one. */
+.toolFlow > :is(.previousSteps, .toolStep) summary:has(> .target) { width: 100%; }
+.toolFlow > :is(.previousSteps, .toolStep) .verb:not(:has(+ .target)) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  font-variant-numeric: tabular-nums;
+}
+.toolFlow > .previousSteps > summary > .verb { white-space: normal; }
+.toolFlow > .previousSteps[open] > summary:not(:hover, :focus-visible) { color: var(--body); }
+.toolFlow > :is(.previousSteps, .toolStep) summary:is(:hover, :focus-visible) > .disclose { color: inherit; }
+.toolFlow .live > summary > .i:first-child { color: var(--body); }
+.toolFlow .live > summary > .verb.shimmer {
+  background-image: linear-gradient(105deg, var(--dim) 35%, var(--ink) 50%, var(--dim) 65%);
+}
+.presencePaused .toolFlow .shimmer { animation-play-state: paused; }
 .toolFlow small,
 .toolFlow .verb,
 .toolFlow .toolFlag { white-space: nowrap; }
@@ -74,6 +90,13 @@
   .toolFlow .shimmer,
   .liveAgents .orbit { animation: none; }
   .toolFlow .disclose { transition: none; }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .toolFlow .live > summary > .verb.shimmer {
+    animation: none;
+    background: none;
+    color: var(--body);
+  }
 }
 
 /* Keep evidence one disclosure away without competing with the images. */
