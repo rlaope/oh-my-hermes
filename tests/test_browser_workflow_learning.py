@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_excludes_at, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import run_cli
 
@@ -29,10 +30,8 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
     def test_parse_trace_when_selected_terminal_success_is_bound_and_redacted(self) -> None:
         trace = parse_browser_workflow_trace(_trace("click", {"url": "https://bücher.example/path?token=secret#private", "cookie": "secret", "full_dom": "private markup"}))
 
-        self.assertEqual(trace["origins"], ["https://xn--bcher-kva.example"])
-        self.assertEqual(trace["metadata"], {})
-        self.assertNotIn("cookie", trace["metadata"])
-        self.assertNotIn("full_dom", trace["metadata"])
+        assert_fields(self, trace, origins=["https://xn--bcher-kva.example"], metadata={})
+        assert_excludes_at(self, trace, ("metadata",), "cookie", "full_dom")
         self.assertEqual(trace["lifecycle"]["status"], "pending_approval")
 
     def test_store_trace_when_git_root_is_observed_deduplicates_and_binds_approval(self) -> None:
@@ -201,8 +200,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
             {"fixture_id": "negative"},
         )
 
-        self.assertEqual(result["status"], "quarantined")
-        self.assertEqual(result["reason"], "ambiguous_locator")
+        assert_fields(self, result, status="quarantined", reason="ambiguous_locator")
         self.assertFalse(result["executed"])
 
     def test_click_ambiguity_quarantines_and_missing_submission_is_stale(self) -> None:

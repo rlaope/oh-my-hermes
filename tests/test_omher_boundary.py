@@ -5,7 +5,7 @@ in a terminal with no arguments or as a chat with the fixed structured-mode argu
 
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import assert_contains, assert_excludes, assert_fields
 import ast
 from collections.abc import Mapping
 from functools import lru_cache
@@ -8210,8 +8210,7 @@ class VoiceThroughHermesOwnAudioRoutes(_BridgeTest):
         self.assertEqual(re.findall(r"<key>([^<]+)</key>", ent), ["com.apple.security.device.audio-input"])
         import json
         conf = json.loads((self.SHELL_ROOT / "tauri.conf.json").read_text(encoding="utf-8"))
-        self.assertEqual(conf["bundle"]["macOS"]["entitlements"], "Entitlements.plist")
-        self.assertEqual(conf["bundle"]["macOS"]["signingIdentity"], "-")
+        assert_fields(self, conf, "bundle", "macOS", entitlements="Entitlements.plist", signingIdentity="-")
 
 
 class TerminalFileLinks(unittest.TestCase):

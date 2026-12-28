@@ -10,6 +10,7 @@ and live-page and historical-capture evidence kept apart.
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -85,8 +86,7 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
                 self.assertEqual(handoff["capability"], "blocked-page-recovery")
                 self.assertEqual(handoff["canonical_url"], _URL)
                 self.assertEqual(handoff["failure_class"], failure_class)
-                self.assertEqual(handoff["retrieval_budget_remaining"], 3)
-                self.assertEqual(handoff["max_attempts"], 1)
+                assert_fields(self, handoff, retrieval_budget_remaining=3, max_attempts=1)
 
     def test_unrecoverable_states_produce_explicit_gaps(self) -> None:
         cases = (
@@ -110,9 +110,7 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
                 self.assertEqual(validate_research_source_recovery(record), [])
                 self.assertEqual(record["outcome"], "unresolved_gap")
                 self.assertEqual(record["gap_reason"], reason)
-                self.assertEqual(record["route"], "none")
-                self.assertEqual(record["recovery_attempts"], 0)
-                self.assertEqual(record["evidence_class"], "none")
+                assert_fields(self, record, route="none", recovery_attempts=0, evidence_class="none")
                 self.assertIn(reason, record["residual_uncertainty"])
 
     def test_every_failure_class_has_exactly_one_planned_action(self) -> None:
@@ -126,8 +124,7 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
         record = _failed()
         self.assertEqual(record["gap_reason"], "recovery_failed")
         self.assertEqual(record["route"], RECOVERY_CAPABILITY)
-        self.assertEqual(record["recovery_attempts"], 1)
-        self.assertEqual(record["evidence_class"], "none")
+        assert_fields(self, record, recovery_attempts=1, evidence_class="none")
         with self.assertRaises(ResearchSourceRecoveryError):
             _failed(evidence_class="historical_capture", captured_at="2026-09-20T12:00:00Z")
         with self.assertRaises(ResearchSourceRecoveryError):

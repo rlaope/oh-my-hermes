@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_each_field, assert_fields
 from _cli_harness import run_cli
 from omh.plugin_bundle.omh.cost_receipt import build_cost_receipt
 from omh.plugin_bundle.omh.tools.run_summary_tool import omh_run_summary_handler
@@ -311,11 +312,10 @@ class CostReceiptTest(unittest.TestCase):
         children = self._receipt()["sources"]["delegated_children"]
         # CHILD's `unknown` row is tokens without a price; GRANDCHILD's
         # `included` row is a vouched zero.
-        self.assertEqual(children["unpriced_tokens"], 35_000)
-        self.assertEqual(children["unpriced_models"], ["glm-5.3-ultrafast"])
-        self.assertEqual(children["cost_usd"], 0.0)
-        self.assertEqual(children["priced_tokens"], 10_000)
-        self.assertEqual(children["cost_bases"], ["Hermes included"])
+        assert_fields(self, children,
+            unpriced_tokens=35_000, unpriced_models=["glm-5.3-ultrafast"], cost_usd=0.0,
+            priced_tokens=10_000, cost_bases=["Hermes included"],
+        )
 
     def test_malformed_fanout_groups_do_not_hide_valid_usage(self) -> None:
         for index, fields in enumerate(({"units": 1}, {"failure_recovery": ["bad"]},
@@ -476,8 +476,7 @@ class KanbanWorkerCostTest(unittest.TestCase):
     def test_a_worker_delegate_is_usage_with_no_recorded_price(self) -> None:
         kanban = self._receipt()["sources"]["kanban_workers"]
         # WORKER_CHILD, read from the coder profile's state.db through the worker's own lineage.
-        self.assertEqual(kanban["unpriced_tokens"], 7_000)
-        self.assertEqual(kanban["unpriced_models"], ["kimi-k3"])
+        assert_fields(self, kanban, unpriced_tokens=7_000, unpriced_models=["kimi-k3"])
 
     def test_a_session_the_delegate_walk_summed_is_not_counted_again(self) -> None:
         receipt = self._receipt()
@@ -532,8 +531,7 @@ class KanbanWorkerCostTest(unittest.TestCase):
         self.assertEqual(len(dispatches), receipt["sources"]["kanban_workers"]["count"])
         first = dispatches["default/t_00000001 run 1"]
         self.assertAlmostEqual(first["cost_usd"], 0.05)
-        self.assertEqual(first["priced_tokens"], 20_000)
-        self.assertEqual(first["unpriced_tokens"], 7_000)
+        assert_fields(self, first, priced_tokens=20_000, unpriced_tokens=7_000)
         self.assertTrue(first["complete"])
         self.assertRegex(first["kanban_dispatch"], r"^[a-f0-9]{64}$")
         self.assertAlmostEqual(dispatches["default/t_00000002 run 3"]["cost_usd"], 0.02)
@@ -557,8 +555,7 @@ class KanbanWorkerCostTest(unittest.TestCase):
         retry = dispatches["default/t_00000001 run 10"]
         self.assertIsNone(retry["cost_usd"])
         self.assertEqual(retry["priced_tokens"] + retry["unpriced_tokens"], 0)
-        self.assertTrue(retry["shared_usage"])
-        self.assertTrue(retry["complete"])
+        assert_each_field(self.assertTrue, retry, "shared_usage", "complete")
         self.assertFalse(dispatches["default/t_00000002 run 11"]["complete"])
         self.assertFalse(dispatches["default/t_00000001 run 2"]["complete"])
         # Conversation totals are unchanged by the breakdown and the duplicate.

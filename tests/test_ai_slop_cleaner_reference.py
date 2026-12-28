@@ -8,6 +8,7 @@ into the next pass. A rewrite that drops one should fail here, not ship.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from omh.skills.catalog import builtin_definitions
@@ -58,8 +59,7 @@ class AiSlopCleanerReferenceTests(unittest.TestCase):
     def test_scope_detection_and_report_contracts_survive(self) -> None:
         content = self._content()
         self.assertIn("never edited, and never used to justify widening the diff", _flat(content))
-        self.assertIn("candidate list, not a verdict", content)
-        self.assertIn("prepared_not_observed", content)
+        assert_contains(self, content, "candidate list, not a verdict", "prepared_not_observed")
         for part in ("changed files", "simplifications", "behavior lock", "remaining risks"):
             with self.subTest(part=part):
                 self.assertIn(part, content)
@@ -88,13 +88,12 @@ class AiSlopCleanerReferenceTests(unittest.TestCase):
     def test_the_body_names_review_mode_the_ui_checklist_and_the_closing_record(self) -> None:
         definition = next(d for d in builtin_definitions() if d.name == "ai-slop-cleaner")
         joined = "\n".join(definition.quality_bar)
-        self.assertIn("`deslop review`", joined)
-        self.assertIn("never a new verdict format", joined)
-        self.assertIn("separate writer pass", joined)
-        self.assertIn("omh-ai-slop-cleaner/references/ui-review-checklist.md", joined)
-        self.assertIn("omh runtime record --skill ai-slop-cleaner", joined)
-        self.assertIn("a review-mode run carries the ship or no_ship verdict and the finding count", joined)
-        self.assertIn("not_observed", joined)
+        assert_contains(self, joined,
+            "`deslop review`", "never a new verdict format", "separate writer pass",
+            "omh-ai-slop-cleaner/references/ui-review-checklist.md",
+            "omh runtime record --skill ai-slop-cleaner",
+            "a review-mode run carries the ship or no_ship verdict and the finding count", "not_observed",
+        )
 
 
 class AiSlopUiReviewChecklistTests(unittest.TestCase):
@@ -123,8 +122,7 @@ class AiSlopUiReviewChecklistTests(unittest.TestCase):
         ):
             with self.subTest(prompt=prompt):
                 self.assertIn(prompt, content)
-        self.assertIn("Every item is a question, not a ban", content)
-        self.assertIn("A stated reason", content)
+        assert_contains(self, content, "Every item is a question, not a ban", "A stated reason")
 
     def test_it_defers_reasoning_to_frontend_and_redesign_to_its_owners(self) -> None:
         content = _flat(self._content())

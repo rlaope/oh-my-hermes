@@ -21,7 +21,7 @@ import unittest
 import zipfile
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 
@@ -255,8 +255,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             self.assertEqual(identity["install_kind"], "installed_package")
             self.assertEqual(identity["identity_status"], "unavailable")
             self.assertEqual(identity["identity_source"], "none")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertIsNone(identity["dirty"])
+            assert_each_field(self.assertIsNone, identity, "commit_sha", "dirty")
             assert_fields(self, identity, dirty_status="unknown", reason="no_stamped_identity")
             self.assertEqual(
                 identity["summary"],

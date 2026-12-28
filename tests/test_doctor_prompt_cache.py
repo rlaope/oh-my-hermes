@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
 
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
@@ -68,8 +69,7 @@ class PromptCacheRouteReportTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             config = _PROXY_ROUTE + "prompt_caching:\n  cache_ttl: auto\n  route_ttl_ceilings:\n    claude-proxy: 1h\n"
             report = prompt_cache_route_report(_home(Path(tmp), config), now=NOW)
-            self.assertEqual(report["findings"], [])
-            self.assertEqual(report["route_ttl_ceiling"], "1h")
+            assert_fields(self, report, findings=[], route_ttl_ceiling="1h")
             self.assertIn("cache TTL matches what the route keeps", report["lines"])
 
     def test_5m_with_1h_ceiling_still_warns_with_only_the_ttl_fix(self) -> None:
@@ -112,9 +112,7 @@ class PromptCacheRouteReportTests(unittest.TestCase):
                         "  base_url: https://api.anthropic.com\n"
                     )
                 report = prompt_cache_route_report(_home(Path(tmp), route + "prompt_caching:\n  cache_ttl: 5m\n"), now=NOW)
-                self.assertEqual(report["findings"], [])
-                self.assertEqual(report["fixes"], [])
-                self.assertEqual(report["one_hour_proxy"], "")
+                assert_fields(self, report, findings=[], fixes=[], one_hour_proxy="")
 
     def test_local_host_without_claude_or_remote_host_is_not_a_proxy(self) -> None:
         cases = (
@@ -174,8 +172,7 @@ class PromptCacheRouteReportTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             config = _PROXY_ROUTE + "prompt_caching:\n  route_ttl_ceilings:\n    claude-proxy: 1h\n"
             report = prompt_cache_route_report(_home(Path(tmp), config), now=NOW)
-            self.assertEqual(report["findings"], [])
-            self.assertEqual(report["cache_ttl"], "auto (default)")
+            assert_fields(self, report, findings=[], cache_ttl="auto (default)")
 
     def test_warmer_stop_reasons_are_counted_over_the_last_24h_with_explanations(self) -> None:
         with TemporaryDirectory() as tmp:

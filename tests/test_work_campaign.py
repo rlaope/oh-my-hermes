@@ -120,8 +120,7 @@ class WorkCampaignTests(unittest.TestCase):
         record = self.start()
         record = self.api.act(record["campaign_id"], "plan", units=self.units)
         manifests = kanban_task_manifests(record, worker_profile="leaf", owner_profile="owner")
-        self.assertEqual(manifests[0]["role"], "orchestrator")
-        self.assertEqual(manifests[0]["parents"], [])
+        assert_fields(self, manifests, 0, role="orchestrator", parents=[])
         self.assertEqual(len(manifests), 3)
         self.assertTrue(all(record["root_attempt_id"] not in x["parents"] for x in manifests[1:]))
 

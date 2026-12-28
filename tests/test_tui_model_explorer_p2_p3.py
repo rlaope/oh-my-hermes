@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import unittest
 
+from _assertions import assert_contains, assert_excludes
 from _test_temp_root import make_test_tempdir
 from _tui_lines import lines_text
 from test_tui_model_explorer import RICH_OPTIONS, make_explorer
@@ -109,12 +110,10 @@ class RolesViewTests(unittest.TestCase):
         rendered = picker.explorer_lines(126, DEFAULT_THEME, 20)
         lines = lines_text(rendered)
         joined = "\n".join(lines)
-        self.assertIn("Roles · 3 categories (1 customized)", joined)
-        self.assertIn("deep", joined)
-        self.assertIn("Claude Opus 4.6", joined)
-        self.assertIn("■■■□", joined)
-        self.assertIn("customized", joined)
-        self.assertIn("built-in", joined)
+        assert_contains(self, joined,
+            "Roles · 3 categories (1 customized)", "deep", "Claude Opus 4.6", "■■■□", "customized",
+            "built-in",
+        )
         self.assertIn("deep · Deep reasoning and architecture · Enter opens /omh-model to edit", lines[-2])
         for line in rendered:
             self.assertLessEqual(cell_width("".join(s.text for s in line)), 126)
@@ -261,8 +260,7 @@ class ModelSpeedTests(unittest.TestCase):
         rendered = picker.explorer_lines(124, DEFAULT_THEME, 22)
         lines = lines_text(rendered)
         joined = "\n".join(lines)
-        self.assertIn("1.4s", joined)
-        self.assertIn("~66t/s", joined)
+        assert_contains(self, joined, "1.4s", "~66t/s")
         self.assertIn("TTFT 1.4s · ~66t/s", lines[-2])
         for line in rendered:
             self.assertLessEqual(cell_width("".join(s.text for s in line)), 124)
@@ -315,8 +313,7 @@ class ModelSpeedTests(unittest.TestCase):
         send(app, "/model")
         answer(app, client, RICH_OPTIONS)
         screen = "\n".join(drawn(app))
-        self.assertIn("1.2s", screen)
-        self.assertIn("~60t/s", screen)
+        assert_contains(self, screen, "1.2s", "~60t/s")
 
 
 # ── Phase 3: Inline API-Key Connect, 2-Press Ctrl+D Disconnect, Extended Kinds ────────────────────
@@ -344,8 +341,7 @@ class Phase3InlineConnectDisconnectTests(unittest.TestCase):
         joined = "\n".join(lines_text(rendered))
         self.assertIn("DEEPSEEK_API_KEY", joined)
         self.assertIn(MASK_GLYPH * len(secret), joined)
-        self.assertNotIn("sk-super", joined)
-        self.assertNotIn("987654", joined)
+        assert_excludes(self, joined, "sk-super", "987654")
         self.assertNotIn("sk-super", repr(picker))
         self.assertIsNotNone(picker.caret)
 

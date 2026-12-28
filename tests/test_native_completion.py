@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -47,8 +48,7 @@ class NativeCompletionTest(unittest.TestCase):
         self.assertEqual([i['text'] for i in result['checkpoint']['items']],
                          ['Parser fix', 'Regression test', 'Documentation'])
         self.assertEqual(result['checkpoint']['rejected'], ['New execution engine'])
-        self.assertEqual(result['completion']['status'], 'not_verified')
-        self.assertEqual(result['completion']['missing'], [1, 2, 3])
+        assert_fields(self, result, 'completion', status='not_verified', missing=[1, 2, 3])
         self.assertEqual(result['sources']['review'], 'absent')
 
     def test_review_empty_is_not_missing_and_pass_is_not_proof(self):
@@ -64,11 +64,9 @@ class NativeCompletionTest(unittest.TestCase):
         read = self.call('recall', session='later', checkpoint_id=key,
                          revision='rev-a', environment='offline-fixture')
         self.assertEqual(read['sources']['review'], 'declared_no_findings')
-        self.assertEqual(read['completion']['status'], 'not_verified')
-        self.assertEqual(read['completion']['missing'], [2, 3])
+        assert_fields(self, read, 'completion', status='not_verified', missing=[2, 3])
         for record in read['checkpoint']['results']:
-            self.assertEqual(record['standing'], 'model_declaration')
-            self.assertEqual(record['claimed_evidence_state'], 'observed')
+            assert_fields(self, record, standing='model_declaration', claimed_evidence_state='observed')
             self.assertFalse(record['observed'])
 
 

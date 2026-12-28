@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import assert_contains, assert_fields
 from _installed_home import InstalledHomeTests
 from _cli_harness import cli_homes, run_cli
 from omh.commands import setup as _setup_module
@@ -96,9 +97,7 @@ class ApplyProfileTests(_ProfileHome):
         status, payload, stderr = self._apply("--profile", "demo-bot")
 
         self.assertEqual((status, stderr), (0, ""))
-        self.assertEqual(payload["profile"], "demo-bot")
-        self.assertEqual(payload["status"], "bootstrapped")
-        self.assertEqual(payload["registration"], "added")
+        assert_fields(self, payload, profile="demo-bot", status="bootstrapped", registration="added")
         self.assertFalse(payload["dry_run"])
         self.assertEqual(Path(str(payload["hermes_home"])).resolve(), bot.resolve())
         self.assertTrue((bot / "plugins" / "omh").is_dir())
@@ -612,8 +611,7 @@ class ProfilesThatDidNotAskTests(_ProfileHome):
         for command in (["setup"], ["update", "--no-restart-gateway"]):
             _status, stdout, _stderr = run_cli(self._base() + command, output_json=False)
             (line,) = [line for line in stdout.splitlines() if "mail-bot" in line]
-            self.assertIn("OMH is off in mail-bot, pr-bot", line)
-            self.assertIn("`omh apply --profile <name>`", line)
+            assert_contains(self, line, "OMH is off in mail-bot, pr-bot", "`omh apply --profile <name>`")
             self.assertNotIn("Bot profiles:", stdout)
         for name in ("mail-bot", "pr-bot"):
             self._apply("--profile", name)

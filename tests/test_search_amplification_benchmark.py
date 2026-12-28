@@ -1,4 +1,5 @@
 """Pure offline benchmark tests; no product bootstrap or provider imports."""
+from _assertions import assert_fields
 import copy
 import importlib.util
 import json
@@ -24,8 +25,7 @@ class CorpusTests(unittest.TestCase):
         b = benchmark()
         corpus = json.loads((FIXTURES / "corpus.json").read_text(encoding="utf-8"))
         summary = b.validate_corpus(corpus)
-        self.assertEqual(summary["total"], 60)
-        self.assertEqual(summary["splits"], {"dev": 30, "holdout": 30})
+        assert_fields(self, summary, total=60, splits={"dev": 30, "holdout": 30})
         self.assertEqual(len(summary["categories"]), 6)
         self.assertTrue(all(row == {"dev": 5, "holdout": 5}
                             for row in summary["categories"].values()))
@@ -57,8 +57,7 @@ class ReceiptTests(unittest.TestCase):
         for arm in ("baseline", "amplified"):
             empty = report["metrics"][arm]["empty_results"]["rate"]
             self.assertIsNone(empty["percent"])
-            self.assertEqual(empty["basis"], "no_observations")
-            self.assertEqual(empty["denominator"], 0)
+            assert_fields(self, empty, basis="no_observations", denominator=0)
             self.assertEqual(report["metrics"][arm]["empty_results"]["exclusion_counts"]["status:unavailable"], 1)
             for metric in report["metrics"][arm].values():
                 self.assertEqual(metric["arm"], arm)
@@ -129,12 +128,9 @@ class ReceiptTests(unittest.TestCase):
         report = self.report(envelope)
         for arm in ("baseline", "amplified"):
             metrics = report["metrics"][arm]
-            self.assertEqual(metrics["recall_at_5"]["rate"]["numerator"], 1)
-            self.assertEqual(metrics["recall_at_5"]["rate"]["denominator"], 2)
-            self.assertEqual(metrics["recall_at_5"]["rate"]["percent"], 50)
+            assert_fields(self, metrics, "recall_at_5", "rate", numerator=1, denominator=2, percent=50)
             self.assertEqual(metrics["correctness"]["rate"]["percent"], 100)
-            self.assertEqual(metrics["grounding"]["rate"]["numerator"], 2)
-            self.assertEqual(metrics["grounding"]["rate"]["denominator"], 3)
+            assert_fields(self, metrics, "grounding", "rate", numerator=2, denominator=3)
             self.assertEqual(metrics["manual_grounding"]["rate"]["percent"], 0)
             self.assertEqual(metrics["latency_ms"]["value"], 100)
             self.assertEqual(metrics["cost_usd"]["value"], 0.01)

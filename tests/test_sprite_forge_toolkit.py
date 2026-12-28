@@ -357,8 +357,7 @@ class PillowCliTests(ForgeFixture):
         code, err, qc = self.process(path)
         self.assertEqual(code, 0, err)
         self.assertEqual(qc["body_scale_cv"], 0.0)
-        self.assertEqual(qc["frames"][2]["height"], 233)
-        self.assertEqual(qc["frames"][2]["core_height"], 161)
+        assert_fields(self, qc, "frames", 2, height=233, core_height=161)
 
     def test_a_rescaled_body_still_fails(self):
         # The last case passed on main: the blade made up for the lost height.

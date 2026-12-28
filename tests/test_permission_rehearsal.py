@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _assertions import assert_fields
 from _cli_harness import cli_homes, run_cli
 
 from omh.commands.permission_rehearsal import _permission_rehearsal_exit_code
@@ -90,8 +91,7 @@ class RefusalTierTest(RehearsalTestCase):
         self.write_rules([BOX_LEAK_RULE])
         payload = self.rehearse(LEAKING_CALL)
         row = payload["calls"][0]
-        self.assertEqual(row["verdict"], "refused")
-        self.assertEqual(row["rule"], "no-box-leak")
+        assert_fields(self, row, verdict="refused", rule="no-box-leak")
         self.assertEqual(row["reason"], REASON_REFUSED_BY_RULE)
         self.assertEqual(payload["summary"]["refused"], 1)
 
@@ -140,9 +140,7 @@ class UnknownTierTest(RehearsalTestCase):
         self.write_rules([BOX_LEAK_RULE])
         summary = self.rehearse(LEAKING_CALL, PLAIN_CALL, PLAIN_CALL)["summary"]
         self.assertNotIn("allowed", summary)
-        self.assertEqual(summary["planned"], 3)
-        self.assertEqual(summary["refused"], 1)
-        self.assertEqual(summary["unknown"], 2)
+        assert_fields(self, summary, planned=3, refused=1, unknown=2)
         self.assertEqual(summary["refused"] + summary["unknown"], summary["planned"])
 
     def test_every_verdict_comes_from_the_closed_vocabulary(self) -> None:
@@ -207,8 +205,7 @@ class DefectiveRulesTest(RehearsalTestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{not json", encoding="utf-8")
         payload = self.rehearse(LEAKING_CALL)
-        self.assertEqual(payload["rules"]["loaded"], 0)
-        self.assertEqual(payload["rules"]["defect_count"], 1)
+        assert_fields(self, payload, "rules", loaded=0, defect_count=1)
 
 
 class NoEffectsTest(RehearsalTestCase):

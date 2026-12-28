@@ -24,7 +24,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, start, stop  # noqa: E402
@@ -151,8 +151,7 @@ class PauseTests(PauseTestCase):
                 assert_excludes(self, ready, "for_parent", "stuck")
                 self.assertEqual(states(ready), {"a": "accepted", "b": "interrupted", "c": "interrupted",
                                                  "verify": "waiting"})
-                self.assertIn("paused", ready["say"])
-                self.assertIn("r on the run row", ready["say"])
+                assert_contains_at(self, ready, ("say",), "paused", "r on the run row")
             # The turn a completion event opens, and the one a reopened session's TUI would open by itself.
             text = open_run_line(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes),
                                  now=self.t0 + 13)

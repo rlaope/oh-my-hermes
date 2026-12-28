@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 
+from _assertions import assert_contains
 from _test_temp_root import temporary_path, temporary_root
 from _tui_lines import line_text
 from omh.skin_pack import default_theme
@@ -212,9 +213,7 @@ class WatchPulseTests(unittest.TestCase):
             watch=chip,
         )
         wide_text = line_text(wide)
-        self.assertIn("! 2 watches · Ctrl+S", wide_text)
-        self.assertIn("main", wide_text)
-        self.assertIn("OMH", wide_text)
+        assert_contains(self, wide_text, "! 2 watches · Ctrl+S", "main", "OMH")
 
         # Zero cells when watch=().
         healthy = info_line(
@@ -242,8 +241,7 @@ class WatchPulseTests(unittest.TestCase):
         )
         narrow_text = line_text(narrow)
         self.assertNotIn("! 2 watches", narrow_text)
-        self.assertIn("main", narrow_text)
-        self.assertIn("OMH", narrow_text)
+        assert_contains(self, narrow_text, "main", "OMH")
 
         # Also works in accept mode with right telemetry.
         accept_wide = info_line(

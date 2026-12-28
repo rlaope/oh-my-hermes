@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.paths import resolve_paths
@@ -126,8 +126,7 @@ class SkillDraftContentTests(unittest.TestCase):
         self.assertIn("pull_request_number", redactions["transient_identifier_categories"])
         self.assertIn("branch_ref", redactions["transient_identifier_categories"])
         self.assertEqual(redactions["denied_payload_keys"], denied_payload_keys())
-        self.assertFalse(redactions["raw_prompt_stored"])
-        self.assertFalse(redactions["raw_transcript_stored"])
+        assert_each_field(self.assertFalse, redactions, "raw_prompt_stored", "raw_transcript_stored")
         self.assertEqual(
             [item["name"] for item in sections["declared_inputs"]],  # type: ignore[index]
             ["release_tag", "target_host"],
@@ -293,8 +292,7 @@ class SkillDraftActivationTests(unittest.TestCase):
             activated["activation"]["requirements_met"],
             ["generated_output_checks_pass", "explicit_human_review_approval"],
         )
-        self.assertEqual(activated["provenance"]["review"]["reviewer_ref"], "maintainer")
-        self.assertEqual(activated["provenance"]["review"]["decision"], "approve")
+        assert_fields(self, activated, "provenance", "review", reviewer_ref="maintainer", decision="approve")
         self.assertEqual(activated["provenance"]["review"]["review_note_length"], len(note))
         self.assertNotIn(note, json.dumps(activated))
         self.assertIn("release_tag: The tag under test.", activated["proposal"]["copy_text"])
@@ -393,8 +391,7 @@ class SkillDraftInactiveByConstructionTests(unittest.TestCase):
                 self.assertEqual(record["lifecycle"]["generated_skill_path"], "")
                 self.assertNotIn(record["proposed_skill_name"], catalog_names)
                 self.assertNotIn(record["proposed_skill_name"], installable_skill_names())
-                self.assertIn("skills/", record["claim_boundary"])
-                self.assertIn("prepared_not_observed", record["claim_boundary"])
+                assert_contains_at(self, record, ("claim_boundary",), "skills/", "prepared_not_observed")
 
     def test_a_draft_cannot_claim_an_installed_skill_name(self) -> None:
         with self.assertRaises(WorkflowLearningError):

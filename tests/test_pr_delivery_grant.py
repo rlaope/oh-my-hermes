@@ -29,6 +29,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
 from _module_patch import patch_modules
 
@@ -102,9 +103,7 @@ class _Home(unittest.TestCase):
 class GrantStoreTests(_Home):
     def test_default_is_off(self):
         status = self.state()
-        self.assertEqual(status["state"], "off")
-        self.assertEqual(status["reason"], "no_grant_recorded")
-        self.assertEqual(status["allowed_actions"], [])
+        assert_fields(self, status, state="off", reason="no_grant_recorded", allowed_actions=[])
 
     def test_every_doubt_reads_as_off(self):
         self.grant_on()
@@ -183,8 +182,7 @@ class CliTests(_Home):
         path = pr_delivery.grant_path(self.home, self.hermes)
         document = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(document["schema_version"], pr_delivery.GRANT_SCHEMA_VERSION)
-        self.assertEqual(document["state"], "on")
-        self.assertEqual(document["branch_prefix"], "omh-bot/")
+        assert_fields(self, document, state="on", branch_prefix="omh-bot/")
         self.assertEqual(document["hermes_home"], pr_delivery.profile_key(self.hermes))
         self.assertTrue(document["granted_at"].endswith("Z"))
         self.assertEqual(document["allowed_actions"], list(pr_delivery.ALLOWED_ACTIONS))
@@ -1745,8 +1743,7 @@ class GraphqlForkAndAdoptTests(_Home):
         payload = json.loads(first.stdout)
         self.assertFalse(payload["already_recorded"])
         self.assertEqual(payload["url"], URL)
-        self.assertEqual(payload["repository"], "github.com/acme/widgets")
-        self.assertEqual(payload["number"], 42)
+        assert_fields(self, payload, repository="github.com/acme/widgets", number=42)
         self.assertIn(("github.com/acme/widgets", 42), pr_delivery.opened_prs(self.home, self.hermes))
 
         # Re-adopting the same URL is idempotent.

@@ -4,7 +4,7 @@ import json
 import re
 import unittest
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.maintenance.drift import (
@@ -177,8 +177,7 @@ class DriftReportTests(unittest.TestCase):
         assert item["kind"] == "count"
         assert_fields(self, item, kind="count", expected=59, live=60)
         self.assertIn("tests/test_drift_registry.py", item["sites"])
-        self.assertIn("59", item["fix"])
-        self.assertIn("60", item["fix"])
+        assert_contains_at(self, item, ("fix",), "59", "60")
 
     def test_budget_drift_reports_the_overage(self) -> None:
         payload = drift_report(

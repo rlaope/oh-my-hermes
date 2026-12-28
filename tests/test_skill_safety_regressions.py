@@ -1,6 +1,7 @@
 """Source and rendered guidance contracts, not claims of live agent compliance."""
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 from dataclasses import asdict
 
@@ -40,12 +41,11 @@ class SkillSafetyRegressionTests(unittest.TestCase):
         for name in ("parallel-tools", "websearch-setup", "morning-brief"):
             for surface, content in self.surfaces(name):
                 with self.subTest(skill=name, surface=surface):
-                    self.assertIn("Never ask the user to paste secrets into chat", content)
-                    self.assertIn("Hermes-native secure entry", content)
-                    self.assertIn("user-side OAuth", content)
-                    self.assertIn("redacted placeholders", content)
-                    self.assertIn("explicitly approves", content)
-                    self.assertIn("key names and presence only", content)
+                    assert_contains(self, content,
+                        "Never ask the user to paste secrets into chat", "Hermes-native secure entry",
+                        "user-side OAuth", "redacted placeholders", "explicitly approves",
+                        "key names and presence only",
+                    )
 
     def test_setup_allows_authorized_storage_without_retention_promises(self):
         for name in ("parallel-tools", "websearch-setup", "morning-brief"):
@@ -87,13 +87,11 @@ class SkillSafetyRegressionTests(unittest.TestCase):
     def test_maestro_explicit_implementation_can_authorize_owner_and_action(self):
         for surface, content in self.surfaces("maestro"):
             with self.subTest(surface=surface):
-                self.assertIn("Use Codex to implement this now", content)
-                self.assertIn("both the owner choice and dispatch permission", content)
-                self.assertIn("no redundant confirmation", content)
-                self.assertIn("readiness and permission probes", content)
-                self.assertIn("explicit user dispatch command", content)
-                self.assertIn("prompt-only", content)
-                self.assertIn("fanout-dispatch bridge", content)
+                assert_contains(self, content,
+                    "Use Codex to implement this now", "both the owner choice and dispatch permission",
+                    "no redundant confirmation", "readiness and permission probes",
+                    "explicit user dispatch command", "prompt-only", "fanout-dispatch bridge",
+                )
 
     def test_maestro_preparation_is_metadata_even_for_implementation_requests(self):
         for profile in ("codex", "claude-code"):

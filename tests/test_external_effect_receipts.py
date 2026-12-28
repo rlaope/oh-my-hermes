@@ -24,7 +24,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.adapter_quality import (
@@ -506,8 +506,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
                 self.assertNotIn("ci_observed", check_runtime_run(paths, run_id)["allowed_claims"])
                 self.assertFalse(status["ci"]["receipt"]["observed"])
                 assert_fields(self, status, "ci", "receipt", receipt_id="", observed_result="unknown")
-                self.assertNotIn("CI passed", status["safe_summary"])
-                self.assertNotIn("ci_run receipt", status["safe_summary"])
+                assert_excludes_at(self, status, ("safe_summary",), "CI passed", "ci_run receipt")
                 self.assertNotIn("private-marker", json.dumps(status))
 
     def test_invalid_review_or_merge_id_withholds_success_from_safe_summary(self) -> None:
@@ -803,8 +802,7 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
             self.assertEqual(report["claim_state"], "merged")
             self.assertIn("merged", report["allowed_claims"])
             # The claim is cited: a receipt id and the surface that observed it.
-            self.assertTrue(after["merge"]["receipt"]["observed"])
-            self.assertTrue(after["merge"]["receipt"]["receipt_id"])
+            assert_each_field(self.assertTrue, after, "observed", "receipt_id", path=("merge", "receipt"))
             self.assertEqual(after["merge"]["receipt"]["acting_surface"], "runtime_merge_record")
             self.assertEqual(after["ci"]["receipt"]["acting_surface"], "runtime_ci_record")
             self.assertEqual(after["review"]["receipt"]["acting_surface"], "runtime_review_record")

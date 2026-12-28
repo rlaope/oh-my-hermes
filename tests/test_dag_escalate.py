@@ -15,6 +15,7 @@ from unittest import mock
 import _load_local_omh  # noqa: F401
 
 import test_dag_tool as dag_tests  # noqa: E402  (helpers only; a module import keeps its tests out of this file)
+from _assertions import assert_excludes, assert_fields
 from _delegation_state import PARENT, homes  # noqa: E402
 
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
@@ -60,8 +61,7 @@ class EscalationClimbsTheLadderTest(unittest.TestCase):
             self.assertEqual((attempt["outcome"], attempt["reason"], attempt["settled_at"]),
                              ("escalated", QUESTION, now + 1))
             self.assertEqual((attempt["escalated_from"], attempt["escalated_to"]), ("quick", "unspecified-low"))
-            self.assertEqual(node["category"], "unspecified-low")
-            self.assertEqual(node["defined_category"], "quick")
+            assert_fields(self, node, category="unspecified-low", defined_category="quick")
             self.assertEqual(node["escalations"], [{"from": "quick", "to": "unspecified-low", "at": now + 1}])
             self.assertEqual(dag_run.derive(record, [], now + 2)["api"]["state"], "ready")
 
@@ -87,8 +87,7 @@ class EscalationClimbsTheLadderTest(unittest.TestCase):
             self.assertLess(context.index("Stay inside your SCOPE"), context.index(dag_tests.PROMPT))
 
             self.assertEqual(_settle(record, "escalated", "Which index wins?", now + 3), "escalated")
-            self.assertEqual(node["category"], "unspecified-high")
-            self.assertEqual(node["defined_category"], "quick")
+            assert_fields(self, node, category="unspecified-high", defined_category="quick")
             self.assertEqual([step["to"] for step in node["escalations"]], ["unspecified-low", "unspecified-high"])
             calls = _out(record, now + 4, home.omh)
             self.assertEqual(calls[0]["category"], "unspecified-high")
@@ -266,8 +265,7 @@ class StatusAndStoredRecordTest(unittest.TestCase):
         with homes() as home:
             record, now = _record(), 1_000_000.0
             row = dag_run.node_rows(record, dag_run.derive(record, [], now))[0]
-            self.assertNotIn("escalations", row)
-            self.assertNotIn("defined_category", row)
+            assert_excludes(self, row, "escalations", "defined_category")
             _out(record, now, home.omh)
             _settle(record, "escalated", QUESTION, now + 1)
             row = dag_run.node_rows(record, dag_run.derive(record, [], now + 2))[0]

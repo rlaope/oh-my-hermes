@@ -17,7 +17,7 @@ import json
 import unittest
 from unittest import mock
 
-from _assertions import assert_fields
+from _assertions import assert_each_field, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
 
@@ -180,8 +180,7 @@ class ProhibitedDataClassTests(unittest.TestCase):
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_DATA_CLASSES_PERMITTED)
                 self.assertEqual(verdict["reason_code"], "prohibited_data_class_content")
-                self.assertTrue(verdict["field"])
-                self.assertTrue(verdict["correction"])
+                assert_each_field(self.assertTrue, verdict, "field", "correction")
 
     def test_credential_material_keeps_naming_the_credential_rule(self) -> None:
         """`secrets_absent` predates #801 and still answers for its own class."""
@@ -322,8 +321,7 @@ class EnforcementFactsTests(unittest.TestCase):
         for entry in self.facts()["limits"]:
             if entry["enforcement_kind"] == "refused_before_handoff":
                 with self.subTest(limit=entry["limit"]):
-                    self.assertTrue(entry["host_can_enforce"])
-                    self.assertTrue(entry["enforced_here"])
+                    assert_each_field(self.assertTrue, entry, "host_can_enforce", "enforced_here")
 
     def test_a_host_confinement_limit_is_unenforced_and_says_which_kind_of_unenforced(self) -> None:
         """The genuine per-host difference: which blocker stands in the way.
@@ -367,8 +365,7 @@ class EnforcementFactsTests(unittest.TestCase):
         for entry in self.facts()["limits"]:
             if entry["enforcement_kind"] == "advisory":
                 with self.subTest(limit=entry["limit"]):
-                    self.assertFalse(entry["host_can_enforce"])
-                    self.assertFalse(entry["enforced_here"])
+                    assert_each_field(self.assertFalse, entry, "host_can_enforce", "enforced_here")
 
     def test_the_backend_answer_agrees_with_the_lane_that_builds_the_sandbox(self) -> None:
         """One answer to "which backend", probed twice rather than invented twice."""

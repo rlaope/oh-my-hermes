@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -16,15 +17,12 @@ class DiagnosticRunnerTests(unittest.TestCase):
     def test_fixed_green_revision_runs_once_per_provider_revision_identity(self) -> None:
         payload = happy_diagnostic()
 
-        self.assertEqual(payload["status"], "ok")
-        self.assertEqual(payload["provider_status"], "ok")
+        assert_fields(self, payload, status="ok", provider_status="ok")
         self.assertEqual(payload["runner_calls"], [
             "orchestration-baseline",
             "orchestration-end",
         ])
-        self.assertTrue(payload["cache_exact_once"])
-        self.assertTrue(payload["identical_result"])
-        self.assertTrue(payload["metadata_only"])
+        assert_each_field(self.assertTrue, payload, "cache_exact_once", "identical_result", "metadata_only")
         self.assertEqual(payload["evidence_verdict"], "no_new_diagnostics_observed")
 
     def test_every_unattributable_or_failed_provider_state_holds(self) -> None:

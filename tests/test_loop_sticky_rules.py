@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_project_from_name
 import _load_local_omh  # noqa: F401
 
@@ -53,8 +54,7 @@ class StickyRuleDeclarationTests(unittest.TestCase):
         self.assertEqual(len(declared["sticky_rules"]), 1)
         rule = declared["sticky_rules"][0]
         self.assertEqual(rule["schema_version"], LOOP_STICKY_RULE_SCHEMA)
-        self.assertEqual(rule["rule_id"], "never-claim-without-evidence")
-        self.assertEqual(rule["repeat_mode"], "after_gap")
+        assert_fields(self, rule, rule_id="never-claim-without-evidence", repeat_mode="after_gap")
         self.assertEqual(rule["repeat_gap"], LOOP_STICKY_RULE_DEFAULT_GAP)
         self.assertEqual(rule["max_repeats"], LOOP_STICKY_RULE_DEFAULT_MAX_REPEATS)
         self.assertEqual(rule["injected_count"], 0)
@@ -103,9 +103,7 @@ class StickyRuleDeclarationTests(unittest.TestCase):
 
         self.assertEqual(len(redeclared["sticky_rules"]), 1)
         rule = redeclared["sticky_rules"][0]
-        self.assertEqual(rule["text"], "Updated text.")
-        self.assertEqual(rule["repeat_gap"], 5)
-        self.assertEqual(rule["injected_count"], 1)
+        assert_fields(self, rule, text="Updated text.", repeat_gap=5, injected_count=1)
         self.assertIsNotNone(rule["last_injected_heartbeat"])
 
 

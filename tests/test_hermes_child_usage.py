@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes
 from contextlib import closing
 import math
 from pathlib import Path
@@ -185,9 +186,7 @@ class HermesChildUsageReaderTests(unittest.TestCase):
     def test_a_ledger_that_never_priced_carries_no_cost_key(self) -> None:
         self.write_rows(_row(cost=None, cost_status=None, cost_source=None))
         usage = read_hermes_child_usage(self.home)
-        self.assertNotIn("estimated_cost_usd", usage)
-        self.assertNotIn("cost_status", usage)
-        self.assertNotIn("cost_source", usage)
+        assert_excludes(self, usage, "estimated_cost_usd", "cost_status", "cost_source")
         self.assertEqual(usage["total_tokens"], 18)
 
     def test_text_columns_are_bounded_and_screened_like_the_usage_file_was(self) -> None:
@@ -197,9 +196,7 @@ class HermesChildUsageReaderTests(unittest.TestCase):
             cost_source="authorization header route",
         ))
         usage = read_hermes_child_usage(self.home)
-        self.assertNotIn("model", usage)
-        self.assertNotIn("provider", usage)
-        self.assertNotIn("cost_source", usage)
+        assert_excludes(self, usage, "model", "provider", "cost_source")
         self.assertEqual((usage["cost_status"], usage["total_tokens"]), ("estimated", 18))
         self.assertNotIn("SECRET_TITLE", repr(usage))
 

@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest import mock
 
-from _assertions import assert_fields
+from _assertions import assert_contains_at, assert_fields
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
@@ -415,8 +415,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                 self.assertEqual(len(stepped), 0 if category == "ultrabrain" else 1)
                 for entry in stepped:
                     self.assertEqual(entry["outcome"], "no_active_candidate")
-                    self.assertIn("`ultrabrain`", entry["reason"])
-                    self.assertIn("`deep` selected", entry["reason"])
+                    assert_contains_at(self, entry, ("reason",), "`ultrabrain`", "`deep` selected")
 
     def test_research_deep_and_scale_large_step_to_deep_too(self) -> None:
         for kwargs in ({"role": "research", "requested_depth": "deep"}, {"role": "review", "requested_scale": "large"}):

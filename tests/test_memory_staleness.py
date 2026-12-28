@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_fields
+from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_omh_workspace
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
@@ -1058,8 +1058,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             result = memory_workflow.confirm_project_memory_record(
                 paths, record["record_id"], confirmed_by="operator"
             )
-            self.assertTrue(result["applied"])
-            self.assertTrue(result["was_stale"])
+            assert_each_field(self.assertTrue, result, "applied", "was_stale")
             self.assertEqual(result["previous_review_due_at"], PAST)
 
             restored = build_project_memory_recall_pack(paths, "postgres staging")
@@ -1115,8 +1114,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             record = _approved(paths, "written before review_due_at existed")
             _mutate_record(paths, record["record_id"], revalidation={}, staleness={"stale_after": PAST})
             result = memory_workflow.confirm_project_memory_record(paths, record["record_id"])
-            self.assertTrue(result["applied"])
-            self.assertTrue(result["was_stale"])
+            assert_each_field(self.assertTrue, result, "applied", "was_stale")
             stored = json.loads(_record_path(paths, record["record_id"]).read_text(encoding="utf-8"))
             self.assertEqual(stored["revalidation"]["deadline"], result["review_due_at"])
             self.assertEqual(stored["staleness"]["review_due_at"], result["review_due_at"])

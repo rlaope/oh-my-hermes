@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.codegraph.scanner import build_codegraph
@@ -100,8 +100,7 @@ class CodegraphTests(unittest.TestCase):
 
         cli_imports = {(item["kind"], item["module"], item.get("name")) for item in files["pkg/cli.py"]["imports"]}
         assert_contains(self, cli_imports, ("import", "os", None), ("from_import", "pkg.core", "Runner"))
-        self.assertIn("pkg.cli.amain", files["pkg/cli.py"]["defines"])
-        self.assertIn("pkg.cli.Cli.execute", files["pkg/cli.py"]["defines"])
+        assert_contains_at(self, files, ("pkg/cli.py", "defines"), "pkg.cli.amain", "pkg.cli.Cli.execute")
 
         symbols = {record["qualified_name"]: record for record in graph["symbols"]}
         self.assertEqual(symbols["pkg.core.Runner"]["kind"], "class")

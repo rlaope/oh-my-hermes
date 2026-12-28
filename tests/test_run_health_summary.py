@@ -23,6 +23,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_excludes
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 
@@ -767,13 +768,11 @@ class RunHealthCriticalPathSectionTests(unittest.TestCase):
     def test_the_text_surface_renders_top_critical_stages_and_evidence_gaps(self) -> None:
         text = render_run_health_summary_text(self._v2_summary(_critical_path_projection()))
 
-        self.assertIn(
-            "Critical path: wall clock 500 ms, active 700 ms, queue 0 ms, critical path 500 ms", text
+        assert_contains(self, text,
+            "Critical path: wall clock 500 ms, active 700 ms, queue 0 ms, critical path 500 ms",
+            "Top critical stages:", "- execution: 500 ms active across 2 tasks",
+            "- cleanup: 100 ms active across 1 task", "- plan: 100 ms active across 1 task",
         )
-        self.assertIn("Top critical stages:", text)
-        self.assertIn("- execution: 500 ms active across 2 tasks", text)
-        self.assertIn("- cleanup: 100 ms active across 1 task", text)
-        self.assertIn("- plan: 100 ms active across 1 task", text)
         self.assertLess(text.index("- execution: 500 ms"), text.index("- cleanup: 100 ms"))
         self.assertIn("Critical path evidence gaps: none", text)
 
@@ -784,8 +783,7 @@ class RunHealthCriticalPathSectionTests(unittest.TestCase):
         self.assertIn("- execution: 500 ms active across 1 task", text)
         self.assertIn("- review: 200 ms active across 1 task", text)
         self.assertIn("- plan: 100 ms active across 1 task", text)
-        self.assertNotIn("deploy: 50 ms", text)
-        self.assertNotIn("cleanup: 10 ms", text)
+        assert_excludes(self, text, "deploy: 50 ms", "cleanup: 10 ms")
 
     def test_a_cleanup_that_precedes_the_final_task_still_commits(self) -> None:
         """The producer's `cleanup_tail_ms` goes negative when cleanup finishes
@@ -873,8 +871,7 @@ class RunHealthCommandTests(unittest.TestCase):
             status, stdout, stderr = run_cli(["runtime", "health-summary", "--input", str(path)], output_json=False)
 
         self.assertEqual(status, 0, stderr)
-        self.assertIn("Top critical stages:", stdout)
-        self.assertIn("- execution: 500 ms active across 2 tasks", stdout)
+        assert_contains(self, stdout, "Top critical stages:", "- execution: 500 ms active across 2 tasks")
 
     def test_the_command_refuses_a_section_that_is_not_a_committed_projection(self) -> None:
         payload = _input("codex", _CODEX_NATIVE)

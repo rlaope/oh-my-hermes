@@ -2011,12 +2011,10 @@ class WrapperContractTests(unittest.TestCase):
         assert_fields(self, payload, mode="route", next_action="copy_learn_prompt")
         self.assertEqual(response["kind"], "learning_candidate")
         assert_fields(self, card, schema_version="learning_candidate_card/v1", persistence_target="skill_candidate")
-        self.assertEqual(card["scope"]["project_ref"], "omhm")
-        self.assertEqual(card["scope"]["channel_ref"], "C-learning")
-        self.assertEqual(card["scope"]["thread_ref"], "T-learning")
-        self.assertEqual(card["scope"]["target_ref"], "hermes-agent")
-        self.assertEqual(card["scope"]["workflow"], "workflow-learning")
-        self.assertEqual(card["scope"]["executor_runtime"], "codex")
+        assert_fields(self, card, "scope",
+            project_ref="omhm", channel_ref="C-learning", thread_ref="T-learning",
+            target_ref="hermes-agent", workflow="workflow-learning", executor_runtime="codex",
+        )
         self.assertEqual(response["state"]["learning_candidate_status"], "prepared_not_observed")
         self.assertIn("prepared_not_observed", response["claim_boundary"])
         self.assertIn("copy_learn_prompt", actions)

@@ -149,8 +149,7 @@ class RunContextBudgetTests(unittest.TestCase):
 
             updated = record_context_emission(paths, "run-1", surface="runtime_show", byte_count=15)
             assert_fields(self, updated, emitted_bytes=15, observe_call_count=1)
-            self.assertEqual(updated["surfaces"]["runtime_show"], 1)
-            self.assertEqual(updated["surfaces"]["valid_surface"], 2)
+            assert_fields(self, updated, "surfaces", runtime_show=1, valid_surface=2)
 
 
 class RunContextBudgetCliTests(unittest.TestCase):

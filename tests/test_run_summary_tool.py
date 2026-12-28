@@ -6,6 +6,7 @@ numbers the model estimated. The tool aggregates the calling session plus
 its direct delegate_task children and localizes the labels (en/ko/ja/zh).
 """
 
+from _assertions import assert_fields
 import json
 import sqlite3
 import tempfile
@@ -123,13 +124,10 @@ class RunSummaryToolTest(unittest.TestCase):
 
     def test_the_korean_summary_matches_the_owner_format(self):
         result = self._call(language="ko")
-        self.assertEqual(result["status"], "observed")
-        self.assertEqual(result["elapsed_seconds"], 2741)
-        self.assertEqual(result["tokens_used"], 4_849_639)
-        self.assertEqual(result["models_used"], ["gpt-5.6-sol", "glm-5.2-ultrafast"])
-        self.assertEqual(
-            result["summary_text"],
-            "소요 시간: 2,741초\n토큰 사용량: 4,849,639\n사용 모델: gpt-5.6-sol, glm-5.2-ultrafast",
+        assert_fields(self, result,
+            status="observed", elapsed_seconds=2741, tokens_used=4_849_639,
+            models_used=["gpt-5.6-sol", "glm-5.2-ultrafast"],
+            summary_text="소요 시간: 2,741초\n토큰 사용량: 4,849,639\n사용 모델: gpt-5.6-sol, glm-5.2-ultrafast",
         )
 
     def test_every_supported_language_renders_all_lines(self):
@@ -280,10 +278,9 @@ class RunSummaryToolTest(unittest.TestCase):
 
     def test_children_are_included_and_unrelated_sessions_are_not(self):
         breakdown = self._call(language="en")["breakdown"]
-        self.assertEqual(breakdown["subagent_sessions"], 1)
-        self.assertEqual(breakdown["input_tokens"], 4_100_000)
-        self.assertEqual(breakdown["output_tokens"], 749_639)
-        self.assertEqual(breakdown["api_calls"], 46)
+        assert_fields(self, breakdown,
+            subagent_sessions=1, input_tokens=4_100_000, output_tokens=749_639, api_calls=46,
+        )
         self.assertAlmostEqual(breakdown["cost_usd"], 1.35)
 
     def test_a_finished_dag_run_closes_with_its_goal_verdict_from_the_record(self):
@@ -392,8 +389,7 @@ class RunSummaryUnmeasuredElapsedTest(unittest.TestCase):
     def test_measured_tokens_are_unaffected_by_unmeasured_elapsed(self):
         result = self._call(language="en")
         self.assertEqual(result["tokens_used"], 1_801)
-        self.assertEqual(result["breakdown"]["input_tokens"], 1_234)
-        self.assertEqual(result["breakdown"]["output_tokens"], 567)
+        assert_fields(self, result, "breakdown", input_tokens=1_234, output_tokens=567)
 
 
 if __name__ == "__main__":

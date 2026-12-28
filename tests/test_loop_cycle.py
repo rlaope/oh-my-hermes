@@ -451,8 +451,7 @@ class GoalLoopTests(unittest.TestCase):
             card = build_loop_status_card(paths, cycle["loop_id"])
 
         queue = updated["runtime"]["queue"]
-        self.assertEqual(updated["runtime"]["schema_version"], "loop_runtime/v1")
-        self.assertEqual(updated["runtime"]["heartbeat_count"], 1)
+        assert_fields(self, updated, "runtime", schema_version="loop_runtime/v1", heartbeat_count=1)
         assert_fields(self, updated, next_action="observe_runtime_queue", phase="interview")
         assert_fields(self, queue, 0,
             schema_version="loop_queue_item/v1", planned_action="planning", target_phase="plan",

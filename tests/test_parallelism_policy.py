@@ -10,7 +10,7 @@ flag-vs-policy resolution the fanout dispatch command runs.
 from __future__ import annotations
 
 from _test_temp_root import temporary_project_from_name
-from _assertions import assert_fields
+from _assertions import assert_contains_at, assert_fields
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -191,8 +191,7 @@ class SpawnGuardPolicyTests(unittest.TestCase):
             self._write_profile(paths, {"max_depth": 99, "run_spawn_ceiling": 0})
             policy = read_parallelism_policy(paths)
             assert_fields(self, policy, max_depth=1, run_spawn_ceiling=60)
-            self.assertIn("max_depth", policy["ignored_keys"])
-            self.assertIn("run_spawn_ceiling", policy["ignored_keys"])
+            assert_contains_at(self, policy, ("ignored_keys",), "max_depth", "run_spawn_ceiling")
 
     def test_a_pool_wider_than_the_whole_budget_is_clamped_and_disclosed(self) -> None:
         with temporary_project_from_name(_paths) as paths:

@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import make_test_tempdir
 from omh.tui.app import App
 from omh.tui.diff_pager import (
@@ -442,13 +443,11 @@ class GitSafetyAndModesTests(unittest.TestCase):
             "GIT_CONFIG_PARAMETERS": "'diff.external=false'",
             "GIT_DIR": "/bogus",
         })
-        self.assertNotIn("GIT_EXTERNAL_DIFF", env)
-        self.assertNotIn("GIT_CONFIG_PARAMETERS", env)
-        self.assertEqual(env["GIT_OPTIONAL_LOCKS"], "0")
-        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
-        self.assertEqual(env["GIT_NO_LAZY_FETCH"], "1")
-        self.assertEqual(env["GIT_ATTR_NOSYSTEM"], "1")
-        self.assertEqual(env["LC_ALL"], "C")
+        assert_excludes(self, env, "GIT_EXTERNAL_DIFF", "GIT_CONFIG_PARAMETERS")
+        assert_fields(self, env,
+            GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", GIT_ATTR_NOSYSTEM="1",
+            LC_ALL="C",
+        )
 
         with make_test_tempdir("diff-pager-") as tmp:
             repo = Path(tmp) / "repo"
@@ -568,8 +567,7 @@ class GitSafetyAndModesTests(unittest.TestCase):
         fail_snap = DiffSnapshot(ctx, 2, "unavailable", 100.0, error="\x1b[31mboom\x1b]0;pwn\x07")
         self.assertTrue(pager.apply_snapshot(fail_snap))
         text = _pager_text(pager)
-        self.assertIn("Last seen", text)
-        self.assertIn("refresh failed: boom", text)
+        assert_contains(self, text, "Last seen", "refresh failed: boom")
         self.assertNotIn("\x1b", text)
         self.assertIn("Clean · no unstaged changes", text)
 

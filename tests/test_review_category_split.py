@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import test_dag_tool as dag_tests  # helpers only
+from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_path, temporary_profile_paths, temporary_project, temporary_root
 from _cli_harness import run_cli
 from _delegation_state import PARENT
@@ -172,8 +173,7 @@ class ShippedChainsTests(unittest.TestCase):
     def test_the_review_role_still_resolves_through_its_own_sources(self) -> None:
         self.assertEqual(CATEGORY_ROLE_SOURCES["review"], ("unspecified-high", "unspecified-low"))
         route = resolve_model_route("codex", role="review")
-        self.assertEqual(route["provenance"], "role_chain_head")
-        self.assertEqual(route["selected_reasoning_effort"], "medium")
+        assert_fields(self, route, provenance="role_chain_head", selected_reasoning_effort="medium")
 
 
 class AliasTests(unittest.TestCase):
@@ -426,8 +426,7 @@ class MigrationTests(_NoAmbientProviders):
                 self.assertEqual(result["status"], "invalid")
                 self.assertEqual(path.read_text(encoding="utf-8"), text)
                 line = review_split_line(result)
-                self.assertIn("is not valid", line)
-                self.assertIn("left unchanged", line)
+                assert_contains(self, line, "is not valid", "left unchanged")
 
     def test_a_write_that_fails_leaves_the_document_and_says_so(self) -> None:
         with temporary_project(_homes) as (omh_home, hermes_home):
@@ -553,8 +552,7 @@ class MigrationSurfaceTests(_NoAmbientProviders):
             status, stdout, stderr = run_cli(_base(root) + ["model-chains", "show", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
-            self.assertEqual(payload["migration"]["status"], "migrated")
-            self.assertEqual(payload["migration"]["removed"], ["review"])
+            assert_fields(self, payload, "migration", status="migrated", removed=["review"])
             status, stdout, _ = run_cli(_base(root) + ["model-chains", "show", "--json"], output_json=False)
             self.assertNotIn("migration", json.loads(stdout))
 

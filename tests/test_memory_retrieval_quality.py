@@ -42,6 +42,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
@@ -370,8 +371,7 @@ class CaptureHintTests(_Home):
         at_threshold = self._admit("kiwi plum pear sage")  # 3 shared of 5 distinct terms: 60%
         self.assertTrue(at_threshold["auto_approved"], at_threshold)
         self.assertEqual(at_threshold["similar_record_id"], held)
-        self.assertEqual(at_threshold["similar_wording_pct"], 60)
-        self.assertEqual(at_threshold["similar_summary"], "kiwi plum pear lime")
+        assert_fields(self, at_threshold, similar_wording_pct=60, similar_summary="kiwi plum pear lime")
 
     def test_wording_just_under_the_threshold_is_not_named(self) -> None:
         self._admit("fig kiwi plum pear lime")
@@ -409,8 +409,7 @@ class CaptureHintTests(_Home):
             correction_revision=held["revision"],
         )
         self.assertEqual(correction["supersession"]["state"], "superseded", correction)
-        self.assertNotIn("similar_record_id", correction)
-        self.assertNotIn("subject_held_by", correction)
+        assert_excludes(self, correction, "similar_record_id", "subject_held_by")
 
     def test_an_exact_duplicate_is_already_remembered_not_a_hint(self) -> None:
         held = self._admit("kiwi plum pear lime")["record"]["record_id"]
@@ -563,15 +562,13 @@ class QueryFunctionWordTests(unittest.TestCase):
         # A longer run that merely contains a listed ending is a word: it loses
         # only the suffix it ends in, never the whole run.
         tokens = _memory_query_tokens("배포했지만 실패")
-        self.assertIn("배포했지", tokens)
-        self.assertIn("실패", tokens)
+        assert_contains(self, tokens, "배포했지", "실패")
 
     def test_japanese_and_chinese_interrogatives_are_cut_out_before_bigrams(self) -> None:
         self.assertEqual(_memory_query_tokens("怎么部署？"), ["部署"])
         self.assertEqual(_memory_query_tokens("为什么部署失败"), ["部署失败", "部署", "署失", "失败"])
         japanese = _memory_query_tokens("デプロイはどうやるの？")
-        self.assertNotIn("どう", japanese)
-        self.assertNotIn("はど", japanese)
+        assert_excludes(self, japanese, "どう", "はど")
         self.assertIn("デプ", japanese)
         self.assertEqual(_cut_cjk_function_words("誰がデプロイする"), ["がデプロイする"])
 

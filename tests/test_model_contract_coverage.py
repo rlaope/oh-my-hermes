@@ -104,8 +104,7 @@ class CoverageMatrixTests(unittest.TestCase):
         self.assertEqual(rows["deepseek/deepseek-v4.1-flash"]["status"], "exact")
         pointer = rows["deepseek/deepseek-flash"]
         assert_fields(self, pointer, status="declared_inheritance", contract_model_id="deepseek-v4.1-flash")
-        self.assertEqual(pointer["dimensions"]["effort"]["floor"], "low")
-        self.assertEqual(pointer["dimensions"]["effort"]["unsupported_efforts"], {})
+        assert_fields(self, pointer, "dimensions", "effort", floor="low", unsupported_efforts={})
         self.assertEqual(pointer["dimensions"]["calibration"]["high_effort"], "model_specific")
         # The projection lists every category whose chain names the alias:
         # simple-work joined on 2026-09-11, deep dropped it on 2026-10-13

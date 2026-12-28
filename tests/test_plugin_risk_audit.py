@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from _assertions import assert_fields
+from _assertions import assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.routing import recommend as recommend_module
@@ -309,8 +309,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         declared = payload["declared_hooks"]
 
         assert_fields(self, declared, classification_status="unknown", unknown_hook_count=1)
-        self.assertIn("unknown", declared["effects"])
-        self.assertIn("policy_gate", declared["effects"])
+        assert_contains_at(self, declared, ("effects",), "unknown", "policy_gate")
         self.assertTrue(any("cannot be classified" in line for line in declared["diagnostics"]))
 
     @requires_secure_dir_io
@@ -979,8 +978,7 @@ class InspectedHostVersionTests(unittest.TestCase):
         declared = self._audit(declared_version="0.30.0")["declared_hooks"]
 
         assert_fields(self, declared, declaration_status="declared", unknown_hook_count=0)
-        self.assertEqual(declared["hooks"][0]["effect"], "policy_gate")
-        self.assertEqual(declared["hooks"][0]["timeout_semantics"], "fail_closed")
+        assert_fields(self, declared, "hooks", 0, effect="policy_gate", timeout_semantics="fail_closed")
         self.assertEqual(declared["classification_status"], "unknown")
 
     @requires_secure_dir_io

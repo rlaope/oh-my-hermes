@@ -730,8 +730,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             report = skill_profile_report(paths)
 
             self.assertFalse(report["installed"])
-            self.assertEqual(report["profile_state"]["effective_profile"], "none")
-            self.assertEqual(report["profile_state"]["requested_profile"], "")
+            assert_fields(self, report, "profile_state", effective_profile="none", requested_profile="")
 
     def test_skill_profile_commands_refuse_silently_shadowed_omh_home_env(self) -> None:
         with temporary_root(resolve=True) as root:

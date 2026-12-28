@@ -4,7 +4,7 @@ import json
 import math
 import unittest
 
-from _assertions import assert_fields
+from _assertions import assert_each_field, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.quality.agreement_stats import agreement_stats  # noqa: E402
@@ -24,8 +24,7 @@ class AgreementStatsTests(unittest.TestCase):
 
     def test_total_disagreement(self) -> None:
         stats = agreement_stats([(True, False)] * 2 + [(False, True)] * 2)
-        self.assertEqual(stats["table"]["a_only_include"], 2)
-        self.assertEqual(stats["table"]["b_only_include"], 2)
+        assert_fields(self, stats, "table", a_only_include=2, b_only_include=2)
         self.assertEqual(stats["observed_agreement"]["percent"], 0.0)
         assert_fields(self, stats, cohen_kappa=-1.0, pabak=-1.0)
 
@@ -34,8 +33,7 @@ class AgreementStatsTests(unittest.TestCase):
         self.assertEqual(stats["table"]["n"], 0)
         self.assertIsNone(stats["observed_agreement"]["percent"])
         self.assertEqual(stats["observed_agreement"]["basis"], "no_observations")
-        self.assertIsNone(stats["cohen_kappa"])
-        self.assertIsNone(stats["pabak"])
+        assert_each_field(self.assertIsNone, stats, "cohen_kappa", "pabak")
         assert_fields(self, stats, kappa_undefined_reason="no_observations", prevalence_note="")
         self.assertEqual(reported_rate_shape_errors(stats["observed_agreement"]), ())
 

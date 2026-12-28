@@ -29,7 +29,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from _test_temp_root import temporary_project_from_name
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _cli_harness import cli_homes, run_cli
 from omh.commands import runtime as runtime_command  # noqa: E402
 from omh.commands.main import build_parser  # noqa: E402
@@ -426,8 +426,7 @@ class ReferencedArtifactIsNeverEligibleTests(unittest.TestCase):
                 {str(reference["ref_kind"]) for reference in pinned["referenced_by"]},
                 {"handoff_context_pack"},
             )
-            self.assertIn("still point at it", pinned["cleanup_reason"])
-            self.assertIn("handoff_context_pack", pinned["cleanup_reason"])
+            assert_contains_at(self, pinned, ("cleanup_reason",), "still point at it", "handoff_context_pack")
 
     def test_a_variant_pinning_its_parent_plan_keeps_that_plan_off_the_eligible_set(self) -> None:
         """A second, independent reference family, matched on a different field."""

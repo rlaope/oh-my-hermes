@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -101,12 +102,10 @@ class SkillDensityGateTests(unittest.TestCase):
         measurement = measure_skill_density("demo", wordy)
         violations = skill_density_violations([measurement])
         rules = {str(finding["rule"]) for finding in violations}
-        self.assertIn("SKILL_DENSITY_FILLER", rules)
-        self.assertIn("SKILL_DENSITY_PAYLOAD_FLOOR", rules)
+        assert_contains(self, rules, "SKILL_DENSITY_FILLER", "SKILL_DENSITY_PAYLOAD_FLOOR")
 
         message = format_skill_density_violations(violations)
-        self.assertIn("demo", message)
-        self.assertIn("SKILL_DENSITY_FILLER", message)
+        assert_contains(self, message, "demo", "SKILL_DENSITY_FILLER")
         self.assertIn(f"threshold {DENSITY_FILLER_HIT_CEILING}", message)
         self.assertIn("In order to run the workflow", message)
         self.assertIn("src/quality/skill_density.py", message)
@@ -133,13 +132,11 @@ class TriggerSurfaceIsNotCompressibleTests(unittest.TestCase):
     def test_prose_excludes_frontmatter_and_routing_signals(self) -> None:
         template = next(item for item in builtin_skill_templates() if item.name == "plan")
         prose = instruction_prose(template.content)
-        self.assertNotIn("Strong routing signals:", prose)
-        self.assertNotIn("description:", prose)
+        assert_excludes(self, prose, "Strong routing signals:", "description:")
         self.assertIn("Completion Checklist", prose)
 
         surface = trigger_surface(template.content)
-        self.assertIn("Strong routing signals:", surface)
-        self.assertIn("`implementation plan`", surface)
+        assert_contains(self, surface, "Strong routing signals:", "`implementation plan`")
 
 
 class CompressionDeltaGateTests(unittest.TestCase):
@@ -203,8 +200,7 @@ class CompressionDeltaGateTests(unittest.TestCase):
             "observed.\n"
         )
         verdict = compression_verdict("demo", original, tightened)
-        self.assertEqual(verdict["verdict"], "accept_draft")
-        self.assertEqual(verdict["dropped_payload"], [])
+        assert_fields(self, verdict, verdict="accept_draft", dropped_payload=[])
         self.assertGreater(verdict["delta_percent"], COMPRESSION_KEEP_ORIGINAL_DELTA_PERCENT)
         self.assertGreater(
             verdict["after"]["payload_markers_per_1k"], verdict["before"]["payload_markers_per_1k"]

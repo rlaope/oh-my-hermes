@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_each_field, assert_fields
 from _cli_harness import run_cli
 
 from omh.commands import mobile as mobile_command  # noqa: E402
@@ -172,8 +173,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
         })
         host = mobile_status.host_snapshot(platform="darwin", run=run, read=_reader({}), now=NOW)
         system = mobile_status.system_snapshot(platform="darwin", run=run, read=_reader({}))
-        self.assertEqual(host["os"], "darwin")
-        self.assertEqual(host["uptime_seconds"], 86400)
+        assert_fields(self, host, os="darwin", uptime_seconds=86400)
         self.assertEqual(system["memory"], {"total_bytes": 34359738368, "used_bytes": 125000 * 16384})
         self.assertEqual(system["battery"], {"percent": 87, "charging": True, "source": "ac"})
         self.assertEqual(system["disk"]["path"], "/")
@@ -251,8 +251,7 @@ class SessionSnapshotTests(unittest.TestCase):
         run = _runner({TMUX_LIST: (1, "", "no server running on /tmp/tmux-501/default\n")})
         session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
         self.assertEqual((session["tmux_available"], session["exists"]), (True, False))
-        self.assertIsNone(session["attached_clients"])
-        self.assertIsNone(session["created_at"])
+        assert_each_field(self.assertIsNone, session, "attached_clients", "created_at")
 
     def test_tmux_whose_socket_is_gone_means_no_session(self) -> None:
         stderr = "error connecting to /tmp/tmux-501/default (No such file or directory)\n"
@@ -265,9 +264,7 @@ class SessionSnapshotTests(unittest.TestCase):
         run = _runner({TMUX_LIST: (1, "", stderr)})
         session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
         self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
-        self.assertIsNone(session["attached_clients"])
-        self.assertIsNone(session["created_at"])
+        assert_each_field(self.assertIsNone, session, "exists", "attached_clients", "created_at")
 
     def test_tmux_error_of_another_kind_is_unknown(self) -> None:
         run = _runner({TMUX_LIST: (1, "", "something else\n")})
@@ -363,8 +360,7 @@ class ProjectionTests(unittest.TestCase):
             "hermes_sessions": {"observed": False, "live": 0, "open": 0, "total": 0},
             "current_external_coding_executor": {"selected": False},
         })
-        self.assertIsNone(projected["hermes_sessions"])
-        self.assertIsNone(projected["coding_run"])
+        assert_each_field(self.assertIsNone, projected, "hermes_sessions", "coding_run")
 
 
 class DagProjectionTests(unittest.TestCase):
@@ -395,8 +391,7 @@ class DagProjectionTests(unittest.TestCase):
         with self.listed([{"run": "r", "counts": {"total": True, "done": "3"}, "updated": None}]):
             run = mobile_status.dag_projection(self.PATHS)["runs"][0]
         self.assertEqual(run["counts"], {"total": None, "done": None, "running": None, "failed": None, "waiting": None})
-        self.assertIsNone(run["updated_at"])
-        self.assertIsNone(run["verdict"])
+        assert_each_field(self.assertIsNone, run, "updated_at", "verdict")
 
     def test_no_runs_or_an_unreadable_store_is_null(self) -> None:
         with self.listed([]):

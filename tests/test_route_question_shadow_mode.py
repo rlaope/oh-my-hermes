@@ -495,10 +495,9 @@ class ShadowReportTests(unittest.TestCase):
             status, text, stderr = run_cli(base + ["chat", "route-questions", "report", "--since", ""], output_json=False)
             self.assertEqual(status, 0, stderr)
 
-        self.assertEqual(report["routes"]["recorded_routes"], 3)
-        self.assertEqual(report["routes"]["built"], 2)
-        self.assertEqual(report["routes"]["mode"], {"shadow": 3})
-        self.assertEqual(report["routes"]["decline_reason"], {"single_candidate": 1})
+        assert_fields(self, report, "routes",
+            recorded_routes=3, built=2, mode={"shadow": 3}, decline_reason={"single_candidate": 1},
+        )
         self.assertEqual(report["answers"]["mode"], {"shadow": 2})
         rates = report["rates"]
         for name in ("decline_rate", "invalid_answer_rate", "agreement_rate"):

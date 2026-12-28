@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree
 
-from _assertions import assert_fields
+from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
@@ -454,8 +454,7 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertTrue(evaluate_memory_replay(live, review_resolver=reviews)["eligible"])
             status = build_project_memory_status(paths)
             self.assertEqual(status["counts"]["expired_records"], 1, "status counts a dead question as expired")
-            self.assertEqual(status["counts"]["eligible_records"], 1)
-            self.assertEqual(status["counts"]["ineligible_records"], 1)
+            assert_fields(self, status, "counts", eligible_records=1, ineligible_records=1)
             self.assertEqual(
                 [row["record_id"] for row in status["hermes_memory"]["promotable"]],
                 [live["record_id"]],
@@ -516,8 +515,7 @@ class OpenAnswerTests(unittest.TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "retry budget question", days_open=34, tags=["retry"])
             result = confirm_project_memory_record(paths, record["record_id"])
-            self.assertTrue(result["applied"])
-            self.assertTrue(result["was_open"])
+            assert_each_field(self.assertTrue, result, "applied", "was_open")
             self.assertFalse(result["was_stale"], "an open record past its deadline was never stale")
             self.assertIn("resolved", result["next_action"])
             stored = _stored(paths, record["record_id"])

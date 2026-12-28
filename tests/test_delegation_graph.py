@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains, assert_fields
 from _delegation_state import PARENT, dispatched, homes, route, start, stop  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import (  # noqa: E402
     CHILD_STALE_SECONDS,
@@ -135,8 +136,7 @@ class FieldEvidenceTests(unittest.TestCase):
                 stop(home, child, now=NOW + 3 + i)
             graph = built(home, titles=lambda _: "")
             summary = end_block(graph, lanes_of(graph))
-            self.assertIn("Check the build", summary)
-            self.assertIn("Review the tests", summary)
+            assert_contains(self, summary, "Check the build", "Review the tests")
             self.assertNotIn("CONTEXT:", summary)
 
     def test_recap_uses_last_task_delimiter_when_context_quotes_a_task_block(self) -> None:
@@ -299,8 +299,7 @@ class StructureTests(unittest.TestCase):
                      [(index, "done", "layer 1") for index in range(10)]
                      + [(index, "waiting", "layer 2") for index in range(10)], start=1)]
         cut = _cut({"nodes": [{"id": "root", "kind": "root"}, *lanes], "edges": []}, 6)
-        self.assertEqual(cut["hidden_by_group"], {"layer 1": 10, "layer 2": 5})
-        self.assertEqual(cut["hidden_nodes"], 15)
+        assert_fields(self, cut, hidden_by_group={"layer 1": 10, "layer 2": 5}, hidden_nodes=15)
         # Layer 1 lost every node: its place stays known, and so do the states the cut lanes ended in.
         self.assertEqual(cut["group_order"], ["layer 1", "layer 2"])
         self.assertEqual(cut["hidden_by_state"], {"done": 10, "waiting": 5})
@@ -1236,8 +1235,7 @@ class LayerBoundTests(unittest.TestCase):
     def test_an_open_layer_comes_whole_however_far_from_the_frontier(self) -> None:
         graph = self._layered(_layered_graph(["done"] * 5 + ["running"] + ["waiting"] * 6), open_layers=(0, 11))
         kept = self._kept_layers(graph)
-        self.assertIn(0, kept)
-        self.assertIn(11, kept)
+        assert_contains(self, kept, 0, 11)
         self.assertFalse({0, 11} & {row["layer"] for row in graph["layer_hidden"]})
 
     def test_a_graph_that_fits_is_unchanged_unless_the_pane_holds_layers_open(self) -> None:

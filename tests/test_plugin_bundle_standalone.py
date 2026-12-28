@@ -31,6 +31,7 @@ from types import ModuleType
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 from _standalone_bundle import (
     bundle_dir,
@@ -103,9 +104,7 @@ class StandaloneBundleImportTests(unittest.TestCase):
     def test_the_module_list_is_derived_from_the_directory(self) -> None:
         """A module added to the bundle joins the gate without anyone listing it."""
         names = standalone_bundle_module_names()
-        self.assertIn("agent_board_bridge", names)
-        self.assertIn("hooks.tool_hooks", names)
-        self.assertIn("tools.agent_board_tool", names)
+        assert_contains(self, names, "agent_board_bridge", "hooks.tool_hooks", "tools.agent_board_tool")
         self.assertNotIn("__init__", names)
         for name in names:
             with self.subTest(name=name):
@@ -151,8 +150,7 @@ class StandaloneBundleDegradationTests(unittest.TestCase):
         # reach the installed package instead of the host being modelled.
         tool = load_standalone_bundle(("agent_board_bridge", "tools.agent_board_tool"))["tools.agent_board_tool"]
         result = json.loads(tool.omh_agent_board_handler({"action": "prepare", "request_id": "r", "board": "qa"}))
-        self.assertEqual(result["state"], "unavailable")
-        self.assertEqual(result["reason"], "omh_agent_board_core_unavailable")
+        assert_fields(self, result, state="unavailable", reason="omh_agent_board_core_unavailable")
 
 
 class CachedStubBridgeTests(unittest.TestCase):
@@ -170,8 +168,7 @@ class CachedStubBridgeTests(unittest.TestCase):
         with hermes_memory_lane_bundle():
             tool = importlib.import_module(f"{LANE_PACKAGE}.tools.agent_board_tool")
             result = json.loads(tool.omh_agent_board_handler({"action": "status", "request_id": "r"}))
-        self.assertEqual(result["state"], "unavailable")
-        self.assertEqual(result["reason"], "omh_agent_board_core_unavailable")
+        assert_fields(self, result, state="unavailable", reason="omh_agent_board_core_unavailable")
 
     def test_the_stub_carries_a_name_no_omh_prefixed_check_can_match(self) -> None:
         """Why the guard cannot decide by name, measured rather than asserted.

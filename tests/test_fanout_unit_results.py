@@ -10,6 +10,7 @@ dispatcher observation without naming the observation's source.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_each_field, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -107,27 +108,24 @@ class FanoutUnitResultTests(unittest.TestCase):
         # #H: the prompt must steer a conclusively-unreachable unit toward
         # `process_declined` rather than the generic `process_failed`, which
         # implies a retry might help.
-        self.assertIn("decline_reason", prompt)
-        self.assertIn("process_declined", prompt)
+        assert_contains(self, prompt, "decline_reason", "process_declined")
 
     def test_natural_language_process_status_is_rejected_with_the_enum_named(self) -> None:
         with self.assertRaises(ValueError) as caught:
             validate_unit_result({**VALID_PAYLOAD, "process_status": "success"})
         message = str(caught.exception)
-        self.assertIn("process_succeeded", message)
-        self.assertIn("'success'", message)
+        assert_contains(self, message, "process_succeeded", "'success'")
 
     def test_valid_payload_normalizes(self) -> None:
         result = validate_unit_result(VALID_PAYLOAD)
 
         self.assertEqual(result["schema_version"], FANOUT_UNIT_RESULT_SCHEMA_VERSION)
-        self.assertEqual(result["unit_id"], "core")
-        self.assertEqual(result["run_id"], "run-20260813-150208")
-        self.assertEqual(result["fanout_id"], "fanout-0123456789ab")
-        self.assertEqual(result["base_sha"], "0123456789abcdef0123456789abcdef01234567")
-        self.assertEqual(result["head_sha"], "89abcdef")
-        self.assertEqual(result["process_status"], "process_succeeded")
-        self.assertEqual(result["changed_paths"], ["src/auth/session.py", "tests/test_auth_session.py"])
+        assert_fields(self, result,
+            unit_id="core", run_id="run-20260813-150208", fanout_id="fanout-0123456789ab",
+            base_sha="0123456789abcdef0123456789abcdef01234567", head_sha="89abcdef",
+            process_status="process_succeeded",
+            changed_paths=["src/auth/session.py", "tests/test_auth_session.py"],
+        )
         self.assertEqual(len(result["checks"]), 2)
         self.assertEqual(result["checks"][0]["reported_by"], "executor")
         self.assertIsNone(result["checks"][0]["observed_by"])
@@ -390,9 +388,7 @@ class FanoutUnitResultTests(unittest.TestCase):
         )
 
         row = result["checks"][0]
-        self.assertIsNone(row["evidence_ref"])
-        self.assertIsNone(row["observed_by"])
-        self.assertIsNone(row["observation_source"])
+        assert_each_field(self.assertIsNone, row, "evidence_ref", "observed_by", "observation_source")
 
     def test_rejects_missing_reported_by(self) -> None:
         with self.assertRaises(ValueError) as caught:

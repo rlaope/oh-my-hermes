@@ -4,6 +4,7 @@ quiet background dreaming/reflect on session end, and natural-language guidance.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_each_field, assert_excludes
 from datetime import datetime, timezone
 import json
 import os
@@ -517,8 +518,7 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         # Explicit evaluation still sees triggers under background mode without mutating consolidation.json.
         evaluated = provider.consolidation_due(trigger="manual")
         self.assertEqual(evaluated["mode"], "background")
-        self.assertTrue(evaluated["due"])
-        self.assertTrue(evaluated["reasons"])
+        assert_each_field(self.assertTrue, evaluated, "due", "reasons")
 
         provider.on_session_end()
         provider.shutdown()
@@ -589,8 +589,7 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
             conn.close()
         self.assertIn("public-api", entities)
         self.assertIn("rec_v2_pub", edge_records)
-        self.assertNotIn("private-app", entities)
-        self.assertNotIn("haskell", entities)
+        assert_excludes(self, entities, "private-app", "haskell")
         self.assertNotIn("rec_v3_priv", edge_records)
 
         # 3. Live capture from a verified non-owner DM writes a v3 principal-bound record
@@ -639,8 +638,7 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         reader = self._start_provider("sess-ko-recall")
         reader.on_turn_start(1, "알림서비스 배포 위치")
         pack = reader.prefetch("알림서비스 배포 위치")
-        self.assertIn("알림서비스는 notif-queue 의존.", pack)
-        self.assertIn("notif-queue는 seoul-k8s 배포.", pack)
+        assert_contains(self, pack, "알림서비스는 notif-queue 의존.", "notif-queue는 seoul-k8s 배포.")
 
     def test_natural_language_guidance_in_role_and_skills_matches_canonical_sources(self) -> None:
         role = next(r for r in role_definitions() if r.id == "memory-keeper")
@@ -662,8 +660,7 @@ class LiveGraphSyncAndRecallTests(unittest.TestCase):
         memory_sync_md = (repo_root / "skills/omh-memory-sync/SKILL.md").read_text(encoding="utf-8")
         self.assertIn('omh_memory(action="capture", verbatim=..., wing=..., room=...)', memory_new_md)
         self.assertIn('omh_memory(action="read", record_id=..., verbatim=True)', memory_new_md)
-        self.assertIn("omh memory reflect --apply", memory_sync_md)
-        self.assertIn("omh memory export-wiki", memory_sync_md)
+        assert_contains(self, memory_sync_md, "omh memory reflect --apply", "omh memory export-wiki")
 
 
 if __name__ == "__main__":

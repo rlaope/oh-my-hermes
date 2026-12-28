@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_project_from_name
 import _load_local_omh  # noqa: F401
 from omh.coding.executor_progress import (  # noqa: E402
@@ -177,10 +178,9 @@ class CancelledLifecycleTests(unittest.TestCase):
 
             lifecycle = show_run(paths, run_id)["lifecycle"]
             self.assertTrue(lifecycle["cancelled"])
-            self.assertFalse(lifecycle["blocked"])
-            self.assertFalse(lifecycle["failed"])
-            self.assertFalse(lifecycle["verification_observed"])
-            self.assertFalse(lifecycle["merge_observed"])
+            assert_each_field(self.assertFalse, lifecycle,
+                "blocked", "failed", "verification_observed", "merge_observed",
+            )
 
     def test_cancellation_satisfies_no_evidence_gate_above_dispatch(self) -> None:
         with temporary_project_from_name(_paths) as paths:
@@ -392,9 +392,7 @@ class CancelledHudProjectionTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(summary["cancelled"], 1)
-        self.assertEqual(summary["blocked"], 1)
-        self.assertEqual(summary["running"], 0)
+        assert_fields(self, summary, cancelled=1, blocked=1, running=0)
         states = {row["task_id"]: row["state"] for row in summary["rows"]}
         self.assertEqual(sorted(states.values()), ["blocked", "cancelled"])
 

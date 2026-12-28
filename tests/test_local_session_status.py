@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_secure_dir_io
 
@@ -151,9 +152,7 @@ class LocalSessionStatusTests(unittest.TestCase):
         self._start_edit("Rename old_fee. Return JSON with changed_paths. Write JSON to report.json.")
         self._snapshot_edit("prices.py", "def old_fee(x): return x + 1", "def fee(x): return x + 1")
         message = self._stop(["prices.py"])["message"]
-        self.assertIn("public.py:1", message)
-        self.assertIn("consumer.py:1", message)
-        self.assertIn("changed_paths", message)
+        assert_contains(self, message, "public.py:1", "consumer.py:1", "changed_paths")
         self.assertNotIn(str(root), message)
         check = self._status()["first_stop_check"]
         self.assertEqual(check["findings"], ["stale_python_reference", "deliverable_unobserved"])
@@ -167,8 +166,7 @@ class LocalSessionStatusTests(unittest.TestCase):
         self._snapshot_edit("cost.py", before, before.replace(" * rates[unit]", "").replace("old note", "private"))
         message = self._stop(["cost.py"])["message"]
         self.assertIn("cost.py:2 comment", message)
-        self.assertNotIn("private", message)
-        self.assertNotIn("old note", message)
+        assert_excludes(self, message, "private", "old note")
         status = self._status()
         self.assertCountEqual(status["first_stop_check"]["findings"],
                               ["lookup_factor_removed", "comments_changed", "regression_test_edit_missing"])
@@ -225,8 +223,7 @@ class LocalSessionStatusTests(unittest.TestCase):
     def test_distinguishes_config_request_server_and_missing_metadata(self):
         self._respond({"model": "group/qwen-v2", "context_length": 8192, "usage": {"prompt_tokens": 12}})
         status = self._status()
-        self.assertEqual(status["requested_model"], "qwen:7b")
-        self.assertEqual(status["reported_model"], "group/qwen-v2")
+        assert_fields(self, status, requested_model="qwen:7b", reported_model="group/qwen-v2")
         self.assertIs(status["model_match"], False)
         self.assertEqual(status["configured_context_tokens"], 32768)
         self.assertEqual(status["reported_context_tokens"], 8192)
@@ -285,8 +282,7 @@ class LocalSessionStatusTests(unittest.TestCase):
         )
         status = self._status()
         self.assertEqual(status["reported_model"], "new")
-        self.assertIsNone(status["last_edit_reported_model"])
-        self.assertIsNone(status["last_edit_requested_model"])
+        assert_each_field(self.assertIsNone, status, "last_edit_reported_model", "last_edit_requested_model")
 
     def test_tracks_only_test_outcomes_after_an_observed_edit_across_turns(self):
         self._request()

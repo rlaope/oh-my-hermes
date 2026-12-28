@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_each_field, assert_fields
 import sys
 import threading
 import unittest
@@ -50,13 +51,11 @@ class RepeatLoopTests(LongHorizonTestBase):
         self.assertIsNone(lh.build_long_horizon_guidance(SID))
         third = _read()
         self.assertTrue(third["loop_detected"])
-        self.assertEqual(third["repeat_count"], 3)
-        self.assertEqual(third["turn_calls"], 3)
+        assert_fields(self, third, repeat_count=3, turn_calls=3)
         guidance = lh.build_long_horizon_guidance(SID)
         self.assertIsNotNone(guidance)
         self.assertTrue(guidance.startswith(lh.GUARD_PREFIX))
-        self.assertIn("read_file", guidance)
-        self.assertIn("3 times", guidance)
+        assert_contains(self, guidance, "read_file", "3 times")
 
     def test_args_are_normalized_whitespace_and_key_order(self) -> None:
         lh.record_local_tool_outcome(SID, "search_files", {"pattern": "foo", "path": "src"}, "")
@@ -150,8 +149,7 @@ class TestFailureTrackingTests(LongHorizonTestBase):
     def test_edit_after_failure_marks_edited_and_quiets_guidance(self) -> None:
         _test()
         state = _patch()
-        self.assertTrue(state["last_test_failed"])
-        self.assertTrue(state["edited_since_last_test"])
+        assert_each_field(self.assertTrue, state, "last_test_failed", "edited_since_last_test")
         self.assertIsNone(lh.build_long_horizon_guidance(SID))
 
     def test_failed_edit_does_not_count_as_edit(self) -> None:
@@ -163,8 +161,7 @@ class TestFailureTrackingTests(LongHorizonTestBase):
         _test()
         _patch()
         state = _test(out=PASS_OUT)
-        self.assertFalse(state["last_test_failed"])
-        self.assertFalse(state["edited_since_last_test"])
+        assert_each_field(self.assertFalse, state, "last_test_failed", "edited_since_last_test")
         self.assertIsNone(lh.build_long_horizon_guidance(SID))
         unittest_ok = _test(out="Ran 5 tests in 0.1s\n\nOK", cmd="python -m unittest")
         self.assertFalse(unittest_ok["last_test_failed"])
@@ -266,8 +263,7 @@ class ContextPressureTests(LongHorizonTestBase):
         _test()
         guidance = lh.build_long_horizon_guidance(SID, estimated_prompt_chars=4 * 9_000, context_limit_tokens=10_000)
         self.assertEqual(guidance.count(lh.GUARD_PREFIX), 1)
-        self.assertIn("last test run failed", guidance)
-        self.assertIn("over 75% full", guidance)
+        assert_contains(self, guidance, "last test run failed", "over 75% full")
 
 
 class SessionLifecycleTests(LongHorizonTestBase):
@@ -316,8 +312,7 @@ class SessionLifecycleTests(LongHorizonTestBase):
         for t in threads:
             t.join()
         state = _read(sid="shared")
-        self.assertEqual(state["turn_calls"], 1601)
-        self.assertEqual(state["repeat_count"], 1601)
+        assert_fields(self, state, turn_calls=1601, repeat_count=1601)
 
 
 if __name__ == "__main__":

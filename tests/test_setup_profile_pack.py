@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -299,8 +299,7 @@ class SetupProfilePackApplyTests(_PackFixture):
 
         rows = {row["field"]: row for row in report["fields"]}
         self.assertEqual(rows["default_executor"]["status"], "not_applied")
-        self.assertIn("future-executor", rows["default_executor"]["reason"])
-        self.assertIn("codex", rows["default_executor"]["reason"])
+        assert_contains_at(self, rows, ("default_executor", "reason"), "future-executor", "codex")
         self.assertEqual(rows["operating_model_id"]["status"], "not_applied")
         self.assertIn("future-model", rows["operating_model_id"]["reason"])
         # The rest of the pack still lands: one unknown name must not cost the

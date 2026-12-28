@@ -27,7 +27,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_each_field, assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.coding.project_governance import (  # noqa: E402
@@ -436,8 +436,7 @@ class RefusalsReachTheEvaluator(AttestationFixture):
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["reason_code"], reason_code)
                 self.assertEqual(verdict["level"], "org")
-                self.assertTrue(verdict["field"])
-                self.assertTrue(verdict["correction"])
+                assert_each_field(self.assertTrue, verdict, "field", "correction")
 
     def test_a_retained_rule_set_still_narrows_the_evaluator(self) -> None:
         self.write_source(revision="org-1", denied_remote_target_kinds=["public_internet"])

@@ -16,6 +16,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes
 from _local_package import load_local_package
 from _module_patch import patch_modules
 
@@ -185,10 +186,8 @@ class OutWithNoChildTests(NudgeTestCase):
                     session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), now=moment + 60)
                 self.assertEqual(pending, ("lost", "feat", ["api"]))
                 message = line(home, moment + 60)
-                self.assertIn("api", message)
-                self.assertIn("settle", message)
-                self.assertNotIn("failed or blocked", message)
-                self.assertNotIn("action=ready", message)
+                assert_contains(self, message, "api", "settle")
+                assert_excludes(self, message, "failed or blocked", "action=ready")
                 self.assertEqual(line(home, moment + 65), "")
 
     def test_a_second_restart_after_a_fresh_attempt_is_named_again(self) -> None:
@@ -317,8 +316,7 @@ class SlotTests(NudgeTestCase):
             slots_table(home, running=[("deleg_a", os.getpid())])
             stored(home, [node("a"), node("b")], moment, out={"a": {}})
             held = line(home, moment + 5)
-        self.assertIn("node b ready", held)
-        self.assertIn("every delegate_task slot of this process is taken", held)
+        assert_contains(self, held, "node b ready", "every delegate_task slot of this process is taken")
         self.assertNotIn("other work", held)
 
 

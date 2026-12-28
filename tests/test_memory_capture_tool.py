@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains_at, assert_excludes_at, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _platform_support import requires_symlinks
@@ -67,8 +68,7 @@ class InProcessCaptureTests(unittest.TestCase):
         summary = "The operator ships releases only from the release branch."
         result = self.call(summary=summary, tags=["release"])
         self.assertEqual(result["status"], "remembered", result)
-        self.assertEqual(result["receipt_state"], "replay_ready")
-        self.assertEqual(result["admission_state"], "approved_auto_safe")
+        assert_fields(self, result, receipt_state="replay_ready", admission_state="approved_auto_safe")
         self.assertEqual((result["action"], result["source_backend"]), ("capture", "bundle_memory"))
         record_id = result["record_id"]
         memory_dir = self.store / "memory"
@@ -97,8 +97,7 @@ class InProcessCaptureTests(unittest.TestCase):
         self.assertIsNone(result["record_id"])
         self.assertTrue((self.store / "memory" / "candidates" / f"{result['candidate_id']}.json").is_file())
         # The model restates a relative date itself; no review step is named to it.
-        self.assertIn("absolute date", result["next_action"])
-        self.assertIn("tell the user it was not kept", result["next_action"])
+        assert_contains_at(self, result, ("next_action",), "absolute date", "tell the user it was not kept")
         self.assertNotIn("omh memory review", result["next_action"])
 
         write_setup_profile(self.paths, [], memory_mode="review-first")
@@ -279,8 +278,7 @@ class InProcessCaptureTests(unittest.TestCase):
         # Protected content cannot be approved, so no approval is offered (it would exit 2).
         self.assertIn("there is nothing to approve", result["next_action"])
         self.assertIn("the safety check held it", result["next_action"])
-        self.assertNotIn("protected content", result["next_action"])
-        self.assertNotIn("omh memory", result["next_action"])
+        assert_excludes_at(self, result, ("next_action",), "protected content", "omh memory")
         # needs_review words (not a secret) get the same cause, not "protected content".
         temp = self.call(summary="Uploads stay in the temp directory until the nightly job runs.")
         self.assertEqual(temp["review_reason"], "unsafe_content", temp)
@@ -454,8 +452,7 @@ class OnDuplicateSkipTests(unittest.TestCase):
             status, stdout, stderr = run_cli([*homes, "memory", "capture", "Staging deploys run before production."])
             kept = json.loads(stdout)
             self.assertEqual(kept["candidate"]["duplicate_of"], record_id)
-            self.assertEqual(kept["review_reason"], "duplicate")
-            self.assertEqual(kept["receipt_state"], "candidate_persisted")
+            assert_fields(self, kept, review_reason="duplicate", receipt_state="candidate_persisted")
             self.assertEqual(len(list(candidates.iterdir())), len(before) + 1)
 
     def test_parallel_captures_of_one_fact_persist_one_record(self) -> None:

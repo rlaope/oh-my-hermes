@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
 from omh.install.compression_defaults import (
     compression_fallback_candidates,
@@ -52,8 +53,7 @@ class CompressionSettingsTests(unittest.TestCase):
         settings = compression_settings(SINGLE_ENDPOINT_CONFIG)
 
         self.assertTrue(settings["configured"])
-        self.assertEqual(settings["provider"], "sglang_proxy")
-        self.assertEqual(settings["model"], "glm-5.2-ultrafast")
+        assert_fields(self, settings, provider="sglang_proxy", model="glm-5.2-ultrafast")
         self.assertFalse(settings["has_fallback_chain"])
 
     def test_missing_auxiliary_or_compression_is_not_configured(self) -> None:
@@ -86,9 +86,7 @@ skills:
         settings = compression_settings(text)
 
         self.assertTrue(settings["configured"])
-        self.assertEqual(settings["provider"], "sglang_proxy")
-        self.assertEqual(settings["model"], "glm-5.2-ultrafast")
-        self.assertEqual(settings["key_indent"], 4)
+        assert_fields(self, settings, provider="sglang_proxy", model="glm-5.2-ultrafast", key_indent=4)
         self.assertFalse(settings["has_fallback_chain"])
 
     def test_strips_unquoted_inline_yaml_comments(self) -> None:
@@ -100,8 +98,7 @@ skills:
         settings = compression_settings(text)
 
         self.assertTrue(settings["configured"])
-        self.assertEqual(settings["provider"], "openai")
-        self.assertEqual(settings["model"], "gpt-5-mini")
+        assert_fields(self, settings, provider="openai", model="gpt-5-mini")
 
     def test_preserves_hash_inside_quoted_scalar_values(self) -> None:
         cases = [

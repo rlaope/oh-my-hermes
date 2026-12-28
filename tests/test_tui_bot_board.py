@@ -31,6 +31,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes
 from _test_temp_root import make_test_tempdir
 from _tui_lines import line_text, lines_text
 from test_tui_modes import make_app, type_text
@@ -1021,10 +1022,8 @@ class MessageBoxTests(unittest.TestCase):
         message = bot_board.MessageRow("user", "\x1b_Ghidden\x1b\\你好\x00\nMEDIA:/tmp/image.png", NOW)
         lines = message_lines(BoardSnapshot(view, (), messages=(message,)), None, NOW, 80, DEFAULT_THEME)
         text = "\n".join(lines_text(lines))
-        self.assertIn("你好", text)
-        self.assertIn("MEDIA:/tmp/image.png", text)
-        self.assertNotIn("hidden", text)
-        self.assertNotIn("\x00", text)
+        assert_contains(self, text, "你好", "MEDIA:/tmp/image.png")
+        assert_excludes(self, text, "hidden", "\x00")
         self.assertLessEqual(max(map(line_width, lines)), 80)
 
     def test_the_ascii_charset_draws_the_same_boxes(self) -> None:
@@ -1529,8 +1528,7 @@ class DrawingTests(FixtureRoot):
         tail = "\n".join(lines_text(message_lines(messages, sessions.sessions[0], NOW, 150, DEFAULT_THEME)))
         self.assertIn("default › Release notes", tail)
         self.assertIn("assistant │ red done now", "\n".join(squeeze(row) for row in tail.splitlines()))
-        self.assertNotIn("pwned", tail)
-        self.assertNotIn("\x1b", tail)
+        assert_excludes(self, tail, "pwned", "\x1b")
 
 
 class FakeReader:
@@ -1709,8 +1707,7 @@ class BoardKeysTests(FixtureRoot):
         self.press(board, reader, Key(CHAR, "r"))
         self.assertEqual(reader.refreshes, 1)
         footer = [line_text(line) for line in board.footer("1-9/9", DEFAULT_THEME)]
-        self.assertIn("read just now", footer[1])
-        self.assertIn("read-only", footer[1])
+        assert_contains_at(self, footer, (1,), "read just now", "read-only")
 
     def test_the_highlight_stays_on_screen_on_a_short_terminal(self) -> None:
         board, reader = self.board()
@@ -1784,9 +1781,7 @@ class BoardKeysTests(FixtureRoot):
         self.assertNotIn("watches", without_watches)
         with_watches = replace(base_profile, watch_counts={"total": 3, "needs_action": 1, "healthy_quiet": 2})
         rendered = "\n".join(lines_text(profile_lines([with_watches], 0, NOW, 120, DEFAULT_THEME)[0]))
-        self.assertIn("watches", rendered)
-        self.assertIn("1 action", rendered)
-        self.assertIn("2 quiet", rendered)
+        assert_contains(self, rendered, "watches", "1 action", "2 quiet")
 
         board, reader = self.board()
         self.press(board, reader, Key(CHAR, "l"))

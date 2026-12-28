@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_fields
+from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
@@ -859,8 +859,7 @@ class OrgLevelTests(unittest.TestCase):
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_ORG_RULE_SOURCE)
                 self.assertEqual(verdict["reason_code"], reason_code)
-                self.assertTrue(verdict["field"])
-                self.assertTrue(verdict["correction"])
+                assert_each_field(self.assertTrue, verdict, "field", "correction")
                 self.assertIn(reason_code, verdict["org_reason_codes"])
                 self.assertEqual(verdict["levels_applied"], ["builtin_omh", "org"])
 

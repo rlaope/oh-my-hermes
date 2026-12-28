@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_excludes
 import ast
 import json
 from pathlib import Path
@@ -30,8 +31,7 @@ class GoalQualityCoachingChatTests(unittest.TestCase):
         self.assertEqual(card["schema_version"], "goal_quality_coaching_card/v1")
         self.assertEqual(card["kind"], "goal_quality_coaching")
         self.assertEqual(card["next_action"], "state_goal_success_criteria")
-        self.assertTrue(card["headline"])
-        self.assertTrue(card["body"])
+        assert_each_field(self.assertTrue, card, "headline", "body")
 
         state = payload["chat_response"]["state"]
         self.assertEqual(state.get("goal_quality_coaching_card"), card)
@@ -96,14 +96,11 @@ class GoalQualityCoachingChatTests(unittest.TestCase):
         self.assertIsInstance(card, dict)
         for field_name in ("headline", "body"):
             text = card[field_name]
-            self.assertNotIn("{", text)
-            self.assertNotIn("}", text)
-            self.assertNotIn('"schema_version"', text)
+            assert_excludes(self, text, "{", "}", '"schema_version"')
 
         payload = build_chat_interaction_payload(GOAL_WITHOUT_CRITERIA, source="slack")
         body = payload["chat_response"]["body"]
-        self.assertNotIn("{", body)
-        self.assertNotIn("}", body)
+        assert_excludes(self, body, "{", "}")
 
     def test_is_goal_classified_message_excludes_direct_tasks_and_external_wait(self) -> None:
         self.assertFalse(goal_quality_coaching.is_goal_classified_message(NON_GOAL_MESSAGE))

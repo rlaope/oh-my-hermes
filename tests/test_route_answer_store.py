@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_root
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.route_answer_store import (  # noqa: E402
@@ -162,8 +163,7 @@ class RouteAnswerRecordTests(unittest.TestCase):
         )
         answers = record["answer"]["answers"]
 
-        self.assertEqual(answers["route_choice"]["choice"], "plan")
-        self.assertEqual(answers["route_choice"]["probabilities"], {"plan": 0.8, "none": 0.2})
+        assert_fields(self, answers, "route_choice", choice="plan", probabilities={"plan": 0.8, "none": 0.2})
         self.assertEqual(answers["fits::plan"], {"noul": 0.9})
         self.assertEqual(record["action"], "dispatch")
 
@@ -334,9 +334,7 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             score = score_routing_question_answers(corpus, rows)
 
         self.assertEqual([row.error for row in rows], [""])
-        self.assertEqual(score["arms"]["jev_plugin"]["answered"], 1)
-        self.assertEqual(score["arms"]["jev_plugin"]["malformed"], 0)
-        self.assertEqual(score["arms"]["jev_plugin"]["wrong_workflow"], 0)
+        assert_fields(self, score, "arms", "jev_plugin", answered=1, malformed=0, wrong_workflow=0)
         self.assertEqual(score["unmatched"], [])
 
     def test_a_record_written_from_a_live_route_joins_to_its_corpus_item(self) -> None:
@@ -377,8 +375,7 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             )
 
         self.assertEqual(score["unmatched"], [])
-        self.assertEqual(score["arms"]["main_model"]["answered"], 1)
-        self.assertEqual(score["arms"]["main_model"]["malformed"], 0)
+        assert_fields(self, score, "arms", "main_model", answered=1, malformed=0)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Installed loop bridge tests. Host schemas/results below are attributed fixtures."""
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 from collections.abc import Mapping
 import importlib
 import importlib.util
@@ -234,10 +235,8 @@ class AgentBoardIntegration(unittest.TestCase):
         result = run_case("K2")
         self.assertEqual(result["provenance"]["scope"], "surface")
         self.assertTrue(result["pass"])
-        self.assertEqual(result["observations"]["native_calls"], 0)
-        self.assertEqual(result["observations"]["fixture_result_calls"], 0)
-        self.assertTrue(result["cleanup"]["verified_absent"])
-        self.assertTrue(result["cleanup"]["removed_paths"])
+        assert_fields(self, result, "observations", native_calls=0, fixture_result_calls=0)
+        assert_each_field(self.assertTrue, result, "verified_absent", "removed_paths", path=("cleanup",))
 
     def test_k8_bridge_schema_revocation_cannot_arm_stored_request(self) -> None:
         from five_issue_cases.kanban import request, supplied_schemas
@@ -285,8 +284,7 @@ class AgentBoardIntegration(unittest.TestCase):
             root.return_value = None
             module.post_agent_board({**kwargs, "result": '{"ok":true,"task_id":"FOREIGN","status":"ready"}'})
             status = bridge.status("qa-board", "qa-create-1")
-            self.assertEqual(status["state"], "failed")
-            self.assertEqual(status["reason"], "board_binding_changed")
+            assert_fields(self, status, state="failed", reason="board_binding_changed")
             self.assertNotIn("task_id", status["observed_receipts"][0])
 
     def test_k4_observed_create_readback_survives_new_host_scope(self) -> None:

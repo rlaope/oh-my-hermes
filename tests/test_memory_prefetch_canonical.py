@@ -25,6 +25,7 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -159,8 +160,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             unlabelled = approve(root, "user store record still labelled project default", scope_ref="default")
             live = provider(root, cwd=repo)
             pack = serve(live, "record labelled, global user store")
-            self.assertIn("labelled for this repository", pack)
-            self.assertIn("global record from the user store", pack)
+            assert_contains(self, pack, "labelled for this repository", "global record from the user store")
             self.assertNotIn(unlabelled["summary"], pack)
             receipt = live.latest_prefetch_receipt()
             assert receipt is not None
@@ -356,8 +356,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             )
             self.assertEqual(receipt["store"]["home_digests"], [sha256(str((root / ".omh").resolve()))])
             self.assertEqual(receipt["render_configuration"], {"budget_chars": 2400, "summary_limit_chars": 500})
-            self.assertIsNone(receipt["delivery_observed"])
-            self.assertIsNone(receipt["model_use_observed"])
+            assert_each_field(self.assertIsNone, receipt, "delivery_observed", "model_use_observed")
             self.assertEqual(receipt["proves"], "local_provider_preparation_and_return")
             self.assertEqual(receipt["redaction_policy"], "metadata_only")
             serialized = json.dumps(receipt)
@@ -378,8 +377,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertIsNone(live.recall_status())
             receipt = live.latest_prefetch_receipt()
             assert receipt is not None
-            self.assertEqual(receipt["lens"]["scope_status"], "unresolved")
-            self.assertEqual(receipt["lens"]["scope_allowlist"], [])
+            assert_fields(self, receipt, "lens", scope_status="unresolved", scope_allowlist=[])
             self.assertEqual(receipt["selection"]["exclusion_reason_counts"], {"scope_unresolved": 1})
             self.assertEqual(receipt["selection"]["selected_record_ids"], [])
             self.assertEqual(receipt["rendering"]["rendered_count"], 0)
@@ -435,8 +433,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertIsNone(receipts.read_prefetch_receipt(root / ".omh"), "a count that contradicts its records is not a receipt")
             path.write_text(json.dumps(good), encoding="utf-8")
             self.assertEqual(receipts.read_prefetch_receipt(root / ".omh"), good)
-            self.assertEqual(good["state"], "prepared")
-            self.assertEqual(good["served_at"], "")
+            assert_fields(self, good, state="prepared", served_at="")
 
     def test_blocks_and_consolidation_keep_their_behaviour_beside_record_receipts(self) -> None:
         with temporary_root() as root:
@@ -459,8 +456,7 @@ class CanonicalPrefetchTests(unittest.TestCase):
             self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=2, glyph=DEFAULT_RECALL_GLYPH))
             receipt = live.latest_prefetch_receipt()
             assert receipt is not None
-            self.assertEqual(receipt["rendering"]["rendered_count"], 1)
-            self.assertEqual(receipt["rendering"]["rendered_block_count"], 1)
+            assert_fields(self, receipt, "rendering", rendered_count=1, rendered_block_count=1)
             self.assertEqual([item["record_id"] for item in receipt["rendering"]["rendered_records"]], [record["record_id"]])
             self.assertNotIn("consolidation", json.dumps(receipt))
             self.assertNotIn("OMH wraps Hermes", json.dumps(receipt))

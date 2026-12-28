@@ -1118,8 +1118,7 @@ class ContractTests(unittest.TestCase):
         verdict = _gate(safety_preflight_request=_BROAD_WRITE_REQUEST, run_id="")
         gate, _ = split_handoff_safety_contract(verdict)
         self.assertTrue(gate["dispatchable"])
-        self.assertEqual(gate["action_risk"]["decision"], "ask")
-        self.assertEqual(gate["action_risk"]["enforcement"], "declared_not_enforced")
+        assert_fields(self, gate, "action_risk", decision="ask", enforcement="declared_not_enforced")
         self.assertEqual(gate["action_risk"]["blocked_by"], RISK_CONSENT_BLOCKER)
         self.assertEqual(validate_action_gate_verdict(gate), [])
 

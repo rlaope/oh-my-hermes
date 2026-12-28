@@ -10,6 +10,7 @@ console errors.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 from pathlib import Path
 import unittest
 
@@ -91,14 +92,11 @@ class PlayableCheckTests(unittest.TestCase):
         content = _unwrapped(_reference(PLAYABLE))
         for token in ("**Boots.**", "**Answers input.**", "**Keeps running.**", "**Clean console.**"):
             self.assertIn(token, content)
-        self.assertIn("not blank and not a single flat colour", content)
-        self.assertIn("Background-only animation", content)
-        self.assertIn("zero errors across boot and the input", content)
-        self.assertIn("is BLOCK, not PASS", content)
-        self.assertIn("never passes a check", content)
-        self.assertIn("environment: no_webgl", content)
-        self.assertIn("not judged as a blank frame", content)
-        self.assertIn("| check | capture path | verdict |", content)
+        assert_contains(self, content,
+            "not blank and not a single flat colour", "Background-only animation",
+            "zero errors across boot and the input", "is BLOCK, not PASS", "never passes a check",
+            "environment: no_webgl", "not judged as a blank frame", "| check | capture path | verdict |",
+        )
 
 
 if __name__ == "__main__":

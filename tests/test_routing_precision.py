@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 import unittest
 
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _cli_harness import run_cli
 from omh.quality.routing_precision import build_routing_precision_demo, routing_precision_errors
 from omh.routing import recommend as recommend_module
@@ -14,8 +15,7 @@ class RoutingPrecisionTests(unittest.TestCase):
     def test_routing_precision_demo_checks_negative_controls(self) -> None:
         payload = build_routing_precision_demo(source="discord")
 
-        self.assertEqual(payload["schema_version"], "routing_precision/v1")
-        self.assertEqual(payload["source"], "discord")
+        assert_fields(self, payload, schema_version="routing_precision/v1", source="discord")
         self.assertTrue(payload["summary"]["all_passing"])
         # The two reviewed pins for the routing corpus totals: these literals
         # and `expected=` in src/maintenance/drift.py. Every other count
@@ -24,17 +24,14 @@ class RoutingPrecisionTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["passing_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_case_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_passing_count"], payload["summary"]["case_count"])
-        self.assertEqual(payload["summary"]["direct_answer_count"], 391)
-        self.assertEqual(payload["summary"]["file_lookup_count"], 21)
-        self.assertEqual(payload["summary"]["overroute_count"], 0)
-        self.assertEqual(payload["summary"]["catalog_picker_count"], 0)
-        self.assertEqual(payload["summary"]["generic_ack_count"], 0)
-        self.assertEqual(payload["summary"]["intervention_case_count"], 1606)
+        assert_fields(self, payload, "summary",
+            direct_answer_count=391, file_lookup_count=21, overroute_count=0, catalog_picker_count=0,
+            generic_ack_count=0, intervention_case_count=1606,
+        )
         self.assertEqual(
             payload["summary"]["intervention_passing_count"], payload["summary"]["intervention_case_count"]
         )
-        self.assertEqual(payload["summary"]["missed_intervention_count"], 0)
-        self.assertEqual(payload["summary"]["intervention_generic_ack_count"], 0)
+        assert_fields(self, payload, "summary", missed_intervention_count=0, intervention_generic_ack_count=0)
         self.assertEqual(
             payload["summary"]["total_case_count"],
             payload["summary"]["case_count"] + payload["summary"]["intervention_case_count"],
@@ -297,8 +294,7 @@ class RoutingPrecisionTests(unittest.TestCase):
 
         board = next(item for item in recommendations if item["skill"] == "running-work-board")
         self.assertLess(board["score"], 8)
-        self.assertNotIn("trigger:models", board["matched"])
-        self.assertNotIn("trigger:work", board["matched"])
+        assert_excludes_at(self, board, ("matched",), "trigger:models", "trigger:work")
 
     def test_routing_precision_cli_outputs_summary_and_json(self) -> None:
         status, stdout, stderr = run_cli(["demo", "routing-precision", "--summary"], output_json=False)
@@ -310,10 +306,9 @@ class RoutingPrecisionTests(unittest.TestCase):
         negatives, interventions = summary["case_count"], summary["intervention_case_count"]
         self.assertIn(f"{negatives}/{negatives} negative-control cases passing", stdout)
         self.assertIn(f"Interventions: {interventions}/{interventions} expected workflow cases passing", stdout)
-        self.assertIn("overroutes: 0", stdout)
-        self.assertIn("catalog pickers: 0", stdout)
-        self.assertIn("generic ack: 0", stdout)
-        self.assertIn("missed interventions: 0", stdout)
+        assert_contains(self, stdout,
+            "overroutes: 0", "catalog pickers: 0", "generic ack: 0", "missed interventions: 0",
+        )
         self.assertIn(
             "Repo file lookup stays direct: ok; "
             "route=fallback -> answering as a file or text lookup",
@@ -324,8 +319,7 @@ class RoutingPrecisionTests(unittest.TestCase):
             "agent-ops-review -> refreshing agent operations status",
             stdout,
         )
-        self.assertNotIn("(`answer_file_lookup`)", stdout)
-        self.assertNotIn("(`refresh_agent_ops_status`)", stdout)
+        assert_excludes(self, stdout, "(`answer_file_lookup`)", "(`refresh_agent_ops_status`)")
 
         status, stdout, stderr = run_cli(["demo", "routing-precision", "--json"], output_json=False)
 

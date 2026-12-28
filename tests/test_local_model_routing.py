@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 import os
 import sys
 import unittest
@@ -59,8 +60,7 @@ class Qwen3InstructProfileTests(unittest.TestCase):
         ):
             with self.subTest(model=model):
                 profile = local_model_profile(model)
-                self.assertTrue(profile["supports_reasoning_effort"])
-                self.assertTrue(profile["preserve_thinking"])
+                assert_each_field(self.assertTrue, profile, "supports_reasoning_effort", "preserve_thinking")
                 self.assertIn("--reasoning-parser", engine_launch_recipes(model)["vllm"])
         coder = local_model_profile("Qwen/Qwen3-Coder-30B-A3B-Instruct")
         self.assertEqual(coder["recommended_sampling"]["non_thinking"]["temperature"], 0.2)
@@ -95,8 +95,7 @@ class Ministral3InstructProfileTests(unittest.TestCase):
             with self.subTest(model=model):
                 profile = local_model_profile(model)
                 self.assertEqual(profile["family"], "mistral")
-                self.assertFalse(profile["supports_reasoning_effort"])
-                self.assertFalse(profile["preserve_thinking"])
+                assert_each_field(self.assertFalse, profile, "supports_reasoning_effort", "preserve_thinking")
                 recipe = engine_launch_recipes(model)["vllm"]
                 self.assertIn("--tool-call-parser mistral", recipe)
                 self.assertNotIn("--reasoning-parser", recipe)
@@ -117,7 +116,6 @@ class Ministral3InstructProfileTests(unittest.TestCase):
         ):
             with self.subTest(model=model):
                 profile = local_model_profile(model)
-                self.assertEqual(profile["family"], "generic")
-                self.assertEqual(profile["recommended_sampling"], {})
+                assert_fields(self, profile, family="generic", recommended_sampling={})
         mistral = local_model_profile("mistral:7b")
         self.assertEqual(mistral["recommended_sampling"]["non_thinking"]["temperature"], 0.2)

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_contains_at, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -312,8 +312,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertFalse(captured["result"]["isError"])
             payload = captured["result"]["structuredContent"]["payload"]
             self.assertEqual(payload["capture_status"], "remembered")
-            self.assertTrue(payload["captured"])
-            self.assertTrue(payload["auto_approved"])
+            assert_each_field(self.assertTrue, payload, "captured", "auto_approved")
             assert_fields(self, payload, admission_mode="auto-safe", safety_status="safe")
             self.assertTrue(payload["record_id"])
             self.assertEqual(payload["claim_boundary"], MEMORY_CAPTURE_CLAIM_BOUNDARY)
@@ -452,8 +451,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertFalse(read_new["result"]["isError"])
             read_payload = read_new["result"]["structuredContent"]["payload"]
             self.assertEqual(read_payload["mode"], "record")
-            self.assertTrue(read_payload["found"])
-            self.assertTrue(read_payload["eligible"])
+            assert_each_field(self.assertTrue, read_payload, "found", "eligible")
             self.assertEqual(read_payload["record"]["record_id"], new_id)
             self.assertEqual(read_payload["record"]["subject"], "sidebar-layout")
             self.assertEqual(read_payload["history_count"], 1)
@@ -788,8 +786,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             # Eligible block returns full value.
             read_ok = _call_mcp_tool(paths, "omh_memory_read", {"block_label": "project_rules"})["result"]["structuredContent"]["payload"]
             self.assertEqual(read_ok["mode"], "block")
-            self.assertTrue(read_ok["found"])
-            self.assertTrue(read_ok["eligible"])
+            assert_each_field(self.assertTrue, read_ok, "found", "eligible")
             self.assertEqual(read_ok["block"]["value"], "Always run pytest before merging.")
 
             # Ineligible block withholds value.
@@ -814,13 +811,10 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertFalse(status_resp["result"]["isError"])
             status_payload = status_resp["result"]["structuredContent"]["payload"]
             assert_fields(self, status_payload, health="healthy", admission_mode="review-first")
-            self.assertEqual(status_payload["counts"]["approved_records"], 2)
-            self.assertEqual(status_payload["counts"]["pending_review"], 1)
-            self.assertEqual(status_payload["counts"]["blocks"], 2)
-            self.assertEqual(status_payload["counts"]["system_blocks"], 1)
-            self.assertEqual(status_payload["counts"]["reference_blocks"], 1)
-            self.assertEqual(status_payload["counts"]["archived"], 1)
-            self.assertEqual(status_payload["counts"]["archived_tier"], 1)
+            assert_fields(self, status_payload, "counts",
+                approved_records=2, pending_review=1, blocks=2, system_blocks=1, reference_blocks=1,
+                archived=1, archived_tier=1,
+            )
             self.assertIn("recall_mode", status_payload["recall_settings"])
             self.assertEqual(status_payload["project_identity"]["state"], "resolved")
             self.assertEqual(status_payload["claim_boundary"], MEMORY_STATUS_CLAIM_BOUNDARY)

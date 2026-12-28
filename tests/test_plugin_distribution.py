@@ -20,7 +20,7 @@ from unittest import mock
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_path, temporary_root
 from _installed_home import InstalledHomeTests
 from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli, turn_omh_on
@@ -399,8 +399,7 @@ class PluginHermesAdmissionTests(unittest.TestCase):
             ), encoding="utf-8")
             observation = observe_real_loader_registration(bundle)
         self.assertTrue(observation["observed"], observation)
-        self.assertFalse(observation["ok"])
-        self.assertFalse(observation["enabled"])
+        assert_each_field(self.assertFalse, observation, "ok", "enabled")
         assert_fields(self, observation, registered_tools=[], registered_hooks=[])
         self.assertIn(">=999.0.0", observation["error"])
         self.assertIn(running, observation["error"])
@@ -545,8 +544,7 @@ class PluginDistributionTests(unittest.TestCase):
                 runner=runner,
             )
 
-            self.assertTrue(observation["observed"])
-            self.assertTrue(observation["ok"])
+            assert_each_field(self.assertTrue, observation, "observed", "ok")
             self.assertEqual(observation["registered_tools"], list(PROVIDED_TOOLS))
             self.assertEqual(observation["registered_hooks"], list(PROVIDED_HOOKS))
             self.assertEqual(seen["timeout_seconds"], 120)
@@ -1017,8 +1015,7 @@ print(json.dumps(observed, ensure_ascii=False))
             plugin = payload["plugin_distribution"]
             plugin_dir = hermes_home / "plugins" / "omh"
             self.assertEqual(plugin["schema_version"], "plugin_distribution/v1")
-            self.assertTrue(plugin["observed"])
-            self.assertTrue(plugin["requires_hermes_plugin_enable"])
+            assert_each_field(self.assertTrue, plugin, "observed", "requires_hermes_plugin_enable")
             self.assertTrue((plugin_dir / "plugin.yaml").exists())
             self.assertTrue((plugin_dir / ".omh-plugin-manifest.json").exists())
             # The Hermes Desktop half is copied with the bundle and hashed
@@ -1452,8 +1449,7 @@ print(json.dumps(observed, ensure_ascii=False))
                 is_first_turn=True,
             )
             self.assertIsNotNone(child_warning)
-            self.assertIn("Unknown role 'nope'", child_warning["context"])
-            self.assertIn("planner", child_warning["context"])
+            assert_contains_at(self, child_warning, ("context",), "Unknown role 'nope'", "planner")
 
             tool_checkpoint = ctx.hooks["pre_tool_call"](
                 tool_name="image_generate",
@@ -1491,8 +1487,7 @@ print(json.dumps(observed, ensure_ascii=False))
                 "omh_capabilities", "Native bridge status context", "Pattern cards:", "Common cues:", "Tools:",
             )
             assert_fields(self, context_brief, schema_version="omh_context_brief/v1", source="pre_llm_call")
-            self.assertEqual(context_brief["message"]["raw_prompt_stored"], False)
-            self.assertEqual(context_brief["message"]["raw_prompt_echoed"], False)
+            assert_fields(self, context_brief, "message", raw_prompt_stored=False, raw_prompt_echoed=False)
             self.assertNotIn("this raw prompt should not leak", context)
             self.assertNotIn("this raw prompt should not leak", json.dumps(context_brief, sort_keys=True))
 
@@ -1740,8 +1735,7 @@ class PluginReinstallSafetyTests(InstalledHomeTests):
         installed_at = self._age_manifest()
         before = (self.target / "__init__.py").stat()
         result = install_plugin_bundle(self.paths)
-        self.assertFalse(result["changed"])
-        self.assertFalse(result["bundle_files_changed"])
+        assert_each_field(self.assertFalse, result, "changed", "bundle_files_changed")
         manifest = json.loads((self.target / PLUGIN_MANAGED_MANIFEST).read_text(encoding="utf-8"))
         self.assertEqual(manifest["installed_at"], installed_at)
         self.assertEqual((self.target / "__init__.py").stat().st_ino, before.st_ino)

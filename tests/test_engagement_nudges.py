@@ -18,6 +18,7 @@ failure in whichever test ran next.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
 import json
 import unittest
 from itertools import count
@@ -121,9 +122,7 @@ class PlanNudgeTests(EngagementNudgeTestCase):
         fired = self.nudged("write_file", "s1", PLAN_NUDGE_FILE_MUTATION_THRESHOLD)
         self.assertEqual(fired[-1], True)
         text = self.fire("write_file", "s1")[0] or ""
-        self.assertIn("[OMH plan todo]", text)
-        self.assertIn("omh_todo", text)
-        self.assertIn("declarations, never execution evidence", text)
+        assert_contains(self, text, "[OMH plan todo]", "omh_todo", "declarations, never execution evidence")
 
     def test_a_session_one_call_under_the_threshold_is_not_nudged(self) -> None:
         # The pinned negative for the threshold itself. Two mutations is an
@@ -175,9 +174,7 @@ class DelegationNudgeTests(EngagementNudgeTestCase):
         fired = self.nudged("read_file", "s1", DELEGATION_NUDGE_DIRECT_READ_THRESHOLD)
         self.assertEqual(fired[-1], True)
         text = self.fire("read_file", "s1")[0] or ""
-        self.assertIn("[OMH delegation]", text)
-        self.assertIn("omh_delegate_route", text)
-        self.assertIn("delegate_task", text)
+        assert_contains(self, text, "[OMH delegation]", "omh_delegate_route", "delegate_task")
 
     def test_a_session_one_call_under_the_threshold_is_not_nudged(self) -> None:
         fired = self.nudged("search_files", "s1", DELEGATION_NUDGE_DIRECT_READ_THRESHOLD - 1)
@@ -296,8 +293,7 @@ class NudgeRidesTheToolResultTests(EngagementNudgeTestCase):
         self.assertIsNotNone(carried)
         assert carried is not None
         parsed = json.loads(carried)
-        self.assertEqual(parsed["ok"], True)
-        self.assertEqual(parsed["path"], "a.py")
+        assert_fields(self, parsed, ok=True, path="a.py")
         self.assertIn("[OMH plan todo]", parsed[ENGAGEMENT_NUDGE_KEY])
 
     def test_a_plain_text_read_result_is_appended_to(self) -> None:

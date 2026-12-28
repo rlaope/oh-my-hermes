@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_domain_intelligence_store
@@ -83,8 +84,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             review_path = _files(root, "reviews")[-1]
             _write(review_path, {**retired["review"], "reviewed_at": "not-a-time"})
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["retired_profiles"], 0)
-            self.assertEqual(status["counts"]["reviews"], 1)
+            assert_fields(self, status, "counts", retired_profiles=0, reviews=1)
 
     @requires_domain_intelligence_store
     def test_active_profile_requires_three_way_approved_candidate_lineage(self) -> None:
@@ -100,8 +100,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             listing = list_domain_profiles(paths)
             self.assertEqual(listing["profiles"], [])
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["active_profiles"], 0)
-            self.assertEqual(status["counts"]["reviews"], 0)
+            assert_fields(self, status, "counts", active_profiles=0, reviews=0)
 
     @requires_domain_intelligence_store
     def test_active_profile_revision_and_base_revision_must_form_a_chain(self) -> None:
@@ -180,8 +179,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
 
                 self.assertEqual(list_domain_profiles(paths)["profiles"], [])
                 status = build_domain_status(paths)
-                self.assertEqual(status["counts"]["active_profiles"], 0)
-                self.assertEqual(status["counts"]["reviews"], 0)
+                assert_fields(self, status, "counts", active_profiles=0, reviews=0)
 
     @requires_domain_intelligence_store
     def test_retired_profile_requires_complete_multirevision_approved_chain(self) -> None:
@@ -251,8 +249,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             listing = list_domain_profiles(paths, include_retired=True)
             self.assertEqual(listing["profiles"], [])
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["retired_profiles"], 0)
-            self.assertEqual(status["counts"]["reviews"], 0)
+            assert_fields(self, status, "counts", retired_profiles=0, reviews=0)
 
     @requires_domain_intelligence_store
     def test_profile_reviews_bind_candidate_and_retirement_has_no_candidate(self) -> None:
@@ -264,8 +261,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             _write(review_path, forged)
 
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["active_profiles"], 0)
-            self.assertEqual(status["counts"]["reviews"], 0)
+            assert_fields(self, status, "counts", active_profiles=0, reviews=0)
 
             _write(review_path, approved["review"])
             retired = retire_domain_profile(
@@ -278,8 +274,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             retired_review_path = _files(root, "reviews")[-1]
             _write(retired_review_path, {**retired["review"], "candidate_id": candidate["candidate_id"]})
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["retired_profiles"], 0)
-            self.assertEqual(status["counts"]["reviews"], 1)
+            assert_fields(self, status, "counts", retired_profiles=0, reviews=1)
 
     @requires_domain_intelligence_store
     def test_unknown_top_level_fields_fail_closed_for_every_artifact_kind(self) -> None:
@@ -299,8 +294,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             _write(profile_path, approved["profile"])
             _write(review_path, {**approved["review"], "unexpected": "accepted"})
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["active_profiles"], 0)
-            self.assertEqual(status["counts"]["reviews"], 0)
+            assert_fields(self, status, "counts", active_profiles=0, reviews=0)
 
     @requires_domain_intelligence_store
     def test_orphan_and_unpaired_reviews_do_not_count(self) -> None:
@@ -335,8 +329,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             )
 
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["reviews"], 1)
-            self.assertEqual(status["counts"]["malformed_artifacts"], 2)
+            assert_fields(self, status, "counts", reviews=1, malformed_artifacts=2)
 
     @requires_domain_intelligence_store
     def test_domain_ids_and_nested_values_must_be_canonical_typed_values(self) -> None:
@@ -802,10 +795,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             )
 
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["malformed_artifacts"], 0)
-            self.assertEqual(status["counts"]["reviews"], 3)
-            self.assertEqual(status["counts"]["retired_profiles"], 1)
-            self.assertEqual(status["counts"]["rejected_candidates"], 1)
+            assert_fields(self, status, "counts",
+                malformed_artifacts=0, reviews=3, retired_profiles=1, rejected_candidates=1,
+            )
 
 
 if __name__ == "__main__":

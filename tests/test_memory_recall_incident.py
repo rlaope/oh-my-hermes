@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 import hashlib
 import json
 from collections.abc import Mapping
@@ -241,8 +242,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
         self.assertEqual(result['stage'], 'rendered_delivery_not_observed')
         self.assertEqual(result['last_proven_stage'], 'rendered')
         self.assertEqual(result['evidence_basis'], 'live_prefetch_receipt')
-        self.assertIsNone(result['delivery_observed'])
-        self.assertIsNone(result['model_use_observed'])
+        assert_each_field(self.assertIsNone, result, 'delivery_observed', 'model_use_observed')
         _, omitted = self.selected_not_rendered()
         result = api.build_memory_recall_incident(self.paths, api.RecallIncidentRequest(
             record_id=omitted, session_id=SESSION, query=RELEASE_QUERY))
@@ -311,8 +311,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
                 self.assertEqual(result['evidence_surfaces']['live_prefetch_receipt'],
                                  {'status': 'observed', 'basis': 'canonical_1452_receipt_bound'})
                 self.assertEqual(result['configuration_identity']['receipt_id'], receipt['receipt_id'])
-                self.assertIsNone(result['delivery_observed'])
-                self.assertIsNone(result['model_use_observed'])
+                assert_each_field(self.assertIsNone, result, 'delivery_observed', 'model_use_observed')
 
     def test_receipt_absence_is_not_nondelivery(self) -> None:
         # Given selected memory but no record-bound live evidence.
@@ -324,8 +323,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
                 # When
                 result = api.build_memory_recall_incident(self.paths, request)
                 # Then
-                self.assertEqual(result['stage'], 'unresolved')
-                self.assertEqual(result['last_proven_stage'], 'selected')
+                assert_fields(self, result, stage='unresolved', last_proven_stage='selected')
                 self.assertEqual(result['evidence_surfaces']['canonical_recall_pack']['status'], 'observed')
                 self.assertEqual(result['evidence_surfaces']['live_prefetch_receipt']['status'], 'unavailable')
                 self.assertEqual(result['evidence_surfaces']['host_delivery']['status'], 'unavailable')
@@ -409,8 +407,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
         self.assertEqual(result['stage'], 'selected_not_rendered')
         self.assertEqual(result['fault_domain'], 'provider')
         self.assertEqual(result['evidence_basis'], 'live_prefetch_receipt')
-        self.assertFalse(result['omh_correction_proposed'])
-        self.assertFalse(result['authorizes_mutation'])
+        assert_each_field(self.assertFalse, result, 'omh_correction_proposed', 'authorizes_mutation')
         self.assertEqual(result['remediation']['action'], 'inspect_provider_rendering')
         # An aggregate count beside the receipt still proves nothing about delivery.
         result = api.build_memory_recall_incident(self.paths, api.RecallIncidentRequest(
@@ -435,8 +432,7 @@ class MemoryRecallIncidentTests(unittest.TestCase):
         self.assertEqual(bound['configuration_identity']['receipt_id'], receipt['receipt_id'])
         self.assertEqual(bound['configuration_identity']['receipt_configuration_id'], receipt['configuration_id'])
         self.assertNotIn(other['record_id'], json.dumps(bound))
-        self.assertIsNone(bound['delivery_observed'])
-        self.assertIsNone(bound['model_use_observed'])
+        assert_each_field(self.assertIsNone, bound, 'delivery_observed', 'model_use_observed')
         # The explicit user-global lens is covered by the same live allowlist.
         global_bound = api.build_memory_recall_incident(self.paths, api.RecallIncidentRequest(
             record_id=other['record_id'], session_id=SESSION, scope_kind='user-global', scope_ref='default'))

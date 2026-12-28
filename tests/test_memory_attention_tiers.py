@@ -19,6 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import run_cli
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
@@ -227,8 +228,7 @@ class AttentionTierOrderTests(unittest.TestCase):
             pack = build_project_memory_recall_pack(paths, "deploys", now=_NOW)
 
             self.assertEqual(validate_project_memory_recall_pack(pack), [])
-            self.assertEqual(pack["attention"]["active_included"], 1)
-            self.assertEqual(pack["attention"]["reference_included"], 1)
+            assert_fields(self, pack, "attention", active_included=1, reference_included=1)
             self.assertIn("reference-tier record(s) are included", pack["attention"]["detail"])
             self.assertEqual({item["attention_tier"] for item in pack["included_records"]}, {"active", "reference"})
 
@@ -384,8 +384,7 @@ class AttentionTierGuardTests(unittest.TestCase):
             report = build_memory_attention_change(paths, record["record_id"], tier="active", now=_NOW)
 
             self.assertFalse(report["eligible"])
-            self.assertEqual(report["reason_code"], "tier_unchanged")
-            self.assertEqual(report["current_tier"], "active")
+            assert_fields(self, report, reason_code="tier_unchanged", current_tier="active")
             with self.assertRaises(ValueError):
                 apply_memory_attention_change(paths, record["record_id"], tier="active", now=_NOW)
             self.assertEqual(read_memory_attention_journal(paths), [])
@@ -430,8 +429,7 @@ class AttentionTierLifecycleTests(unittest.TestCase):
             live = _read_record(paths, record["record_id"])
             self.assertEqual(live["revision"], 2)
             self.assertEqual(record_attention_tier(live), "reference")
-            self.assertEqual(live["attention"]["reason"], "background context")
-            self.assertEqual(live["attention"]["previous_tier"], "active")
+            assert_fields(self, live, "attention", reason="background context", previous_tier="active")
 
     def test_tier_survives_retire_restore_reapprove(self) -> None:
         with temporary_omh_workspace(resolve_paths) as (home, paths):

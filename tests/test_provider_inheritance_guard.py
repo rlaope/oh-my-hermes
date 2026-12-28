@@ -14,6 +14,7 @@ only what is known wrong, and says who could serve the model instead.
 
 from __future__ import annotations
 
+from _assertions import assert_contains_at, assert_fields
 from _fixture_files import write_json_fixture
 import json
 import tempfile
@@ -66,8 +67,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         self._entitlements({"og": "gateway", "openai-codex": "openai-codex"})
         result = self._call(action="set", model="claude-fable-5-1", reasoning_effort="high")
         self.assertEqual(result["status"], "error")
-        self.assertIn("openai-codex", result["error"])
-        self.assertIn("does not serve it", result["error"])
+        assert_contains_at(self, result, ("error",), "openai-codex", "does not serve it")
         self.assertEqual(result["inherited_provider"], "openai-codex")
         # The refusal is only half the help; the answer is the other half.
         self.assertEqual(result["providers_serving_alias"], ["og"])
@@ -81,8 +81,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         # the install the incident happened on.
         self._session_on("openai-codex")
         result = self._call(action="set", model="claude-fable-5-1")
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["providers_serving_alias"], [])
+        assert_fields(self, result, status="error", providers_serving_alias=[])
         self.assertIn("routing/model-providers.json", result["error"])
 
     def test_an_explicit_provider_is_never_second_guessed(self) -> None:
@@ -447,8 +446,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("anthropic", plan=True, key=True, gemini_route="plan", anthropic=False)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["applied"]["alias"], "gemini-4-argon")
-        self.assertEqual(result["applied"]["provider"], "gemini")
+        assert_fields(self, result, "applied", alias="gemini-4-argon", provider="gemini")
         self.assertNotIn("gemini_route_notice", result)
 
     def test_an_excluded_key_has_its_own_notice(self) -> None:
@@ -492,8 +490,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("google-ai-ultra", plan=True, key=True)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["applied"]["alias"], "gemini-4-argon")
-        self.assertEqual(result["applied"]["provider"], "gemini")
+        assert_fields(self, result, "applied", alias="gemini-4-argon", provider="gemini")
 
     def test_a_plan_session_with_an_argon_head_and_no_key_skips_it(self) -> None:
         # With no Gemini API key nothing linked serves Argon, so it sorts
@@ -502,8 +499,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("google-ai-ultra", plan=True, key=False)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["applied"]["alias"], "claude-opus-5-6")
-        self.assertEqual(result["applied"]["provider"], "anthropic")
+        assert_fields(self, result, "applied", alias="claude-opus-5-6", provider="anthropic")
         self.assertEqual([entry["alias"] for entry in result["fallback_candidates"]][:1], ["gemini-4-argon"])
 
     def test_a_plan_session_with_an_argon_head_and_only_the_plan_refuses(self) -> None:

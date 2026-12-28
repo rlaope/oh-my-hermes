@@ -17,6 +17,7 @@ the moment it is written down, whether or not anything has imported it yet.
 
 from __future__ import annotations
 
+from _assertions import assert_contains_at, assert_excludes, assert_fields
 import ast
 import re
 import unittest
@@ -403,10 +404,9 @@ class LiveWorkerRuleTests(unittest.TestCase):
 
     def test_the_reason_names_the_marker_and_refuses_the_liveness_claim(self) -> None:
         plan = recovery_plan({"unit_id": "core", "failure_kind": "crash"}, inflight=[live_marker()])
-        self.assertIn("unit core", plan["reason"])
-        self.assertIn("fanout fan-1", plan["reason"])
-        self.assertIn("2026-09-11T04:00:00Z", plan["reason"])
-        self.assertIn("presence is not liveness", plan["reason"])
+        assert_contains_at(self, plan, ("reason",),
+            "unit core", "fanout fan-1", "2026-09-11T04:00:00Z", "presence is not liveness",
+        )
 
     def test_a_different_unit_sharing_the_worktree_is_the_same_scope(self) -> None:
         plan = recovery_plan(
@@ -530,8 +530,7 @@ class CooldownAdvisoryTests(unittest.TestCase):
             )
             cooldown = spawn_cooldown(paths, "codex")
             self.assertIsNotNone(cooldown)
-            self.assertEqual(cooldown["account_tag"], "codex:11aa22bb")
-            self.assertEqual(cooldown["reset_text"], "6:10pm (Asia/Seoul)")
+            assert_fields(self, cooldown, account_tag="codex:11aa22bb", reset_text="6:10pm (Asia/Seoul)")
             self.assertIn("under account codex:11aa22bb", cooldown["reason"])
             self.assertIn("resets 6:10pm (Asia/Seoul)", cooldown["reason"])
 
@@ -541,8 +540,7 @@ class CooldownAdvisoryTests(unittest.TestCase):
             self._signal(paths, {"last_limit_shaped_at": utc_now(), "pattern_label": "usage_limit"})
             cooldown = spawn_cooldown(paths, "codex")
             self.assertIsNotNone(cooldown)
-            self.assertNotIn("account_tag", cooldown)
-            self.assertNotIn("reset_text", cooldown)
+            assert_excludes(self, cooldown, "account_tag", "reset_text")
             self.assertNotIn("under account", cooldown["reason"])
 
 

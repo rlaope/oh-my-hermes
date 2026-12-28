@@ -21,6 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.awareness import (  # noqa: E402
@@ -200,8 +201,7 @@ class RouteHintSurfaceTests(unittest.TestCase):
 
         rungs = payload["route_question_answerers"]
         self.assertEqual([rung["answerer"] for rung in rungs], ["jev_plugin", "main_model", "none"])
-        self.assertEqual(rungs[0]["status"], "installed")
-        self.assertEqual(rungs[0]["tools"], ["jev_decide"])
+        assert_fields(self, rungs, 0, status="installed", tools=["jev_decide"])
 
 
 class InjectedTextIsUnchangedTests(unittest.TestCase):
@@ -277,8 +277,7 @@ class InjectedTextIsUnchangedTests(unittest.TestCase):
                 )
 
                 self.assertNotIn(JEV_TOOL_PREFIX, context)
-                self.assertNotIn("nerve_", context)
-                self.assertNotIn("route_question", context)
+                assert_excludes(self, context, "nerve_", "route_question")
 
     def test_the_pre_llm_hook_names_no_jev_tool_on_an_undecidable_turn(self) -> None:
         from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
@@ -354,10 +353,9 @@ class AnswererLadderTests(unittest.TestCase):
             self._install_jev_plugin(hermes)
             ladder = answerer_ladder(hermes, omh)
 
-        self.assertEqual(ladder[0]["answerer"], "jev_plugin")
-        self.assertEqual(ladder[0]["status"], "installed")
-        self.assertEqual(ladder[0]["tools"], ["jev_decide"])
-        self.assertEqual(ladder[0]["plugins"], ["hermes-jev"])
+        assert_fields(self, ladder, 0,
+            answerer="jev_plugin", status="installed", tools=["jev_decide"], plugins=["hermes-jev"],
+        )
 
     def _assert_jev_status(self, config: str, expected: str) -> None:
         with TemporaryDirectory() as tmp:
@@ -457,10 +455,9 @@ class AnswererLadderTests(unittest.TestCase):
             record_tool_call("nerve_decide", omh_home=str(omh))
             observed = answerer_ladder(hermes, omh)
 
-        self.assertEqual(installed[0]["answerer"], "jev_plugin")
-        self.assertEqual(installed[0]["status"], "installed")
-        self.assertEqual(installed[0]["plugins"], ["nerve"])
-        self.assertEqual(installed[0]["tools"], ["nerve_decide"])
+        assert_fields(self, installed, 0,
+            answerer="jev_plugin", status="installed", plugins=["nerve"], tools=["nerve_decide"],
+        )
         self.assertEqual(enabled[0]["status"], "enabled")
         self.assertEqual(observed[0]["status"], "observed")
 

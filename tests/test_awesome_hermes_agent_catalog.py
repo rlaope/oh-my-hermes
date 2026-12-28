@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from omh.catalogs.awesome_hermes_agent import (
     AwesomeHermesItem,
@@ -536,15 +537,13 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
     def test_plugin_filter_returns_only_plugin_section_coverage(self) -> None:
         payload = awesome_hermes_coverage_payload(subsection=PLUGIN_SUBSECTION)
 
-        self.assertEqual(payload["schema_version"], "awesome_hermes_agent_coverage/v1")
-        self.assertEqual(payload["item_count"], 35)
+        assert_fields(self, payload, schema_version="awesome_hermes_agent_coverage/v1", item_count=35)
         items = payload["items"]
         self.assertIsInstance(items, list)
         self.assertTrue(items)
         for item in items:
             self.assertEqual(item["subsection"], PLUGIN_SUBSECTION)
-            self.assertIn("coverage_status", item)
-            self.assertIn("omh_surfaces", item)
+            assert_contains(self, item, "coverage_status", "omh_surfaces")
 
     def test_skill_scout_contract_names_runtime_coverage_statuses(self) -> None:
         statuses = {item.status for item in awesome_hermes_coverage()}
@@ -556,8 +555,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             + Path("skills/omh-skill-scout/references/full-contract.md").read_text(encoding="utf-8")
         )
         self.assertIn("covered, partial, or missing_candidate coverage statuses", skill_scout)
-        self.assertNotIn("missing-candidate", skill_scout)
-        self.assertNotIn("external-reference", skill_scout)
+        assert_excludes(self, skill_scout, "missing-candidate", "external-reference")
 
     def test_ecosystem_cli_exposes_summary_list_and_inspect_surfaces(self) -> None:
         status, stdout, stderr = run_cli(["ecosystem", "awesome-hermes", "summary", "--json"])
@@ -565,8 +563,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
         summary = json.loads(stdout)
-        self.assertEqual(summary["item_count"], 216)
-        self.assertEqual(summary["plugin_count"], 35)
+        assert_fields(self, summary, item_count=216, plugin_count=35)
 
         status, stdout, stderr = run_cli(
             ["ecosystem", "awesome-hermes", "list", "--subsection", PLUGIN_SUBSECTION, "--json"]
@@ -579,8 +576,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
         self.assertEqual(listing["summary"]["item_count"], 35)
         self.assertEqual(listing["catalog_summary"]["item_count"], 216)
         self.assertEqual(listing["items"][0]["subsection"], PLUGIN_SUBSECTION)
-        self.assertIn("rule_set_version", listing["items"][0])
-        self.assertIn("matched_rule_id", listing["items"][0])
+        assert_contains_at(self, listing, ("items", 0), "rule_set_version", "matched_rule_id")
 
         status, stdout, stderr = run_cli(
             ["ecosystem", "awesome-hermes", "inspect", "hermes-live-discord-agent-plugin", "--json"]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 import unittest
 
@@ -22,8 +23,7 @@ class AgenticPlaybookTests(unittest.TestCase):
         )
 
         self.assertEqual(classification["schema_version"], AGENTIC_PLAYBOOK_SCHEMA_VERSION)
-        self.assertEqual(classification["decision"], "attach_playbook")
-        self.assertEqual(classification["confidence"], "high")
+        assert_fields(self, classification, decision="attach_playbook", confidence="high")
         self.assertIn("delegation_action_delegate", classification["reasons"])
         self.assertIn("selected_executor_profile", classification["source_contracts"])
         self.assertNotIn(message, json.dumps(classification))
@@ -49,8 +49,7 @@ class AgenticPlaybookTests(unittest.TestCase):
 
         classification = classify_agentic_playbook(message, route_payload=route_payload)
 
-        self.assertEqual(classification["decision"], "light_path")
-        self.assertEqual(classification["confidence"], "high")
+        assert_fields(self, classification, decision="light_path", confidence="high")
         self.assertIn("non_coding_troubleshooting", classification["anti_signals"])
         self.assertNotIn("clarification", classification)
 
@@ -60,8 +59,7 @@ class AgenticPlaybookTests(unittest.TestCase):
 
         classification = classify_agentic_playbook(message, route_payload=route_payload)
 
-        self.assertEqual(classification["decision"], "clarify")
-        self.assertEqual(classification["confidence"], "low")
+        assert_fields(self, classification, decision="clarify", confidence="low")
         self.assertIn("route_action_clarify", classification["source_contracts"])
         self.assertEqual(
             classification["clarification"],

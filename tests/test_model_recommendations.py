@@ -6,7 +6,7 @@ import re
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_fields
+from _assertions import assert_each_field, assert_excludes_at, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.coding.model_recommendations import (  # noqa: E402
@@ -275,8 +275,7 @@ class RecommendationCatalogTests(unittest.TestCase):
         self.assertEqual(MODEL_ROLES, (
             "brain", "implementation", "design_visual", "review", "docs", "research",
         ))
-        self.assertNotIn("main", catalog["categories"])
-        self.assertNotIn("x_platform_data", catalog["categories"])
+        assert_excludes_at(self, catalog, ("categories",), "main", "x_platform_data")
         self.assertEqual(set(catalog["role_suggestions"]), {"main"})
         self.assertEqual(set(catalog["domain_affinities"]), {"x_platform_data"})
 
@@ -520,8 +519,7 @@ class RecommendationResolverTests(unittest.TestCase):
             active_models=_ALL_ACTIVE[:-2],
         )
         assert_fields(self, route, status="choice_required", requested_model="grok-build-0.1")
-        self.assertIsNone(route["selected"])
-        self.assertIsNone(route["projection"])
+        assert_each_field(self.assertIsNone, route, "selected", "projection")
         self.assertEqual(route["available_chain"], ["claude-opus-5-6", "kimi-k3.1-pro"])
 
     def test_explicit_active_model_wins_over_editorial_chain(self) -> None:
@@ -555,13 +553,10 @@ class RecommendationResolverTests(unittest.TestCase):
                         route["schema_version"],
                         MODEL_RECOMMENDATION_RESOLUTION_SCHEMA_VERSION,
                     )
-                    self.assertEqual(route["status"], "owner_default")
-                    self.assertEqual(route["source"], "owner_default")
+                    assert_fields(self, route, status="owner_default", source="owner_default")
                     self.assertIn(route["status"], MODEL_RECOMMENDATION_STATUSES)
-                    self.assertIsNone(route["selected"])
-                    self.assertIsNone(route["projection"])
-                    self.assertTrue(route["setup_can_continue"])
-                    self.assertTrue(route["inactive_candidates"])
+                    assert_each_field(self.assertIsNone, route, "selected", "projection")
+                    assert_each_field(self.assertTrue, route, "setup_can_continue", "inactive_candidates")
 
     def test_only_confirmed_active_owner_compatible_models_are_eligible(self) -> None:
         models = (

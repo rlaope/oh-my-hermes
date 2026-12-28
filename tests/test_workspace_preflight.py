@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _fanout_fixtures import _git, _make_repo
 import _load_local_omh  # noqa: F401
@@ -320,8 +321,7 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
             self.assertEqual(report["blocking"], [CHECK_OBJECTS_PRESENT])
             self.assertEqual(workspace_preflight_unit_state(report), UNIT_STATE_DATA_MISSING)
             detail = str(_by_name(report)[CHECK_OBJECTS_PRESENT]["detail"])
-            self.assertIn("2 object(s)", detail)
-            self.assertIn("fetching them is not permitted here", detail)
+            assert_contains(self, detail, "2 object(s)", "fetching them is not permitted here")
 
     def test_a_partial_clone_with_every_object_present_still_passes(self) -> None:
         # A partial clone is not a failure. It is reported, and only an
@@ -337,8 +337,7 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
 
             self.assertTrue(report["ok"], report)
             detail = str(_by_name(report)[CHECK_OBJECTS_PRESENT]["detail"])
-            self.assertIn("partial clone", detail)
-            self.assertIn("no absent objects", detail)
+            assert_contains(self, detail, "partial clone", "no absent objects")
 
     def test_the_missing_object_scan_never_reaches_a_network(self) -> None:
         seen: list[list[str]] = []
@@ -347,8 +346,7 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
 
             def runner(argv, **kwargs):
                 seen.append(list(argv))
-                self.assertEqual(kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
-                self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+                assert_fields(self, kwargs, "env", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
                 if argv[:4] == ["git", "config", "--get", "extensions.partialClone"]:
                     return subprocess.CompletedProcess(argv, 0, "origin\n", "")
                 return subprocess.run(argv, **kwargs)

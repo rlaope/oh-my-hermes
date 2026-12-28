@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_contains_at, assert_each_field
 from _local_package import load_local_package
 from _watch_fixtures import _create_executions_db
 
@@ -225,19 +226,16 @@ class WatchRemediationTests(unittest.TestCase):
             self.assertEqual(packet["schema_version"], WATCH_REMEDIATION_SCHEMA)
             self.assertEqual(packet["state"], REMEDIATION_STATE_PREPARED)
             self.assertTrue(packet["prepared_only"])
-            self.assertFalse(packet["ticket_created"])
-            self.assertFalse(packet["dispatched"])
-            self.assertFalse(packet["merged"])
+            assert_each_field(self.assertFalse, packet, "ticket_created", "dispatched", "merged")
             self.assertEqual(packet["idempotency_key"], "watch-remediate:ops-bot:pr_watch_1:inc_42")
             self.assertEqual(packet["launch_hint"]["command"], "omh -w")
             self.assertIn("never claim a run from inferred or silent-green signals", packet["prompt"])
             self.assertEqual(packet["bound_intent"]["intent_id"], "intent-1")
             argv = packet["kanban_recipe"]["argv"]
-            self.assertIn("--workspace", argv)
-            self.assertIn("worktree", argv)
-            self.assertIn("--triage", argv)
-            self.assertIn("--idempotency-key", argv)
-            self.assertIn("watch-remediate:ops-bot:pr_watch_1:inc_42", argv)
+            assert_contains(self, argv,
+                "--workspace", "worktree", "--triage", "--idempotency-key",
+                "watch-remediate:ops-bot:pr_watch_1:inc_42",
+            )
 
     def test_idempotency_key_falls_back_to_execution_when_no_incident(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -393,8 +391,7 @@ class WatchRemediationTests(unittest.TestCase):
             self.assertEqual(captured["timeout"], 30)
             self.assertIn("--triage", captured["argv"])
             self.assertEqual(captured["argv"][captured["argv"].index("--project") + 1], "proj_1")
-            self.assertIn("--body-file", captured["argv"])
-            self.assertIn("-", captured["argv"])
+            assert_contains_at(self, captured, ("argv",), "--body-file", "-")
             for marker in GATEWAY_MARKERS:
                 self.assertNotIn(marker, captured["env"])
 

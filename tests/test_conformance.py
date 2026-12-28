@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
@@ -49,8 +49,7 @@ class ConformanceTests(unittest.TestCase):
             report = check_runtime_run(paths, run_id)
 
             self.assertEqual(report["claim_state"], "execution_observed")
-            self.assertIn("executor_dispatched", report["allowed_claims"])
-            self.assertIn("execution_observed", report["allowed_claims"])
+            assert_contains_at(self, report, ("allowed_claims",), "executor_dispatched", "execution_observed")
             self.assertIn("verification_observed", _blocked_claims(report))
             self.assertNotIn("review_observed", report["allowed_claims"])
 

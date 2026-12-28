@@ -9,7 +9,7 @@ label), liveness windows, and the read_omh_hud merge.
 """
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 import functools
 import hashlib
@@ -1540,8 +1540,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             omh_home=self.home,
         )["rows"][0]
 
-        self.assertTrue(row["cost_approximate"])
-        self.assertTrue(row["cost_override"])
+        assert_each_field(self.assertTrue, row, "cost_approximate", "cost_override")
         self.assertAlmostEqual(row["cost_usd"], 10.0)
 
     def test_solar_pro2_unrecorded_cost_is_approximated_at_list_price(self):
@@ -2419,8 +2418,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             include_usage_task=True,
         )
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"][0]
-        self.assertEqual(row["model_attestation"]["verdict"], "agreement")
-        self.assertEqual(row["model_attestation"]["answering"], "claude-fable-5-1")
+        assert_fields(self, row, "model_attestation", verdict="agreement", answering="claude-fable-5-1")
         self.assertEqual(row["tokens"], 13)
 
     def test_a_child_whose_only_call_is_auxiliary_has_no_answering_model(self):
@@ -2472,8 +2470,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         self.assertEqual(row["model"], "")
         self.assertEqual((row["alias"], row["category"]), ("", ""))
         self.assertEqual(row["model_attestation"]["basis"], "no_usage_observation")
-        self.assertTrue(row["cost_approximate"])
-        self.assertTrue(row["cost_override"])
+        assert_each_field(self.assertTrue, row, "cost_approximate", "cost_override")
         self.assertAlmostEqual(row["cost_usd"], (500 * 1.0 + 50 * 2.0) / 1_000_000)
 
     def test_an_empty_session_model_prices_like_the_answering_model_it_names(self):

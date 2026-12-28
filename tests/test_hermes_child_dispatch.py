@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_excludes_at, assert_fields
 import io
 import json
 import subprocess
@@ -277,8 +278,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertEqual(result.status, "completed")
         self.assertEqual((self.root / "prompt-seen").read_text(encoding="utf-8"), prompt)
         self.assertEqual(argv[:3], ["chat", "--query-file", "-"])
-        self.assertNotIn("--oneshot", argv)
-        self.assertNotIn("-z", argv)
+        assert_excludes(self, argv, "--oneshot", "-z")
         self.assertNotIn(prompt, json.dumps(argv))
 
     def test_real_fake_hermes_uses_secret_free_argv_and_reports_state_db_usage(self) -> None:
@@ -341,14 +341,12 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertNotIn("SECRET_TITLE_TEXT", repr(result.usage))
         self.assertEqual([item.status for item in observed], ["prepared", "running", "completed"])
         self.assertTrue(all(secret not in repr(item) for item in observed))
-        self.assertEqual(child_env["OMH_ISOLATED_HERMES_ROUTING"], "disabled")
-        self.assertEqual(child_env["OMH_ISOLATED_HERMES_MAX_DEPTH"], "1")
-        self.assertEqual(child_env["OMH_ISOLATED_HERMES_DEPTH"], "1")
-        self.assertEqual(child_env["HERMES_SAFE_MODE"], "1")
-        self.assertEqual(child_env["HERMES_IGNORE_USER_CONFIG"], "1")
-        self.assertEqual(child_env["HERMES_IGNORE_RULES"], "1")
-        self.assertNotIn("parent-123", child_env["OMH_ISOLATED_HERMES_PARENT"])
-        self.assertNotIn("child-456", child_env["OMH_ISOLATED_HERMES_PARENT"])
+        assert_fields(self, child_env,
+            OMH_ISOLATED_HERMES_ROUTING="disabled", OMH_ISOLATED_HERMES_MAX_DEPTH="1",
+            OMH_ISOLATED_HERMES_DEPTH="1", HERMES_SAFE_MODE="1", HERMES_IGNORE_USER_CONFIG="1",
+            HERMES_IGNORE_RULES="1",
+        )
+        assert_excludes_at(self, child_env, ("OMH_ISOLATED_HERMES_PARENT",), "parent-123", "child-456")
         self.assertTrue(result.cleanup_verified)
         isolated = json.loads((self.root / "isolated-paths.json").read_text(encoding="utf-8"))
         self.assertFalse(Path(isolated["HOME"]).exists())
@@ -483,8 +481,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertEqual(selected["COMMANDCODE_BASE_URL"], env["COMMANDCODE_BASE_URL"])
         self.assertNotIn("OPENAI_API_KEY", selected)
         other = child("openai")
-        self.assertNotIn("COMMANDCODE_API_KEY", other)
-        self.assertNotIn("COMMANDCODE_BASE_URL", other)
+        assert_excludes(self, other, "COMMANDCODE_API_KEY", "COMMANDCODE_BASE_URL")
 
     def test_missing_working_directory_is_blocked_by_preflight_before_any_spawn(self) -> None:
         # Provider auth is deliberately NOT preflighted (see
@@ -619,8 +616,7 @@ class HermesChildDispatchTests(unittest.TestCase):
             (result.stdout, result.stdout_truncation),
             (result.stderr, result.stderr_truncation),
         ):
-            self.assertEqual(record["reason_code"], "capture_cap")
-            self.assertEqual(record["kept_bytes"], 16_384)
+            assert_fields(self, record, reason_code="capture_cap", kept_bytes=16_384)
             self.assertGreaterEqual(record["original_bytes"], 100 * 1024 * 1024)
             self.assertEqual(record["spill_status"], "content_not_retained")
             self.assertNotIn("spill", record)

@@ -10,6 +10,7 @@ and must not touch a word that only shares an installed skill's name.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 import re
 import time
 import unittest
@@ -234,8 +235,7 @@ class RenderedSkillRailTests(unittest.TestCase):
         )
         line = next(row for row in rail.split("\n") if row.startswith("- Generic-tool checkpoint:"))
         targets = re.findall(r"(?:(?<=->)|(?<=/))[a-z0-9-]+", line)
-        self.assertIn("omh-image-cards", targets)
-        self.assertIn("ulw-work", targets)
+        assert_contains(self, targets, "omh-image-cards", "ulw-work")
         self.assertEqual(
             [t for t in targets if t in self.installed and omh_skill_display_name(t) != t], []
         )
@@ -353,11 +353,9 @@ class CrossLaneHandOffTests(unittest.TestCase):
 
     def test_rejected_decision_records_are_not_the_recall_corpus(self) -> None:
         recall = self.bodies["decision-recall"]
-        self.assertIn("omh memory rejected-recall", recall)
-        self.assertIn("rejected a staged candidate", recall)
+        assert_contains(self, recall, "omh memory rejected-recall", "rejected a staged candidate")
         for text in (self.bodies["strategy-brief"], self.refs[("strategy-brief", "references/decision-records.md")]):
-            self.assertIn("decision log", text)
-            self.assertIn("memory candidates a person rejected", text)
+            assert_contains(self, text, "decision log", "memory candidates a person rejected")
             self.assertNotIn("corpus", text.split("**Rejected**")[-1].split("\n\n")[0])
             self.assertNotIn("reads later", text)
 
@@ -380,8 +378,7 @@ class CrossLaneHandOffTests(unittest.TestCase):
             with self.subTest(destination=name):
                 word = name.removesuffix("_candidate").replace("_", "-").split("-")[0]
                 self.assertTrue(name in line or word in line, name)
-        self.assertIn("`manual_review_candidate`", line)
-        self.assertIn("`discard_transient`", line)
+        assert_contains(self, line, "`manual_review_candidate`", "`discard_transient`")
 
     def test_portable_readers_are_told_where_the_hermes_tools_live(self) -> None:
         portable = {t.name: t.content for t in agent_skill_templates()}
@@ -402,8 +399,7 @@ class RenderedReferenceShapeTests(unittest.TestCase):
             for t in builtin_skill_reference_templates()
             if t.skill_name == "oh-my-hermes" and t.relative_path == "references/harness-registry.md"
         )
-        self.assertNotIn("....", registry)
-        self.assertNotIn("..:", registry)
+        assert_excludes(self, registry, "....", "..:")
 
 
 class UpstreamAttributionPatternTests(unittest.TestCase):

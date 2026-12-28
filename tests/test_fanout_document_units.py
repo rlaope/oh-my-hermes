@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_fields
 from _cli_harness import run_cli  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
@@ -67,10 +68,8 @@ class InputBudgetContractTests(unittest.TestCase):
         unit = {u["unit_id"]: u for u in contract["units"]}["reader"]
         budget = unit["input_budget"]
         self.assertEqual(budget["schema_version"], FANOUT_UNIT_INPUT_BUDGET_SCHEMA_VERSION)
-        self.assertEqual(budget["chars"], 100_000)
-        self.assertEqual(budget["tokens"], 25_000)
-        self.assertEqual(budget["source_ranges"][0]["span"], "pages 1-62")
-        self.assertEqual(budget["source_ranges"][0]["end_line"], 1240)
+        assert_fields(self, budget, chars=100_000, tokens=25_000)
+        assert_fields(self, budget, "source_ranges", 0, span="pages 1-62", end_line=1240)
         self.assertIn("not evidence that the unit read them", budget["claim_boundary"])
 
     def test_an_undeclared_budget_leaves_the_unit_byte_identical(self) -> None:
@@ -211,8 +210,7 @@ class PrepareFromDocumentPlanCliTests(unittest.TestCase):
             status, stdout, stderr = run_cli(self._base(root) + ["--from-document-plan", str(plan_path), "--record"])
             self.assertEqual(status, 0, stderr)
             contract = json.loads(stdout)
-            self.assertEqual(contract["schema_version"], "fanout_contract/v2")
-            self.assertEqual(contract["status"], "prepared_not_observed")
+            assert_fields(self, contract, schema_version="fanout_contract/v2", status="prepared_not_observed")
             self.assertEqual([u["unit_id"] for u in contract["units"]], ["range-1", "range-2", "range-3", "range-4", "range-5"])
             self.assertEqual(contract["spawn_plan"]["unit_count"], 5)
             self.assertEqual(contract["units"][0]["input_budget"]["source_ranges"][0]["span"], "pages 1-62")

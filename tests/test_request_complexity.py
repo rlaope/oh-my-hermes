@@ -355,8 +355,7 @@ class ComplexityCliTests(unittest.TestCase):
         payload = assert_cli_json(self, run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"]))
         self.assertEqual(payload["schema_version"], "coding_complexity_report/v1")
         self.assertEqual(payload["complexity"]["tier"], "deep")
-        self.assertEqual(payload["recommendation"]["model_class"], "deep")
-        self.assertEqual(payload["recommendation"]["chain_status"], "resolved")
+        assert_fields(self, payload, "recommendation", model_class="deep", chain_status="resolved")
 
     def test_the_cli_marks_an_explicit_model_as_the_winner(self) -> None:
         payload = assert_cli_json(self, run_cli(

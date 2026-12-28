@@ -421,8 +421,7 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
         hook_recall = self.call("recall", wing="payments", room="stripe-webhook")
         self.assertEqual(hook_recall["status"], "found", hook_recall)
         self.assertEqual([row["record_id"] for row in hook_recall["records"]], [r1])
-        self.assertEqual(hook_recall["records"][0]["wing"], "payments")
-        self.assertEqual(hook_recall["records"][0]["room"], "stripe-webhook")
+        assert_fields(self, hook_recall, "records", 0, wing="payments", room="stripe-webhook")
 
         # Room filter with query.
         design_recall = self.call("recall", query="theme", room="design-mode")

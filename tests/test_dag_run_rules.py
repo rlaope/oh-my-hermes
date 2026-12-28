@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
@@ -93,8 +94,7 @@ class SavedGoalLifecycleTests(unittest.TestCase):
                 with patch.object(dag_tool.time, "time", return_value=time.time() + dag_run.HANDOUT_STALE_SECONDS + 1):
                     ready = call(action="ready", run="feat")
                 task = calls_by_node(ready)["api"]
-                self.assertNotIn("Run goal (saved):", task["context"])
-                self.assertNotIn("None", task["context"])
+                assert_excludes_at(self, task, ("context",), "Run goal (saved):", "None")
                 self.assertEqual(task["goal"], "Node api [dag:feat/api]")
 
     def test_ready_reoffers_saved_goal_at_its_existing_limit(self) -> None:
@@ -198,8 +198,7 @@ class BaselineNodeTests(unittest.TestCase):
             self.assertEqual(len(baseline_lines), 2)
             for baseline_id, line in zip(("baseline", "old-tests"), baseline_lines):
                 self.assertIn(dag_run.node_handoff(record, home.omh, baseline_id), line)
-                self.assertIn("Read", line)
-                self.assertIn("same test id and assertion/error signature", line)
+                assert_contains(self, line, "Read", "same test id and assertion/error signature")
             self.assertNotIn("unrelated-baseline.md", "\n".join(baseline_lines))
             producer = dag_run.task_for(record, record["nodes"][-2], home.omh,
                                         dag_run.derive(record, [], time.time()))["context"]
@@ -387,8 +386,7 @@ class ParkedNodeTests(unittest.TestCase):
             attempts = record_of(home)["nodes"][0]["attempts"]
             self.assertEqual(len(attempts), 2)
             self.assertEqual(attempts[0]["outcome"], "parked")
-            self.assertEqual(attempts[1]["n"], 2)
-            self.assertEqual(attempts[1]["outcome"], "")
+            assert_fields(self, attempts, 1, n=2, outcome="")
 
     def test_parked_does_not_spend_repair_cycle(self) -> None:
         with homes() as home:
@@ -402,8 +400,7 @@ class ParkedNodeTests(unittest.TestCase):
             self.assertEqual(dag_run.cycles_left(stored, "a"), dag_run.MAX_REPAIR_CYCLES)
             self.assertEqual(parked["state"], "running")
             self.assertEqual(states(parked), {"a": "parked", "b": "waiting"})
-            self.assertEqual(parked["counts"]["failed"], 0)
-            self.assertEqual(parked["counts"]["parked"], 1)
+            assert_fields(self, parked, "counts", failed=0, parked=1)
             self.assertIn("1 parked", parked["status_line"])
             row = next(row for row in parked["nodes"] if row["id"] == "a")
             self.assertEqual((row["handle"], row["wake_at"]), ("proc:123", deadline))
@@ -627,8 +624,7 @@ class ReVerificationTests(unittest.TestCase):
             last = call(action="settle", run="feat", node="verify", outcome="failed", reason="still red")
             refused = call(action="repair", run="feat", node="verify", nodes=[node("fix3")])
         self.assertEqual(again["state"], "needs_repair")
-        self.assertEqual(last["state"], "stopped")
-        self.assertEqual(last["open"], ["verify"])
+        assert_fields(self, last, state="stopped", open=["verify"])
         self.assertEqual(refused["reason"], "repair_limit_reached")
 
     def test_a_repaired_producer_still_stands_in_for_its_node(self) -> None:
@@ -696,8 +692,7 @@ class BlockedNodeTests(unittest.TestCase):
             call(action="settle", run="feat", node="side", outcome="accepted")
             blocked = call(action="settle", run="feat", node="a", outcome="blocked", reason="no key")
         rows = {row["id"]: row for row in blocked["nodes"]}
-        self.assertEqual(blocked["counts"]["done"], 1)
-        self.assertEqual(blocked["counts"]["failed"], 1)
+        assert_fields(self, blocked, "counts", done=1, failed=1)
         self.assertEqual(blocked["state"], "needs_repair")
         self.assertEqual((rows["b"]["state"], rows["b"]["held_by"]), ("held", ["a"]))
         # Held through b: the failed node is an ancestor, not a parent.
@@ -1681,8 +1676,7 @@ class GoalVerdictTests(unittest.TestCase):
             done = call(action="settle", run="feat", node="survey", outcome="accepted")
         self.assertEqual((done["state"], done["verdict"], done["verdict_reasons"]), ("done", "unverified", ["no_producers"]))
         self.assertIn("no declared producers or verification node", done["say"])
-        self.assertNotIn("No node wrote files", done["say"])
-        self.assertNotIn("extend", done["say"])
+        assert_excludes_at(self, done, ("say",), "No node wrote files", "extend")
 
     def test_the_graph_names_a_verdict_only_for_a_finished_run(self) -> None:
         from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
@@ -1799,8 +1793,7 @@ class VerifyAttributionAndRepairLeftoversTests(unittest.TestCase):
                       "wrong in your SCOPE.", fix_context)
         self.assertNotIn("The failed attempt's edits", fix_context)
         self.assertTrue(line_with(rerun["context"], ATTRIBUTION).endswith("Scopes: api: a.py; fix: b c.py"))
-        self.assertNotIn("may still be on disk", rerun["context"])
-        self.assertNotIn("may already carry", rerun["context"])
+        assert_excludes_at(self, rerun, ("context",), "may still be on disk", "may already carry")
 
     def test_cycle_one_and_the_replan_cycle_both_carry_the_leftovers_line(self) -> None:
         with homes() as home:
@@ -1831,8 +1824,7 @@ class VerifyAttributionAndRepairLeftoversTests(unittest.TestCase):
             ready = call(action="settle", run="feat", node="fix", outcome="accepted")
         recheck = calls_by_node(ready)["recheck"]["context"]
         self.assertIn(ATTRIBUTION, recheck)
-        self.assertNotIn("git status", recheck)
-        self.assertNotIn("git diff", recheck)
+        assert_excludes(self, recheck, "git status", "git diff")
 
     def test_the_leftover_paths_are_bounded_and_never_empty(self) -> None:
         with homes() as home:

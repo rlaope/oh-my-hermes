@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _delegation_state import PARENT, homes, stop
 from test_dag_criteria import ALL_MET, CRITERIA, NODES, handoff, record_of
 from test_dag_tool import call, child_started, node, slots_table
@@ -183,8 +184,7 @@ class Unavailable(unittest.TestCase):
         for flag, passed in [(" -q", False), (" -v", True), ("", True)]:
             with self.subTest(flag=flag):
                 result = self.probe(command=CHECK + flag)
-                self.assertIn("Ran 1 test in", result["output_tail"])
-                self.assertIn("OK (skipped=1)", result["output_tail"])
+                assert_contains_at(self, result, ("output_tail",), "Ran 1 test in", "OK (skipped=1)")
                 self.assertIs(result["passed"], passed, result)
         # Keep the ambiguous summary in view but drop the progress markers.
         self.assertTrue(self.probe(truncate=48)["passed"])
@@ -302,8 +302,7 @@ class Unavailable(unittest.TestCase):
         self.assertIn("1 observed", _criteria_count(status)[0])
         step = read_step_evidence(self.home.omh, PARENT, "d:feat:check")
         body = evidence({}, "", step)[1]
-        self.assertIn("api: met observed", body)
-        self.assertIn("docs: met reported", body)
+        assert_contains(self, body, "api: met observed", "docs: met reported")
 
     def test_fast_parent_and_store_guard(self):
         ready = self.open_check(fast=True)
@@ -383,17 +382,14 @@ class Unavailable(unittest.TestCase):
     def test_failed_attempt_cannot_present_a_report_as_observed(self):
         self.open_check()
         result = call(action="settle", run="feat", node="check", outcome="failed", reason="no receipt")
-        self.assertEqual(result["criteria"]["unobserved"], ["api"])
-        self.assertEqual(result["criteria"]["met"], 1)
+        assert_fields(self, result, "criteria", unobserved=["api"], met=1)
 
     def test_define_and_extend_warn(self):
         result = self.define("npm test")
-        self.assertIn("api", result["say"])
-        self.assertIn("cannot observe", result["say"])
+        assert_contains_at(self, result, ("say",), "api", "cannot observe")
         call(action="define", run="plain", nodes=[node("build", scope=("src/",))])
         handoff(self.home, "plain", "build")
         call(action="settle", run="plain", node="build", outcome="accepted")
         extended = call(action="extend", run="plain", nodes=[node("more", depends_on=("build",), role="verify")],
                         criteria=[{"id": "unsafe", "text": "Suite passes", "check": "python -m unittest -s ../"}])
-        self.assertIn("unsafe", extended["say"])
-        self.assertIn("cannot observe", extended["say"])
+        assert_contains_at(self, extended, ("say",), "unsafe", "cannot observe")

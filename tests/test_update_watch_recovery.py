@@ -35,7 +35,7 @@ may spawn a real process or reach a real socket.
 
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_fields
 from _test_temp_root import temporary_project
 import json
 import subprocess
@@ -313,8 +313,7 @@ class DefaultBranchChangedTests(unittest.TestCase):
             self.assertFalse(result["should_auto_update"])
             gap = result["gap"]
             assert_fields(self, gap, status="open", reason="default_branch_changed")
-            self.assertIn("main", gap["note"])
-            self.assertIn("trunk", gap["note"])
+            assert_contains_at(self, gap, ("note",), "main", "trunk")
             cache = read_update_check_cache(paths)
             metadata = _ledger_entries(cache, source="repo_metadata", event_key="default_branch_changed:main:trunk")
             self.assertEqual(len(metadata), 1)
@@ -620,8 +619,7 @@ class DemoRewriteRecoveryTests(unittest.TestCase):
         assert_fields(self, rewritten, ancestry="cursor_unreachable", gap_status="open")
         self.assertEqual(rewritten["refs"]["old"], "a" * 40)
         self.assertEqual(rewritten["refs"]["new"], "c" * 40)
-        self.assertTrue(rewritten["uncertain_interval"]["since"])
-        self.assertTrue(rewritten["uncertain_interval"]["until"])
+        assert_each_field(self.assertTrue, rewritten, "since", "until", path=("uncertain_interval",))
         # Dedupe: two probes of the same rewritten head, one ledger entry.
         assert_fields(self, payload, "dedupe", probes=2, ledger_entries=1)
         # Incomplete coverage keeps the gap open and blocks advancement even

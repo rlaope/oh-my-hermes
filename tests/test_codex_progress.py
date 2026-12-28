@@ -234,8 +234,7 @@ class CodexProgressTests(unittest.TestCase):
         self.assertFalse(summary["raw_output_artifact"]["raw_content_included"])
         self.assertEqual(summary["raw_output_artifact"]["storage_policy"], "store_raw_output_as_artifact")
         self.assertEqual(summary["raw_output_artifact"]["in_context_policy"], "refs_and_summary_only")
-        self.assertEqual(summary["context_budget"]["max_visible_message_chars"], 180)
-        self.assertEqual(summary["context_budget"]["max_evidence_refs"], 8)
+        assert_fields(self, summary, "context_budget", max_visible_message_chars=180, max_evidence_refs=8)
         self.assertLessEqual(len(summary["latest_assistant_visible_message"]), 180)
         self.assertLessEqual(len(summary["evidence_refs"]), 8)
         self.assertLessEqual(max(len(ref) for ref in summary["evidence_refs"]), 160)
@@ -411,8 +410,7 @@ class CodexProgressTests(unittest.TestCase):
         summary = summarize_codex_jsonl_text(raw, source="codex-run.jsonl")
 
         assert_fields(self, summary, event_count=1, status="no_observable_events")
-        self.assertEqual(summary["activity_counts"]["testing"], 0)
-        self.assertEqual(summary["activity_counts"]["editing"], 0)
+        assert_fields(self, summary, "activity_counts", testing=0, editing=0)
         rendered = json.dumps(summary)
         assert_excludes(self, rendered, "hidden tests passed", "completed_or_passed_observed")
 

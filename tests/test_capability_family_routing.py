@@ -18,6 +18,7 @@ over it rather than corpus cases.
 
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 import json
 from pathlib import Path
 import re
@@ -181,8 +182,7 @@ class RouterTests(unittest.TestCase):
                 self.assertEqual(route["action"], "clarify", message)
                 self.assertEqual(route["reason_code"], "capability_family_disabled", message)
                 self.assertEqual(_offered_skills(route), {"oh-my-hermes"}, message)
-                self.assertNotIn("candidate_handoff", route)
-                self.assertNotIn("route_question", route)
+                assert_excludes(self, route, "candidate_handoff", "route_question")
                 record = route["capability_family_off"]
                 self.assertEqual(record["family"], FAMILY)
                 self.assertEqual(record["enable_command"], f"omh capability-policy enable {FAMILY}")
@@ -244,8 +244,7 @@ class RouterTests(unittest.TestCase):
             on = capability_off.disabled_skill_families(paths.omh_home)
             interaction = build_chat_interaction_payload(EXPLICIT, source="discord", paths=paths)
         self.assertEqual(public_chat_route_payload(EXPLICIT, disabled_skills=on), public_chat_route_payload(EXPLICIT))
-        self.assertEqual(interaction["route"]["selected_skill"], "web-research")
-        self.assertEqual(interaction["route"]["action"], "dispatch")
+        assert_fields(self, interaction, "route", selected_skill="web-research", action="dispatch")
 
     def test_the_recommend_summary_carries_the_off_record(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -385,8 +384,7 @@ class PreLlmCallTests(unittest.TestCase):
         # neither hints nor lists anything in its place.
         self.assertIn("[OMH Capability Off]", asked)
         self.assertIn(f"omh capability-policy enable {FAMILY}", asked)
-        self.assertNotIn("selected=", asked)
-        self.assertNotIn("Skills that may fit this request", asked)
+        assert_excludes(self, asked, "selected=", "Skills that may fit this request")
         # The router only asked: the family is dropped, with no "off" block.
         self.assertNotIn("[OMH Capability Off]", route)
         self.assertEqual(set(_SELECTED.findall(route)) & off_names, set())

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains_at, assert_excludes_at, assert_fields
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_pause, dag_run  # noqa: E402
 from omh.plugin_bundle.omh.dag_open_run_nudge import dag_followup  # noqa: E402
@@ -58,8 +59,7 @@ class DagStopTests(unittest.TestCase):
             self.assertIsNotNone(answer)
             self.assertEqual(answer["action"], "continue")
             self.assertIn("action=extend run=feat", answer["message"])
-            self.assertNotIn("PRIVATE", answer["message"])
-            self.assertNotIn("action=repair", answer["message"])
+            assert_excludes_at(self, answer, ("message",), "PRIVATE", "action=repair")
             self.assertIsNone(verify(home, attempt=1))
             self.assertEqual(before, path.read_bytes())
 
@@ -156,8 +156,7 @@ class DagStopTests(unittest.TestCase):
             )
             handoff(home, "feat", "build")
             settled = call(action="settle", run="feat", node="build", outcome="accepted")
-            self.assertEqual(settled["calls"], [])
-            self.assertEqual(settled["for_parent"], ["verify"])
+            assert_fields(self, settled, calls=[], for_parent=["verify"])
 
             # Fill every delegate_task slot with unrelated work: parent-only verify needs no delegate slot.
             slots_table(home, running=[(f"busy{i}", os.getpid()) for i in range(50)])
@@ -168,26 +167,23 @@ class DagStopTests(unittest.TestCase):
             step = dag_followup(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), run="feat")
             self.assertIsNotNone(step)
             self.assertEqual(step[0], "feat")
-            self.assertIn("action=status run=feat", step[2])
-            self.assertIn("action=ready run=feat", step[2])
-            self.assertIn("verify", step[2])
-            self.assertIn("do not auto-accept", step[2])
+            assert_contains_at(self, step, (2,),
+                "action=status run=feat", "action=ready run=feat", "verify", "do not auto-accept",
+            )
             # Follow-up never mutates the record on disk.
             self.assertEqual(before, path.read_bytes())
 
             answer = verify(home, coding=False, changed_paths=[])
             self.assertIsNotNone(answer)
             self.assertEqual(answer["action"], "continue")
-            self.assertIn("action=status run=feat", answer["message"])
-            self.assertIn("action=ready run=feat", answer["message"])
+            assert_contains_at(self, answer, ("message",), "action=status run=feat", "action=ready run=feat")
             # Unchanged record replay does not trigger a second follow-up.
             call(action="status", run="feat")
             self.assertIsNone(verify(home, attempt=1))
 
             # Re-checking ready re-offers the parent's check with zero delegate calls.
             recheck = call(action="ready", run="feat")
-            self.assertEqual(recheck["for_parent"], ["verify"])
-            self.assertEqual(recheck["calls"], [])
+            assert_fields(self, recheck, for_parent=["verify"], calls=[])
 
             # Once the parent settles verify as accepted, the completed run triggers no further turn.
             handoff(home, "feat", "verify")
@@ -228,8 +224,7 @@ class DagStopTests(unittest.TestCase):
             call(action="settle", run="first", node="check1", outcome="accepted")
             step = dag_followup(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), run="second")
             self.assertIsNotNone(step)
-            self.assertIn("verify2", step[2])
-            self.assertIn("action=ready run=second", step[2])
+            assert_contains_at(self, step, (2,), "verify2", "action=ready run=second")
 
     def test_fast_parent_verify_negative_controls_worker_pause_cancel_and_budget(self):
         # 1. Real outstanding non-fast verify worker: negative control returns None.

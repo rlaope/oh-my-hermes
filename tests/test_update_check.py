@@ -14,7 +14,7 @@ none of them may spawn a real process or reach a real socket.
 
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _test_temp_root import temporary_project
 import json
 import subprocess
@@ -270,8 +270,7 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
         with temporary_project(_paths) as paths:
             result = evaluate_update_check(paths, runner=_refusing_runner())
             assert_fields(self, result, mode="off", outcome="skipped_off")
-            self.assertFalse(result["checked"])
-            self.assertFalse(result["should_auto_update"])
+            assert_each_field(self.assertFalse, result, "checked", "should_auto_update")
 
     def test_no_local_identity_is_inconclusive_not_a_false_claim(self) -> None:
         with temporary_project(_paths) as paths:
@@ -317,8 +316,7 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             write_update_check_policy(paths, mode="auto", interval_hours=24)
             _write_local_commit(paths, "a" * 40)
             first = evaluate_update_check(paths, runner=_ok_runner("b" * 40))
-            self.assertTrue(first["checked"])
-            self.assertTrue(first["should_auto_update"])
+            assert_each_field(self.assertTrue, first, "checked", "should_auto_update")
 
             second = evaluate_update_check(paths, runner=_refusing_runner())
             self.assertFalse(second["checked"])
@@ -326,8 +324,7 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             self.assertFalse(second["should_auto_update"])
 
             third = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertFalse(third["checked"])
-            self.assertFalse(third["should_auto_update"])
+            assert_each_field(self.assertFalse, third, "checked", "should_auto_update")
 
     def test_network_failure_is_a_silent_skip_that_keeps_the_previous_outcome(self) -> None:
         with temporary_project(_paths) as paths:

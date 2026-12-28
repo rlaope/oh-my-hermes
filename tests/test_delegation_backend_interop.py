@@ -568,8 +568,7 @@ delegation:
         (row,) = defined["calls"]
         # The cloud chain entry is not a local substitute: the local option the
         # chain's other entry maps to is handed out instead.
-        self.assertEqual(row["route"]["option"], "local-llm")
-        self.assertEqual(row["route"]["local"], True)
+        assert_fields(self, row, "route", option="local-llm", local=True)
         self.assertEqual(row["tasks"][0]["option"], "local-llm")
         retried = call(action="settle", run="feat2", node="a2", outcome="failed", provider_error=True)
         # Position 1 is the cloud entry: no local option serves it, so the node

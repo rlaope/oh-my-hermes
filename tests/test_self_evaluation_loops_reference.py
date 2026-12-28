@@ -10,6 +10,7 @@ ship.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from omh.skills.catalog import builtin_definitions
@@ -80,14 +81,12 @@ class SelfEvaluationLoopsReferenceTests(unittest.TestCase):
         # first row is a rule, not a calibration, and survives whatever a
         # later measurement shows (#1612).
         content = self._content()
-        self.assertIn("not a figure measured here", content)
-        self.assertIn("no grader model and no hand-labeled sample of its own", content)
-        self.assertIn("The first row is a rule rather than a calibration", content)
-        self.assertIn(
+        assert_contains(self, content,
+            "not a figure measured here", "no grader model and no hand-labeled sample of its own",
+            "The first row is a rule rather than a calibration",
             "| not measured | unqualified; reported as unqualified, never quoted as a result |",
-            content,
+            "too small to separate 0.4 from\n0.6, that is the result",
         )
-        self.assertIn("too small to separate 0.4 from\n0.6, that is the result", content)
 
     def test_the_skill_body_points_at_the_reference(self) -> None:
         definitions = {definition.name: definition for definition in builtin_definitions()}
@@ -97,8 +96,7 @@ class SelfEvaluationLoopsReferenceTests(unittest.TestCase):
         self.assertIn("an executable check outranks a judge", quality_bar)
         self.assertIn("Declare all three stop rules before the loop runs", quality_bar)
         safety = "\n".join(evaluation.safety_rules)
-        self.assertIn("A judge score is never correctness", safety)
-        self.assertIn("weakest evidence class", safety)
+        assert_contains(self, safety, "A judge score is never correctness", "weakest evidence class")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_contains_at, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_fields
 from _platform_support import requires_posix
 
 import omh.maintenance.release as release_module
@@ -181,8 +181,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         payload = skill_content_smoke()
 
         self.assertEqual(payload["schema_version"], "skill_content_smoke/v1")
-        self.assertTrue(payload["ok"])
-        self.assertTrue(payload["observed"])
+        assert_each_field(self.assertTrue, payload, "ok", "observed")
         self.assertEqual(payload["router_skill"], "oh-my-hermes")
         assert_contains_at(self, payload, ("representative_skills",), "img-summary", "frontend", "visual-qa")
         self.assertEqual(payload["missing_representative_skills"], [])
@@ -429,26 +428,18 @@ class ReleaseSmokeTests(unittest.TestCase):
             self.assertEqual(
                 payload["summary"]["routing_precision_intervention_total"], routing["intervention_case_count"]
             )
-            self.assertEqual(payload["summary"]["routing_precision_missed_intervention_count"], 0)
-            self.assertEqual(payload["summary"]["native_competition_passing_cases"], 13)
-            self.assertEqual(payload["summary"]["native_competition_total_cases"], 13)
-            self.assertEqual(payload["summary"]["localized_chat_copy_passing"], 8)
-            self.assertEqual(payload["summary"]["localized_chat_copy_total"], 8)
-            self.assertEqual(payload["summary"]["localized_chat_copy_locale_count"], 6)
-            self.assertEqual(payload["summary"]["router_fast_path_passing"], 11)
-            self.assertEqual(payload["summary"]["router_fast_path_total"], 11)
-            self.assertEqual(payload["summary"]["router_fast_path_missing_marker_count"], 0)
-            self.assertEqual(payload["summary"]["common_request_coverage_passing"], 92)
-            self.assertEqual(payload["summary"]["common_request_coverage_total"], 92)
-            self.assertEqual(payload["summary"]["common_request_coverage_percent"], 100.0)
-            self.assertEqual(payload["summary"]["common_request_coverage_target"], 95.0)
-            self.assertEqual(payload["summary"]["common_request_generic_ack_count"], 0)
-            self.assertEqual(payload["summary"]["popular_plugin_family_covered"], 10)
-            self.assertEqual(payload["summary"]["popular_plugin_family_total"], 10)
-            self.assertEqual(payload["summary"]["popular_plugin_weighted_coverage_percent"], 100.0)
-            self.assertEqual(payload["summary"]["hermes_ux_quality_score"], 100)
-            self.assertEqual(payload["summary"]["hermes_ux_quality_passing_gates"], 9)
-            self.assertEqual(payload["summary"]["hermes_ux_quality_total_gates"], 9)
+            assert_fields(self, payload, "summary",
+                routing_precision_missed_intervention_count=0, native_competition_passing_cases=13,
+                native_competition_total_cases=13, localized_chat_copy_passing=8,
+                localized_chat_copy_total=8, localized_chat_copy_locale_count=6,
+                router_fast_path_passing=11, router_fast_path_total=11,
+                router_fast_path_missing_marker_count=0, common_request_coverage_passing=92,
+                common_request_coverage_total=92, common_request_coverage_percent=100.0,
+                common_request_coverage_target=95.0, common_request_generic_ack_count=0,
+                popular_plugin_family_covered=10, popular_plugin_family_total=10,
+                popular_plugin_weighted_coverage_percent=100.0, hermes_ux_quality_score=100,
+                hermes_ux_quality_passing_gates=9, hermes_ux_quality_total_gates=9,
+            )
             self.assertEqual(payload["evidence"]["product_readiness"]["schema_version"], "omh_product_readiness/v1")
             self.assertEqual(payload["evidence"]["release_checklist"]["schema_version"], "release_readiness_checklist/v1")
             self.assertEqual(payload["evidence"]["grounded_score"]["schema_version"], "grounded_score_evaluation/v1")
@@ -683,8 +674,7 @@ class ReleaseSmokeTests(unittest.TestCase):
                         timeout_seconds=5,
                     )
 
-        self.assertTrue(payload["ok"])
-        self.assertTrue(payload["observed"])
+        assert_each_field(self.assertTrue, payload, "ok", "observed")
         self.assertEqual(payload["failed_step"], "")
         self.assertTrue(payload["retained_work_dir"])
         self.assertEqual(seen[0], ["sh", str(install_script.resolve())])
@@ -699,8 +689,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         self.assertTrue(all(env["HERMES_HOME"] != "/real/operator/hermes" for env in seen_env))
         self.assertEqual(payload["environment"]["OMH_HOME"], expected_omh_home)
         self.assertEqual(payload["environment"]["HERMES_HOME"], expected_hermes_home)
-        self.assertTrue(payload["installed_command_smoke"]["ok"])
-        self.assertTrue(payload["installed_command_smoke"]["observed"])
+        assert_each_field(self.assertTrue, payload, "ok", "observed", path=("installed_command_smoke",))
         self.assertEqual(payload["environment"]["OMH_RUN_SETUP"], "0")
         self.assertIn("isolated", payload["proof_boundary"])
 
@@ -787,8 +776,7 @@ class ReleaseSmokeTests(unittest.TestCase):
 
         payload = run_install_script_smoke(repo_root="/tmp/no-such-omh-repo", runner=runner)
 
-        self.assertFalse(payload["ok"])
-        self.assertFalse(payload["observed"])
+        assert_each_field(self.assertFalse, payload, "ok", "observed")
         self.assertEqual(payload["failed_step"], "install_script_missing")
         self.assertIn("--install-script", payload["recommended_next_action"])
 
@@ -804,8 +792,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         with patch("omh.release.shutil.which", return_value="/usr/local/bin/hermes"):
             payload = run_hermes_release_smoke(runner=runner, timeout_seconds=5, hermes_home="/tmp/hermes-smoke")
 
-        self.assertTrue(payload["ok"])
-        self.assertTrue(payload["observed"])
+        assert_each_field(self.assertTrue, payload, "ok", "observed")
         self.assertEqual(payload["hermes_cli"]["path"], "/usr/local/bin/hermes")
         self.assertEqual(seen[0], ["hermes", "skills", "tap", "add", "rlaope/oh-my-hermes"])
         self.assertEqual(seen[-1], ["hermes", "skills", "inspect", "rlaope/oh-my-hermes/skills/omh-routing"])
@@ -921,8 +908,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         with patch("omh.release.shutil.which", return_value=None):
             payload = run_hermes_release_smoke(runner=runner)
 
-        self.assertFalse(payload["ok"])
-        self.assertFalse(payload["observed"])
+        assert_each_field(self.assertFalse, payload, "ok", "observed")
         assert_fields(self, payload, failed_step="hermes_cli", results=[])
 
     def test_missing_hermes_cli_can_still_observe_installed_command_smoke(self) -> None:
@@ -940,8 +926,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         with patch("omh.release.shutil.which", side_effect=which):
             payload = run_hermes_release_smoke(runner=runner, omh_command="omh-dev", include_command_smoke=True)
 
-        self.assertFalse(payload["ok"])
-        self.assertFalse(payload["observed"])
+        assert_each_field(self.assertFalse, payload, "ok", "observed")
         self.assertEqual(payload["failed_step"], "hermes_cli")
         self.assertTrue(payload["installed_command_smoke"]["observed"])
         self.assertIn(["omh-dev", "--help"], seen)

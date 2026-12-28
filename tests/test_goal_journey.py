@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import assert_cli_ok, run_cli
 from omh.goal_ledger import (
@@ -206,8 +206,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
 
             self.assertTrue(_criterion(journey, "AC001")["evidence_accepted"])
             self.assertEqual(journey["completion"]["blocking_gate_ids"], [f"runtime_run:{run_id}"])
-            self.assertFalse(journey["completion"]["ready"])
-            self.assertFalse(journey["completion"]["ledger_gate_ready"])
+            assert_each_field(self.assertFalse, journey, "ready", "ledger_gate_ready", path=("completion",))
             self.assertEqual(journey["completion"]["unsatisfied_required_gates"], 1)
             gate_kinds = {item["gate_id"]: item["kind"] for item in journey["required_gates"]}
             self.assertEqual(gate_kinds[f"runtime_run:{run_id}"], "linked_runtime_run")

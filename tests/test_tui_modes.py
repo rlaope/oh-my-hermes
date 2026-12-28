@@ -22,6 +22,7 @@ import unittest
 from unittest import mock
 from unittest.mock import patch
 
+from _assertions import assert_contains
 from _tui_gateway_replay import Scenario, spans
 from _tui_lines import composer_text, INFO_INSET, line_text, lines_text, rule_edges, RULE_ROW, without_badge
 from test_tui_app import (
@@ -4099,10 +4100,7 @@ class InfoLineKeepsTheModelTests(unittest.TestCase):
                 show_mode(app, mode)
                 app.yolo_by_tui = True
                 line = info_of(app)
-                self.assertIn("⏵⏵ accept", line)
-                self.assertIn("50%", line)
-                self.assertIn("high", line)
-                self.assertIn("v4.1-flash", line)
+                assert_contains(self, line, "⏵⏵ accept", "50%", "high", "v4.1-flash")
 
     def test_widths_40_60_80_120_ansi_and_no_color_and_smaller_widths_expose_detail(self) -> None:
         import re
@@ -4130,9 +4128,7 @@ class InfoLineKeepsTheModelTests(unittest.TestCase):
                         type_text(app, "/help")
                         app._on_input(Key(ENTER))
                         help_text = re.sub(r"\s*\n┃?\s*", "", "\n".join(drawn(app)))
-                        self.assertIn("v4.1-flash-ultrafast", help_text)
-                        self.assertIn("50%", help_text)
-                        self.assertIn("high", help_text)
+                        assert_contains(self, help_text, "v4.1-flash-ultrafast", "50%", "high")
 
 
 if __name__ == "__main__":

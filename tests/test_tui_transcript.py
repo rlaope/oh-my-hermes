@@ -19,6 +19,7 @@ import unicodedata
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes
 from _tui_lines import lines_text
 from omh.tui import markdown
 from omh.tui.gateway import Event
@@ -559,8 +560,7 @@ class ToolPathArgumentTests(LoopTestCase):
         self.step(ev("message.start"))
         self.step(ev("tool.start", tool_id="t1", name="patch", context=path))
         row = [line for line in self.live(width=50) if "patch" in line][0]
-        self.assertIn("hello.py", row)
-        self.assertIn("…", row)
+        assert_contains(self, row, "hello.py", "…")
 
     def test_prose_arguments_are_still_cut_at_the_end(self) -> None:
         self.step(ev("message.start"))
@@ -592,8 +592,7 @@ class SessionRelativePathTests(LoopTestCase):
         self.step(ev("tool.start", tool_id="t1", name="read_file", context="/etc/hosts"))
         self.step(ev("tool.start", tool_id="t2", name="terminal", context="ls /work/project/src"))
         joined = "\n".join(self.live())
-        self.assertIn("read_file(/etc/hosts)", joined)
-        self.assertIn("terminal(ls /work/project/src)", joined)
+        assert_contains(self, joined, "read_file(/etc/hosts)", "terminal(ls /work/project/src)")
 
 class PlainTurnTests(LoopTestCase):
     def test_plain_turn_flushes_per_completed_line_and_fully_at_complete(self) -> None:
@@ -956,8 +955,7 @@ class ReasoningAndToolTests(LoopTestCase):
         self.step(ev("message.complete", text="Blocked.", status="complete"))
         history = "\n".join(self.history())
         self.assertIn("kanban_block", history)
-        self.assertNotIn("✗", history)
-        self.assertNotIn("denied", history)
+        assert_excludes(self, history, "✗", "denied")
 
     def test_tool_rows_stay_one_line_and_keep_the_duration(self) -> None:
         self.step(ev("message.start"))

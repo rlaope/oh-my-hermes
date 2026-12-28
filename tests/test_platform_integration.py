@@ -32,6 +32,7 @@ import json
 import unittest
 from pathlib import Path
 
+from _assertions import assert_excludes, assert_excludes_at
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import assert_cli_json, cli_homes, run_cli
 
@@ -447,11 +448,8 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             # session thread_key embeds conversation/thread refs by design --
             # that is the specified key format.)
             persisted_platform = json.dumps(session["platform"], sort_keys=True)
-            self.assertNotIn("conv-1234-abcd", persisted_platform)
-            self.assertNotIn("thread-5678-efgh", persisted_platform)
-            self.assertNotIn("user-9012-ijkl", persisted_platform)
-            self.assertNotIn("capabilities", session["platform"])
-            self.assertNotIn("limits", session["platform"])
+            assert_excludes(self, persisted_platform, "conv-1234-abcd", "thread-5678-efgh", "user-9012-ijkl")
+            assert_excludes_at(self, session, ("platform",), "capabilities", "limits")
             self.assertNotIn("user_ref", json.dumps(session, sort_keys=True))
             self.assertEqual(validate_wrapper_session_record(session), [])
 

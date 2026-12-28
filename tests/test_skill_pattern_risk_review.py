@@ -75,6 +75,7 @@ from omh.workflows.skill_pattern_risk_review import (  # noqa: E402
     validate_skill_pattern_risk_review,
 )
 
+from _assertions import assert_excludes, assert_fields
 from _platform_support import requires_secure_dir_io  # noqa: E402
 from _cli_harness import run_cli  # noqa: E402
 
@@ -225,8 +226,7 @@ class SkillPatternRiskReviewUsefulnessAndRiskTests(unittest.TestCase):
     def test_confidence_states_a_level_a_basis_and_what_the_evidence_cannot_show(self) -> None:
         review = build_skill_pattern_risk_review(**review_kwargs())
 
-        self.assertEqual(review["confidence"]["level"], "medium")
-        self.assertEqual(review["confidence"]["basis"], ["cited_static_scan"])
+        assert_fields(self, review, "confidence", level="medium", basis=["cited_static_scan"])
         self.assertIn("static_scan_only_no_execution_observed", review["confidence"]["evidence_limits"])
         with self.assertRaisesRegex(SkillPatternRiskReviewError, "confidence.level is unsupported"):
             build_skill_pattern_risk_review(**review_kwargs(confidence_level="certain"))
@@ -289,8 +289,7 @@ class SkillPatternRiskReviewApprovalBoundaryTests(unittest.TestCase):
         """The structural half of AC2: there is nothing to pass."""
         parameters = set(inspect.signature(build_skill_pattern_risk_review).parameters)
 
-        self.assertNotIn("review_status", parameters)
-        self.assertNotIn("status", parameters)
+        assert_excludes(self, parameters, "review_status", "status")
         self.assertIn("reviewer_decision", parameters)
         self.assertEqual(
             inspect.signature(build_skill_pattern_risk_review).parameters["reviewer_decision"].default, None
@@ -633,8 +632,7 @@ class SkillPatternRiskReviewCitationTests(unittest.TestCase):
 
         self.assertEqual(len(cited["audit_digest"]), 64)
         self.assertNotEqual(cited["audit_digest"], other["audit_digest"])
-        self.assertEqual(cited["scanned_file_count"], 3)
-        self.assertEqual(cited["manifest_status"], "present")
+        assert_fields(self, cited, scanned_file_count=3, manifest_status="present")
 
     @requires_secure_dir_io
     def test_a_review_cites_a_real_scan_without_reading_the_skill_itself(self) -> None:

@@ -11,6 +11,7 @@ that drops one of them should fail here rather than ship.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 from pathlib import Path
 import unittest
 
@@ -84,8 +85,7 @@ class LenisSourceRecordTests(unittest.TestCase):
         content = _reference()
         self.assertIn("https://github.com/darkroomengineering/lenis", content)
         self.assertIn(LENIS_COMMIT, content)
-        self.assertIn("v1.3.26", content)
-        self.assertIn("MIT", content)
+        assert_contains(self, content, "v1.3.26", "MIT")
 
     def test_a_reviewed_record_is_not_permission_to_add_a_dependency(self) -> None:
         content = _unwrapped(_reference())
@@ -184,12 +184,9 @@ class LimitationsAndCostTests(unittest.TestCase):
 
     def test_verification_is_rendered_states_and_the_boundary_holds(self) -> None:
         content = _unwrapped(_reference())
-        self.assertIn("captured, not reasoned about", content)
-        self.assertIn("an anchor deep link on cold load", content)
-        self.assertIn("prepared_not_observed", content)
-        self.assertIn(
+        assert_contains(self, content,
+            "captured, not reasoned about", "an anchor deep link on cold load", "prepared_not_observed",
             "not an installed dependency, a rendered frame, a motion proof, an accessibility PASS",
-            content,
         )
 
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains
 from _delegation_graphs import dag_export_run, owner_mock  # noqa: E402
 from omh.tui.dag_history import (  # noqa: E402
     DagHistoryContext,
@@ -237,9 +238,7 @@ class DagHistoryAppTests(unittest.TestCase):
             self.assertIsInstance(app.pager, DagPager)
             self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._saved_graph is not None)[1]))
             rows = "\n".join(screen(app))
-            self.assertIn("Saved run", rows)
-            self.assertIn("Task r-active", rows)
-            self.assertIn("h Runs", rows)
+            assert_contains(self, rows, "Saved run", "Task r-active", "h Runs")
         finally:
             if app.dag_history_reader is not None:
                 app.dag_history_reader.close()
@@ -263,8 +262,7 @@ class DagHistoryAppTests(unittest.TestCase):
             self.assertIn("h Runs", narrow_footer)
             # Open picker
             picker_rows = "\n".join(press(app, Key(CHAR, "h")))
-            self.assertIn("First run", picker_rows)
-            self.assertIn("Second run", picker_rows)
+            assert_contains(self, picker_rows, "First run", "Second run")
             # Esc backs out of picker without closing /dag
             back_rows = "\n".join(press(app, Key(ESCAPE)))
             self.assertIsInstance(app.pager, DagPager)
@@ -354,8 +352,7 @@ class DagHistoryAppTests(unittest.TestCase):
             app.dag_history_reader.refresh()
             self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._history_status == "unavailable")[1]))
             rows = "\n".join(screen(app))
-            self.assertIn("Last seen", rows)
-            self.assertIn("Kept node", rows)
+            assert_contains(self, rows, "Last seen", "Kept node")
             # Pinned run missing -> Unavailable (no fallback)
             mode[0] = "missing"
             app.dag_history_reader.refresh()
@@ -413,8 +410,7 @@ class DagHistoryAppTests(unittest.TestCase):
             self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._saved_graph is not None)[1]))
             rows = press(app, Key(CHAR, "h"))
             row = next(line for line in rows if "flex-edit" in line or "열린" in line)
-            self.assertIn("[cancelled] [pruned >24h]", row)
-            self.assertIn("2h 00m ago", row)
+            assert_contains(self, row, "[cancelled] [pruned >24h]", "2h 00m ago")
             self.assertLessEqual(cell_width(row), 60)
         finally:
             if app.dag_history_reader is not None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes_at, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -56,15 +57,11 @@ class HermesCodingHarnessTests(unittest.TestCase):
         )
 
         self.assertEqual(validate_hermes_coding_harness(harness), [])
-        self.assertEqual(harness["status"], "in_progress")
-        self.assertEqual(harness["start_mode"], "team")
+        assert_fields(self, harness, status="in_progress", start_mode="team")
         stage_states = {stage["id"]: stage["state"] for stage in harness["workflow_graph"]}
-        self.assertEqual(stage_states["build"], "observed")
-        self.assertEqual(stage_states["verify"], "observed")
-        self.assertEqual(stage_states["review"], "pending")
+        assert_fields(self, stage_states, build="observed", verify="observed", review="pending")
         lanes = {lane["id"]: lane for lane in harness["lanes"]}
-        self.assertEqual(lanes["builder_lane"]["state"], "observed")
-        self.assertEqual(lanes["builder_lane"]["worker_ref"], "hermes-builder-1")
+        assert_fields(self, lanes, "builder_lane", state="observed", worker_ref="hermes-builder-1")
         self.assertTrue(lanes["builder_lane"]["worker_ref_required"])
         self.assertFalse(lanes["builder_lane"]["evidence_gap"])
         self.assertEqual(lanes["reviewer_lane"]["state"], "pending")
@@ -165,10 +162,9 @@ class HermesCodingHarnessTests(unittest.TestCase):
         self.assertEqual(harness["status"], "in_progress")
         self.assertEqual(harness["docs_sync"]["missing_evidence"], ["docs_sync_evidence_ref"])
         self.assertEqual(harness["pr_preparation"]["missing_evidence"], ["github_pr_created"])
-        self.assertNotIn("review passed", harness["pr_preparation"]["not_observed"])
-        self.assertNotIn("CI passed", harness["pr_preparation"]["not_observed"])
-        self.assertNotIn("merge readiness", harness["pr_preparation"]["not_observed"])
-        self.assertNotIn("merge", harness["pr_preparation"]["not_observed"])
+        assert_excludes_at(self, harness, ("pr_preparation", "not_observed"),
+            "review passed", "CI passed", "merge readiness", "merge",
+        )
         self.assertTrue(any("Docs sync evidence is still missing" in line for line in harness["safe_status_lines"]))
         self.assertTrue(any("GitHub PR creation is still not observed" in line for line in harness["safe_status_lines"]))
 
@@ -212,8 +208,7 @@ class HermesCodingHarnessTests(unittest.TestCase):
 
         self.assertEqual(validate_hermes_coding_harness(harness), [])
         self.assertEqual(harness["status"], "completed")
-        self.assertEqual(harness["docs_sync"]["status"], "observed")
-        self.assertEqual(harness["docs_sync"]["missing_evidence"], [])
+        assert_fields(self, harness, "docs_sync", status="observed", missing_evidence=[])
         self.assertEqual(harness["pr_preparation"]["missing_evidence"], [])
         self.assertNotIn("GitHub PR creation", harness["pr_preparation"]["not_observed"])
         self.assertFalse(any("evidence is still missing" in line for line in harness["safe_status_lines"]))

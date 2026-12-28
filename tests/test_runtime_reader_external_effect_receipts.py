@@ -25,6 +25,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_each_field
 from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 
@@ -90,8 +91,7 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
             summary = _run_summary(paths, run_id)
 
-            self.assertFalse(summary["ci_observed"])
-            self.assertFalse(summary["merge_observed"])
+            assert_each_field(self.assertFalse, summary, "ci_observed", "merge_observed")
             # Review joined the receipt-backed rungs in #844.
             self.assertFalse(summary["review_observed"])
             self.assertNotIn(
@@ -110,9 +110,7 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
             summary = _run_summary(paths, run_id)
 
-            self.assertTrue(summary["ci_observed"])
-            self.assertTrue(summary["merge_observed"])
-            self.assertTrue(summary["review_observed"])
+            assert_each_field(self.assertTrue, summary, "ci_observed", "merge_observed", "review_observed")
             self.assertEqual(
                 summary["external_effect_claims"]["receipt_backed"], ["ci", "merge", "review"]
             )

@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains
 from _cli_harness import run_cli
 from omh.install.compression_defaults import (  # noqa: E402
     compression_fallback_chain_lines,
@@ -303,8 +304,7 @@ class DottedKeySetupTests(unittest.TestCase):
             self.assertTrue(json.loads(stdout)["ok"])
             text = config.read_text(encoding="utf-8")
             self.assertTrue(text.startswith(ISSUE_2244_CONFIG), text)
-            self.assertIn("skills:\n  external_dirs:\n", text)
-            self.assertIn("memory:\n  provider: omh\n", text)
+            assert_contains(self, text, "skills:\n  external_dirs:\n", "memory:\n  provider: omh\n")
 
 
 class NewlineHandlingTests(unittest.TestCase):
@@ -963,9 +963,7 @@ class ReleaseManagedDisplayTests(unittest.TestCase):
         self.assertNotIn("display:", released)
         # Only the display half: OMH's plugin, memory provider and
         # registration stay, which is what keeps OMH working inside Hermes.
-        self.assertIn("    - omh\n", released)
-        self.assertIn("  provider: omh\n", released)
-        self.assertIn("/tmp/omh/skills", released)
+        assert_contains(self, released, "    - omh\n", "  provider: omh\n", "/tmp/omh/skills")
 
     def test_a_value_consent_replaced_is_put_back(self) -> None:
         before = "display:\n  interface: cli\n  skin: ares\n"
@@ -990,9 +988,7 @@ class ReleaseManagedDisplayTests(unittest.TestCase):
         self.assertEqual(by_key["display.interface"].status, "kept")
         self.assertEqual(by_key["display.skin"].status, "kept")
         self.assertEqual(by_key["display.sections"].kept, "tools")
-        self.assertIn("  interface: cli\n", released)
-        self.assertIn("  skin: ares\n", released)
-        self.assertIn("    tools: expanded\n", released)
+        assert_contains(self, released, "  interface: cli\n", "  skin: ares\n", "    tools: expanded\n")
         self.assertNotIn("collapsed", released)
 
     def test_an_omh_skin_with_no_record_goes_and_the_persons_own_keys_stay(self) -> None:

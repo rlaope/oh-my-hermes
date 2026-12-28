@@ -30,7 +30,7 @@ import json
 import unittest
 from pathlib import Path
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_project
 import _load_local_omh  # noqa: F401
 from omh.coding.action_gate import (  # noqa: E402
@@ -622,8 +622,7 @@ class TheChainOrdersTheObservedStart(unittest.TestCase):
         assert_fields(self, boundary, enforcement="declared_not_enforced", enforced_by=[])
         self.assertEqual(boundary["blocked_by"], START_EVIDENCE_BLOCKER)
         self.assertNotEqual(boundary["blocked_by"], "#826")
-        self.assertIn("run_lineage_checkpoint/v1", boundary["statement"])
-        self.assertIn("no observed start", boundary["statement"])
+        assert_contains_at(self, boundary, ("statement",), "run_lineage_checkpoint/v1", "no observed start")
 
     def test_every_other_prerequisite_mirrors_the_journals_lifecycle_order(self) -> None:
         with temporary_project(_paths) as paths:

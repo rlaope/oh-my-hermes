@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import _local_package  # noqa: F401
+from _assertions import assert_fields
 from _toolkit_path_guard import (POSIX_ONLY, assert_alias_does_not_exempt_links_below,
                                  assert_only_system_aliases_trusted, assert_unsearchable_directory_is_refused)
 
@@ -72,8 +73,7 @@ class ReconcileTests(unittest.TestCase):
     def test_matching_public_entity_schema_retains_query_raw_hash_and_context(self):
         manifest = self.fixture()
         result = self.reconcile(manifest)
-        self.assertEqual(result["availability"], "complete")
-        self.assertEqual(result["status"], "complete")
+        assert_fields(self, result, availability="complete", status="complete")
         self.assertEqual(result["query"], manifest["query"])
         self.assertEqual(result["sources"][0]["identity"]["genome_build"], "fixture-build")
         self.assertEqual(result["sources"][0]["receipt"]["sha256"], manifest["captures"][0]["sha256"])
@@ -112,8 +112,7 @@ class ReconcileTests(unittest.TestCase):
                     (self.root / "ct.json").write_bytes(b"not-json")
                     manifest["captures"][1]["sha256"] = hashlib.sha256(b"not-json").hexdigest()
                 result = self.reconcile(manifest)
-                self.assertEqual(result["availability"], "partial")
-                self.assertEqual(result["status"], "partial")
+                assert_fields(self, result, availability="partial", status="partial")
                 self.assertEqual(len(result["sources"]), 2)
                 self.assertTrue(any(s["status"] != "available" for s in result["sources"]))
 
@@ -149,8 +148,7 @@ class ReconcileTests(unittest.TestCase):
                         code = self.api["main"](["--capture-manifest", str(capture), "--output-dir", str(output)])
                     self.assertEqual(code, 3)
                     result = json.loads((output / "evidence-matrix.json").read_text())
-                    self.assertEqual(result["status"], "partial")
-                    self.assertEqual(result["availability"], "partial")
+                    assert_fields(self, result, status="partial", availability="partial")
                     row = result["sources"][0]
                     self.assertEqual(row["status"], "unavailable")
                     self.assertIn("clinvar_assertion_schema_mismatch:" + pointer, row["gaps"])

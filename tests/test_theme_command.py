@@ -17,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
 
 from omh.skin_pack import THEME_STORE_SCHEMA, theme_names, theme_store_path
@@ -77,8 +78,7 @@ class ThemeCommandTests(unittest.TestCase):
             status, out, _ = run_cli([*homes, "theme", "use", "crimson"])
             self.assertEqual(status, 0)
             payload = json.loads(out)
-            self.assertEqual(payload["schema_version"], "omh_theme_change/v2")
-            self.assertEqual(payload["theme"], "crimson")
+            assert_fields(self, payload, schema_version="omh_theme_change/v2", theme="crimson")
             self.assertTrue(payload["changed"])
             self.assertEqual(payload["store_path"], str(self._store(tmp)))
             self.assertEqual(
@@ -257,8 +257,7 @@ class ThemeCommandTests(unittest.TestCase):
             homes = self._homes(tmp)
             (Path(tmp) / "hermes" / "config.yaml").write_text("display:\n  skin: omh-crimson\n", encoding="utf-8")
             payload = json.loads(run_cli([*homes, "theme", "status"])[1])
-            self.assertEqual(payload["active_theme"], "crimson")
-            self.assertEqual(payload["active_source"], "hermes_skin")
+            assert_fields(self, payload, active_theme="crimson", active_source="hermes_skin")
             _, out, _ = run_cli([*homes, "theme", "status"], output_json=False)
             self.assertIn("no theme saved; Hermes' display.skin names omh-crimson", out)
 
@@ -268,8 +267,7 @@ class ThemeCommandTests(unittest.TestCase):
             config = Path(tmp) / "hermes" / "config.yaml"
             config.write_text("display:\n  skin: ares\n", encoding="utf-8")
             payload = json.loads(run_cli([*homes, "theme", "status"])[1])
-            self.assertEqual(payload["active_theme"], "sky")
-            self.assertEqual(payload["active_source"], "default")
+            assert_fields(self, payload, active_theme="sky", active_source="default")
             run_cli([*homes, "theme", "use", "mono"])
             self.assertEqual(config.read_text(encoding="utf-8"), "display:\n  skin: ares\n")
 

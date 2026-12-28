@@ -36,6 +36,7 @@ it admits -- `skill_manage` among them.
 
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 import contextlib
 import io
 import json
@@ -1013,8 +1014,7 @@ class InstallerKeepsHermesEditTests(_Home):
         result = install_skill_pack(self.paths, profile="core", force=True)
 
         [item] = result["hermes_edited_skills"]
-        self.assertEqual(item["ledger_copy"], ["references/lessons.md"])
-        self.assertEqual(item["discarded"], ["my-notes.md"])
+        assert_fields(self, item, ledger_copy=["references/lessons.md"], discarded=["my-notes.md"])
         self.assertIn("holds no copy of: my-notes.md", self._summary(result))
 
     def test_a_supporting_file_patch_keeps_the_whole_skill(self) -> None:
@@ -1129,8 +1129,7 @@ class RenderMarkPruneTests(_Home):
         for force in (False, False, True):
             with self.subTest(force=force):
                 result = install_skill_pack(self.paths, profile="core", force=force)
-                self.assertEqual(result["pruned_skills"], [])
-                self.assertEqual(result["flat_layout_skills_removed"], [])
+                assert_fields(self, result, pruned_skills=[], flat_layout_skills_removed=[])
                 self.assertTrue(all((directory / "notes.md").is_file() for directory in own))
                 self.assertTrue((sibling / "personal.md").is_file())
                 self.assertEqual(
@@ -1472,8 +1471,7 @@ class RenderMarkPruneTests(_Home):
         self.assertEqual(len(set(english.values())), len(PRUNE_SKIP_REASONS))
         same = english["same_directory_as_a_rendered_skill"]
         self.assertIn("it is the directory OMH renders a skill into", same)
-        self.assertNotIn("does not ship", same)
-        self.assertNotIn("not where OMH renders", same)
+        assert_excludes(self, same, "does not ship", "not where OMH renders")
         self.assertIn("OMH did not render it", english["not_rendered_by_omh"])
         self.assertIn("holds other skills", english["category_directory"])
 

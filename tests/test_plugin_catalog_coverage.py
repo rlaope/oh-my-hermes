@@ -127,8 +127,7 @@ class SnapshotIdentityTests(unittest.TestCase):
 
         self.assertEqual(payload["schema_version"], PLUGIN_CATALOG_COVERAGE_SCHEMA_VERSION)
         self.assertEqual(payload["snapshot_state"], "current")
-        self.assertEqual(payload["snapshot"]["producer_kind"], "hermes_host")
-        self.assertEqual(payload["snapshot"]["producer_ref"], "hermes-host-a")
+        assert_fields(self, payload, "snapshot", producer_kind="hermes_host", producer_ref="hermes-host-a")
         self.assertEqual(payload["snapshot"]["observed_at"], OBSERVED_AT)
         self.assertEqual(payload["snapshot"]["catalog_revision"], "catalog-rev-1")
         self.assertEqual([row["plugin_id"] for row in payload["entries"]], ["alpha-connector", "zeta-provider"])

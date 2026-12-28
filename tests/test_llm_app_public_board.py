@@ -14,6 +14,7 @@ swallow the coordination boards that share the word.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
 import unittest
 
 from omh.quality.routing_precision import build_routing_precision_demo
@@ -72,12 +73,11 @@ class PublicBoardReferenceTests(unittest.TestCase):
 
     def test_the_approval_record_shows_the_whole_payload_and_expires_on_change(self) -> None:
         content = self._content()
-        self.assertIn("Show the complete outbound payload.", content)
-        self.assertIn("Not a summary, not a truncation", content)
-        self.assertIn("What was shown is what is approved.", content)
-        self.assertIn("Approval is a host observation", content)
-        self.assertIn("Re-approve on any change.", content)
-        self.assertIn("invalidates the prior approval", content)
+        assert_contains(self, content,
+            "Show the complete outbound payload.", "Not a summary, not a truncation",
+            "What was shown is what is approved.", "Approval is a host observation",
+            "Re-approve on any change.", "invalidates the prior approval",
+        )
 
     def test_private_context_does_not_ride_along(self) -> None:
         content = self._content()
@@ -148,8 +148,7 @@ class PublicBoardSkillBodyTests(unittest.TestCase):
 
     def test_the_recovery_note_forbids_the_blind_retry(self) -> None:
         recovery = "\n".join(_definition().recovery_notes)
-        self.assertIn("do not retry", recovery)
-        self.assertIn("duplicate public post cannot be withdrawn", recovery)
+        assert_contains(self, recovery, "do not retry", "duplicate public post cannot be withdrawn")
 
     def test_the_use_when_names_the_public_board_path(self) -> None:
         self.assertIn("public-board communication path", _definition().use_when)
@@ -180,8 +179,7 @@ class PublicBoardRoutingTests(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 route = self._route(message)
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["candidate_skill"], "llm-app-dev")
+                assert_fields(self, route, action="dispatch", candidate_skill="llm-app-dev")
 
     def test_the_destination_alone_does_not_credit_the_workflow(self) -> None:
         # Both halves are required. Without the product that would publish,
@@ -197,14 +195,12 @@ class PublicBoardRoutingTests(unittest.TestCase):
 
     def test_the_agent_board_keeps_its_own_workflow(self) -> None:
         route = self._route("show me the agent board")
-        self.assertEqual(route["action"], "dispatch")
-        self.assertEqual(route["candidate_skill"], "agent-board")
+        assert_fields(self, route, action="dispatch", candidate_skill="agent-board")
 
     def test_both_corpora_still_pass_with_the_public_board_cases(self) -> None:
         summary = build_routing_precision_demo()["summary"]
         assert isinstance(summary, dict)
-        self.assertEqual(summary["overroute_count"], 0)
-        self.assertEqual(summary["missed_intervention_count"], 0)
+        assert_fields(self, summary, overroute_count=0, missed_intervention_count=0)
         self.assertTrue(summary["all_passing"])
 
 

@@ -5,6 +5,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_path, temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_secure_dir_io, requires_symlinks
@@ -31,14 +32,11 @@ class MemoryStatusScalingTests(unittest.TestCase):
             with patch.object(memory_store_io, "read_project_memory_reviews",
                               wraps=memory_store_io.read_project_memory_reviews) as scan:
                 counts = build_project_memory_status(paths)["counts"]
-                self.assertEqual(counts["eligible_records"], 12)
-                self.assertEqual(counts["review_records"], 12)
+                assert_fields(self, counts, eligible_records=12, review_records=12)
                 self.assertEqual(scan.call_count, 1)
                 (reviews / "review-8.json").unlink()
                 counts = build_project_memory_status(paths)["counts"]
-                self.assertEqual(counts["review_records"], 11)
-                self.assertEqual(counts["eligible_records"], 11)
-                self.assertEqual(counts["ineligible_records"], 1)
+                assert_fields(self, counts, review_records=11, eligible_records=11, ineligible_records=1)
                 self.assertEqual(scan.call_count, 2)
 
     def test_portable_and_native_scans_have_identical_order_and_corruption_handling(self) -> None:

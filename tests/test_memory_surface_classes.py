@@ -30,6 +30,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains
 from _cli_harness import run_cli
 from omh.paths import resolve_paths  # noqa: E402
 from omh.plugin_bundle.omh.memory_blocks import approve_memory_block, build_memory_block, write_memory_block  # noqa: E402
@@ -271,9 +272,7 @@ class KanbanWorkerTests(_Homes):
     def test_the_same_scratch_session_without_the_markers_is_asked(self) -> None:
         attended = self.start("attended-scratch", platform="cli", cwd=self.scratch)
         pack = hermes_turn(attended, 1, "kanban card titles sentence case release cards board")
-        self.assertIn("omh reminder:", pack)
-        self.assertIn("<memory_consolidation", pack)
-        self.assertIn("<memory_digest", pack)
+        assert_contains(self, pack, "omh reminder:", "<memory_consolidation", "<memory_digest")
 
     def test_gateway_kanban_platform_recalls_and_captures_while_staying_unattended(self) -> None:
         # Hermes 1.0.7's gateway Kanban dispatcher initializes the provider with
@@ -548,10 +547,9 @@ class PackGateTests(_Homes):
             with self.subTest(platform=platform):
                 live = self.start(f"{platform}-pack", platform=platform, cwd=self.repo)
                 pack = hermes_turn(live, 1, "cache question")
-                self.assertIn("<memory_blocks>", pack)
-                self.assertIn("always-on note", pack)
-                self.assertIn("<memory_block_index>", pack)
-                self.assertIn("<memory_consolidation", pack)
+                assert_contains(self, pack,
+                    "<memory_blocks>", "always-on note", "<memory_block_index>", "<memory_consolidation",
+                )
                 self.assertEqual(pack.count("<demote "), 3)
                 self.assertIn(self.open_record, rendered_ids(pack))
                 # Asked on the first console that served it, then on its cadence.

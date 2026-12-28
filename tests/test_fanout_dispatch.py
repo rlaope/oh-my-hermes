@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_project_from_name, temporary_root
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 import _load_local_omh  # noqa: F401
@@ -297,8 +297,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             summary = self._dispatch(paths, repo, sha, contract, runner)
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
-            self.assertTrue(core["process_succeeded"])
-            self.assertTrue(core["result_schema_valid"])
+            assert_each_field(self.assertTrue, core, "process_succeeded", "result_schema_valid")
             self.assertEqual(core["unit_result_status"], "unit_result_validated")
             self.assertEqual(core["unit_result"]["schema_version"], "fanout_unit_result/v1")
             prompt = " ".join(runner.spawned[0])
@@ -401,8 +400,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             summary = self._dispatch(paths, repo, sha, contract, runner)
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
-            self.assertTrue(core["process_succeeded"])
-            self.assertTrue(core["result_schema_valid"])
+            assert_each_field(self.assertTrue, core, "process_succeeded", "result_schema_valid")
             self.assertEqual(core["unit_result_status"], "unit_result_validated")
             self.assertEqual(core["unit_result_source"], "stdout_fenced_block")
             self.assertEqual(core["unit_result"]["schema_version"], "fanout_unit_result/v1")
@@ -636,8 +634,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
                 self.assertEqual(core["unit_result_status"], "unit_result_invalid")
                 self.assertIn("checks[0].reported_by", core["unit_result_error"])
                 self.assertNotIn("unit_result", core)
-                self.assertFalse(core["unit_verification_observed"])
-                self.assertFalse(core["integration_ready"])
+                assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
 
     def test_executor_pass_report_stays_reported_not_observed_and_not_ready(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, sidecar, script):
@@ -662,10 +659,8 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             check = core["unit_result"]["checks"][0]
             self.assertEqual(check["reported_by"], "executor")
-            self.assertIsNone(check["observed_by"])
-            self.assertIsNone(check["observation_source"])
-            self.assertFalse(core["unit_verification_observed"])
-            self.assertFalse(core["integration_ready"])
+            assert_each_field(self.assertIsNone, check, "observed_by", "observation_source")
+            assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
             self.assertEqual(summary["integration_ready_units"], [])
 
     def test_executor_unknown_keys_do_not_reach_persisted_summary(self) -> None:
@@ -3450,8 +3445,7 @@ class FanoutUnitOutputSpillTests(unittest.TestCase):
             summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
 
-            self.assertTrue(core['process_succeeded'])
-            self.assertTrue(core['result_schema_valid'])
+            assert_each_field(self.assertTrue, core, 'process_succeeded', 'result_schema_valid')
             assert_excludes(self, core, 'output_truncation', 'stderr_truncation', 'failure_diagnostic')
             self.assertFalse(paths.runtime_output_spills_dir.exists())
             events = show_run(paths, core['run_ref'])['journal_events']
@@ -3551,8 +3545,7 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
             # The ladder flips from the journal event the run appended, not from
             # the row list: the existing reader is what advances it.
             self.assertTrue(_unit_verification_is_observed(paths, core["run_ref"]))
-            self.assertTrue(core["unit_verification_observed"])
-            self.assertTrue(core["integration_ready"])
+            assert_each_field(self.assertTrue, core, "unit_verification_observed", "integration_ready")
             # The one state that means the work is done: a validated result
             # record AND an observed verification. Nothing below both rungs
             # reaches it -- see `FanoutDispatchUnitProgressTests`.
@@ -3598,11 +3591,9 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
             self.assertEqual(core['failure_diagnostic']['returncode'], 3)
             self.assertEqual(core['failure_diagnostic']['streams'][0]['state'], 'withheld')
             self.assertFalse(_unit_verification_is_observed(paths, core["run_ref"]))
-            self.assertFalse(core["unit_verification_observed"])
-            self.assertFalse(core["integration_ready"])
+            assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
             # The unit's own process still succeeded; only verification failed.
-            self.assertTrue(core["process_succeeded"])
-            self.assertTrue(core["result_schema_valid"])
+            assert_each_field(self.assertTrue, core, "process_succeeded", "result_schema_valid")
 
     def test_a_short_failure_records_that_its_output_was_not_truncated(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3653,8 +3644,7 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
 
             assert_excludes(self, core, "verification_status", "verification_checks")
             self.assertEqual(runner.verified, [])
-            self.assertFalse(core["unit_verification_observed"])
-            self.assertFalse(core["integration_ready"])
+            assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
 
     def test_a_unit_declaring_no_commands_is_unchanged_under_the_flag(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3920,8 +3910,7 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
             assert_fields(self, integration_confinement,
                 status="prepared_not_observed", reason_code="sandbox_not_applied_to_injected_runner",
             )
-            self.assertTrue(core["unit_verification_observed"])
-            self.assertTrue(core["integration_ready"])
+            assert_each_field(self.assertTrue, core, "unit_verification_observed", "integration_ready")
 
     def test_integration_verification_uses_the_same_narrow_capability_grant(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -4128,8 +4117,7 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
             self.assertEqual(
                 [row["status"] for row in core["verification_checks"]], ["passed", "failed"]
             )
-            self.assertFalse(core["unit_verification_observed"])
-            self.assertFalse(core["integration_ready"])
+            assert_each_field(self.assertFalse, core, "unit_verification_observed", "integration_ready")
 
     def test_dispatch_shuts_the_shared_execution_gate_after_recovery_raises(self) -> None:
         # Given a dispatch-scoped verification gate and a recovery seam that fails
@@ -4630,8 +4618,7 @@ class FanoutSpawnGuardTests(unittest.TestCase):
             self.assertIn("run_spawn_ceiling", refused["reason"])
             # A unit stopped by the ceiling never reached its worktree, so it
             # claims none of the evidence ladder.
-            self.assertFalse(refused["process_succeeded"])
-            self.assertFalse(refused["integration_ready"])
+            assert_each_field(self.assertFalse, refused, "process_succeeded", "integration_ready")
             self.assertFalse((repo.parent / f"{repo.name}-unit-docs").exists())
 
     def test_a_ceiling_above_the_unit_count_changes_nothing(self) -> None:

@@ -41,6 +41,7 @@ from omh.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.system import binary_io  # noqa: E402
 from omh.runtime.records import validate_coding_delegation_record  # noqa: E402
+from _assertions import assert_excludes, assert_fields
 from _platform_support import requires_symlinks  # noqa: E402
 
 
@@ -373,8 +374,7 @@ class DeterminismTests(_WorkspaceCase):
         """No clock means no clock can reach the digest seed."""
         manifest = self.build(selections=[ManifestSelection("file", "path", "src/client.py")])
         for key in manifest:
-            self.assertNotIn("_at", key)
-            self.assertNotIn("time", key)
+            assert_excludes(self, key, "_at", "time")
 
 
 class SafetyGuardTests(_WorkspaceCase):
@@ -447,8 +447,7 @@ class BudgetReportingTests(_WorkspaceCase):
             item_limit=1,
         )
         summary = input_manifest_summary(manifest)
-        self.assertEqual(summary["item_count"], 1)
-        self.assertEqual(summary["excluded_count"], 1)
+        assert_fields(self, summary, item_count=1, excluded_count=1)
         self.assertEqual(summary["digest"], manifest["digest"])
         self.assertNotIn("items", summary)
 
@@ -603,8 +602,7 @@ class WorkspaceFileSelectionSecurityTests(_WorkspaceCase):
         self.assertEqual(first["items"], [])
         self.assertEqual(first["budget"]["used_bytes"], 0)  # type: ignore[index]
         row = self.only_exclusion(first, "unreadable_source")
-        self.assertEqual(row["item_id"], "file:secret.py")
-        self.assertEqual(row["byte_cost"], 0)
+        assert_fields(self, row, item_id="file:secret.py", byte_cost=0)
         self.assertIn("workspace root", str(row["detail"]).lower())
         self.assertIn("symlink", str(row["detail"]).lower())
         self.assertNotIn(hashlib.sha256(secret.encode("utf-8")).hexdigest(), str(first))
@@ -833,12 +831,10 @@ class PackSupersetTests(_WorkspaceCase):
             },
         )
         item = manifest["items"][0]  # type: ignore[index]
-        self.assertEqual(item["item_kind"], "reviewed_memory")
-        self.assertEqual(item["inclusion_reason"], "reviewed_memory_projection")
+        assert_fields(self, item, item_kind="reviewed_memory", inclusion_reason="reviewed_memory_projection")
         # Provenance is carried from the pack, not re-derived, so the two
         # surfaces can never grade the same record differently.
-        self.assertEqual(item["provenance"]["source"], "omh_memory")
-        self.assertEqual(item["provenance"]["truth_level"], "approved_context")
+        assert_fields(self, item, "provenance", source="omh_memory", truth_level="approved_context")
         self.assertEqual(item["selector"], {"kind": "memory_record_id", "expression": "memory-1"})
 
     def test_the_pack_still_validates_unchanged_beside_the_manifest(self) -> None:

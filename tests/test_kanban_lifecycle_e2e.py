@@ -36,6 +36,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_each_field, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_posix, requires_secure_dir_io
 
@@ -637,8 +638,7 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
             profile="builder",
         )
         create_args = plan["actions"][0]["arguments"]
-        self.assertNotIn("verify_required", create_args)
-        self.assertNotIn("verify_commands", create_args)
+        assert_excludes(self, create_args, "verify_required", "verify_commands")
         self.assertTrue(plan["node_bindings"]["n1"]["verify_required"])
         self.assertEqual(len(plan["node_bindings"]["n1"]["verify_commands"]), 1)
 
@@ -786,10 +786,8 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
                     {"check_id": "x", "tier": "integration", "argv": ["git", "status"], "deliverable": path},
                 ])
                 receipt = verify_kanban_task(**task)
-                self.assertFalse(receipt["ok"])
-                self.assertFalse(receipt["dirty"])
-                self.assertEqual(receipt["checks"][0]["status"], "failed")
-                self.assertEqual(receipt["checks"][0]["artifact_refs"], [])
+                assert_each_field(self.assertFalse, receipt, "ok", "dirty")
+                assert_fields(self, receipt, "checks", 0, status="failed", artifact_refs=[])
                 self.assertNotIn("private content", json.dumps(receipt))
 
     @requires_secure_dir_io
@@ -812,8 +810,7 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
 
         with mock.patch.object(kanban_lifecycle._evidence_tool, "run_verification_command", side_effect=swap):
             receipt = verify_kanban_task(**task)
-        self.assertFalse(receipt["ok"])
-        self.assertFalse(receipt["dirty"])
+        assert_each_field(self.assertFalse, receipt, "ok", "dirty")
         self.assertEqual(receipt["checks"][0]["artifact_refs"], [])
         # A failing command can print the entire file. Keep those bytes out of the receipt.
         register_task_contract(**task, verify_commands=[

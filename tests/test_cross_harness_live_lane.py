@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.quality.cross_harness_benchmark import (  # noqa: E402
@@ -329,8 +329,7 @@ class EfficiencyTests(unittest.TestCase):
             _fake_dispatch_observation(tokens=None, cost_usd=None).payload(),
         ]
         efficiency = receipt_module.aggregate_efficiency(payloads)
-        self.assertIsNone(efficiency["tokens"])
-        self.assertIsNone(efficiency["cost_usd"])
+        assert_each_field(self.assertIsNone, efficiency, "tokens", "cost_usd")
         assert_fields(self, efficiency, duration_ms=4212, observations_reporting_tokens=0)
         self.assertFalse(efficiency["complete"])
 
@@ -538,8 +537,7 @@ class BaselineComparisonTests(unittest.TestCase):
             comparison = _dispatch(baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         for field in ("tokens", "cost_usd"):
             delta = comparison["efficiency_delta"][field]
-            self.assertIsNone(delta["baseline"])
-            self.assertIsNone(delta["delta"])
+            assert_each_field(self.assertIsNone, delta, "baseline", "delta")
             self.assertEqual(delta["label"], "not_comparable")
 
     def test_a_different_task_set_is_a_hard_error_listing_the_mismatch(self) -> None:

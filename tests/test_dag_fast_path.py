@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains_at, assert_excludes, assert_fields
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
@@ -187,8 +188,7 @@ class ParentVerifyTests(unittest.TestCase):
             handoff(home, "feat", "check")
             done = call(action="settle", run="feat", node="check", outcome="accepted")
         self.assertEqual(call_nodes(defined), ["build"])
-        self.assertEqual(after_build["calls"], [])
-        self.assertEqual(after_build["for_parent"], ["check"])
+        assert_fields(self, after_build, calls=[], for_parent=["check"])
         self.assertEqual(again["for_parent"], ["check"])  # still the parent's while it waits
         # The parent lane's attempt carries the run's criteria token like a verify child's would, and a later `ready`
         # names it again without offering it a second time.
@@ -334,8 +334,7 @@ class BatchSettleTests(unittest.TestCase):
             unhanded = call(action="settle", run="feat", settles=[{"node": "api", "outcome": "accepted"},
                                                                  {"node": "ui", "outcome": "accepted"}])
         self.assertEqual((refused["status"], refused["reason"]), ("refused", "unknown_node"), refused)
-        self.assertIn("settle item 2 (ghost)", refused["say"])
-        self.assertIn("apply together or not at all", refused["say"])
+        assert_contains_at(self, refused, ("say",), "settle item 2 (ghost)", "apply together or not at all")
         self.assertEqual(before, after)
         # The same batch, refused for a missing handoff of its second item, records nothing either.
         self.assertEqual((unhanded["status"], unhanded["reason"]), ("refused", "handoff_missing"), unhanded)
@@ -416,8 +415,7 @@ class BatchRefusalTruthTests(unittest.TestCase):
         self.assertEqual(result["calls"], [])
         self.assertEqual(result["next_refused"]["reason"], "identity_unavailable")
         self.assertEqual(states, {"a": "accepted", "b": "accepted", "next": "ready"})
-        self.assertIn("Recorded a as accepted, b as accepted", result["say"])
-        self.assertIn("are on disk", result["say"])
+        assert_contains_at(self, result, ("say",), "Recorded a as accepted, b as accepted", "are on disk")
         # The truth costs no retry: settling the batch again is refused, because it did close.
         self.assertEqual((retry["status"], retry["reason"]), ("refused", "node_not_out"), retry)
 
@@ -902,8 +900,7 @@ class OneParentCheckAtATimeTests(unittest.TestCase):
             handoff(home, "plain", "build")
             out = call(action="settle", run="plain", node="build", outcome="accepted")
         self.assertEqual(call_nodes(out), ["check"])
-        self.assertNotIn("held_for_parent", out)
-        self.assertNotIn("for_parent", out)
+        assert_excludes(self, out, "held_for_parent", "for_parent")
 
 
 class MixedWaveIsolationTests(unittest.TestCase):

@@ -14,6 +14,7 @@ from __future__ import annotations
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _cli_harness import run_cli
 
 from omh.coding.data_handling_policy import (  # noqa: E402
@@ -99,8 +100,7 @@ class DataHandlingVerdictTests(unittest.TestCase):
                 self.assertEqual(row["verdict"], VERDICT_CONFLICTING)
                 self.assertEqual(row["reason"], REASON_TRAINING_USE_INCLUDES)
                 axis = MODEL_CONTRACTS[model_id]["data_handling"]
-                self.assertIn("Unpaid Services", axis["note"])
-                self.assertIn("no zero data retention", axis["note"])
+                assert_contains_at(self, axis, ("note",), "Unpaid Services", "no zero data retention")
                 self.assertIn("https://aistudio.google.com/docs/terms", MODEL_CONTRACTS[model_id]["sources"])
 
     def test_every_shipped_contract_declares_the_axis(self) -> None:
@@ -112,8 +112,7 @@ class DataHandlingVerdictTests(unittest.TestCase):
                 axis = contract.get("data_handling")
                 self.assertIsInstance(axis, dict, f"{model_id} declares no data_handling axis")
                 assert isinstance(axis, dict)
-                self.assertIn("training_use", axis)
-                self.assertIn("retention", axis)
+                assert_contains(self, axis, "training_use", "retention")
                 self.assertTrue(axis.get("account_scope"), f"{model_id} states no account scope")
 
     def test_a_shipped_contract_never_asserts_an_account_level_fact(self) -> None:
@@ -125,8 +124,7 @@ class DataHandlingVerdictTests(unittest.TestCase):
                 axis = contract["data_handling"]
                 assert isinstance(axis, dict)
                 scope = str(axis["account_scope"])
-                self.assertIn("not account-level evidence", scope)
-                self.assertIn("negotiated agreement", scope)
+                assert_contains(self, scope, "not account-level evidence", "negotiated agreement")
 
 
 class SensitiveWorkChainTests(unittest.TestCase):
@@ -145,8 +143,7 @@ class SensitiveWorkChainTests(unittest.TestCase):
         )
         self.assertTrue(report["applied"])
         self.assertEqual(report["chain"], ["permitting-model"])
-        self.assertEqual(report["summary"]["excluded_unknown_policy"], 2)
-        self.assertEqual(report["summary"]["excluded_conflicting_policy"], 2)
+        assert_fields(self, report, "summary", excluded_unknown_policy=2, excluded_conflicting_policy=2)
 
     def test_an_unknown_policy_model_is_named_not_omitted(self) -> None:
         report = data_handling_filtered_chain(
@@ -211,8 +208,7 @@ class SensitiveChainCommandTests(unittest.TestCase):
             )
         payload = __import__("json").loads(stdout)
         self.assertEqual(status, 0)
-        self.assertNotIn("work_is_sensitive", payload)
-        self.assertNotIn("categories_with_no_permitted_model", payload)
+        assert_excludes(self, payload, "work_is_sensitive", "categories_with_no_permitted_model")
 
 
 if __name__ == "__main__":  # pragma: no cover - unittest entry point

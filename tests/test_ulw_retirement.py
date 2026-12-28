@@ -11,6 +11,7 @@ stale bundles; and per-contract rollback is exercised as data, not asserted
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 import tempfile
 import unittest
@@ -133,8 +134,7 @@ class AliasRoutingTests(unittest.TestCase):
         self.assertEqual(set(corpus), independent)
         self.assertEqual(len(corpus), expected_ulw_alias_corpus_size())
         report = ulw_alias_corpus_report()
-        self.assertEqual(report["corpus_size"], 84)
-        self.assertEqual(report["korean_cue_count"], 23)
+        assert_fields(self, report, corpus_size=84, korean_cue_count=23)
         # Mutant: a corpus missing one Korean cue fails the size assertion.
         korean_cue = next(
             cue for cue in corpus if any("가" <= character <= "힣" for character in cue)
@@ -462,10 +462,7 @@ class PerContractRollbackTests(unittest.TestCase):
 class InventoryEnumerationTests(unittest.TestCase):
     def test_retired_engines_are_enumerated_separately_never_dropped(self) -> None:
         payload = ulw_inventory_payload()
-        self.assertEqual(payload["counts"]["canonical"], 10)
-        self.assertEqual(payload["counts"]["alias"], 0)
-        self.assertEqual(payload["counts"]["retired"], 4)
-        self.assertEqual(payload["counts"]["total"], 14)
+        assert_fields(self, payload, "counts", canonical=10, alias=0, retired=4, total=14)
         self.assertEqual(
             {engine["canonical"] for engine in payload["retired_engines"]}, set(RETIRED)
         )

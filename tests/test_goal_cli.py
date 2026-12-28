@@ -11,7 +11,7 @@ from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from typing import Protocol
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _typing_support import override
@@ -149,8 +149,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
 
             self.assertEqual(status, 0, stderr)
             payload = _json(stdout)
-            self.assertTrue(payload["cancelled"])
-            self.assertTrue(payload["applied"])
+            assert_each_field(self.assertTrue, payload, "cancelled", "applied")
             self.assertFalse(payload["replayed"])
             self.assertEqual(_object(payload["goal"])["status"], "cancelled")
             self.assertEqual(_object(payload["completion_gate"])["next_action"], "show_status")
@@ -173,8 +172,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
                 base + _failure_args("The target does not exist in this environment.", "target_not_found"),
             ))
             payload = _json(stdout)
-            self.assertTrue(payload["failed"])
-            self.assertTrue(payload["applied"])
+            assert_each_field(self.assertTrue, payload, "failed", "applied")
             self.assertFalse(payload["replayed"])
             self.assertEqual(_object(payload["goal"])["status"], "failed")
             self.assertEqual(_object(payload["goal"])["failure_reason_code"], "target_not_found")
@@ -305,8 +303,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             second = _json(second_stdout)
             self.assertEqual((first_status, second_status), (0, 0))
             self.assertFalse(first["replayed"])
-            self.assertTrue(second["replayed"])
-            self.assertTrue(second["cancelled"])
+            assert_each_field(self.assertTrue, second, "replayed", "cancelled")
             self.assertEqual(_object(first["goal"])["record_revision"], _object(second["goal"])["record_revision"])
 
     def test_mutation_id_reused_across_operations_is_not_swallowed_as_a_replay(self) -> None:
@@ -410,8 +407,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(status, 1, stderr)
             payload = _json(stdout)
             self.assertTrue(payload["replayed"])
-            self.assertFalse(payload["cancelled"])
-            self.assertFalse(payload["applied"])
+            assert_each_field(self.assertFalse, payload, "cancelled", "applied")
             self.assertEqual(_object(payload["goal"])["status"], "active")
 
     def test_a_retry_after_eviction_with_only_a_mutation_id_leaves_one_blocker(self) -> None:
@@ -452,8 +448,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
 
             stdout = assert_cli_ok(self, run_cli(retry))
             payload = _json(stdout)
-            self.assertTrue(payload["applied"])
-            self.assertTrue(payload["replayed"])
+            assert_each_field(self.assertTrue, payload, "applied", "replayed")
             stored = _object(read_goal_ledger(paths, "goal-cli-guard"))
             self.assertEqual([item["blocker_id"] for item in _items(stored["blockers"])], ["turn-EVICT-ME"])
             self.assertEqual(_integer(stored["record_revision"]), _integer(evicted["record_revision"]))

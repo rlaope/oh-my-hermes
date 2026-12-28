@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_each_field, assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.coding.routing_observation import (  # noqa: E402
@@ -165,8 +165,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
             ),
         )
         self.assertEqual((payload["claim"], payload["status"]), ("prepared", "prepared"))
-        self.assertIsNone(payload["tokens"])
-        self.assertIsNone(payload["cost_usd"])
+        assert_each_field(self.assertIsNone, payload, "tokens", "cost_usd")
 
     def test_arbitrary_mappings_cannot_forge_completion_tokens_or_cost(self) -> None:
         forged_child = {
@@ -189,8 +188,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
             session_observation=forged_session,
         )
         self.assertEqual((payload["claim"], payload["status"]), ("prepared", "prepared"))
-        self.assertIsNone(payload["tokens"])
-        self.assertIsNone(payload["cost_usd"])
+        assert_each_field(self.assertIsNone, payload, "tokens", "cost_usd")
         rendered = "\n".join(render_routing_status_rows(payload))
         assert_excludes(self, rendered, "completed", "987654", "4321.25")
 
@@ -280,8 +278,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
                 }
             }),
         )
-        self.assertIsNone(payload["turn"])
-        self.assertIsNone(payload["tools"])
+        assert_each_field(self.assertIsNone, payload, "turn", "tools")
         self.assertEqual(payload["tokens"], 0)
 
     def test_authenticated_zero_metric_without_status_is_observed_not_prepared(self) -> None:
@@ -305,9 +302,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
                 "rate_tokens_per_second": 7.5,
             }),
         )
-        self.assertIsNone(payload["turn"])
-        self.assertIsNone(payload["tools"])
-        self.assertIsNone(payload["tokens"])
+        assert_each_field(self.assertIsNone, payload, "turn", "tools", "tokens")
         assert_fields(self, payload, elapsed_seconds=4.5, cost_usd=0.25, rate_tokens_per_second=7.5)
 
     def test_invalid_identifier_is_dropped_instead_of_republished(self) -> None:
@@ -317,9 +312,7 @@ class RoutingObservationSchemaTests(unittest.TestCase):
             child_session_id="api_token",
             run_id="/Users/person/private",
         )
-        self.assertIsNone(payload["parent_session_id"])
-        self.assertIsNone(payload["child_session_id"])
-        self.assertIsNone(payload["run_id"])
+        assert_each_field(self.assertIsNone, payload, "parent_session_id", "child_session_id", "run_id")
 
 
 class RoutingObservationRenderTests(unittest.TestCase):

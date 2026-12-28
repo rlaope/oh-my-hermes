@@ -5,7 +5,7 @@ import re
 import unittest
 from pathlib import Path
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import assert_contains, assert_contains_at, assert_excludes
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 
@@ -48,8 +48,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
     def test_recording_without_a_body_says_so_and_accept_refuses_the_scaffold(self) -> None:
         with temporary_root() as root:
             _, payload, _ = self._run(root, "hermes", "plan", "--record", "Move sessions")
-            self.assertIn("scaffold only", payload["say"])
-            self.assertIn("--allow-scaffold", payload["say"])
+            assert_contains_at(self, payload, ("say",), "scaffold only", "--allow-scaffold")
             self.assertEqual(payload["artifact"]["plan_body"], "scaffold")
             path = Path(payload["artifact"]["path"])
             before = path.read_text(encoding="utf-8")

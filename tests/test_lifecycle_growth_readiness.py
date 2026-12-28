@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 from copy import deepcopy
 import unittest
 
@@ -25,8 +26,7 @@ class LifecycleGrowthReadinessTests(unittest.TestCase):
             "experiment_reference_state": "resolved", "baseline_exposure_state": "observed",
         })
         # Then: those two states cannot authorize expansion.
-        self.assertEqual(result["interpretation_state"], "HOLD")
-        self.assertEqual(result["disposition"], "insufficient_data")
+        assert_fields(self, result, interpretation_state="HOLD", disposition="insufficient_data")
 
     def _experiment(self) -> dict[str, object]:
         return build_growth_experiment_plan(
@@ -107,8 +107,7 @@ class LifecycleGrowthReadinessTests(unittest.TestCase):
 
         result = readout_lifecycle_growth(readout)
 
-        self.assertEqual(result["disposition"], "insufficient_data")
-        self.assertEqual(result["interpretation_state"], "HOLD")
+        assert_fields(self, result, disposition="insufficient_data", interpretation_state="HOLD")
 
     def test_given_less_than_minimum_observed_runtime_when_evaluated_then_no_ship(self) -> None:
         result = evaluate_lifecycle_growth(self._experiment(), self._readout(runtime_days_observed=13))
@@ -133,8 +132,7 @@ class LifecycleGrowthReadinessTests(unittest.TestCase):
     def test_given_displayed_exposure_when_evaluated_then_delivery_and_exposure_remain_separate(self) -> None:
         result = evaluate_lifecycle_growth(self._experiment(), self._readout(delivered_count=7, displayed_count=6))
 
-        self.assertEqual(result["delivery_count"], 7)
-        self.assertEqual(result["actual_exposure_count"], 6)
+        assert_fields(self, result, delivery_count=7, actual_exposure_count=6)
 
     def test_given_mutated_count_or_missing_evidence_when_validated_then_errors_are_reported(self) -> None:
         invalid_count = deepcopy(self._readout())

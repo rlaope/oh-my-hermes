@@ -16,6 +16,7 @@ per-engine lifecycle state (plan #954 Stage 0, §9). These tests pin:
 
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 import re
 import unittest
 from dataclasses import asdict
@@ -86,12 +87,10 @@ class UlwInventoryProducerTests(unittest.TestCase):
             with self.subTest(engine=engine["canonical"]):
                 self.assertIn(engine["lifecycle_stage"], SURFACE_LIFECYCLE_STAGES)
                 self.assertEqual(engine["lifecycle_stage"], "canonical")
-                self.assertIsNone(engine["target_home"])
-                self.assertIsNone(engine["migration_release"])
+                assert_each_field(self.assertIsNone, engine, "target_home", "migration_release")
         for engine in payload["retired_engines"]:
             with self.subTest(engine=engine["canonical"]):
-                self.assertEqual(engine["lifecycle_stage"], "retired")
-                self.assertEqual(engine["target_home"], "ultrawork")
+                assert_fields(self, engine, lifecycle_stage="retired", target_home="ultrawork")
                 self.assertTrue(engine["migration_release"])
 
     def test_canonical_explicit_exposure_rows_change_nothing(self) -> None:
@@ -129,13 +128,11 @@ class UlwInventoryProducerTests(unittest.TestCase):
             with self.subTest(name=name):
                 payload = skill_exposure_payload(name)
                 if name in RETIRED_ENGINES:
-                    self.assertEqual(payload["lifecycle_stage"], "retired")
-                    self.assertEqual(payload["target_home"], "ultrawork")
+                    assert_fields(self, payload, lifecycle_stage="retired", target_home="ultrawork")
                     self.assertTrue(payload["migration_release"])
                 else:
                     self.assertEqual(payload["lifecycle_stage"], "canonical")
-                    self.assertIsNone(payload["target_home"])
-                    self.assertIsNone(payload["migration_release"])
+                    assert_each_field(self.assertIsNone, payload, "target_home", "migration_release")
 
     def test_drift_metrics_read_len_off_the_producer(self) -> None:
         metrics = {metric.name: metric for metric in count_metrics()}

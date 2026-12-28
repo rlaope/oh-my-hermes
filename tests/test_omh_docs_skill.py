@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -164,8 +165,7 @@ class OmhDocsSkillTests(unittest.TestCase):
 
         self.assertIn("omh capability-policy status", local)
         self.assertNotIn("omh capability-policy show", local)
-        self.assertIn("state-write side effect", local)
-        self.assertIn("`last_doctor`", local)
+        assert_contains(self, local, "state-write side effect", "`last_doctor`")
         for home_contract in (
             "`OMH_HOME`",
             "`--omh-home`",
@@ -193,11 +193,9 @@ class OmhDocsSkillTests(unittest.TestCase):
         ):
             self.assertIn(source, combined_sources)
 
-        self.assertIn("may read", memory)
-        self.assertIn("`MEMORY.md`", memory)
-        self.assertIn("`USER.md`", memory)
-        self.assertIn("metadata-only", memory)
-        self.assertIn("cannot mutate Hermes memory", memory)
+        assert_contains(self, memory,
+            "may read", "`MEMORY.md`", "`USER.md`", "metadata-only", "cannot mutate Hermes memory",
+        )
         self.assertNotIn("OMH does not read", memory)
 
 

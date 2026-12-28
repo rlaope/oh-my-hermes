@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture, write_sorted_json_fixture
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix, requires_posix_permissions
@@ -253,8 +253,7 @@ class MemoryContractTests(unittest.TestCase):
             write_setup_profile(paths, memory_mode="auto-safe")
 
             captured = capture_project_memory_candidate(paths, "safe summary", scope_ref=selector)
-            self.assertFalse(captured["captured"])
-            self.assertFalse(captured["auto_approved"])
+            assert_each_field(self.assertFalse, captured, "captured", "auto_approved")
             self.assertNotIn(selector, json.dumps(captured, sort_keys=True))
             self.assertFalse((paths.memory_dir / "candidates").exists())
             self.assertFalse((paths.memory_dir / "records").exists())
@@ -727,8 +726,7 @@ class MemoryContractTests(unittest.TestCase):
 
                 captured = capture_project_memory_candidate(paths, "Safe summary", **kwargs)
 
-                self.assertFalse(captured["captured"])
-                self.assertFalse(captured["auto_approved"])
+                assert_each_field(self.assertFalse, captured, "captured", "auto_approved")
                 self.assertEqual(captured["reason"], "unsafe_project_memory_metadata")
                 self.assertNotIn(credential, json.dumps(captured, sort_keys=True))
                 self.assertFalse((paths.memory_dir / "candidates").exists())
@@ -1699,8 +1697,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
             card = pending["cards"][0]
             assert_fields(self, card, status="pending_review", recommended_action="approve_or_reject")
             enabled = {action["id"]: action["enabled"] for action in card["actions"]}
-            self.assertTrue(enabled["approve_memory"])
-            self.assertTrue(enabled["reject_memory"])
+            assert_each_field(self.assertTrue, enabled, "approve_memory", "reject_memory")
 
             # The ordinary queue lists only what still awaits review.
             queue = build_project_memory_review(paths)

@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_path
 from _local_package import load_local_package
 from _watch_fixtures import _write_jobs
@@ -246,8 +247,7 @@ class CronProofTests(unittest.TestCase):
             payload = cron_proof_payload(root, now=1796803200.0)
             prof = payload["profiles"][0]
             self.assertEqual(prof["state"], "ok")
-            self.assertEqual(prof["jobs"][0]["execution_state"], "completed")
-            self.assertEqual(prof["jobs"][0]["incidents"], [])
+            assert_fields(self, prof, "jobs", 0, execution_state="completed", incidents=[])
 
     def test_symlink_guards_refuse_profile_and_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -353,8 +353,7 @@ class CronProofTests(unittest.TestCase):
             payload = cron_proof_payload(root, now=1796803200.0)
             jobs = {j["id"]: j for j in payload["profiles"][0]["jobs"]}
             self.assertEqual(jobs["silent_err"]["health_state"], "needs_action")
-            self.assertEqual(jobs["silent_err"]["monitor_signal"]["kind"], "error")
-            self.assertEqual(jobs["silent_err"]["monitor_signal"]["reason"], "gh_auth_expired")
+            assert_fields(self, jobs, "silent_err", "monitor_signal", kind="error", reason="gh_auth_expired")
 
             self.assertEqual(jobs["silent_stop"]["health_state"], "needs_action")
             self.assertEqual(jobs["silent_stop"]["monitor_signal"]["kind"], "stop_watch")
@@ -405,8 +404,7 @@ class CronProofTests(unittest.TestCase):
 
             payload = cron_proof_payload(root, now=1796803200.0)
             err = payload["profiles"][0]["jobs"][0]["last_error"]
-            self.assertNotIn("supersecrettokenvalue12345678901234567890", err)
-            self.assertNotIn("\x1b", err)
+            assert_excludes(self, err, "supersecrettokenvalue12345678901234567890", "\x1b")
             self.assertNotIn("secret_should_never_be_read", json.dumps(payload))
 
     def test_fit_enforces_one_mib_cap(self) -> None:
@@ -518,8 +516,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(jobs["detected_auth"]["health_state"], "needs_action")
             self.assertEqual(payload["counts"]["open_incidents"], 1)
             self.assertEqual(jobs["vpn_retry"]["health_state"], "retrying_transient")
-            self.assertEqual(jobs["vpn_retry"]["retry_pending"]["cause"], "model_unreachable")
-            self.assertEqual(jobs["vpn_retry"]["retry_pending"]["attempt"], 1)
+            assert_fields(self, jobs, "vpn_retry", "retry_pending", cause="model_unreachable", attempt=1)
             self.assertIn("DNS lookup failed", jobs["vpn_retry"]["last_error"])
 
     def test_symlinked_hermes_root_is_read_but_linked_profile_is_refused(self) -> None:

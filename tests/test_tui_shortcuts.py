@@ -16,6 +16,7 @@ import string
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_contains_at
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
 from test_tui_modes import RecordingClient, drawn, make_app, type_text
@@ -266,8 +267,7 @@ class GuideKeyTests(unittest.TestCase):
         footer = "".join(span.text for span in pager.footer("1-24/30", DEFAULT_THEME)[0])
         self.assertIn("v keys", footer)
         rendered = "\n".join("".join(span.text for span in line) for line in pager.lines)
-        self.assertIn("normal/accept all/plan", rendered)
-        self.assertIn("Pending (2di, f, g)", rendered)
+        assert_contains(self, rendered, "normal/accept all/plan", "Pending (2di, f, g)")
 
         self.assertTrue(pager.handle_key(Key(CHAR, "v"), 24))
         self.assertFalse(pager.vim)
@@ -1969,8 +1969,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         from omh.tui.shortcuts import vim_shortcut_lines
 
         rendered = "\n".join("".join(span.text for span in line) for line in vim_shortcut_lines(100, DEFAULT_THEME))
-        self.assertIn(": command", rendered)
-        self.assertIn("NORMAL command line", rendered)
+        assert_contains(self, rendered, ": command", "NORMAL command line")
 
     def test_shortcuts_col1_width_and_groups_include_watches_and_pager_search(self) -> None:
         from omh.tui.shortcuts import OVERVIEW_GROUPS, SHORTCUTS, VIM_SHORTCUT_GROUPS
@@ -1979,12 +1978,9 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         for keys, _does in SHORTCUTS:
             self.assertLessEqual(cell_width(keys), 44, keys)
         vim_text = "\n".join(f"{k} {d}" for _cat, rows in VIM_SHORTCUT_GROUPS for k, d in rows)
-        self.assertIn("Space s, b, w, d, r / /", vim_text)
-        self.assertIn("watches", vim_text)
+        assert_contains(self, vim_text, "Space s, b, w, d, r / /", "watches")
         overview_text = "\n".join(f"{k} {d}" for _cat, rows in OVERVIEW_GROUPS for k, d in rows)
-        self.assertIn("Ctrl+D/U/F/B", overview_text)
-        self.assertIn("/ search", overview_text)
-        self.assertIn("Places", overview_text)
+        assert_contains(self, overview_text, "Ctrl+D/U/F/B", "/ search", "Places")
 
     def test_places_hub_shortcuts_and_boundary_docs_stay_in_lockstep(self) -> None:
         from omh.tui.shortcuts import SHORTCUTS
@@ -1997,8 +1993,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         places_row = rows["1-5 or [ / ], Enter or →, Esc or ←, q, r"]
         for phrase in ("Inbox", "Signals", "Artifacts", "Board", "Bots", "y/Esc"):
             self.assertIn(phrase, places_row)
-        self.assertIn("/bots", rows["↑ / ↓, Enter or →, ← or Esc or q, r"])
-        self.assertIn("/watches", rows["↑ / ↓, Enter or →, ← or Esc or q, r"])
+        assert_contains_at(self, rows, ("↑ / ↓, Enter or →, ← or Esc or q, r",), "/bots", "/watches")
         self.assertIn("/kanban", rows["Tab / n, b, /, f, c, o, ?, r"])
 
         repo = Path(__file__).resolve().parents[1]

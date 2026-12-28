@@ -15,6 +15,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _cli_harness import assert_cli_ok, run_cli
 from omh.paths import OmhPaths
 from omh.workflows.recurring_intents import (
@@ -387,8 +388,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
             intent, situation="missed_window", missed_window_count=9, now="2026-06-17T09:00:00Z"
         )
 
-        self.assertEqual(decision["decision"], "start")
-        self.assertEqual(decision["backfill_windows_allowed"], 0)
+        assert_fields(self, decision, decision="start", backfill_windows_allowed=0)
 
     def test_retry_allowance_comes_from_the_declared_posture(self) -> None:
         bounded = _activate(
@@ -418,8 +418,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
 
         decision = decide_recurring_occurrence(intent, situation="on_time", now="2026-06-17T09:00:00Z")
 
-        self.assertEqual(decision["decision"], "do_not_start")
-        self.assertEqual(decision["record_occurrence_as"], "")
+        assert_fields(self, decision, decision="do_not_start", record_occurrence_as="")
         self.assertIn("its failure policy is incomplete", decision["reason"])
         self.assertEqual(
             decision["unset_policy_decisions"],
@@ -456,8 +455,7 @@ class DeterministicFailurePauseTests(unittest.TestCase):
 
         self.assertEqual(record["lifecycle"]["state"], "activated")
         self.assertFalse(pause["paused"])
-        self.assertEqual(pause["consecutive_failures"], 2)
-        self.assertEqual(pause["threshold"], 3)
+        assert_fields(self, pause, consecutive_failures=2, threshold=3)
         self.assertIn("2 of 3 consecutive failures are recorded", pause["explanation"])
         self.assertFalse(failure_pause_holds_this_revision(record))
 
@@ -545,8 +543,7 @@ class DeterministicFailurePauseTests(unittest.TestCase):
 
         decision = decide_recurring_occurrence(record, situation="on_time", now="2026-06-18T09:00:00Z")
 
-        self.assertEqual(decision["decision"], "do_not_start")
-        self.assertEqual(decision["record_occurrence_as"], "")
+        assert_fields(self, decision, decision="do_not_start", record_occurrence_as="")
         self.assertIn("paused itself", decision["reason"])
         self.assertTrue(decision["failure_pause"]["paused"])
 

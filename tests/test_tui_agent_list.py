@@ -15,6 +15,7 @@ import json
 import re
 import unittest
 
+from _assertions import assert_contains, assert_contains_at
 from _tui_gateway_replay import Scenario, recorded_answer, spans
 from _tui_lines import INFO_INSET, badge_text, lines_text, RULE_ROW, without_badge
 from test_tui_agent_view import STARTS, VIEW, agent_app, agent_event, mode_row, relay, screen_info_index, view_rows
@@ -768,8 +769,7 @@ class AgentActionTests(unittest.TestCase):
                     )
                     said = [text for text in notices(app, NOTICE_WARN) if "stored-1" in text]
                     self.assertEqual(len(said), 1, notices(app))
-                    self.assertIn("find usages of", said[0])
-                    self.assertIn("not sent to this one", said[0])
+                    assert_contains_at(self, said, (0,), "find usages of", "not sent to this one")
 
     def test_an_agent_whose_id_is_blank_is_not_listed_so_no_steer_row_can_be_left_held(self) -> None:
         app, client = make_app(busy=True, clock=lambda: 0.0)
@@ -801,9 +801,7 @@ class AgentActionTests(unittest.TestCase):
     def test_the_hint_names_both_keys(self) -> None:
         app, _client = focused()
         self.assertEqual(under_the_frame(app)[-1], AGENT_LIST_HINT)
-        self.assertIn("⏎ view", AGENT_LIST_HINT)
-        self.assertIn("x stop", AGENT_LIST_HINT)
-        self.assertIn("s steer", AGENT_LIST_HINT)
+        assert_contains(self, AGENT_LIST_HINT, "⏎ view", "x stop", "s steer")
 
     def test_the_contract_declares_both_calls_with_a_session_and_an_agent(self) -> None:
         self.assertEqual(contract.CLIENT_METHODS["subagent.interrupt"], {"session_id", "subagent_id"})

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -271,11 +271,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             response = item["expected_response"]
             self.assertEqual(response["schema_version"], "chat_response/v1")
             self.assertIn(item["source"], {"discord", "slack"})
-            self.assertTrue(item["claim_boundary"])
-            self.assertTrue(item["observed_evidence"])
-            self.assertTrue(item["not_evidence"])
-            self.assertTrue(response["headline"])
-            self.assertTrue(response["body"])
+            assert_each_field(self.assertTrue, item, "claim_boundary", "observed_evidence", "not_evidence")
+            assert_each_field(self.assertTrue, response, "headline", "body")
             self.assertIsInstance(response["action_ids"], list)
             self.assertNotIn("omh ", json.dumps(item).lower())
             self.assertNotIn("token", json.dumps(item).lower())
@@ -357,8 +354,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for item in payload["examples"]:
             serialized = json.dumps(item).lower()
-            self.assertTrue(item["user_visible_upgrade"])
-            self.assertTrue(item["claim_boundary"])
+            assert_each_field(self.assertTrue, item, "user_visible_upgrade", "claim_boundary")
             assert_excludes(self, serialized, "token", "omh ")
 
     def test_harness_quality_golden_examples_match_live_contract_sources(self) -> None:
@@ -745,11 +741,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             response = item["expected_response"]
             self.assertEqual(item["source"], "telegram")
             self.assertEqual(response["schema_version"], "chat_response/v1")
-            self.assertTrue(item["claim_boundary"])
-            self.assertTrue(item["observed_evidence"])
-            self.assertTrue(item["not_evidence"])
-            self.assertTrue(response["headline"])
-            self.assertTrue(response["body"])
+            assert_each_field(self.assertTrue, item, "claim_boundary", "observed_evidence", "not_evidence")
+            assert_each_field(self.assertTrue, response, "headline", "body")
             self.assertIsInstance(response["action_ids"], list)
             self.assertNotIn("omh ", json.dumps(item).lower())
             self.assertNotIn("token", json.dumps(item).lower())

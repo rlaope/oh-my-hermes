@@ -395,8 +395,7 @@ class LanguageDiagnosticCliTests(unittest.TestCase):
             "--introduced", '[{"severity":"error","code":"E1","path":"src/quality/example.py","line":4,"character":1,"source":"pyright"}]',
         ]))
         payload = json.loads(stdout)
-        self.assertEqual(payload["record"]["verdict"], "new_diagnostics_observed")
-        self.assertEqual(payload["record"]["introduced_count"], 1)
+        assert_fields(self, payload, "record", verdict="new_diagnostics_observed", introduced_count=1)
         self.assertEqual(payload["claim_support"]["supported_claims"], ["fresh_language_diagnostic_check"])
         self.assertIn("verification", payload["claim_support"]["unsupported_claims"])
 

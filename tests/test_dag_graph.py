@@ -78,8 +78,7 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(graph["dag_open"])
         by_id = {node["id"]: node for node in graph["nodes"]}
         self.assertEqual(set(by_id), {"root", "d:export:api", "d:export:ui", "d:export:verify"})
-        self.assertEqual(by_id["d:export:api"]["state"], "running")
-        self.assertEqual(by_id["d:export:api"]["model"], "glm-5.3-flash")
+        assert_fields(self, by_id, "d:export:api", state="running", model="glm-5.3-flash")
         self.assertEqual(by_id["d:export:ui"]["state"], "dispatched")
         self.assertEqual((by_id["d:export:ui"]["category"], by_id["d:export:ui"]["category_source"]),
                          ("unspecified-low", "dag_plan"))

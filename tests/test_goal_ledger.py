@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_paths
 from _cli_harness import run_cli
 from omh.goal_ledger import (
@@ -624,8 +624,7 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
             after = read_goal_ledger(paths, "goal-evicted")
             self.assertEqual(len(after["checkpoints"]), before)
             self.assertEqual(int(after["record_revision"]), int(stored["record_revision"]))
-            self.assertTrue(outcome["replayed"])
-            self.assertTrue(outcome["applied"])
+            assert_each_field(self.assertTrue, outcome, "replayed", "applied")
 
     def test_a_retried_quality_gate_after_eviction_leaves_one_gate(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -640,8 +639,7 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
 
             gates = read_goal_ledger(paths, "goal-evicted")["quality_gates"]
             self.assertEqual([item["quality_gate_id"] for item in gates], ["qg-EVICT-ME"])
-            self.assertTrue(outcome["replayed"])
-            self.assertTrue(outcome["applied"])
+            assert_each_field(self.assertTrue, outcome, "replayed", "applied")
 
     def test_a_new_mutation_id_still_applies_after_eviction_has_happened(self) -> None:
         # The dedupe must not be a disguised widening of the floor rule: once
@@ -689,8 +687,7 @@ class GoalLedgerEvictedRetryTests(unittest.TestCase):
                 paths, "goal-evicted", evidence_refs=["observed:suite-green"], mutation_id="done-EVICT-ME"
             )
 
-            self.assertTrue(second["completed"])
-            self.assertTrue(second["replayed"])
+            assert_each_field(self.assertTrue, second, "completed", "replayed")
             gates = read_goal_ledger(paths, "goal-evicted")["quality_gates"]
             self.assertEqual([item["quality_gate_id"] for item in gates], ["done-EVICT-ME"])
 

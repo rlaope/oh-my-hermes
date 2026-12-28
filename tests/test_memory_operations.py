@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_path, temporary_project_from_name
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock, requires_symlinks
@@ -330,8 +331,7 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertEqual(interrupted["steps"][1]["state"], "interrupted")
             recovered = run_memory_operation(paths, **kwargs)
             repeated = run_memory_operation(paths, **kwargs)
-            self.assertEqual(recovered["state"], "completed")
-            self.assertEqual(recovered["recovery_count"], 1)
+            assert_fields(self, recovered, state="completed", recovery_count=1)
             self.assertEqual(repeated["recovery_count"], 1)
             self.assertTrue((paths.memory_dir / "records/two.json").exists())
             self.assertFalse((paths.memory_dir / "staging/two.json").exists())
@@ -357,8 +357,7 @@ class MemoryOperationTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 run_memory_operation(paths, **kwargs)
             recovered = recover_memory_operations(paths, step_writer=writer, now=NOW)
-            self.assertEqual(recovered[0]["state"], "completed")
-            self.assertEqual(recovered[0]["recovery_count"], 1)
+            assert_fields(self, recovered, 0, state="completed", recovery_count=1)
 
     def test_repeated_interruptions_resume_without_duplicate_writes(self) -> None:
         with temporary_project_from_name(_paths) as paths:
@@ -447,8 +446,7 @@ class MemoryOperationTests(unittest.TestCase):
                     )
                 recovered = recover_memory_operations(paths, now=NOW)
                 record = recovered[0]
-                self.assertEqual(record["state"], "completed")
-                self.assertEqual(record["recovery_count"], 1)
+                assert_fields(self, record, state="completed", recovery_count=1)
                 self.assertEqual(record["steps"][0]["outcome"], expected_outcome)
                 if action == "write_json":
                     self.assertEqual(json.loads((paths.memory_dir / "candidates/recovered.json").read_text()), {"value": "recovered"})
@@ -520,8 +518,7 @@ class MemoryOperationTests(unittest.TestCase):
             write_memory_tombstone(paths, {"tombstone_id": "recent-tomb", "record_id": "recent", "revision": 1, "tombstoned_at": recent})
             atomic_write_json(paths.memory_dir / "records/user.json", {"summary": "user memory"}, private=True)
             result = prune_expired_memory_evidence(paths, now=NOW)
-            self.assertEqual(result["removed_operations"], ["old"])
-            self.assertEqual(result["removed_tombstones"], ["old-tomb"])
+            assert_fields(self, result, removed_operations=["old"], removed_tombstones=["old-tomb"])
             self.assertTrue((paths.memory_operations_dir / "recent.json").exists())
             self.assertTrue((paths.memory_tombstones_dir / "recent-tomb.json").exists())
             self.assertTrue((paths.memory_dir / "records/user.json").exists())

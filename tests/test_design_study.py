@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.catalogs.design_craft import CAPABILITIES, INTERACTION_TRIALS, STUDIES, prepare_design_study
 from omh.skills.catalog_portable import PORTABILITY_HERMES_ONLY
@@ -96,8 +97,7 @@ class DesignStudyTests(unittest.TestCase):
                 status, stdout, _ = run_cli([*args, "--minimal", "--can", "pixels", "--json"])
                 self.assertEqual(status, 0)
                 result = json.loads(stdout)
-                self.assertEqual(result["status"], "prepared_not_observed")
-                self.assertEqual(result["techniques"], [])
+                assert_fields(self, result, status="prepared_not_observed", techniques=[])
                 checks = {check["capability"]: check for check in result["checks"]}
                 self.assertEqual(checks["interaction"]["next_step"], "obtain_evidence")
                 self.assertEqual(checks["assistive-tech"]["next_step"], "obtain_evidence")
@@ -138,9 +138,7 @@ class DesignStudyTests(unittest.TestCase):
                     reference = files[f"{record.display_name}/{REFERENCE}"]
                     self.assertIn(lead, body)
                     self.assertIn(REFERENCE, body)
-                    self.assertIn("Retain the strongest", reference)
-                    self.assertIn("actual tools", reference)
-                    self.assertIn("unobserved", reference)
+                    assert_contains(self, reference, "Retain the strongest", "actual tools", "unobserved")
                     path = f"{record.display_name}/{INTERACTION_REFERENCE}"
                     self.assertEqual(path in files, "interaction" in surfaces)
                     if path in files:
@@ -162,8 +160,7 @@ class DesignStudyTests(unittest.TestCase):
                         for probe in study.probes:
                             self.assertIn(probe.check, reference)
                     if name in {"skill-eval", "visual-qa"}:
-                        self.assertIn("Retire any holdout", reference)
-                        self.assertIn("swap order", reference)
+                        assert_contains(self, reference, "Retire any holdout", "swap order")
                     if name == "frontend":
                         self.assertNotIn(STUDIES["sprite"].question, reference)
 

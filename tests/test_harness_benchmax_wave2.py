@@ -611,8 +611,7 @@ class PrefixAuditAndStatsTests(unittest.TestCase):
                 manifest = {"models": [], "claim_boundary": "test"}
                 res = lmt_stats.analyze(base_p, opt_p, repetitions=20, seed=1, manifest=manifest)
             eff = res["models"]["offline/fake-model"]["efficiency"]
-            self.assertEqual(eff["wall_seconds_median"]["baseline"], 50.0)
-            self.assertEqual(eff["wall_seconds_median"]["optimized"], 30.0)
+            assert_fields(self, eff, "wall_seconds_median", baseline=50.0, optimized=30.0)
             self.assertAlmostEqual(eff["cache_hit_rate_mean"]["optimized"], 0.91, places=4)
             self.assertEqual(eff["turns_mean"]["optimized"], 6.5)
             self.assertEqual(eff["tool_calls_mean"]["optimized"], 13.0)

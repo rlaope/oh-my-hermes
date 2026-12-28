@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -83,8 +84,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
 
             signal = self._signal(root)
 
-            self.assertEqual(signal["status"], "not_configured")
-            self.assertEqual(signal["write_capability"], "read_only_expected")
+            assert_fields(self, signal, status="not_configured", write_capability="read_only_expected")
 
     def test_no_config_file_at_all_also_expects_read_only(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -160,8 +160,7 @@ class CodexReadinessSurfaceTests(unittest.TestCase):
             result = self._surface(Path(tmp), "codex", 'sandbox_mode = "workspace-write"\n')
 
             self.assertEqual(result["windows_sandbox"]["write_capability"], "read_only_expected")
-            self.assertIn("read-only", result["summary"])
-            self.assertIn('[windows] sandbox = "mxc"', result["summary"])
+            assert_contains_at(self, result, ("summary",), "read-only", '[windows] sandbox = "mxc"')
             self.assertEqual(result["next_action"], "configure_codex_windows_sandbox")
             # Still the binary's own answer: the probe is not turned into a refusal.
             self.assertTrue(result["available"])
@@ -171,16 +170,14 @@ class CodexReadinessSurfaceTests(unittest.TestCase):
             result = self._surface(Path(tmp), "codex", '[windows]\nsandbox = "mxc"\n')
 
             self.assertEqual(result["windows_sandbox"]["value"], "mxc")
-            self.assertEqual(result["summary"], "codex-cli 1.0")
-            self.assertEqual(result["next_action"], "dispatch")
+            assert_fields(self, result, summary="codex-cli 1.0", next_action="dispatch")
 
     def test_a_backend_in_omh_fanout_settings_counts(self) -> None:
         with TemporaryDirectory() as tmp:
             _settings(Path(tmp) / ".omh", {"codex": {"windows_sandbox": "elevated"}})
             result = self._surface(Path(tmp), "codex", None)
 
-            self.assertEqual(result["windows_sandbox"]["source"], "omh_fanout_settings")
-            self.assertEqual(result["windows_sandbox"]["value"], "elevated")
+            assert_fields(self, result, "windows_sandbox", source="omh_fanout_settings", value="elevated")
             self.assertEqual(result["next_action"], "dispatch")
 
     def test_other_profiles_carry_no_codex_sandbox_signal(self) -> None:

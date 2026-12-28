@@ -26,6 +26,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_excludes
 from _delegation_graphs import graph, lane, root
 from test_tui_agent_view import agent_event, mode_row, view_text, with_graph
 from test_tui_modes import drawn, make_app
@@ -161,8 +162,7 @@ class OwnersCaseTests(unittest.TestCase):
     def test_the_parked_node_is_not_unknown(self) -> None:
         app, _client = waiting_app()
         shown = "\n".join(rows_of(app))
-        self.assertNotIn("unknown", shown)
-        self.assertNotIn(" ? ", shown)
+        assert_excludes(self, shown, "unknown", " ? ")
 
     def test_the_wait_names_the_handle_itself_when_no_running_process_has_it(self) -> None:
         app, _client = waiting_app(owners_run(handle="gh-run-19868735137", reason="CI on the PR"))
@@ -621,8 +621,7 @@ class DueParkTests(unittest.TestCase):
         self.assertNotIn("parked", row)
         detail = rows_of(app)[rows_of(app).index(row) + 1]
         self.assertIn(f"due · waits for the parent · since {until()}", detail)
-        self.assertNotIn("until", detail)
-        self.assertNotIn("waits on", detail)
+        assert_excludes(self, detail, "until", "waits on")
 
     def test_before_its_wake_time_it_still_spins_and_says_until(self) -> None:
         from omh.tui.panels import SPINNER_FRAMES
@@ -669,8 +668,7 @@ class DueParkTests(unittest.TestCase):
 
         node = {"attempts": [{"outcome": "parked", "settled_at": PARKED_AT, "wake_at": WAKE_AT, "handle": PROC}]}
         before = _parked_fields(node, WAKE_AT - 1)
-        self.assertNotIn("parked_due", before)
-        self.assertNotIn("status", before)
+        assert_excludes(self, before, "parked_due", "status")
         after = _parked_fields(node, WAKE_AT + 90)
         self.assertEqual((after["parked_due"], after["status"], after["elapsed_seconds"]), (True, "due", 90.0))
 

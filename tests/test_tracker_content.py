@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import io
 import json
 from contextlib import redirect_stdout
@@ -53,8 +54,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
         self.assertFalse(accepted["truncated"])
         self.assertEqual(accepted["normalization"], "none")
         self.assertEqual(replayed["state"], "already_seen")
-        self.assertEqual(changed["state"], "blocked")
-        self.assertEqual(changed["block_reason"], "delivery_conflict")
+        assert_fields(self, changed, state="blocked", block_reason="delivery_conflict")
 
     def test_host_failures_and_invalid_shapes_are_metadata_only_blocks(self) -> None:
         # Given: one valid provider payload and hostile boundary variants.
@@ -81,8 +81,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
             assert result is not None
             self.assertEqual(result["state"], "blocked")
             self.assertEqual(result["block_reason"], reason)
-            self.assertEqual(result["route"], "github-event-ops")
-            self.assertEqual(result["content_parts"], [])
+            assert_fields(self, result, route="github-event-ops", content_parts=[])
 
     def test_pull_request_and_issue_comment_adapters_are_explicitly_supported(self) -> None:
         # Given: the two non-issue event adapters with their declared containers.
@@ -110,9 +109,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
         # Then: both have the fixed metadata route and no authority effect.
         for result in results:
             assert result is not None
-            self.assertEqual(result["state"], "accepted")
-            self.assertEqual(result["route"], "github-event-ops")
-            self.assertEqual(result["authority_effect"], "none")
+            assert_fields(self, result, state="accepted", route="github-event-ops", authority_effect="none")
 
     def test_aggregate_size_depth_and_unsupported_subtype_fail_closed(self) -> None:
         # Given: bounds that are outside the selected title/body parts.
@@ -161,8 +158,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
             loads_tracker_event_json(oversized_json)
         result = normalize_tracker_content(malformed, host_context=_host())
         assert result is not None
-        self.assertEqual(result["state"], "blocked")
-        self.assertEqual(result["block_reason"], "malformed")
+        assert_fields(self, result, state="blocked", block_reason="malformed")
 
 
 class TrackerCliIngressTests(unittest.TestCase):

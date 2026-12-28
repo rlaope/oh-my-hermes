@@ -13,6 +13,7 @@ BreadcrumbList blocks. These tests pin:
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import importlib.util
 import json
 from pathlib import Path
@@ -78,9 +79,7 @@ class SiteGeoTests(unittest.TestCase):
             with self.subTest(meta=key):
                 content = re.search(rf'<meta {re.escape(key)} content="([^"]+)"', geo).group(1)
                 self.assertNotIn("⚚", content)
-                self.assertIn("Oh My Hermes (OMH)", content)
-                self.assertIn("Hermes Agent", content)
-                self.assertIn("omher", content)
+                assert_contains(self, content, "Oh My Hermes (OMH)", "Hermes Agent", "omher")
         self.assertIn('data-i18n="footer.definition"', geo)
         translations = (SITE / "i18n.js").read_text(encoding="utf-8")
         block = translations.split('"footer.definition": {', 1)[1].split("}", 1)[0]
@@ -304,8 +303,7 @@ class SiteGeoTests(unittest.TestCase):
 
     def test_pages_workflow_runs_both_steps_in_order(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
-        self.assertIn('- "tools/render_site_geo.py"', workflow)
-        self.assertIn("fetch-depth: 0", workflow)
+        assert_contains(self, workflow, '- "tools/render_site_geo.py"', "fetch-depth: 0")
         write = workflow.index("render_site_geo.py --write")
         copy = workflow.index("cp -R site/. _site/")
         build = workflow.index("render_site_geo.py --build _site")

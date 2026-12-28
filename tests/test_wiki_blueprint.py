@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_each_field, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -128,8 +129,7 @@ class AgentReaderTests(unittest.TestCase):
     def test_agent_readers_get_the_requirements_a_person_does_not_need(self) -> None:
         blueprint = _blueprint(text="the agent reads this too", audience_scale="team")
         topics = {row["topic"] for row in blueprint["agent_reader_rules"]}
-        self.assertIn("Stable page identity", topics)
-        self.assertIn("One topic per page", topics)
+        assert_contains(self, topics, "Stable page identity", "One topic per page")
         self.assertEqual(len(topics), len(wiki_agent_reader_rules()))
 
     def test_a_model_that_relocates_pages_is_not_primary_for_an_agent(self) -> None:
@@ -214,8 +214,7 @@ class BlueprintTests(unittest.TestCase):
         for text in ("structure my Obsidian vault", "옵시디언 볼트 구조 잡아줘"):
             with self.subTest(text=text):
                 destination = _blueprint(text=text, audience_scale="personal")["destination"]
-                self.assertEqual(destination["kind"], "markdown_vault")
-                self.assertEqual(destination["vendor_hint"], "obsidian")
+                assert_fields(self, destination, kind="markdown_vault", vendor_hint="obsidian")
 
     def test_research_department_vendor_neutrality_is_left_alone(self) -> None:
         """The promotion is wiki-local; a passing mention in research ops is not a commitment."""
@@ -225,8 +224,7 @@ class BlueprintTests(unittest.TestCase):
             "daily research department using NotebookLM and Obsidian if possible",
             created_at="2026-06-17T00:00:00Z",
         )
-        self.assertEqual(plan["knowledge_store"]["type"], "local_markdown_folder")
-        self.assertEqual(plan["knowledge_store"]["vendor_hint"], "")
+        assert_fields(self, plan, "knowledge_store", type="local_markdown_folder", vendor_hint="")
 
     def test_missing_facts_name_what_the_interview_still_needs(self) -> None:
         bare = _blueprint(text="help me build a wiki")
@@ -263,8 +261,7 @@ class BlueprintTests(unittest.TestCase):
     def test_model_payload_carries_breaking_conditions_and_an_alternative(self) -> None:
         blueprint = _blueprint(text="team wiki", audience_scale="team", knowledge_types=("decisions",))
         model = blueprint["organization_model"]
-        self.assertTrue(model["breaks_when"])
-        self.assertTrue(model["fits_when"])
+        assert_each_field(self.assertTrue, model, "breaks_when", "fits_when")
         self.assertNotEqual(blueprint["alternative_model"]["name"], model["name"])
 
 

@@ -211,8 +211,7 @@ class HermesSessionObservationTests(unittest.TestCase):
             payload = observe_hermes_sessions(paths, now=datetime.fromtimestamp(now, tz=timezone.utc))
 
             self.assertEqual((payload["live"], payload["open"], payload["stale"], payload["total"]), (1, 4, 3, 4))
-            self.assertEqual(payload["current_model"]["value"], "fresh")
-            self.assertEqual(payload["current_model"]["provider"], "og")
+            assert_fields(self, payload, "current_model", value="fresh", provider="og")
 
             nothing_recent = observe_hermes_sessions(paths, now=datetime.fromtimestamp(now + 86_400, tz=timezone.utc))
             self.assertEqual((nothing_recent["live"], nothing_recent["stale"]), (0, 4))

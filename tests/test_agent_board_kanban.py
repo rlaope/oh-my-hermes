@@ -882,8 +882,7 @@ class AgentBoardFoundation(unittest.TestCase):
                 "scope": "surface",
                 "native_required": native_required, "native_available": False})
             self.assertTrue(result["cleanup"]["verified_absent"])
-            self.assertEqual(result["cleanup"]["errors"], [])
-            self.assertEqual(result["cleanup"]["terminated_processes"], [])
+            assert_fields(self, result, "cleanup", errors=[], terminated_processes=[])
             self.assertEqual(result["observations"]["native_calls"], 0)
             if case != "K7":
                 self.assertTrue(result["observations"]["component_pass"])

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions
@@ -650,8 +650,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 coding_delegation["harness_quality"]["wrapper_actions"],
                 ["show_prompt_handoff", "copy_prompt_handoff", "choose_executor", "show_status"],
             )
-            self.assertTrue(coding_delegation["acceptance_criteria"])
-            self.assertTrue(coding_delegation["verification"])
+            assert_each_field(self.assertTrue, coding_delegation, "acceptance_criteria", "verification")
             self.assertTrue(validate_runtime(paths, run["run_id"])["ok"])
 
     def test_write_coding_delegation_preserves_prompting_contract_across_profiles(self) -> None:
@@ -2014,8 +2013,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertTrue(exported["redacted"])
             wrapper = exported["runs"][0]["wrapper"]
             assert_fields(self, wrapper, message="[redacted]", prompt_body="[redacted]")
-            self.assertTrue(wrapper["prompt_dispatched"])
-            self.assertTrue(wrapper["hermes_response_observed"])
+            assert_each_field(self.assertTrue, wrapper, "prompt_dispatched", "hermes_response_observed")
             self.assertFalse(wrapper["verification_observed"])
             self.assertEqual(wrapper["completion_status"], "completed")
             serialized = json.dumps(exported)

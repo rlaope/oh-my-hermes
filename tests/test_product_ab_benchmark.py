@@ -24,7 +24,7 @@ from types import ModuleType
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_path, temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -794,8 +794,7 @@ class PinnedCorpusTests(unittest.TestCase):
     def test_every_task_carries_a_validator_and_a_task_text(self) -> None:
         for task in self.tasks:
             with self.subTest(task=task["task_id"]):
-                self.assertTrue(task["test_modules"])
-                self.assertTrue(task["source_paths"])
+                assert_each_field(self.assertTrue, task, "test_modules", "source_paths")
                 self.assertGreaterEqual(len(task["task_text"]), corpus.MIN_TASK_TEXT_CHARS)
                 self.assertEqual(
                     lane.text_digest(task["task_text"]), task["task_text_sha256"]
@@ -934,8 +933,7 @@ class GradingTests(unittest.TestCase):
             claim={"claim": "blocked"},
             run_failed=False,
         )
-        self.assertFalse(grade["pass"])
-        self.assertFalse(grade["false_completion"])
+        assert_each_field(self.assertFalse, grade, "pass", "false_completion")
 
     def test_a_withdrawn_claim_keeps_the_reason_that_separates_it(self) -> None:
         grade = grading.grade(
@@ -1607,8 +1605,7 @@ class ArmTests(unittest.TestCase):
             path.write_text(json.dumps({"input_tokens": 10, "output_tokens": 2}), encoding="utf-8")
             usage = arms._read_usage(path)
         self.assertEqual(usage["input_tokens"], 10)
-        self.assertIsNone(usage["tool_calls"])
-        self.assertIsNone(usage["turns"])
+        assert_each_field(self.assertIsNone, usage, "tool_calls", "turns")
         self.assertTrue(arms.usage_observed(usage))
         attempt = arms.Attempt(kind="primary", seconds=1.0, usage=usage, ok=True)
         self.assertIsNone(runner._usage_total([attempt], "tool_calls"))
@@ -1899,8 +1896,7 @@ class ReportTests(unittest.TestCase):
         row = _record("omh", "PR-1", passed=True, claim="complete", cost=0.01, seconds=5, tokens=10)
         row["usage"] = {"total_tokens": 10, "turns": None, "tool_calls": None}
         summary = report.arm_summary({"PR-1": row})
-        self.assertIsNone(summary["tool_calls"])
-        self.assertIsNone(summary["api_turns"])
+        assert_each_field(self.assertIsNone, summary, "tool_calls", "api_turns")
         rendered = report.render_table({"arms": {"omh": summary}})
         self.assertIn("| n/a | n/a |", rendered)
 
@@ -1965,8 +1961,7 @@ class ReportTests(unittest.TestCase):
         }
         summary = report.arm_summary(rows)
         self.assertFalse(summary["cost_is_complete"])
-        self.assertIsNone(summary["cost_usd_total"])
-        self.assertIsNone(summary["cost_usd_per_pass"])
+        assert_each_field(self.assertIsNone, summary, "cost_usd_total", "cost_usd_per_pass")
         assert_fields(self, summary, runs_unpriced=1, unpriced_models=["glm-5.3-ultrafast"])
 
     def test_an_unpriced_run_raises_rather_than_pricing_itself_at_zero(self) -> None:

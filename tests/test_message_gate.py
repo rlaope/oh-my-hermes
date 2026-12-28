@@ -19,6 +19,7 @@ missing-model warning about a capability question. That case is
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes
 import json
 import unittest
 
@@ -251,8 +252,7 @@ class WiringTests(unittest.TestCase):
         rendering = self._payload(CODING_MESSAGE, executor_target="codex", mode="delegate")[
             "chat_response"
         ]["messenger_rendering"]
-        self.assertIn("model: ", rendering["body_text"])
-        self.assertIn("status: ", rendering["body_text"])
+        assert_contains_at(self, rendering, ("body_text",), "model: ", "status: ")
 
     def test_a_capability_question_carries_no_gate(self) -> None:
         # The `oh-my-hermes` router skill's own harness is `coding-handling`, so
@@ -380,8 +380,7 @@ class WiringTests(unittest.TestCase):
         }
         self.assertEqual(len(set(bodies.values())), 1, bodies)
         for body in bodies.values():
-            self.assertNotIn("model: ", body)
-            self.assertNotIn("MODEL   ", body)
+            assert_excludes(self, body, "model: ", "MODEL   ")
 
     def test_the_header_still_reaches_the_body_the_messenger_posts(self) -> None:
         limited = self._payload(CODING_MESSAGE, source="discord", executor_target="codex", mode="delegate")
@@ -553,8 +552,7 @@ class GoalSurfaceTests(unittest.TestCase):
     def test_a_goal_declares_no_model_rather_than_an_unknown_one(self) -> None:
         rendered = self._render()
         self.assertNotIn("model", rendered)
-        self.assertIn("skill: ulw-goal", rendered)
-        self.assertIn("status: active", rendered)
+        assert_contains(self, rendered, "skill: ulw-goal", "status: active")
 
     def test_a_goal_digest_is_labelled_objective_not_prompt(self) -> None:
         # A goal ledger holds an objective. Calling the row PROMPT asserts a
@@ -593,13 +591,11 @@ class GoalSurfaceTests(unittest.TestCase):
 
     def test_ledger_entries_render_whether_stored_as_dicts_or_strings(self) -> None:
         rendered = self._render()
-        self.assertIn("- guide page renders", rendered)
-        self.assertIn("- a bare string criterion", rendered)
+        assert_contains(self, rendered, "- guide page renders", "- a bare string criterion")
 
     def test_an_empty_card_renders_a_sentence_rather_than_a_blank_body(self) -> None:
         rendered = self._render({})
-        self.assertIn("(no objective recorded)", rendered)
-        self.assertIn("No checkpoints recorded.", rendered)
+        assert_contains(self, rendered, "(no objective recorded)", "No checkpoints recorded.")
 
     def test_the_last_line_is_the_claim_boundary(self) -> None:
         from omh.workflows.goal_ledger import GOAL_STATUS_CLAIM_BOUNDARY

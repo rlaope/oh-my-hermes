@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 from copy import deepcopy
 import json
 import unittest
@@ -195,8 +196,7 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertEqual(card["copy_mode"], "structured")
         self.assertEqual(card["languages"], ["en", "ko"])
         self.assertFalse(card["requires_human_or_hermes_review"])
-        self.assertEqual(card["aspect_ratio"], "square_1_1")
-        self.assertEqual(card["visual_format"], "pr_review_infographic")
+        assert_fields(self, card, aspect_ratio="square_1_1", visual_format="pr_review_infographic")
         self.assertEqual(card["domain_key"], NOT_SPECIFIED)
         self.assertEqual(card["visual_theme"]["domain_key"], NOT_SPECIFIED)
         self.assertEqual(card["poster_archetype"], "technical_brutalist")
@@ -438,8 +438,7 @@ class VisualSummaryTests(unittest.TestCase):
                 prompt = card["generation_prompt"]
                 self.assertIn(expected, prompt)
                 self.assertIn("Keep the fixed ratio", prompt)
-                self.assertNotIn("extend the canvas", prompt)
-                self.assertNotIn("Needs review:", prompt)
+                assert_excludes(self, prompt, "extend the canvas", "Needs review:")
                 self.assertEqual(prompt.count("First fact."), 1)
 
     def test_source_list_bullets_do_not_erase_numeric_signs_or_add_draft_copy(self) -> None:
@@ -502,8 +501,7 @@ class VisualSummaryTests(unittest.TestCase):
         setup = image_generation_setup_fallback("unknown")
         self.assertEqual(setup["schema_version"], "image_generation_setup/v1")
         self.assertTrue(setup["required"])
-        self.assertEqual(setup["recommended_option"], "gpt-image")
-        self.assertEqual(setup["next_action"], "choose_image_generator")
+        assert_fields(self, setup, recommended_option="gpt-image", next_action="choose_image_generator")
         self.assertIn("GPT image tool", {option["label"] for option in setup["options"]})
         self.assertIn("not generated image", setup["setup_boundary"])
 

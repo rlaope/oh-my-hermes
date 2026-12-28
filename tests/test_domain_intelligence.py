@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
@@ -85,8 +86,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             self.assertEqual(candidate["scope"]["kind"], "organization")
             self.assertEqual(candidate["scope"]["ref_authority"], "operator_or_wrapper_supplied")
             self.assertEqual(candidate["scope"]["identity_claim"], "not_authenticated_identity_evidence")
-            self.assertEqual(candidate["domain_id"], "sales")
-            self.assertEqual(candidate["base_profile_revision"], 0)
+            assert_fields(self, candidate, domain_id="sales", base_profile_revision=0)
             self.assertEqual(candidate["provenance"]["raw_persisted"], False)
             _assert_no_raw_prompt_fields(self, candidate)
 
@@ -118,8 +118,7 @@ class DomainIntelligenceTests(unittest.TestCase):
                 reason="superseded",
             )
             self.assertEqual(retired["decision"], "retired")
-            self.assertEqual(retired["profile"]["revision"], 2)
-            self.assertEqual(retired["profile"]["status"], "retired")
+            assert_fields(self, retired, "profile", revision=2, status="retired")
             self.assertEqual(list_domain_profiles(paths)["counts"]["profiles"], 0)
             self.assertEqual(len(_json_files(root, "history")), 1)
 
@@ -142,8 +141,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             self.assertEqual((reactivated["profile"]["revision"], reactivated["profile"]["status"]), (3, "active"))
             self.assertEqual(list_domain_profiles(paths)["counts"]["profiles"], 1)
             status = build_domain_status(paths)
-            self.assertEqual(status["counts"]["active_profiles"], 1)
-            self.assertEqual(status["counts"]["malformed_artifacts"], 0)
+            assert_fields(self, status, "counts", active_profiles=1, malformed_artifacts=0)
 
     @requires_domain_intelligence_store
     def test_reactivated_profile_rejects_tampered_retired_predecessor(self) -> None:

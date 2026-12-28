@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_path
 from _cli_harness import run_cli
 
@@ -17,8 +18,7 @@ class WorkflowStateCliTests(unittest.TestCase):
             self.assertEqual(status, 0)
             state = json.loads(stdout)["state"]
             self.assertTrue(state["active"])
-            self.assertEqual(state["workflow"], "deep-interview")
-            self.assertEqual(state["note"], "clarify")
+            assert_fields(self, state, workflow="deep-interview", note="clarify")
             self.assertTrue((omh_home / "state" / "deep-interview-state.json").exists())
             self.assertFalse((omh_home / "runtime" / "runs").exists())
 
@@ -42,8 +42,7 @@ class WorkflowStateCliTests(unittest.TestCase):
             deep = json.loads((omh_home / "state" / "deep-interview-state.json").read_text(encoding="utf-8"))
             ralplan = json.loads((omh_home / "state" / "ralplan-state.json").read_text(encoding="utf-8"))
             self.assertFalse(deep["active"])
-            self.assertEqual(deep["lifecycle_outcome"], "finished")
-            self.assertEqual(deep["transition_target"], "ralplan")
+            assert_fields(self, deep, lifecycle_outcome="finished", transition_target="ralplan")
             self.assertTrue(ralplan["active"])
 
     def test_accepted_plan_can_start_dag_ulw(self) -> None:
@@ -82,8 +81,7 @@ class WorkflowStateCliTests(unittest.TestCase):
             self.assertEqual(status, 0)
             state = json.loads(stdout)["state"]
             self.assertFalse(state["active"])
-            self.assertEqual(state["lifecycle_outcome"], "question_pending")
-            self.assertEqual(state["note"], "waiting")
+            assert_fields(self, state, lifecycle_outcome="question_pending", note="waiting")
 
     def test_state_clear_removes_only_target_workflow(self) -> None:
         with temporary_path(".omh") as omh_home:

@@ -128,8 +128,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             self._observe(paths, run_id, "ci", "failed", evidence_refs=["ci-run-9"])
             recap = build_runtime_learning_recap(paths, run_id)
             cells = recap["evidence_cells"]
-            self.assertEqual(cells["delivery"]["state"], "observed")
-            self.assertEqual(cells["delivery"]["source_observation_type"], "worker_result")
+            assert_fields(self, cells, "delivery", state="observed", source_observation_type="worker_result")
             self.assertEqual(cells["delivery"]["source_observation_schema"], RUNTIME_OBSERVATION_SCHEMA_VERSION)
             assert_fields(self, cells, "ci", state="failed", source_observation_type="ci")
             for cell in ("verification", "review", "pull_request", "merge_readiness", "merge"):

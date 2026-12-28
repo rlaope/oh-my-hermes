@@ -689,8 +689,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
         # (`runneradmin`), so a string comparison fails on a message that is
         # correct -- and the resolved form is the one a person can open.
         self.assertIn(str(path.resolve()), check["message"])
-        self.assertIn("0 rule(s) load", check["message"])
-        self.assertIn("WHOLE document", check["message"])
+        assert_contains_at(self, check, ("message",), "0 rule(s) load", "WHOLE document")
 
     def test_the_message_names_the_resolved_path_for_an_unresolved_home(self):
         # The Windows CI failure was a test comparing an 8.3 short temp path

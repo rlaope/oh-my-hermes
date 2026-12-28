@@ -23,7 +23,7 @@ import unicodedata
 import unittest
 import zlib
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_root
 from _module_patch import patch_modules
 
@@ -105,8 +105,7 @@ console.log(JSON.stringify([good.map(refused),bad.map(refused)]));""", str(root)
         self.assertEqual(script[1], script[0], "the browser hashes the map after CRLF becomes LF")
         self.assertEqual(script[2], "'self' 'wasm-unsafe-eval'")
         self.assertIn("default-src 'none'", got[0])
-        self.assertNotIn("http", got[0])
-        self.assertNotIn("'unsafe-eval'", got[0])
+        assert_excludes_at(self, got, (0,), "http", "'unsafe-eval'")
 
     def test_only_a_real_import_map_is_admitted_as_inline_script(self):
         body = '{"imports":{"kit":"./kit.js"}}'

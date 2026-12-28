@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_contains_at, assert_excludes_at, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -303,9 +303,7 @@ class WrapperSessionTests(unittest.TestCase):
             malformed = malformed_status["chat_response"]["continuity_briefing"]["memory"]
 
             self.assertEqual(malformed["availability"], "unknown")
-            self.assertIsNone(malformed["included_count"])
-            self.assertIsNone(malformed["excluded_count"])
-            self.assertIsNone(malformed["truncated"])
+            assert_each_field(self.assertIsNone, malformed, "included_count", "excluded_count", "truncated")
             self.assertEqual(malformed["freshness"], "unknown")
             self.assertIsNone(malformed["freshness_warning_count"])
             self.assertNotIn("private-token-123", json.dumps(malformed))
@@ -1313,8 +1311,7 @@ class WrapperSessionTests(unittest.TestCase):
                 schema_version="executor_launch/v1", session_start_owner="hermes_or_wrapper",
                 decision_owner="hermes_agent", backend_action_owner="wrapper", configured_executor_profile="codex",
             )
-            self.assertTrue(codex_launch["ui_only"])
-            self.assertTrue(codex_launch["terminal_launch_available"])
+            assert_each_field(self.assertTrue, codex_launch, "ui_only", "terminal_launch_available")
             self.assertEqual(codex_launch["execution_policy"], "copyable_instruction_only")
             self.assertEqual(codex_launch["session_start_capability"], "terminal_command_available")
             self.assertTrue(codex_launch["not_backend_execution"])
@@ -1811,8 +1808,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(claude_launch["session_start_owner"], "hermes_or_wrapper")
             self.assertEqual(claude_launch["backend_action_owner"], "wrapper")
             self.assertEqual(claude_launch["configured_executor_profile"], "claude-code")
-            self.assertTrue(claude_launch["ui_only"])
-            self.assertTrue(claude_launch["terminal_launch_available"])
+            assert_each_field(self.assertTrue, claude_launch, "ui_only", "terminal_launch_available")
             self.assertEqual(claude_launch["execution_policy"], "copyable_instruction_only")
             self.assertEqual(claude_launch["session_start_capability"], "terminal_command_available")
             self.assertTrue(claude_launch["not_backend_execution"])
@@ -1867,8 +1863,7 @@ class WrapperSessionTests(unittest.TestCase):
                 }
                 launch = actions["open_executor_session"]["payload"]["launch"]
 
-                self.assertTrue(launch["ui_only"])
-                self.assertTrue(launch["not_backend_execution"])
+                assert_each_field(self.assertTrue, launch, "ui_only", "not_backend_execution")
                 self.assertFalse(launch["terminal_launch_available"])
                 self.assertEqual(launch["execution_policy"], "copyable_instruction_only")
                 self.assertEqual(launch["session_start_capability"], "prompt_or_runtime_contract_only")

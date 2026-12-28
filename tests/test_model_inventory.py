@@ -84,8 +84,7 @@ class ModelInventoryTests(unittest.TestCase):
             inventory = local_model_inventory(home)
         self.assertEqual(inventory["schema_version"], MODEL_INVENTORY_SCHEMA_VERSION)
         models = {f"{entry['provider']}/{entry['model_id']}": entry for entry in inventory["available_models"]}
-        self.assertEqual(models["opencode/kimi-k3"]["family"], "kimi")
-        self.assertEqual(models["opencode/kimi-k3"]["variants"], ["high"])
+        assert_fields(self, models, "opencode/kimi-k3", family="kimi", variants=["high"])
         self.assertEqual(models["opencode/glm-5"]["family"], "glm")
         self.assertEqual(models["opencode/gemini-3.1-pro"]["family"], "gemini")
         self.assertEqual(models["anthropic/claude-opus-5"]["variants"], ["max"])

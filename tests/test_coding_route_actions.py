@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unicodedata
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 from _standalone_bundle import _load_standalone_bundle_awareness
 
@@ -152,8 +153,7 @@ class CodingRouteActionVocabularyTests(unittest.TestCase):
         for phrase in CODING_DELIVERY_REQUEST_PHRASES:
             with self.subTest(phrase=phrase):
                 decomposed = unicodedata.normalize("NFKD", phrase)
-                self.assertNotIn("゙", decomposed)
-                self.assertNotIn("゚", decomposed)
+                assert_excludes(self, decomposed, "゙", "゚")
         self.assertEqual(
             NAMED_CODING_AGENT_PHRASES,
             (*SUBSTRING_NAMED_CODING_AGENT_PHRASES, *PI_FAMILY_CODING_AGENT_PHRASES),
@@ -576,8 +576,7 @@ class CodingRouteHintTests(unittest.TestCase):
                         continue
                     self.assertEqual(decision["next_action"], USER_CHOICE_NEXT_ACTION)
                     self.assertTrue(decision["choice_required"])
-                    self.assertEqual(decision["selected_owner"], "")
-                    self.assertEqual(decision["selected_route_family"], "")
+                    assert_fields(self, decision, selected_owner="", selected_route_family="")
 
     def test_customer_signal_requests_never_reach_a_coding_owner_decision(self) -> None:
         for message in CUSTOMER_SIGNAL_MESSAGES:
@@ -611,8 +610,7 @@ class CodingRouteDecisionWrapperTests(unittest.TestCase):
 
         decision = payload["coding_route_decision"]
         self.assertEqual(decision["next_action"], RECORDED_OWNER_NEXT_ACTION)
-        self.assertEqual(decision["source"], "recorded_setup_preference")
-        self.assertEqual(decision["selected_owner"], "codex")
+        assert_fields(self, decision, source="recorded_setup_preference", selected_owner="codex")
         self.assertFalse(decision["choice_required"])
         self.assertEqual(payload["delegation"]["coding_route_decision"], decision)
         # The decision explains ownership; it never upgrades the handoff into dispatch.

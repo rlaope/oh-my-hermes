@@ -8,6 +8,7 @@ verdict across the origin taxonomy (`git_checkout`, `source_archive`,
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import hashlib
 import json
 import unittest
@@ -138,8 +139,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
                 write=True,
                 runner=fake_git_runner(porcelain=" M README.md\n"),
             )
-            self.assertEqual(payload["source_identity"]["dirty"], True)
-            self.assertEqual(payload["source_identity"]["dirty_file_count"], 1)
+            assert_fields(self, payload, "source_identity", dirty=True, dirty_file_count=1)
             # A dirty-but-identifiable checkout is still bound; dirtiness is a
             # verifier verdict, not an identity failure.
             self.assertEqual(payload["source_identity"]["identity_status"], "available")
@@ -222,8 +222,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
 
     def test_source_archive_without_digest_is_unavailable(self) -> None:
         identity = probe_source_identity("/not-a-repo", runner=fake_git_runner(fail=True))
-        self.assertEqual(identity["origin"], "unknown")
-        self.assertEqual(identity["identity_status"], "unavailable")
+        assert_fields(self, identity, origin="unknown", identity_status="unavailable")
 
         with TemporaryDirectory() as tmp:
             paths = make_paths(tmp)
@@ -287,8 +286,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
 
     def test_missing_bundle_reports_missing(self) -> None:
         verdict = verify_release_evidence_bundle(None, version="1.0.1", repo_root="/repo", runner=fake_git_runner())
-        self.assertEqual(verdict["verification"], "missing")
-        self.assertEqual(verdict["version"], "1.0.1")
+        assert_fields(self, verdict, verification="missing", version="1.0.1")
 
     def test_verify_never_writes(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -377,8 +375,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
     def test_probe_rejects_malformed_git_output_and_bad_digests(self) -> None:
         short_hash_runner = fake_git_runner(commit="abc123", tree="def456")
         identity = probe_source_identity("/repo", runner=short_hash_runner)
-        self.assertEqual(identity["identity_status"], "unavailable")
-        self.assertEqual(identity["origin"], "unknown")
+        assert_fields(self, identity, identity_status="unavailable", origin="unknown")
 
         identity = probe_source_identity(None, archive_digest="not-a-digest")
         self.assertEqual(identity["identity_status"], "unavailable")

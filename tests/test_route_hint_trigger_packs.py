@@ -27,7 +27,7 @@ from omh.plugin_bundle.omh import awareness
 from omh.routing import chat as routing_chat
 from omh.routing import recommend as routing_recommend
 from omh.wrapper.route_hints import build_chat_route_hint_payload
-from _assertions import assert_fields
+from _assertions import assert_excludes_at, assert_fields
 from _module_patch import patch_modules
 from _standalone_bundle import bundle_dir
 
@@ -363,8 +363,7 @@ class LaterTurnUserPackTests(TestCase):
 
         self.assertIsNotNone(payload)
         assert payload is not None
-        self.assertNotIn("[OMH Route Hint]", payload["context"])
-        self.assertNotIn("selected=", payload["context"])
+        assert_excludes_at(self, payload, ("context",), "[OMH Route Hint]", "selected=")
         # F7: computed, not injected; the pack phrase still selects code-review.
         self.assertEqual(payload["omh_context_brief"]["route_hint"]["selected_workflow"], "code-review")
 

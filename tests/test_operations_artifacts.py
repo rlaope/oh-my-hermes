@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at, assert_fields
 import json
 import unittest
 from pathlib import Path
@@ -52,12 +53,10 @@ class OperationsArtifactTests(unittest.TestCase):
         self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
         self.assertIn("automation-blueprint", {item["skill"] for item in blueprint["skill_suggestions"]})
         self.assertIn("research", {item["skill"] for item in blueprint["skill_suggestions"]})
-        self.assertIn("host_cron_created", blueprint["not_evidence_until_observed"])
-        self.assertIn("gateway_delivery_sent", blueprint["not_evidence_until_observed"])
-        self.assertIn("source_retrieval_observed", blueprint["not_evidence_until_observed"])
-        self.assertIn("review", blueprint["not_evidence_until_observed"])
-        self.assertIn("ci", blueprint["not_evidence_until_observed"])
-        self.assertIn("merge", blueprint["not_evidence_until_observed"])
+        assert_contains_at(self, blueprint, ("not_evidence_until_observed",),
+            "host_cron_created", "gateway_delivery_sent", "source_retrieval_observed", "review", "ci",
+            "merge",
+        )
         self.assertEqual(blueprint["status_card"]["not_observed"], blueprint["not_evidence_until_observed"])
         self.assertIn("not host cron creation", blueprint["prepared_is_not"])
         self.assertIn("not observed host/runtime execution evidence", blueprint["staged_gap_map_stage_contract"]["implemented"])
@@ -66,12 +65,11 @@ class OperationsArtifactTests(unittest.TestCase):
     def test_staged_gap_map_tracks_implemented_operator_playbooks(self) -> None:
         stages = {item["gap"]: item["stage"] for item in staged_gap_map()}
 
-        self.assertEqual(stages["automation_blueprints"], "implemented")
-        self.assertEqual(stages["github_pr_issue_event_ops"], "implemented")
-        self.assertEqual(stages["durable_agent_board"], "implemented")
-        self.assertEqual(stages["memory_curation"], "implemented")
-        self.assertEqual(stages["voice_operator_guidance"], "implemented")
-        self.assertEqual(stages["observability_cost_latency_evidence"], "implemented")
+        assert_fields(self, stages,
+            automation_blueprints="implemented", github_pr_issue_event_ops="implemented",
+            durable_agent_board="implemented", memory_curation="implemented",
+            voice_operator_guidance="implemented", observability_cost_latency_evidence="implemented",
+        )
         self.assertNotIn("planned", stages.values())
         self.assertNotIn("partial", stages.values())
 
@@ -192,10 +190,8 @@ class OperationsArtifactTests(unittest.TestCase):
             created_at="2026-06-17T00:00:00Z",
         )
 
-        self.assertEqual(plan["synthesis_tool"]["type"], "hermes_synthesis")
-        self.assertEqual(plan["synthesis_tool"]["vendor_hint"], "")
-        self.assertEqual(plan["knowledge_store"]["type"], "local_markdown_folder")
-        self.assertEqual(plan["knowledge_store"]["vendor_hint"], "")
+        assert_fields(self, plan, "synthesis_tool", type="hermes_synthesis", vendor_hint="")
+        assert_fields(self, plan, "knowledge_store", type="local_markdown_folder", vendor_hint="")
         self.assertEqual(validate_research_department_plan(plan), [])
 
     def test_research_department_source_boundaries_shape_lane_skills(self) -> None:
@@ -208,8 +204,7 @@ class OperationsArtifactTests(unittest.TestCase):
         detected = set(plan["source_policy"]["detected_source_types"])
         skills = {item["skill"] for item in plan["skill_chain"]}
         self.assertTrue({"papers", "customer", "competitor", "market"}.issubset(detected))
-        self.assertIn("web-research", skills)
-        self.assertIn("feedback-triage", skills)
+        assert_contains(self, skills, "web-research", "feedback-triage")
         self.assertEqual(plan["source_policy"]["source_boundaries"], ["academic papers", "customer feedback", "competitor updates", "market reports"])
         self.assertEqual(validate_research_department_plan(plan), [])
 
@@ -393,8 +388,7 @@ class OperationsArtifactTests(unittest.TestCase):
         summary = summarize_operation_artifact(record)
 
         self.assertLessEqual(len(summary["summary"]), 240)
-        self.assertEqual(summary["counts"]["sections"], 2)
-        self.assertEqual(summary["counts"]["references"], 1)
+        assert_fields(self, summary, "counts", sections=2, references=1)
 
     def test_observed_operating_rhythm_requires_supplied_evidence(self) -> None:
         errors = validate_operation_artifact(

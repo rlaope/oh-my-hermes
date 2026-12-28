@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Container, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from typing import Any
 from unittest import TestCase
 
@@ -19,6 +19,21 @@ def assert_fields(
         try:
             case.assertEqual(target[key], value)
         except case.failureException as error:
+            error.add_note(f"Field {key!r}")
+            raise
+
+
+def assert_each_field(
+    check: Callable[[Any], None], record: Any, *keys: str, path: tuple[str, ...] = (),
+) -> None:
+    """Apply the same unary assertion to each field, repeating nested lookups in order."""
+    for key in keys:
+        target = record
+        for component in path:
+            target = target[component]
+        try:
+            check(target[key])
+        except AssertionError as error:
             error.add_note(f"Field {key!r}")
             raise
 

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import runtime_reader
@@ -166,8 +166,7 @@ class ObserveAchievementsTests(HermesAchievementsTestCase):
         self.assertEqual(payload["status"], "not_observed")
         self.assertFalse(payload["observed"])
         assert_fields(self, payload, errors=[], badges=[])
-        self.assertEqual(payload["summary"]["unlocked_count"], 0)
-        self.assertEqual(payload["summary"]["total_count"], 0)
+        assert_fields(self, payload, "summary", unlocked_count=0, total_count=0)
         self.assertEqual(payload["privacy"], "metadata_only")
 
     def test_list_shaped_snapshot_merges_state_unlocks(self) -> None:
@@ -304,8 +303,7 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
 
         freshness = observe_achievements(self.paths, now=1_760_000_000)["snapshot_freshness"]
 
-        self.assertIsNone(freshness["generated_at"])
-        self.assertIsNone(freshness["age_seconds"])
+        assert_each_field(self.assertIsNone, freshness, "generated_at", "age_seconds")
         self.assertTrue(freshness["stale"])
 
     def test_zero_generated_at_counts_as_missing(self) -> None:
@@ -314,8 +312,7 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
 
         freshness = observe_achievements(self.paths, now=1_760_000_000)["snapshot_freshness"]
 
-        self.assertIsNone(freshness["generated_at"])
-        self.assertIsNone(freshness["age_seconds"])
+        assert_each_field(self.assertIsNone, freshness, "generated_at", "age_seconds")
         self.assertTrue(freshness["stale"])
 
     def test_numbers_too_large_for_a_float_degrade_instead_of_raising(self) -> None:
@@ -489,8 +486,7 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
         payload = observe_achievements(self.paths)
 
         self.assertEqual(payload["errors"], [])
-        self.assertTrue(payload["source"]["snapshot_observed"])
-        self.assertTrue(payload["source"]["state_observed"])
+        assert_each_field(self.assertTrue, payload, "snapshot_observed", "state_observed", path=("source",))
         self.assertEqual(payload["summary"]["unlocked_count"], 2)
 
 

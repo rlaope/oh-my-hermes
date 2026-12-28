@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
 from _fixture_files import write_json_fixture
 from _cli_harness import assert_cli_json, run_cli
 from _platform_support import requires_posix_permissions, requires_symlinks
@@ -630,8 +631,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
 
         # With repo_root=None and scope_keys=None: MUST fail closed to user-global:default only!
         report = run_memory_reflect(self.paths, dry_run=False, apply_graph=True, now=now)
-        self.assertEqual(report["scope_filter"], ["user-global:default"])
-        self.assertEqual(report["record_count"], 1)
+        assert_fields(self, report, scope_filter=["user-global:default"], record_count=1)
         active_ids = [row["record_id"] for row in report["reflect_summary"]["active_entity_state"]]
         self.assertEqual(active_ids, ["rec_ug_ok"])
 
@@ -728,8 +728,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         self.assertNotIn("SuperSecretPass123", json.dumps(dry_report))
 
         kinds = {c["kind"] for c in dry_report["contradiction_candidates"]}
-        self.assertIn("relation_transition", kinds)
-        self.assertIn("subject_conflict", kinds)
+        assert_contains(self, kinds, "relation_transition", "subject_conflict")
         rel_cand = next(c for c in dry_report["contradiction_candidates"] if c["kind"] == "relation_transition")
         self.assertEqual(rel_cand["values"], ["python", "go"])
         self.assertEqual(rel_cand["recommended_active"], "rec_rt_go")
@@ -811,13 +810,11 @@ class MultiSessionBenchmarkTests(unittest.TestCase):
         acc = report["accuracy"]
         self.assertGreaterEqual(acc["recall_at_k"], 0.95)
         self.assertGreaterEqual(acc["mrr"], 0.95)
-        self.assertEqual(acc["multi_session_fact_accuracy"], 1.0)
-        self.assertEqual(acc["temporal_update_accuracy"], 1.0)
-        self.assertEqual(acc["temporal_as_of_accuracy"], 1.0)
-        self.assertEqual(acc["multihop_graph_accuracy"], 1.0)
-        self.assertEqual(acc["bilingual_ko_en_accuracy"], 1.0)
-        self.assertEqual(acc["scope_isolation_pass_rate"], 1.0)
-        self.assertEqual(acc["failed_scenarios"], 0)
+        assert_fields(self, acc,
+            multi_session_fact_accuracy=1.0, temporal_update_accuracy=1.0, temporal_as_of_accuracy=1.0,
+            multihop_graph_accuracy=1.0, bilingual_ko_en_accuracy=1.0, scope_isolation_pass_rate=1.0,
+            failed_scenarios=0,
+        )
 
         lat = report["latency_ms"]
         self.assertEqual(lat["samples_count"], len(scenarios))

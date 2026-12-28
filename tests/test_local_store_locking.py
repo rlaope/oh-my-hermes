@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_path
 from _local_package import load_local_package
 from _platform_support import HAS_FCNTL, requires_enforced_file_lock
@@ -119,8 +120,7 @@ class LocalStoreLockingTests(unittest.TestCase):
     def test_fcntl_lock_reports_itself_as_enforced(self) -> None:
         with temporary_path("state.json") as path:
             with file_lock(path) as acquired:
-                self.assertTrue(acquired["locked"])
-                self.assertTrue(acquired["enforced"])
+                assert_each_field(self.assertTrue, acquired, "locked", "enforced")
                 self.assertEqual(acquired["mechanism"], "fcntl")
 
 
@@ -140,8 +140,7 @@ class WindowsFileLockTests(unittest.TestCase):
                 mock.patch("omh.system.local_store.msvcrt", fake),
             ):
                 with file_lock(path) as acquired:
-                    self.assertTrue(acquired["locked"])
-                    self.assertTrue(acquired["enforced"])
+                    assert_each_field(self.assertTrue, acquired, "locked", "enforced")
                     self.assertEqual(acquired["mechanism"], "msvcrt")
                     self.assertEqual(fake.modes, ["lock"])
 
@@ -199,10 +198,8 @@ class WindowsFileLockTests(unittest.TestCase):
                 mock.patch("omh.system.local_store.msvcrt", None),
             ):
                 with file_lock(path, timeout_seconds=0.2) as acquired:
-                    self.assertFalse(acquired["locked"])
-                    self.assertFalse(acquired["enforced"])
-                    self.assertEqual(acquired["mechanism"], "none")
-                    self.assertEqual(acquired["reason"], "no_os_file_lock")
+                    assert_each_field(self.assertFalse, acquired, "locked", "enforced")
+                    assert_fields(self, acquired, mechanism="none", reason="no_os_file_lock")
 
             # A lock that was never taken leaves no sidecar behind either.
             self.assertFalse((Path(tmp) / ".state.json.lock").exists())

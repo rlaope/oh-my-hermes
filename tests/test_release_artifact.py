@@ -12,6 +12,7 @@ heavy one still says so out loud.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import re
 import unittest
 from pathlib import Path
@@ -118,8 +119,7 @@ class MissingAssetFallbackTests(unittest.TestCase):
         # URL nobody typed.
         hint = missing_release_asset_hint(package_url_for("stable", "1.0.6"))
 
-        self.assertIn("v1.0.6", hint)
-        self.assertIn("--package-url", hint)
+        assert_contains(self, hint, "v1.0.6", "--package-url")
         self.assertIn(ARCHIVE_URL, hint)
 
     def test_paths_that_are_already_archives_offer_no_fallback(self) -> None:
@@ -137,8 +137,7 @@ class InstallerParityTests(unittest.TestCase):
     def test_both_installers_build_the_stable_wheel_asset_name(self) -> None:
         for name, source in (("install.sh", self.shell), ("install.ps1", self.powershell)):
             with self.subTest(installer=name):
-                self.assertIn("releases/download", source)
-                self.assertIn("-py3-none-any.whl", source)
+                assert_contains(self, source, "releases/download", "-py3-none-any.whl")
                 self.assertRegex(
                     source,
                     re.compile(r"\^\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$"),
@@ -163,15 +162,13 @@ class InstallerParityTests(unittest.TestCase):
         # tests/test_handoff_safety_contract_enforcement.py enforces.
         for name, source in (("install.sh", self.shell), ("install.ps1", self.powershell)):
             with self.subTest(installer=name):
-                self.assertIn("releases/latest", source)
-                self.assertIn("/releases/tag/v", source)
+                assert_contains(self, source, "releases/latest", "/releases/tag/v")
 
     def test_a_failed_latest_lookup_names_both_ways_out(self) -> None:
         # An unresolvable redirect must not become a guessed URL.
         for name, source in (("install.sh", self.shell), ("install.ps1", self.powershell)):
             with self.subTest(installer=name):
-                self.assertIn("could not resolve the latest release", source)
-                self.assertIn("OMH_CHANNEL=preview", source)
+                assert_contains(self, source, "could not resolve the latest release", "OMH_CHANNEL=preview")
 
     def test_the_installers_never_hand_omh_a_version_less_stable_channel(self) -> None:
         # `src/` refuses a version-less stable selection rather than reaching

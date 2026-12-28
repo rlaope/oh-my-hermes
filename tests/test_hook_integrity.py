@@ -24,6 +24,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import _load_local_omh  # noqa: F401
+from _assertions import assert_contains_at, assert_fields
 from _installed_home import InstalledHomeTests
 
 from omh.capabilities.hooks import hook_manifest
@@ -218,8 +219,7 @@ class ChangedHookTests(_InstalledHooks):
             self.assertNotEqual(record["installed_digest"], record["reviewed_digest"])
             excluded = _excluded(status, "pre_llm_call")
             self.assertIn("route hint", excluded["capability"])
-            self.assertIn("unavailable", excluded["repair"])
-            self.assertIn("omh setup --force", excluded["repair"])
+            assert_contains_at(self, excluded, ("repair",), "unavailable", "omh setup --force")
             # The other three hooks are untouched: one bad file must not take
             # the whole hook surface down.
             self.assertEqual(len(status["managed_hooks"]), len(PROVIDED_HOOKS) - 1)
@@ -245,8 +245,7 @@ class ChangedHookTests(_InstalledHooks):
 
             status = build_hook_integrity_status(paths)
             self.assertIn("pre_tool_call", status["managed_hooks"])
-            self.assertEqual(status["excluded_hooks"], [])
-            self.assertEqual(status["digest_state"], "matches")
+            assert_fields(self, status, excluded_hooks=[], digest_state="matches")
 
     def test_an_uninstalled_bundle_is_not_treated_as_tampering(self) -> None:
         # Nothing has changed a hook that was never installed. Calling that a
@@ -255,8 +254,7 @@ class ChangedHookTests(_InstalledHooks):
             status = build_hook_integrity_status(_paths(tmp))
 
             self.assertFalse(status["plugin_installed"])
-            self.assertEqual(status["digest_state"], "not_installed")
-            self.assertEqual(status["excluded_hooks"], [])
+            assert_fields(self, status, digest_state="not_installed", excluded_hooks=[])
             self.assertEqual(sorted(status["managed_hooks"]), sorted(PROVIDED_HOOKS))
 
 
@@ -271,11 +269,9 @@ class RevocationTests(_InstalledHooks):
 
             self.assertEqual(validate_hook_integrity_status(status), [])
             self.assertNotIn("pre_verify", status["managed_hooks"])
-            self.assertEqual(status["revocation_state"], "revoked_present")
-            self.assertEqual(status["revocation_ledger"], "loaded")
+            assert_fields(self, status, revocation_state="revoked_present", revocation_ledger="loaded")
             record = _record(status, "pre_verify")
-            self.assertEqual(record["revocation"], "revoked")
-            self.assertEqual(record["revocation_reason"], "operator policy")
+            assert_fields(self, record, revocation="revoked", revocation_reason="operator policy")
             # Revocation is data, not absence: the hook is still projected, it
             # is projected as withdrawn.
             self.assertEqual(record["digest"], "matches")
@@ -296,8 +292,7 @@ class RevocationTests(_InstalledHooks):
 
             status = build_hook_integrity_status(paths)
             self.assertIn("pre_llm_call", status["managed_hooks"])
-            self.assertEqual(status["revocation_state"], "none")
-            self.assertEqual(status["revocation_ledger"], "absent")
+            assert_fields(self, status, revocation_state="none", revocation_ledger="absent")
 
     def test_revocation_outranks_a_changed_digest_in_the_repair(self) -> None:
         # Telling an operator to reinstall a hook they deliberately withdrew is

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -19,9 +20,7 @@ class CommitPrAuthoringCatalogTests(unittest.TestCase):
 
         mine = contracts.definition(SKILL)
         rule = next(rule for rule in mine.safety_rules if rule.startswith("List a command under `Tested:`"))
-        self.assertIn("observed", rule)
-        self.assertIn("`Not-tested:`", rule)
-        self.assertIn("whatever the wording says", rule)
+        assert_contains(self, rule, "observed", "`Not-tested:`", "whatever the wording says")
         self.assertIn("evidence_ledger/v1", mine.expected_outputs)
         self.assertTrue(any("observed ledger row" in line for line in mine.final_checklist))
 
@@ -55,8 +54,7 @@ class CommitPrAuthoringCatalogTests(unittest.TestCase):
         mine = contracts.definition(SKILL)
         rule = next(rule for rule in mine.safety_rules if "`git add -A`" in rule)
         self.assertTrue(rule.startswith("Name the paths a commit covers and have them staged by path"))
-        self.assertIn("never write or recommend", rule)
-        self.assertIn("`git add .`", rule)
+        assert_contains(self, rule, "never write or recommend", "`git add .`")
         self.assertTrue(any("lists the paths the commit covers" in line for line in mine.artifact_expectations))
         self.assertTrue(any("lists the paths to stage" in line for line in mine.final_checklist))
         reference = contracts.reference(SKILL, REFERENCE_PATH)

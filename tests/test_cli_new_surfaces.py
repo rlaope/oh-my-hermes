@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import cli_entry, cli_homes, run_cli
 from _work_artifact_shape_payloads import WorkArtifactShapeSessionPayloads
 
@@ -129,8 +130,7 @@ class RuntimeArtifactShowShapeCliTests(unittest.TestCase):
 
         self.assertEqual(status, 0, stderr)
         payload = json.loads(stdout)
-        self.assertEqual(payload["action"], "show_work_artifact_shape")
-        self.assertEqual(payload["selected_session_id"], "wsession-shape")
+        assert_fields(self, payload, action="show_work_artifact_shape", selected_session_id="wsession-shape")
         self.assertEqual(payload["shape"]["availability"], "unavailable")
         self.assertEqual(payload["shape"]["reason"], "mermaid_capability_not_observed")
 
@@ -559,8 +559,7 @@ class CliOutputAndFormatTests(unittest.TestCase):
 
         self.assertIn("loop-d12-check", self._stdout([*loop, "--format", "text"]))
         one = self._stdout([*loop, "--loop", "loop-d12-check", "--format", "text"])
-        self.assertIn("loop-d12-check", one)
-        self.assertIn("Completion claim allowed", one)
+        assert_contains(self, one, "loop-d12-check", "Completion claim allowed")
         self.assertIn("run-d12-check", self._stdout([*runtime, "--format", "text"]))
 
         # 6. Unknown harness includes actionable recovery hint.
@@ -630,8 +629,7 @@ class CliOutputAndFormatTests(unittest.TestCase):
                     proc.kill()
                     proc.wait(timeout=5)
         stderr_text = stderr_bytes.decode("utf-8", errors="replace")
-        self.assertNotIn("BrokenPipeError", stderr_text)
-        self.assertNotIn("Traceback", stderr_text)
+        assert_excludes(self, stderr_text, "BrokenPipeError", "Traceback")
         self.assertIn(code, (0, 141, -13))
 
 

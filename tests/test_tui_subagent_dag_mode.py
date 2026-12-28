@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_fields
 from _cli_harness import run_cli  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
@@ -130,14 +131,11 @@ class TuiSubagentDagModeTests(unittest.TestCase):
                 graph_preference="on",
             )
 
-            self.assertEqual(payload["schema_version"], "omh_hud/v1")
-            self.assertEqual(payload["privacy"], "metadata_only")
+            assert_fields(self, payload, schema_version="omh_hud/v1", privacy="metadata_only")
             self.assertEqual(payload["graph"]["schema_version"], GRAPH_SCHEMA_VERSION)
-            self.assertEqual(payload["graph"]["status"], "active")
-            self.assertEqual(payload["graph"]["reason"], "explicit_preference")
+            assert_fields(self, payload, "graph", status="active", reason="explicit_preference")
             self.assertEqual(len(payload["graph"]["nodes"]), 8)
-            self.assertEqual(payload["graph"]["hidden_nodes"], 2)
-            self.assertEqual(payload["graph"]["edge_count"], 9)
+            assert_fields(self, payload, "graph", hidden_nodes=2, edge_count=9)
             self.assertLess(len(json.dumps(payload, sort_keys=True).encode("utf-8")), 65_536)
 
             status, stdout, stderr = run_cli(

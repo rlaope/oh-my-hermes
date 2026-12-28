@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
+from _assertions import assert_contains_at, assert_each_field, assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.plugin_bundle.omh import host_observation
@@ -145,8 +146,7 @@ class PluginHostObservationTests(unittest.TestCase):
                 )
 
             self.assertIsNotNone(result)
-            self.assertEqual(result["status"], "not_recorded")
-            self.assertEqual(result["runtime_readiness"], "not_observed")
+            assert_fields(self, result, status="not_recorded", runtime_readiness="not_observed")
 
     def test_plugin_observations_accepts_json_flag_for_operator_smoke_checks(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
@@ -188,15 +188,13 @@ class PluginHostObservationTests(unittest.TestCase):
             observation = json.loads(stdout)["observation"]
             self.assertEqual(observation["schema_version"], "omh_plugin_host_observation/v1")
             self.assertTrue(observation["observed"])
-            self.assertEqual(observation["host"], "hermes-agent")
-            self.assertEqual(observation["session_id"], "session-123")
-            self.assertEqual(observation["event"], "plugin_load")
-            self.assertEqual(observation["evidence_refs"], ["host-log:plugin-loaded"])
-            self.assertEqual(observation["runtime_readiness"], "active_runtime_observed")
+            assert_fields(self, observation,
+                host="hermes-agent", session_id="session-123", event="plugin_load",
+                evidence_refs=["host-log:plugin-loaded"], runtime_readiness="active_runtime_observed",
+            )
             self.assertTrue(observation["native_integration_active"])
             self.assertEqual(observation["redaction_policy"], "metadata_only_bounded")
-            self.assertIn("plugin event", observation["claim_boundary"])
-            self.assertIn("not coding dispatch", observation["claim_boundary"])
+            assert_contains_at(self, observation, ("claim_boundary",), "plugin event", "not coding dispatch")
             state = json.loads((root / ".omh" / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["last_plugin_runtime_observed"]["session_id"], "session-123")
             self.assertEqual(state["last_plugin_runtime_readiness"], "active_runtime_observed")
@@ -230,8 +228,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
-            self.assertTrue(checks["plugin_runtime_observed"]["ok"])
-            self.assertTrue(checks["plugin_runtime_observed"]["observed"])
+            assert_each_field(self.assertTrue, checks, "ok", "observed", path=("plugin_runtime_observed",))
             self.assertEqual(checks["plugin_runtime_observed"]["severity"], "ok")
             self.assertIn("session-123", checks["plugin_runtime_observed"]["message"])
 

@@ -20,6 +20,7 @@ import unittest
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_excludes, assert_fields
 from _verification_python import verification_python  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
@@ -170,9 +171,7 @@ class HoldReleaseTests(unittest.TestCase):
 
         receipt = units["repro"]["reproduction"]
         self.assertEqual(receipt["schema_version"], FANOUT_REPRODUCTION_SCHEMA_VERSION)
-        self.assertEqual(receipt["status"], "failure_reproduced")
-        self.assertEqual(receipt["observed_by"], "dispatcher")
-        self.assertEqual(receipt["exit_code"], 1)
+        assert_fields(self, receipt, status="failure_reproduced", observed_by="dispatcher", exit_code=1)
         self.assertEqual(receipt["command"], _REPRO_COMMAND)
         # The edit unit spawned only after the dispatcher ran the command.
         self.assertEqual(harness.calls, ["spawn:repro", "command:repro", "spawn:fix"])
@@ -228,9 +227,7 @@ class HoldStaysClosedTests(unittest.TestCase):
         units = harness.dispatch(run_verification=True)
 
         receipt = units["repro"]["reproduction"]
-        self.assertEqual(receipt["status"], "not_reproduced")
-        self.assertEqual(receipt["observed_by"], "dispatcher")
-        self.assertEqual(receipt["exit_code"], 0)
+        assert_fields(self, receipt, status="not_reproduced", observed_by="dispatcher", exit_code=0)
         self._assert_held(units)
         self.assertEqual(harness.calls, ["spawn:repro", "command:repro"])
         self.assertEqual([event["status"] for event in harness.reproduction_events()], ["not_observed"])
@@ -310,8 +307,7 @@ class NonDebuggingContractTests(unittest.TestCase):
         contract = build_fanout_contract(_GOAL, _units(kind=None))
 
         for unit in contract["units"]:
-            self.assertNotIn("kind", unit)
-            self.assertNotIn("reproduction_command", unit)
+            assert_excludes(self, unit, "kind", "reproduction_command")
         self.assertEqual(
             contract["units"][0]["integration_checks"],
             ["unit tests covering the unit's file_scope pass", "no edits outside boundary.file_scope"],

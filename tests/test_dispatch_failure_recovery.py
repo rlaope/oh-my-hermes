@@ -973,8 +973,7 @@ class HermesRecoverySettlementTests(unittest.TestCase):
 
         self.assertEqual(child.calls, [])
         assert_fields(self, attempt, status="hermes_child_refused", reason_code="worktree_not_committable")
-        self.assertEqual(attempt["pre_existing_commit"]["status"], "failed")
-        self.assertEqual(attempt["pre_existing_commit"]["step"], "branch")
+        assert_fields(self, attempt, "pre_existing_commit", status="failed", step="branch")
         self.assertEqual((unit_branch, elsewhere), (sha, sha))
         self.assertEqual((attempt["unit_state"], attempt["unit_state_reason"]), ("failed", "commit_failed"))
 

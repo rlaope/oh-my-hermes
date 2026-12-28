@@ -7,6 +7,7 @@ import unittest
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes
 from _delegation_state import homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from test_dag_run_rules import calls_by_node, record_of  # noqa: E402
@@ -21,13 +22,11 @@ class DagReplanTests(unittest.TestCase):
         reference = " ".join(run_loop_reference().split())
         for text in (loop, reference):
             self.assertIn(f"`max_repair_cycles` ({dag_run.MAX_REPAIR_CYCLES}–{dag_run.MAX_REPAIR_CYCLES_LIMIT})", text)
-            self.assertIn("From cycle two, re-plan", text)
-            self.assertIn("`strategy`", text)
-            self.assertIn("`continuation.available`", text)
-            self.assertIn("in the same turn", text)
+            assert_contains(self, text,
+                "From cycle two, re-plan", "`strategy`", "`continuation.available`", "in the same turn",
+            )
         self.assertIn("without asking the person to continue", loop)
-        self.assertIn("If there are no calls, check the state", reference)
-        self.assertIn("If no safe work remains", reference)
+        assert_contains(self, reference, "If there are no calls, check the state", "If no safe work remains")
         self.assertIn("only on explicit request", loop)
         self.assertIn("once for previously unattempted independent work", reference)
         self.assertIn("Availability alone dispatches nothing", reference)
@@ -120,8 +119,7 @@ class DagReplanTests(unittest.TestCase):
             for index, (line, node_id) in enumerate(zip(evidence, expected), start=1):
                 self.assertTrue(line.startswith(f"blocked {node_id} attempt 1: failure-{index}: "), line)
                 self.assertTrue(line.endswith("…"), line)
-            self.assertNotIn("old root reason", block)
-            self.assertNotIn("failure-0:", block)
+            assert_excludes(self, block, "old root reason", "failure-0:")
             self.assertLessEqual(len(block), 1200)
 
     def test_long_strategy_fits_beside_six_provider_failures_in_an_extended_run(self) -> None:
@@ -193,8 +191,7 @@ class DagReplanTests(unittest.TestCase):
             call(action="settle", run="feat", node="fix", outcome="failed", reason="r2")
             last = call(action="repair", run="feat", node="fix", nodes=[node("fix2", scope=("src/api.py",), owner="codex")])
             self.assertIn("export", last)
-            self.assertIn("omh_dag action=export owner=codex", last["say"])
-            self.assertIn("last repair cycle", last["say"])
+            assert_contains_at(self, last, ("say",), "omh_dag action=export owner=codex", "last repair cycle")
             self.assertLess(last["say"].index("action=export"), last["say"].index("last repair cycle"))
 
     def test_last_repair_note_keeps_the_no_free_slot_instruction(self) -> None:
@@ -207,8 +204,7 @@ class DagReplanTests(unittest.TestCase):
             slots_table(home, running=[(f"busy{index}", os.getpid()) for index in range(50)])
             last = call(action="repair", run="feat", node="fix", nodes=[node("fix2")])
             self.assertEqual(last["calls"], [])
-            self.assertIn("No delegate_task slot is free", last["say"])
-            self.assertIn("last repair cycle", last["say"])
+            assert_contains_at(self, last, ("say",), "No delegate_task slot is free", "last repair cycle")
 
 if __name__ == "__main__":
     unittest.main()

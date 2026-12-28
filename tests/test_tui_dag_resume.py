@@ -8,6 +8,7 @@ import unittest
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains
 from _delegation_graphs import dag_export_run  # noqa: E402
 from _delegation_state import PARENT, homes  # noqa: E402
 from _tui_lines import lines_text  # noqa: E402
@@ -159,10 +160,7 @@ class DagResumeAppTests(unittest.TestCase):
 
                 rendered = "\n".join(screen(app))
                 self.assertIn(dag_block.SAVED_PREFIX, rendered)
-                self.assertIn("r-alpha", rendered)
-                self.assertIn("r-beta", rendered)
-                self.assertIn("Col A", rendered)
-                self.assertIn("Col B", rendered)
+                assert_contains(self, rendered, "r-alpha", "r-beta", "Col A", "Col B")
             finally:
                 if app.dag_resume_reader is not None:
                     app.dag_resume_reader.close()

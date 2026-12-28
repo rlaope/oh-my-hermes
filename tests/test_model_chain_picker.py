@@ -1042,8 +1042,7 @@ class EffortPickerTests(unittest.TestCase):
         _write_efforts(self.root, {"my-custom": ["low", "max"]})
         payload = _payload(self.root)
         by_alias = {row["alias"]: row for row in payload["models"]}
-        self.assertEqual(by_alias["my-custom"]["efforts"], ["low", "max"])
-        self.assertEqual(by_alias["my-custom"]["efforts_source"], "user")
+        assert_fields(self, by_alias, "my-custom", efforts=["low", "max"], efforts_source="user")
         index = _row_index(payload, "custom-one")
         result, frames = _drive(payload, [KEY_DOWN] * index + [KEY_PLUS, KEY_ENTER])
         self.assertIsInstance(result, dict)

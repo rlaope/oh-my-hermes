@@ -30,6 +30,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -385,8 +386,7 @@ class FileExportReceiptTests(unittest.TestCase):
             platform="posix",
         )
         self.assertFalse(projection["available"])
-        self.assertEqual(projection["reason"], "repair_only")
-        self.assertEqual(projection["argv"], [])
+        assert_fields(self, projection, reason="repair_only", argv=[])
         self.assertIsNone(projection["cwd"])
 
     def test_a_not_observed_receipt_carries_no_reference_or_digest(self):
@@ -397,9 +397,7 @@ class FileExportReceiptTests(unittest.TestCase):
                 end_head=None, resume_reason="no_id")
         record = receipt.to_dict()
         self.assertEqual(record["state"], "not_observed")
-        self.assertIsNone(record["reference"])
-        self.assertIsNone(record["reference_kind"])
-        self.assertIsNone(record["export_sha256"])
+        assert_each_field(self.assertIsNone, record, "reference", "reference_kind", "export_sha256")
         self.assertIsNotNone(sessions.read_session_receipt(record).receipt)
 
     def test_a_malformed_v2_record_is_rejected_rather_than_upgraded(self):
@@ -515,15 +513,13 @@ class SessionDispatchTests(unittest.TestCase):
             self.assertEqual(unit["status"], "completed", unit)
             self.assertEqual(receipt["state"], "not_observed", receipt)
             self.assertEqual(receipt["reason"], reason)
-            self.assertIsNone(receipt["reference"])
-            self.assertIsNone(receipt["export_sha256"])
+            assert_each_field(self.assertIsNone, receipt, "reference", "export_sha256")
 
     def test_a_file_without_an_id_is_hash_only(self):
         with TemporaryDirectory() as tmp:
             _paths, _repo, _sha, summary = _dispatch(Path(tmp), mode="no-id")
             receipt = summary["units"][0]["executor_session"]
-        self.assertEqual(receipt["state"], "observed")
-        self.assertEqual(receipt["reference_kind"], "export_file")
+        assert_fields(self, receipt, state="observed", reference_kind="export_file")
         self.assertIsNone(receipt["reference"])
         self.assertEqual(len(receipt["export_sha256"]), 64)
 

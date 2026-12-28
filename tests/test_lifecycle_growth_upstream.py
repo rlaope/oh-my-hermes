@@ -479,8 +479,7 @@ class LifecycleGrowthPublicTests(unittest.TestCase):
             with self.subTest(case=case):
                 result = qa.run_case(case)
                 self.assertTrue(result["pass"], result["blocked_reason"])
-                self.assertEqual(result["provenance"]["scope"], "surface")
-                self.assertEqual(result["provenance"]["kind"], "local")
+                assert_fields(self, result, "provenance", scope="surface", kind="local")
                 self.assertFalse(result["provenance"]["native_available"])
                 self.assertTrue(result["commands"])
                 self.assertTrue(result["cleanup"]["verified_absent"])

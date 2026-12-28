@@ -13,6 +13,7 @@ from typing import Callable, Literal, Protocol, TypeAlias, TypedDict
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 
@@ -514,11 +515,9 @@ class StagedSelfUpdateTests(unittest.TestCase):
                     self.assertIs(pending["restore_required"], True)
                     self.assertEqual(pending["candidate"], result["candidate"]["path"])
                     self.assertEqual(Path(_text(pending["previous"], "previous generation")).resolve(), previous.resolve())
-                    self.assertEqual(result["rollback"]["restored"], "")
-                    self.assertEqual(result["rollback"]["status"], "failed")
+                    assert_fields(self, result, "rollback", restored="", status="failed")
                     self.assertEqual(result["rollback"]["reason"], expected_reason)
-                    self.assertEqual(result["recovery"]["status"], "required")
-                    self.assertEqual(result["recovery"]["action"], "restore_failed")
+                    assert_fields(self, result, "recovery", status="required", action="restore_failed")
 
     def test_rollback_reentry_is_marked_so_its_summary_says_rollback(self):
         # The rollback re-entry re-renders the known-good pack and, unmarked,
@@ -581,8 +580,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                     self.assertNotIn("update complete", printed.lower())
                     self.assertNotIn("Installed release", printed)
                 else:
-                    self.assertIn("OMH update complete.", printed)
-                    self.assertIn("Installed release: 2.0.2", printed)
+                    assert_contains(self, printed, "OMH update complete.", "Installed release: 2.0.2")
                     self.assertNotIn("Rollback", printed)
 
     def _recording_refresh(self, root: Path) -> tuple[list[Path], Callable[..., list[dict[str, str]]]]:
@@ -1584,8 +1582,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # The phase alone sent people to the bug tracker; the line names the cause.
         self.assertIn("reason: error: local modifications detected; rerun with --force", printed)
         self.assertNotIn("Traceback line", printed)
-        self.assertIn("rolled back to generation bootstrap-legacy", printed)
-        self.assertIn("rerun `omh update`", printed)
+        assert_contains(self, printed, "rolled back to generation bootstrap-legacy", "rerun `omh update`")
         self.assertNotIn("update complete", printed.lower())
         bare = io.StringIO()
         with (

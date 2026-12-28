@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_each_field, assert_excludes, assert_fields
 from _fixture_files import write_json_fixture
 import _load_local_omh  # noqa: F401
 
@@ -83,11 +84,9 @@ class FanoutDiagnosticsHookTests(unittest.TestCase):
 
         self.assertEqual(len(runner.calls), 2)
         self.assertEqual(first, second)
-        self.assertEqual(first["diagnostic_status"], "observed")
-        self.assertEqual(first["diagnostic_execution_status"], "ok")
+        assert_fields(self, first, diagnostic_status="observed", diagnostic_execution_status="ok")
         self.assertEqual(len(first["diagnostic_evidence_refs"]), 1)
-        self.assertNotIn("verification_status", first)
-        self.assertNotIn("integration_ready", first)
+        assert_excludes(self, first, "verification_status", "integration_ready")
 
     def test_provider_failure_is_diagnostic_hold_metadata_only(self) -> None:
         class UnavailableRunner(_Runner):
@@ -113,10 +112,8 @@ class FanoutDiagnosticsHookTests(unittest.TestCase):
             producer_evidence=True,
         )
 
-        self.assertEqual(result["diagnostic_status"], "held")
-        self.assertEqual(result["diagnostic_execution_status"], "unavailable")
-        self.assertNotIn("process_succeeded", result)
-        self.assertNotIn("integration_ready", result)
+        assert_fields(self, result, diagnostic_status="held", diagnostic_execution_status="unavailable")
+        assert_excludes(self, result, "process_succeeded", "integration_ready")
 
     def test_refuses_missing_moving_or_non_green_inputs_without_executing(self) -> None:
         for values in (
@@ -215,10 +212,8 @@ class FanoutDiagnosticsHookTests(unittest.TestCase):
 
             entry = summary["units"][0]
             self.assertEqual(entry["verification_status"], "passed")
-            self.assertTrue(entry["unit_verification_observed"])
-            self.assertTrue(entry["integration_ready"])
-            self.assertEqual(entry["diagnostic_status"], "observed")
-            self.assertEqual(entry["diagnostic_execution_status"], "ok")
+            assert_each_field(self.assertTrue, entry, "unit_verification_observed", "integration_ready")
+            assert_fields(self, entry, diagnostic_status="observed", diagnostic_execution_status="ok")
             self.assertEqual(len(entry["diagnostic_evidence_refs"]), 1)
 
     def test_disabled_engine_preserves_the_dispatch_result_shape(self) -> None:

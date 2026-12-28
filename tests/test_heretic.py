@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 from pathlib import Path
 
@@ -47,12 +48,9 @@ class HereticCatalogTests(unittest.TestCase):
         target = next(line for line in mine.artifact_expectations if line.startswith("steering_target/v1"))
         self.assertIn("`refusal`", target)
         gate = next(line for line in mine.artifact_expectations if line.startswith("steering_damage_gate/v1"))
-        self.assertIn("`refusal` included", gate)
-        self.assertIn("KL divergence", gate)
-        self.assertIn("held-out task score", gate)
+        assert_contains(self, gate, "`refusal` included", "KL divergence", "held-out task score")
         lanes = next(line for line in mine.quality_bar if line.startswith("Lanes:"))
-        self.assertIn("refusal rate", lanes)
-        self.assertIn("Both lanes pass the same damage gate", lanes)
+        assert_contains(self, lanes, "refusal rate", "Both lanes pass the same damage gate")
         keep = next(rule for rule in mine.safety_rules if rule.startswith("Keep an edited model only when"))
         self.assertIn("KL divergence and the task score stay inside budget", keep)
 
@@ -101,8 +99,7 @@ class HereticToolkitWiringTests(unittest.TestCase):
 
         mine = contracts.definition(SKILL)
         text = " ".join(mine.quality_bar)
-        self.assertIn("toolkit/scripts/ablation_config.py", text)
-        self.assertIn("references/uncensor-runbook.md", text)
+        assert_contains(self, text, "toolkit/scripts/ablation_config.py", "references/uncensor-runbook.md")
         self.assertIn("heretic-llm", " ".join(mine.safety_rules))
         references = {
             t.relative_path: t.content

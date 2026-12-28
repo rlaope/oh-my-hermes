@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
 
@@ -38,9 +38,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertFalse(marker.exists())
             buzz = json.loads(stdout)["buzz"]
-            self.assertTrue(buzz["read_only"])
-            self.assertTrue(buzz["configured"])
-            self.assertTrue(buzz["installed"])
+            assert_each_field(self.assertTrue, buzz, "read_only", "configured", "installed")
             assert_fields(self, buzz, status="unverified", reason_code="buzz_cli_present_not_executed")
             self.assertEqual(buzz["executable"], str(executable.resolve()))
             self.assertIsNone(buzz["version"])

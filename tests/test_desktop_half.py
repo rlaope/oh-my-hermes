@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _standalone_bundle import bundle_dir
 from omh.install.plugin_pack import install_plugin_bundle
 from omh.maintenance.doctor import DESKTOP_HALF_FILES, doctor_ok, run_doctor
@@ -2330,8 +2330,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
 
     def test_skipped_steps_have_their_own_glyph_state_and_worked_progress(self) -> None:
         report = self._drive()
-        self.assertEqual(report["formatters"]["itemGlyph"], ["✓", "–", "●", "○"])
-        self.assertEqual(report["formatters"]["itemState"], ["skipped"])
+        assert_fields(self, report, "formatters", itemGlyph=["✓", "–", "●", "○"], itemState=["skipped"])
         self.assertEqual(report["formatters"]["planProgress"], [
             {"worked": 1, "total": 2, "percent": 50, "allDone": True},
             {"worked": 0, "total": 0, "percent": 0, "allDone": False},
@@ -3155,8 +3154,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(idle["queryKey"], ["omh", "context", "rt-1", 4, 1], "a call or a compression asks again")
         self.assertTrue(idle["enabled"])
         self.assertEqual(idle["requests"], [["session.context_breakdown", {"session_id": "rt-1"}]])
-        self.assertTrue(idle["keepsOwnChat"])
-        self.assertTrue(idle["dropsOtherChat"])
+        assert_each_field(self.assertTrue, idle, "keepsOwnChat", "dropsOtherChat")
         self.assertFalse(renders["usage_board_busy"]["context"]["enabled"], "an estimate mid-turn is stale as it lands")
         self.assertFalse(renders["open_with_payload"]["context"]["enabled"], "no chat is named, so there is nothing to ask about")
 

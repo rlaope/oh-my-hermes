@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
+from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_homes, temporary_path, temporary_root
 from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_posix_permissions
@@ -213,14 +213,9 @@ class HudCliTests(unittest.TestCase):
 
         self.assertEqual(payload["subagents"]["status"], "observed")
         self.assertTrue(payload["active"])
-        self.assertEqual(payload["subagents"]["active"], 3)
-        self.assertEqual(payload["subagents"]["running"], 2)
-        self.assertEqual(payload["subagents"]["blocked"], 1)
-        self.assertEqual(payload["subagents"]["completed"], 1)
-        self.assertEqual(payload["subagents"]["stale"], 0)
-        self.assertEqual(
-            payload["subagents"]["latest_action"],
-            "Verified the Windows CI integrity fix.",
+        assert_fields(self, payload, "subagents",
+            active=3, running=2, blocked=1, completed=1, stale=0,
+            latest_action="Verified the Windows CI integrity fix.",
         )
         self.assertEqual(
             payload["subagents"]["rows"],
@@ -531,8 +526,7 @@ class HudCliTests(unittest.TestCase):
 
             capabilities = _plugin_capabilities(plugin_dir, {}, root=hermes_home)
 
-            self.assertFalse(capabilities["files"]["init_py"])
-            self.assertFalse(capabilities["files"]["role_catalog"])
+            assert_each_field(self.assertFalse, capabilities, "init_py", "role_catalog", path=("files",))
             for stem in set(TOOL_FILE_STEMS.values()):
                 self.assertFalse(capabilities["files"][stem])
 

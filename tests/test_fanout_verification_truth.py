@@ -26,6 +26,7 @@ import unittest
 
 import _load_local_omh  # noqa: F401
 
+from _assertions import assert_contains, assert_contains_at, assert_each_field
 from _fanout_host_fence import host_cannot_fence_fanout  # noqa: E402
 from _platform_support import requires_posix  # noqa: E402
 from _verification_python import verification_python, verification_python_path  # noqa: E402
@@ -124,9 +125,7 @@ class ShellOperatorScanTests(unittest.TestCase):
         with self.assertRaises(FanoutContractError) as raised:
             require_shell_free_command(_REPORTED_CHECK)
         message = str(raised.exception)
-        self.assertIn("'&&'", message)
-        self.assertIn("without a shell", message)
-        self.assertIn("declare each step as its own command", message)
+        assert_contains(self, message, "'&&'", "without a shell", "declare each step as its own command")
         # The suggested wrapper is itself a command the freeze path accepts,
         # and it splits back to the reporter's exact line.
         wrapped = message.rsplit("explicitly: ", 1)[1]
@@ -154,8 +153,7 @@ class FreezeTimeRefusalTests(unittest.TestCase):
         payload = json.loads(stdout)
         self.assertFalse(payload["ok"])
         self.assertNotEqual(code, 0)
-        self.assertIn("unit at index 0", payload["error"])
-        self.assertIn("'&&'", payload["error"])
+        assert_contains_at(self, payload, ("error",), "unit at index 0", "'&&'")
 
     def test_validate_accepts_the_split_and_the_wrapped_forms(self) -> None:
         for commands in (
@@ -274,12 +272,10 @@ class UnitVerdictTests(unittest.TestCase):
         summary, unit, _runner = self._dispatch(None, run_verification=False)
 
         self.assertEqual(unit["status"], "completed")
-        self.assertTrue(unit["process_succeeded"])
-        self.assertTrue(unit["result_schema_valid"])
+        assert_each_field(self.assertTrue, unit, "process_succeeded", "result_schema_valid")
         self.assertEqual(unit["unit_state"], UNIT_STATE_UNVERIFIED)
         self.assertEqual(unit["unit_state_reason"], "verification_not_observed")
-        self.assertFalse(unit["unit_verification_observed"])
-        self.assertFalse(unit["integration_ready"])
+        assert_each_field(self.assertFalse, unit, "unit_verification_observed", "integration_ready")
         self.assertEqual(_fanout_dispatch_exit_code(summary), 0)
 
     def test_a_declared_check_that_was_not_asked_to_run_is_unverified_too(self) -> None:
@@ -319,8 +315,7 @@ class UnitVerdictTests(unittest.TestCase):
         self.assertEqual(runner.checks, [])
         self.assertEqual(unit["unit_state"], UNIT_STATE_FAILED)
         failure = unit["verification_failures"][0]
-        self.assertIn("invalid verification command", failure)
-        self.assertIn("'&&'", failure)
+        assert_contains(self, failure, "invalid verification command", "'&&'")
         self.assertNotIn("exit 2", failure)
 
 

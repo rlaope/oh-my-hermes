@@ -316,8 +316,7 @@ class TestSelectionTests(unittest.TestCase):
             unscanned_paths=[".venv/excluded.py", "docs/notes.md", "src/pkg", "src/pkg/gone.py"],
             selected_tests=[{"path": "tests/test_leaf.py", "distance": 0, "changed_paths": ["tests/test_leaf.py"]}],
         )
-        self.assertEqual(payload["stats"]["scanned_changed_path_count"], 1)
-        self.assertEqual(payload["stats"]["unscanned_path_count"], 4)
+        assert_fields(self, payload, "stats", scanned_changed_path_count=1, unscanned_path_count=4)
 
         text = render_test_selection_text(payload)
         self.assertIn("docs/notes.md: not a Python module; no import edge can reach it; no test selected", text)

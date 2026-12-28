@@ -7,6 +7,7 @@ step. No case here reaches the network: a stub `curl` hands over a local file.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes
 import shlex
 import subprocess
 import sys
@@ -110,8 +111,7 @@ class InstallerWithoutEnsurepipTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.log.read_text(encoding="utf-8")
-        self.assertNotIn("--without-pip", calls)
-        self.assertNotIn("curl ", calls)
+        assert_excludes(self, calls, "--without-pip", "curl ")
 
     def test_a_wheel_with_another_digest_is_refused_before_it_runs(self) -> None:
         marker = self.root / "PWNED"
@@ -165,8 +165,7 @@ class UpdateWithoutEnsurepipTests(unittest.TestCase):
         python = self_update._python(self.candidate, SelfUpdatePlatform.host())
         self.assertEqual(create, ["base-python", "-m", "venv", "--without-pip", str(self.candidate / "venv")])
         self.assertEqual(install[:6], [sys.executable, "-m", "pip", "--python", python, "install"])
-        self.assertIn("--no-deps", install)
-        self.assertIn("--no-compile", install)
+        assert_contains(self, install, "--no-deps", "--no-compile")
         self.assertEqual(install[-2:], ["pip", "omh.whl"])
 
     def test_a_python_with_ensurepip_reuses_host_pip_to_skip_ensurepip(self) -> None:
@@ -175,8 +174,7 @@ class UpdateWithoutEnsurepipTests(unittest.TestCase):
         python = self_update._python(self.candidate, SelfUpdatePlatform.host())
         self.assertEqual(create, ["base-python", "-m", "venv", "--without-pip", str(self.candidate / "venv")])
         self.assertEqual(install[:6], [sys.executable, "-m", "pip", "--python", python, "install"])
-        self.assertIn("--no-deps", install)
-        self.assertIn("--no-compile", install)
+        assert_contains(self, install, "--no-deps", "--no-compile")
         self.assertEqual(install[-2:], ["--upgrade", "omh.whl"])
 
     def test_a_python_with_ensurepip_without_host_pip_stages_full_venv(self) -> None:
@@ -185,8 +183,7 @@ class UpdateWithoutEnsurepipTests(unittest.TestCase):
         python = self_update._python(self.candidate, SelfUpdatePlatform.host())
         self.assertEqual(create, ["base-python", "-m", "venv", str(self.candidate / "venv")])
         self.assertEqual(install[:4], [python, "-m", "pip", "install"])
-        self.assertIn("--no-deps", install)
-        self.assertIn("--no-compile", install)
+        assert_contains(self, install, "--no-deps", "--no-compile")
         self.assertEqual(install[-2:], ["--upgrade", "omh.whl"])
 
     def test_older_pip_without_python_flag_falls_back_to_ensurepip_venv(self) -> None:
@@ -198,8 +195,7 @@ class UpdateWithoutEnsurepipTests(unittest.TestCase):
         self.assertEqual(calls[1][:6], [sys.executable, "-m", "pip", "--python", python, "install"])
         self.assertEqual(calls[2], ["base-python", "-m", "venv", str(self.candidate / "venv")])
         self.assertEqual(calls[3][:4], [python, "-m", "pip", "install"])
-        self.assertIn("--no-deps", calls[3])
-        self.assertIn("--no-compile", calls[3])
+        assert_contains_at(self, calls, (3,), "--no-deps", "--no-compile")
         self.assertEqual(calls[3][-2:], ["--upgrade", "omh.whl"])
 
 

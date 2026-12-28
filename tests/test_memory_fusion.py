@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 from datetime import datetime, timedelta, timezone
 import unittest
@@ -67,10 +68,7 @@ class RecallRankingFusionTests(unittest.TestCase):
             [item] = pack["included_records"]
             ranking = item["ranking"]
             self.assertIsInstance(ranking["rrf_score_micro"], int)
-            self.assertEqual(ranking["relevance_rank"], 1)
-            self.assertEqual(ranking["recency_rank"], 1)
-            self.assertEqual(ranking["usage_rank"], 1)
-            self.assertEqual(ranking["times_recalled"], 0)
+            assert_fields(self, ranking, relevance_rank=1, recency_rank=1, usage_rank=1, times_recalled=0)
 
     def test_keyword_relevance_outranks_one_step_of_recency(self) -> None:
         with temporary_memory_paths() as paths:
@@ -83,8 +81,7 @@ class RecallRankingFusionTests(unittest.TestCase):
 
             ids = [item["record_id"] for item in pack["included_records"]]
             self.assertEqual(ids[0], strong["record_id"], pack["included_records"])
-            self.assertEqual(pack["included_records"][0]["ranking"]["relevance_rank"], 1)
-            self.assertEqual(pack["included_records"][0]["ranking"]["recency_rank"], 2)
+            assert_fields(self, pack, "included_records", 0, "ranking", relevance_rank=1, recency_rank=2)
 
     def test_recency_breaks_relevance_ties_without_a_query(self) -> None:
         with temporary_memory_paths() as paths:

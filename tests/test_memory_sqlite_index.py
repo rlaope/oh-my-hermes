@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _platform_support import requires_posix_permissions, requires_secure_dir_io, requires_symlinks
@@ -1179,11 +1180,8 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_memory_sqlite_reindex/v1")
-            self.assertTrue(payload["rebuilt"])
-            self.assertTrue(payload["used_sqlite"])
-            self.assertEqual(payload["indexed_records"], 2)
-            self.assertEqual(payload["indexed_reviews"], 2)
-            self.assertEqual(payload["unreadable_count"], 0)
+            assert_each_field(self.assertTrue, payload, "rebuilt", "used_sqlite")
+            assert_fields(self, payload, indexed_records=2, indexed_reviews=2, unreadable_count=0)
             self.assertIsInstance(payload["fts5_enabled"], bool)
             self.assertEqual(payload["embedding_count"], 0)
             self.assertGreaterEqual(payload["elapsed_ms"], 0.0)

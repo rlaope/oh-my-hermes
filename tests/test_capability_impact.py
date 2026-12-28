@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 
 from omh.plugin_bundle.omh import register
@@ -239,12 +240,9 @@ class PreVerifyHookTests(unittest.TestCase):
             record = json.loads(observation_path.read_text(encoding="utf-8").splitlines()[-1])
 
         self.assertEqual(result["action"], "continue")
-        self.assertEqual(record["hook"], "pre_verify")
-        self.assertEqual(record["host"], "hermes-agent")
-        self.assertEqual(record["session_id"], "session-1")
+        assert_fields(self, record, hook="pre_verify", host="hermes-agent", session_id="session-1")
         serialized = json.dumps(record, sort_keys=True)
-        self.assertNotIn("/Users/private", serialized)
-        self.assertNotIn("private final response", serialized)
+        assert_excludes(self, serialized, "/Users/private", "private final response")
 
 
 class CapabilityImpactReportTests(unittest.TestCase):

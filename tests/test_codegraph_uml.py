@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.codegraph import build_codegraph, build_uml_model, render_plan, render_plantuml
@@ -292,8 +292,7 @@ class RenderPlanTests(unittest.TestCase):
             schema_version="uml_render_plan/v1", status="ready", renderer="plantuml", layout_engine="dot",
         )
         self.assertEqual(plan["command"][0], "plantuml")
-        self.assertIn("-DPLANTUML_LIMIT_SIZE=8192", plan["command"])
-        self.assertIn("-tpng", plan["command"])
+        assert_contains_at(self, plan, ("command",), "-DPLANTUML_LIMIT_SIZE=8192", "-tpng")
         assert_fields(self, plan, expected_output_path="/tmp/x.png", blockers=[])
         self.assertIn("not render evidence", plan["claim_boundary"])
 

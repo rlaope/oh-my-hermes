@@ -26,7 +26,7 @@ import json
 from pathlib import Path
 import unittest
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.capabilities import projection as projection_module
@@ -293,8 +293,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
         # The grant identity travels; the grant contents do not. Emitting the
         # granted list would restore the whole-catalog dump the projection
         # exists to remove.
-        self.assertNotIn("granted", payload["authority"])
-        self.assertNotIn("granted_capabilities", payload["authority"])
+        assert_excludes_at(self, payload, ("authority",), "granted", "granted_capabilities")
 
     def test_only_the_approval_constructor_builds_a_grant(self) -> None:
         callers = _function_calls(PROJECTION_SOURCE, "CapabilityAuthority")

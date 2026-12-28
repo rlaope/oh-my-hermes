@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 from _standalone_bundle import run_in_no_package_host
@@ -26,8 +27,7 @@ class DecisionGatePluginTests(unittest.TestCase):
         payload = json.loads(omh_decision_gate_handler({"gate_id": "gate-1"}))
 
         self.assertEqual(OMH_DECISION_GATE_SCHEMA["name"], "omh_decision_gate")
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "invalid_payload")
+        assert_fields(self, payload, status="invalid", reason_code="invalid_payload")
 
     def test_given_a_bound_event_when_called_then_the_plugin_uses_the_shared_answer_operation(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"OMH_HOME": str(Path(tmp) / ".omh")}, clear=False):
@@ -50,8 +50,7 @@ class DecisionGatePluginTests(unittest.TestCase):
     def test_given_unknown_or_raw_fields_when_called_then_the_plugin_refuses_before_opening_a_store(self) -> None:
         payload = json.loads(omh_decision_gate_handler({"gate_id": "gate-1", "body": "approve"}))
 
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "invalid_payload")
+        assert_fields(self, payload, status="invalid", reason_code="invalid_payload")
 
     def test_given_no_host_connector_event_when_model_args_are_complete_then_the_plugin_refuses(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"OMH_HOME": str(Path(tmp) / ".omh")}, clear=False):
@@ -75,8 +74,7 @@ class DecisionGatePluginTests(unittest.TestCase):
 
             payload = json.loads(omh_decision_gate_handler(args))
 
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "untrusted_host_context")
+        assert_fields(self, payload, status="invalid", reason_code="untrusted_host_context")
 
     def test_given_host_context_that_disagrees_with_model_args_when_called_then_the_plugin_refuses(self) -> None:
         args = {
@@ -89,8 +87,7 @@ class DecisionGatePluginTests(unittest.TestCase):
 
         payload = json.loads(omh_decision_gate_handler(args, trusted_connector_event={**args, "choice": "decline"}))
 
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "host_context_mismatch")
+        assert_fields(self, payload, status="invalid", reason_code="host_context_mismatch")
 
     def test_given_matching_host_connector_event_when_called_then_the_plugin_applies_and_replays(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"OMH_HOME": str(Path(tmp) / ".omh")}, clear=False):
