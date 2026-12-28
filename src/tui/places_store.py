@@ -313,6 +313,13 @@ def parse_strict_iso_timestamp(value: Any) -> float | None:
     return None
 
 
+def _unresolved_scope(
+    scope: tuple[str, str, str], outcome: InspectionOutcome, reason: str,
+) -> InspectionVerdict:
+    profile, principal, connection_epoch = scope
+    return InspectionVerdict(outcome, profile, principal, connection_epoch, reason=reason)
+
+
 def inspect_canonical_scope(
     home: Path | None,
     *,
@@ -325,30 +332,13 @@ def inspect_canonical_scope(
 ) -> InspectionVerdict:
     """Fail-closed canonical root, profile, and epoch inspection fencing."""
     clean_profile = profile if isinstance(profile, str) else ""
+    scope = (clean_profile, principal, connection_epoch)
     if not clean_profile or not _PROFILE_RE.fullmatch(clean_profile):
-        return InspectionVerdict(
-            outcome="INVALID",
-            profile=clean_profile,
-            principal=principal,
-            connection_epoch=connection_epoch,
-            reason="invalid_profile_name",
-        )
+        return _unresolved_scope(scope, "INVALID", "invalid_profile_name")
     if expected_epoch and connection_epoch != expected_epoch:
-        return InspectionVerdict(
-            outcome="ROTATED",
-            profile=clean_profile,
-            principal=principal,
-            connection_epoch=connection_epoch,
-            reason="connection_epoch_rotated",
-        )
+        return _unresolved_scope(scope, "ROTATED", "connection_epoch_rotated")
     if home is None:
-        return InspectionVerdict(
-            outcome="UNAVAILABLE",
-            profile=clean_profile,
-            principal=principal,
-            connection_epoch=connection_epoch,
-            reason="home_unset",
-        )
+        return _unresolved_scope(scope, "UNAVAILABLE", "home_unset")
 
     target = home / "profiles" / clean_profile if (profile_subdir and clean_profile != "default") else home
     named_path = (profile_subdir and clean_profile != "default") or target.parent.name == "profiles"
@@ -364,21 +354,9 @@ def inspect_canonical_scope(
                 if linked:
                     break
             if target.name != clean_profile or linked:
-                return InspectionVerdict(
-                    outcome="INVALID",
-                    profile=clean_profile,
-                    principal=principal,
-                    connection_epoch=connection_epoch,
-                    reason="invalid_profile_topology",
-                )
+                return _unresolved_scope(scope, "INVALID", "invalid_profile_topology")
         except OSError:
-            return InspectionVerdict(
-                outcome="UNAVAILABLE",
-                profile=clean_profile,
-                principal=principal,
-                connection_epoch=connection_epoch,
-                reason="profile_stat_failed",
-            )
+            return _unresolved_scope(scope, "UNAVAILABLE", "profile_stat_failed")
 
     canonical_tombstone: Path | None = None
     if named_path:
@@ -393,42 +371,15 @@ def inspect_canonical_scope(
             except FileNotFoundError:
                 pass
             except OSError:
-                return InspectionVerdict(
-                    outcome="UNAVAILABLE",
-                    profile=clean_profile,
-                    principal=principal,
-                    connection_epoch=connection_epoch,
-                    reason="tombstone_check_failed",
-                )
+                return _unresolved_scope(scope, "UNAVAILABLE", "tombstone_check_failed")
             else:
-                return InspectionVerdict(
-                    outcome="ABSENT", profile=clean_profile, principal=principal,
-                    connection_epoch=connection_epoch, reason="profile_deleted_tombstone",
-                )
-        return InspectionVerdict(
-            outcome="ABSENT",
-            profile=clean_profile,
-            principal=principal,
-            connection_epoch=connection_epoch,
-            reason="root_absent",
-        )
+                return _unresolved_scope(scope, "ABSENT", "profile_deleted_tombstone")
+        return _unresolved_scope(scope, "ABSENT", "root_absent")
     except OSError as exc:
-        return InspectionVerdict(
-            outcome="UNAVAILABLE",
-            profile=clean_profile,
-            principal=principal,
-            connection_epoch=connection_epoch,
-            reason=f"root_unreadable:{type(exc).__name__}",
-        )
+        return _unresolved_scope(scope, "UNAVAILABLE", f"root_unreadable:{type(exc).__name__}")
 
     if not stat.S_ISDIR(st.st_mode):
-        return InspectionVerdict(
-            outcome="INVALID",
-            profile=clean_profile,
-            principal=principal,
-            connection_epoch=connection_epoch,
-            reason="root_not_directory",
-        )
+        return _unresolved_scope(scope, "INVALID", "root_not_directory")
 
     tombstone_paths: list[Path] = [target / name for name in _TOMBSTONE_NAMES]
     if canonical_tombstone is not None:
@@ -439,25 +390,13 @@ def inspect_canonical_scope(
         except FileNotFoundError:
             continue
         except OSError:
-            return InspectionVerdict(
-                outcome="UNAVAILABLE",
-                profile=clean_profile,
-                principal=principal,
-                connection_epoch=connection_epoch,
-                reason="tombstone_check_failed",
-            )
-        return InspectionVerdict(
-            outcome="ABSENT", profile=clean_profile, principal=principal,
-            connection_epoch=connection_epoch, reason="profile_deleted_tombstone",
-        )
+            return _unresolved_scope(scope, "UNAVAILABLE", "tombstone_check_failed")
+        return _unresolved_scope(scope, "ABSENT", "profile_deleted_tombstone")
 
     try:
         target = target.resolve(strict=True)
     except (OSError, RuntimeError):
-        return InspectionVerdict(
-            outcome="UNAVAILABLE", profile=clean_profile, principal=principal,
-            connection_epoch=connection_epoch, reason="root_resolution_failed",
-        )
+        return _unresolved_scope(scope, "UNAVAILABLE", "root_resolution_failed")
     inode = (st.st_dev, st.st_ino)
     replaced = expected_inode is not None and inode != expected_inode
     return InspectionVerdict(
@@ -631,6 +570,22 @@ def parse_inbox_rpc_result(
     )
 
 
+def _empty_sqlite_inbox(profile: str, notice: str, status: SourceStatus, reason: str) -> InboxProjection:
+    return InboxProjection(
+        items=(),
+        unread_count=0,
+        source_state=SourceState(
+            "inbox_sqlite",
+            status,
+            reason,
+            fallback_active=True,
+            read_only_notice=notice,
+        ),
+        read_only_fallback=True,
+        profile=profile,
+    )
+
+
 def read_inbox_sqlite(
     home: Path,
     *,
@@ -644,50 +599,14 @@ def read_inbox_sqlite(
     db_path = home / "state.db"
     conn, reason, status = _open_readonly_db(db_path, timeout=timeout)
     if conn is None:
-        return InboxProjection(
-            items=(),
-            unread_count=0,
-            source_state=SourceState(
-                source="inbox_sqlite",
-                status=status,
-                reason=reason,
-                fallback_active=True,
-                read_only_notice=notice,
-            ),
-            read_only_fallback=True,
-            profile=profile,
-        )
+        return _empty_sqlite_inbox(profile, notice, status, reason)
 
     try:
         cols = _table_columns(conn, "sessions")
         if not cols:
-            return InboxProjection(
-                items=(),
-                unread_count=0,
-                source_state=SourceState(
-                    source="inbox_sqlite",
-                    status="absent",
-                    reason="no_sessions_table",
-                    fallback_active=True,
-                    read_only_notice=notice,
-                ),
-                read_only_fallback=True,
-                profile=profile,
-            )
+            return _empty_sqlite_inbox(profile, notice, "absent", "no_sessions_table")
         if "id" not in cols or "model_config" not in cols:
-            return InboxProjection(
-                items=(),
-                unread_count=0,
-                source_state=SourceState(
-                    source="inbox_sqlite",
-                    status="source_unavailable",
-                    reason="sessions_schema_incompatible",
-                    fallback_active=True,
-                    read_only_notice=notice,
-                ),
-                read_only_fallback=True,
-                profile=profile,
-            )
+            return _empty_sqlite_inbox(profile, notice, "source_unavailable", "sessions_schema_incompatible")
 
         msg_cols = _table_columns(conn, "messages")
         has_msg_ts = "session_id" in msg_cols and "timestamp" in msg_cols
@@ -728,19 +647,7 @@ def read_inbox_sqlite(
                     if parsed_ts is not None:
                         latest_msg_ts[str(sid)] = parsed_ts
     except sqlite3.Error as error:
-        return InboxProjection(
-            items=(),
-            unread_count=0,
-            source_state=SourceState(
-                source="inbox_sqlite",
-                status="source_unavailable",
-                reason=_classify_sqlite_error(error),
-                fallback_active=True,
-                read_only_notice=notice,
-            ),
-            read_only_fallback=True,
-            profile=profile,
-        )
+        return _empty_sqlite_inbox(profile, notice, "source_unavailable", _classify_sqlite_error(error))
     finally:
         conn.close()
 
@@ -817,6 +724,10 @@ def read_inbox_sqlite(
     )
 
 
+def _unavailable_source(source: str, reason: str) -> tuple[tuple[()], SourceState]:
+    return (), SourceState(source, "source_unavailable", reason)
+
+
 def _cron_db_path(home: Path) -> tuple[Path | None, str, SourceStatus]:
     cron_dir = home / "cron"
     try:
@@ -853,11 +764,7 @@ def read_cron_incidents(
             return (), SourceState(source="cron_incidents", status="absent", reason="no_cron_incidents_table")
         required = {"id", "job_id", "error_sig", "state"}
         if not required.issubset(cols):
-            return (), SourceState(
-                source="cron_incidents",
-                status="source_unavailable",
-                reason="cron_incidents_schema_incomplete",
-            )
+            return _unavailable_source("cron_incidents", "cron_incidents_schema_incomplete")
         select_cols = [
             "id",
             "job_id",
@@ -874,11 +781,7 @@ def read_cron_incidents(
         sql = f"SELECT {', '.join(select_cols)} FROM cron_incidents ORDER BY {order_col} DESC LIMIT ?"
         rows = conn.execute(sql, (clamped,)).fetchall()
     except sqlite3.Error as error:
-        return (), SourceState(
-            source="cron_incidents",
-            status="source_unavailable",
-            reason=_classify_sqlite_error(error),
-        )
+        return _unavailable_source("cron_incidents", _classify_sqlite_error(error))
     finally:
         conn.close()
 
@@ -927,11 +830,7 @@ def read_cron_executions(
         if not cols:
             return (), SourceState(source="cron_executions", status="absent", reason="no_executions_table")
         if not {"id", "job_id", "status"}.issubset(cols):
-            return (), SourceState(
-                source="cron_executions",
-                status="source_unavailable",
-                reason="executions_schema_incomplete",
-            )
+            return _unavailable_source("cron_executions", "executions_schema_incomplete")
         end_col = "finished_at" if "finished_at" in cols else ("ended_at" if "ended_at" in cols else None)
         select_cols = [
             "id",
@@ -956,11 +855,7 @@ def read_cron_executions(
         sql = f"SELECT {', '.join(select_cols)} FROM executions ORDER BY {order_col} DESC LIMIT ?"
         rows = conn.execute(sql, (clamped,)).fetchall()
     except sqlite3.Error as error:
-        return (), SourceState(
-            source="cron_executions",
-            status="source_unavailable",
-            reason=_classify_sqlite_error(error),
-        )
+        return _unavailable_source("cron_executions", _classify_sqlite_error(error))
     finally:
         conn.close()
 
@@ -999,9 +894,9 @@ def read_cron_suggestions(
     cron_dir = home / "cron"
     try:
         if cron_dir.is_symlink():
-            return (), SourceState(source="cron_suggestions", status="source_unavailable", reason="cron_dir_symlink")
+            return _unavailable_source("cron_suggestions", "cron_dir_symlink")
     except OSError:
-        return (), SourceState(source="cron_suggestions", status="source_unavailable", reason="cron_dir_unreadable")
+        return _unavailable_source("cron_suggestions", "cron_dir_unreadable")
 
     path = cron_dir / "suggestions.json"
     raw_text, reason = _bounded_read_text(path, max_bytes=MAX_JSON_BYTES)
@@ -1012,22 +907,14 @@ def read_cron_suggestions(
     try:
         parsed = json.loads(raw_text)
     except (ValueError, RecursionError):
-        return (), SourceState(
-            source="cron_suggestions",
-            status="source_unavailable",
-            reason="malformed_suggestions_json",
-        )
+        return _unavailable_source("cron_suggestions", "malformed_suggestions_json")
 
     if isinstance(parsed, list):
         items = parsed
     elif isinstance(parsed, Mapping) and isinstance(parsed.get("suggestions"), list):
         items = parsed["suggestions"]
     else:
-        return (), SourceState(
-            source="cron_suggestions",
-            status="source_unavailable",
-            reason="unexpected_suggestions_shape",
-        )
+        return _unavailable_source("cron_suggestions", "unexpected_suggestions_shape")
 
     pending: list[SuggestionRecord] = []
     for entry in items:
@@ -1084,11 +971,7 @@ def read_watches_signals(
             filter_profile = None
         view = build_watches_view(payload, profile=filter_profile)
     except (OSError, ValueError, sqlite3.Error, KeyError, TypeError):
-        return (), SourceState(
-            source="watches",
-            status="source_unavailable",
-            reason="watches_projection_failed",
-        )
+        return _unavailable_source("watches", "watches_projection_failed")
 
     profiles_list = view.get("profiles") if isinstance(view, Mapping) else None
     if not isinstance(profiles_list, Sequence) or isinstance(profiles_list, (str, bytes)):
@@ -1144,11 +1027,7 @@ def read_watches_signals(
             )
 
     if unreadable_reasons and not watches:
-        return (), SourceState(
-            source="watches",
-            status="source_unavailable",
-            reason=unreadable_reasons[0],
-        )
+        return _unavailable_source("watches", unreadable_reasons[0])
     if not watches and not saw_ledger:
         return (), SourceState(source="watches", status="absent", reason="no_cron_ledger")
     return tuple(watches), SourceState(
@@ -1177,11 +1056,7 @@ def read_conduit_inbox(
         if not cols:
             return (), SourceState(source="conduit_inbox", status="absent", reason="no_events_table")
         if not {"device", "id"}.issubset(cols):
-            return (), SourceState(
-                source="conduit_inbox",
-                status="source_unavailable",
-                reason="conduit_events_schema_incomplete",
-            )
+            return _unavailable_source("conduit_inbox", "conduit_events_schema_incomplete")
         select_cols = [
             "device",
             "id",
@@ -1195,11 +1070,7 @@ def read_conduit_inbox(
         sql = f"SELECT {', '.join(select_cols)} FROM events ORDER BY {order_col} DESC LIMIT ?"
         rows = conn.execute(sql, (clamped,)).fetchall()
     except sqlite3.Error as error:
-        return (), SourceState(
-            source="conduit_inbox",
-            status="source_unavailable",
-            reason=_classify_sqlite_error(error),
-        )
+        return _unavailable_source("conduit_inbox", _classify_sqlite_error(error))
     finally:
         conn.close()
 
@@ -1340,11 +1211,7 @@ def read_transcript_artifacts(
         )
         rows = conn.execute(sql, (MAX_TRANSCRIPT_MESSAGES_SCAN,)).fetchall()
     except sqlite3.Error as error:
-        return (), SourceState(
-            source="transcript_artifacts",
-            status="source_unavailable",
-            reason=_classify_sqlite_error(error),
-        )
+        return _unavailable_source("transcript_artifacts", _classify_sqlite_error(error))
     finally:
         conn.close()
 
@@ -1595,7 +1462,7 @@ def read_kanban_attachments(
     last_error = discovery_errors[0] if discovery_errors else ""
     if not dbs:
         if last_error:
-            return (), SourceState(source="kanban_attachments", status="source_unavailable", reason=last_error)
+            return _unavailable_source("kanban_attachments", last_error)
         return (), SourceState(source="kanban_attachments", status="absent", reason="no_kanban_db")
 
     entries: list[ArtifactEntry] = []
@@ -1670,7 +1537,7 @@ def read_kanban_attachments(
             )
 
     if not entries and last_error:
-        return (), SourceState(source="kanban_attachments", status="source_unavailable", reason=last_error)
+        return _unavailable_source("kanban_attachments", last_error)
     if last_error:
         return tuple(entries), SourceState(source="kanban_attachments", status="ok", reason=last_error)
     return tuple(entries), SourceState(source="kanban_attachments", status="ok")
@@ -1687,11 +1554,11 @@ def read_conduit_pages(
     pages_dir = home / "conduit-pages"
     try:
         if pages_dir.is_symlink():
-            return (), SourceState(source="conduit_pages", status="source_unavailable", reason="conduit_pages_symlink")
+            return _unavailable_source("conduit_pages", "conduit_pages_symlink")
         if not pages_dir.exists():
             return (), SourceState(source="conduit_pages", status="absent", reason="no_conduit_pages")
         if not pages_dir.is_dir():
-            return (), SourceState(source="conduit_pages", status="source_unavailable", reason="conduit_pages_not_dir")
+            return _unavailable_source("conduit_pages", "conduit_pages_not_dir")
         def _dir_mtime(path: Path) -> tuple[float, str]:
             for probe in (path / "meta.json", path):
                 try:
@@ -1704,7 +1571,7 @@ def read_conduit_pages(
 
         children = sorted(pages_dir.iterdir(), key=_dir_mtime)[: max(clamped * 4, MAX_CONDUIT_PAGES * 4)]
     except OSError:
-        return (), SourceState(source="conduit_pages", status="source_unavailable", reason="conduit_pages_unreadable")
+        return _unavailable_source("conduit_pages", "conduit_pages_unreadable")
 
     candidates: list[tuple[float | None, str, int, str, str, Path]] = []
     last_error = ""
@@ -1774,7 +1641,7 @@ def read_conduit_pages(
             )
         )
     if not entries and last_error:
-        return (), SourceState(source="conduit_pages", status="source_unavailable", reason=last_error)
+        return _unavailable_source("conduit_pages", last_error)
     if last_error:
         return tuple(entries), SourceState(source="conduit_pages", status="ok", reason=last_error)
     return tuple(entries), SourceState(source="conduit_pages", status="ok")
