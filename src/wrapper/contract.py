@@ -6022,81 +6022,59 @@ def _card_chat_response(
     )
 
 
-def _operating_brief_chat_response(
+def _configured_chat_response(
     *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
     action: str, thread_key: str, workflow_explanation_reason: str,
 ) -> dict[str, object] | None:
-    if selected in _WORKFLOW_OPERATIONS_CHAT_CARDS:
-        return None
-    workflow = selected if selected in _OPERATING_BRIEF_CHAT_CARDS else _OPERATING_BRIEF_WORKFLOW_BY_NEXT_ACTION.get(policy_next_action, "")
-    if not workflow:
-        return None
-    extra_updates: dict[str, object] = {}
-    if workflow == "context":
-        extra_updates["frontier_policy"] = decision_frontier_policy()
-    if workflow == "visual-qa":
-        extra_updates.update(build_prepared_web_visual_qa_chat_state())
-    return _card_chat_response(
-        workflow=workflow, config=_OPERATING_BRIEF_CHAT_CARDS[workflow], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared operating card is not observed work evidence.",
-        extra_updates=extra_updates,
-    )
-
-
-def _review_quality_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
-    if selected not in _REVIEW_QUALITY_CHAT_CARDS:
-        return None
-    extra_updates = build_prepared_web_visual_qa_chat_state() if selected == "visual-qa" else None
-    return _card_chat_response(
-        workflow=selected, config=_REVIEW_QUALITY_CHAT_CARDS[selected], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared review card is not observed review evidence.",
-        apply_claim_suffix=True, extra_updates=extra_updates,
-    )
-
-
-def _meta_router_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
-    if selected not in _META_ROUTER_CHAT_CARDS:
-        return None
-    return _card_chat_response(
-        workflow=selected, config=_META_ROUTER_CHAT_CARDS[selected], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence.",
-    )
-
-
-def _delivery_runtime_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
-    if selected not in _DELIVERY_RUNTIME_CHAT_CARDS:
-        return None
-    return _card_chat_response(
-        workflow=selected, config=_DELIVERY_RUNTIME_CHAT_CARDS[selected], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared delivery/runtime card is not observed execution evidence.",
-        ensure_not_execution=True,
-    )
-
-
-def _workflow_operations_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
+    """Choose one card in routing order, then render it with that family's evidence rules."""
+    # The operating brief can also match the next action, unless the selected
+    # workflow owns an operations card. The other families match by name only.
+    brief = ""
     if selected not in _WORKFLOW_OPERATIONS_CHAT_CARDS:
+        brief = selected if selected in _OPERATING_BRIEF_CHAT_CARDS else _OPERATING_BRIEF_WORKFLOW_BY_NEXT_ACTION.get(policy_next_action, "")
+
+    apply_claim_suffix = False
+    ensure_not_execution = False
+    actions = None
+    extra_updates: dict[str, object] = {}
+    if brief:
+        if brief == "context":
+            extra_updates["frontier_policy"] = decision_frontier_policy()
+        if brief == "visual-qa":
+            extra_updates.update(build_prepared_web_visual_qa_chat_state())
+        config = _OPERATING_BRIEF_CHAT_CARDS[brief]
+        default_boundary = "This prepared operating card is not observed work evidence."
+    elif selected in _META_ROUTER_CHAT_CARDS:
+        config = _META_ROUTER_CHAT_CARDS[selected]
+        default_boundary = "A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence."
+    elif selected in _REVIEW_QUALITY_CHAT_CARDS:
+        if selected == "visual-qa":
+            extra_updates = build_prepared_web_visual_qa_chat_state()
+        config = _REVIEW_QUALITY_CHAT_CARDS[selected]
+        default_boundary = "This prepared review card is not observed review evidence."
+        apply_claim_suffix = True
+    elif selected in _DELIVERY_RUNTIME_CHAT_CARDS:
+        config = _DELIVERY_RUNTIME_CHAT_CARDS[selected]
+        default_boundary = "This prepared delivery/runtime card is not observed execution evidence."
+        ensure_not_execution = True
+    elif selected in _WORKFLOW_OPERATIONS_CHAT_CARDS:
+        config = _WORKFLOW_OPERATIONS_CHAT_CARDS[selected]
+        actions, extra_updates = _workflow_operations_details(selected, config, decision)
+        default_boundary = "This prepared workflow operations card is not observed work evidence."
+        apply_claim_suffix = True
+    else:
         return None
-    config = _WORKFLOW_OPERATIONS_CHAT_CARDS[selected]
+    return _card_chat_response(
+        workflow=brief or selected, config=config, policy_next_action=policy_next_action, policy=policy,
+        decision=decision, action=action, thread_key=thread_key, workflow_explanation_reason=workflow_explanation_reason,
+        default_boundary=default_boundary, apply_claim_suffix=apply_claim_suffix, ensure_not_execution=ensure_not_execution,
+        actions=actions, extra_updates=extra_updates,
+    )
+
+
+def _workflow_operations_details(
+    selected: str, config: dict[str, object], decision: dict[str, object],
+) -> tuple[list[dict[str, object]], dict[str, object]]:
     actions = [_action_from_spec(spec) for spec in config.get("actions", []) if isinstance(spec, dict)]
     if selected == "agent-board":
         agent_board_payloads: dict[str, dict[str, object]] = {
@@ -6137,12 +6115,7 @@ def _workflow_operations_chat_response(
             "realtime voice trial execution", "spoken turn observation", "spoken tool action",
             *list(config.get("evidence_not_observed", [])),
         ]
-    return _card_chat_response(
-        workflow=selected, config=config, policy_next_action=policy_next_action, policy=policy, decision=decision,
-        action=action, thread_key=thread_key, workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared workflow operations card is not observed work evidence.",
-        apply_claim_suffix=True, actions=actions, extra_updates=extra_updates,
-    )
+    return actions, extra_updates
 
 
 def build_chat_response_from_route(
@@ -6272,24 +6245,24 @@ def build_chat_response_from_route(
                     ],
                 },
             )
-        for respond in (
-            _operating_brief_chat_response,
-            _meta_router_chat_response,
-            _review_quality_chat_response,
-            _delivery_runtime_chat_response,
-            _workflow_operations_chat_response,
-        ):
-            response = respond(
-                selected=selected,
-                policy_next_action=policy_next_action,
-                policy=policy,
-                decision=decision,
-                action=action,
-                thread_key=thread_key,
-                workflow_explanation_reason=workflow_explanation_reason,
-            )
-            if response:
-                return response
+        response = _configured_chat_response(
+            selected=selected,
+            policy_next_action=policy_next_action,
+            policy=policy,
+            decision=decision,
+            action=action,
+            thread_key=thread_key,
+            workflow_explanation_reason=workflow_explanation_reason,
+        )
+        if response:
+            return response
+        route_state: dict[str, object] = {
+            "route_action": action,
+            "confidence": decision.get("confidence", "low"),
+            "selected_workflow": selected,
+            "workflow_explanation_reason": workflow_explanation_reason,
+            "policy_next_action": policy_next_action,
+        }
         if selected == "loop" or policy_next_action == "start_goal_loop":
             evidence_boundary = str(policy.get("evidence_boundary", "")) or "A goal loop is orchestration state only."
             body = str(policy.get("wrapper_guidance", "")) or (
@@ -6363,11 +6336,7 @@ def build_chat_response_from_route(
                 actions=loop_actions,
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "loop_invocation": loop_invocation,
                     "role_pipeline": loop_start_card.get("role_pipeline", []),
                     "core_skills": loop_start_card.get("core_skills", []),
@@ -6411,11 +6380,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "coding_status_request": True,
                     "handoff_status": "prepared_not_observed",
                     "evidence_not_observed": [
@@ -6452,11 +6417,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "cycle_policy": "single_cycle",
                     "continues_after_feedback": False,
                     "process_stages": [
@@ -6505,11 +6466,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "visual_prompt_card/v1",
                     "observation_schema": "visual_observation/v1",
                     "generation_receipt_schema": "visual_generation_receipt/v1",
@@ -6568,11 +6525,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "paper_learning_card/v1",
                     "source_state_schema": "paper_source_state/v1",
                     "coverage_ledger_schema": "paper_coverage_ledger/v1",
@@ -6613,11 +6566,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "source_finder_plan/v1",
                     "candidate_schema": "source_candidate_set/v1",
                     "acquisition_status_schema": "source_acquisition_status/v1",
@@ -6638,11 +6587,7 @@ def build_chat_response_from_route(
             evidence_boundary = str(policy.get("evidence_boundary", "")) or "A web research card is not source retrieval evidence."
             copy = chat_copy("web_research", locale=copy_locale)
             research_state: dict[str, object] = {
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "selected_workflow": selected,
-                "workflow_explanation_reason": workflow_explanation_reason,
-                "policy_next_action": policy_next_action,
+                **route_state,
                 "artifact_schema": "web_research_brief/v1",
                 "observation_schema": "source_observation/v1",
                 "research_scope": "source_backed_current_evidence",
@@ -6704,11 +6649,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "setup_guide_card/v1",
                     "setup_contract": [
                         "prerequisite check",
@@ -6751,11 +6692,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "doctor_health_card/v1",
                     "local_operator_check": True,
                     "evidence_not_observed": [
@@ -6797,11 +6734,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": card["schema_version"],
                     "status_card_schema": status_card.get("schema_version", ""),
                     "agent_ops_review": card,
@@ -6855,11 +6788,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "learning_intent": "missed_route" if missed_route_feedback else "readiness_audit",
                     "primary_learning_action": primary_learning_action,
                     "artifact_schemas": [
@@ -6921,13 +6850,7 @@ def build_chat_response_from_route(
             thread_key=thread_key,
             actions=_ack_actions_for_next_action(next_action),
             claim_boundary=evidence_boundary,
-            extra_state={
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "selected_workflow": selected,
-                "workflow_explanation_reason": workflow_explanation_reason,
-                "policy_next_action": policy_next_action,
-            },
+            extra_state=route_state,
         )
     if action == "clarify":
         copy = chat_copy("clarify", locale=copy_locale)

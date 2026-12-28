@@ -69,11 +69,15 @@ class RoutingText:
     locale_matches: tuple[str, ...]
 
 
+def _locale_aliases(label: str, canonical: str, **phrases: tuple[str, ...]) -> tuple[LocaleAlias, ...]:
+    """Each locale contributes its own matches to the same intent, in declaration order."""
+    return tuple(LocaleAlias(locale, label, words, canonical) for locale, words in phrases.items())
+
+
 _ALIASES: tuple[LocaleAlias, ...] = (
-    LocaleAlias(
-        "ja",
-        "payment_failure",
-        (
+    *_locale_aliases(
+        "payment_failure", _CANONICAL_PAYMENT_FAILURE,
+        ja=(
             "支払い失敗",
             "支払いエラー",
             "支払いの失敗",
@@ -81,12 +85,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "決済エラー",
             "決済の失敗",
         ),
-        _CANONICAL_PAYMENT_FAILURE,
-    ),
-    LocaleAlias(
-        "zh",
-        "payment_failure",
-        (
+        zh=(
             "支付失败",
             "支付失敗",
             "付款失败",
@@ -95,47 +94,25 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "支付錯誤",
             "支付故障",
         ),
-        _CANONICAL_PAYMENT_FAILURE,
-    ),
-    LocaleAlias(
-        "es",
-        "payment_failure",
-        ("fallo de pago", "fallos de pago", "problema de pago", "pagos fallan", "error de pago"),
-        _CANONICAL_PAYMENT_FAILURE,
-    ),
-    LocaleAlias(
-        "fr",
-        "payment_failure",
-        (
+        es=("fallo de pago", "fallos de pago", "problema de pago", "pagos fallan", "error de pago"),
+        fr=(
             "échec de paiement",
             "echec de paiement",
             "problème de paiement",
             "paiement échoue",
             "erreur de paiement",
         ),
-        _CANONICAL_PAYMENT_FAILURE,
+        de=("zahlungsfehler", "zahlung fehlgeschlagen", "problem mit der zahlung", "zahlungsausfall"),
     ),
-    LocaleAlias(
-        "de",
-        "payment_failure",
-        ("zahlungsfehler", "zahlung fehlgeschlagen", "problem mit der zahlung", "zahlungsausfall"),
-        _CANONICAL_PAYMENT_FAILURE,
-    ),
-    LocaleAlias(
-        "ja",
-        "risky_refactor",
-        (
+    *_locale_aliases(
+        "risky_refactor", _CANONICAL_RISKY_REFACTOR,
+        ja=(
             "危険なリファクタリング",
             "危ないリファクタリング",
             "リファクタリングが危険",
             "リファクタリングは危険",
         ),
-        _CANONICAL_RISKY_REFACTOR,
-    ),
-    LocaleAlias(
-        "zh",
-        "risky_refactor",
-        (
+        zh=(
             "危险的重构",
             "危險的重構",
             "重构风险",
@@ -143,63 +120,31 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "这个重构很危险",
             "這個重構很危險",
         ),
-        _CANONICAL_RISKY_REFACTOR,
+        es=("refactorización peligrosa", "refactorizacion peligrosa", "refactorización riesgosa", "refactor inseguro"),
+        fr=("refactorisation risquée", "refactorisation risquee", "refactorisation dangereuse"),
+        de=("riskantes refactoring", "gefährliches refactoring", "gefaehrliches refactoring", "riskante refaktorierung"),
     ),
-    LocaleAlias(
-        "es",
-        "risky_refactor",
-        ("refactorización peligrosa", "refactorizacion peligrosa", "refactorización riesgosa", "refactor inseguro"),
-        _CANONICAL_RISKY_REFACTOR,
-    ),
-    LocaleAlias(
-        "fr",
-        "risky_refactor",
-        ("refactorisation risquée", "refactorisation risquee", "refactorisation dangereuse"),
-        _CANONICAL_RISKY_REFACTOR,
-    ),
-    LocaleAlias(
-        "de",
-        "risky_refactor",
-        ("riskantes refactoring", "gefährliches refactoring", "gefaehrliches refactoring", "riskante refaktorierung"),
-        _CANONICAL_RISKY_REFACTOR,
-    ),
-    LocaleAlias(
-        "ko",
-        "safe_feature",
-        (
+    *_locale_aliases(
+        "safe_feature", _CANONICAL_SAFE_FEATURE,
+        ko=(
             "안전하게 기능 추가",
             "기능 안전하게 추가",
             "기능 추가를 안전하게",
             "새 기능 안전하게 넣",
             "안전하게 새 기능",
         ),
-        _CANONICAL_SAFE_FEATURE,
-    ),
-    LocaleAlias(
-        "ja",
-        "safe_feature",
-        (
+        ja=(
             "機能を安全に追加",
             "安全に機能追加",
             "機能追加を安全に",
         ),
-        _CANONICAL_SAFE_FEATURE,
-    ),
-    LocaleAlias(
-        "zh",
-        "safe_feature",
-        (
+        zh=(
             "安全地添加功能",
             "安全地新增功能",
             "安全地给这个仓库添加功能",
             "安全地給這個倉庫新增功能",
         ),
-        _CANONICAL_SAFE_FEATURE,
-    ),
-    LocaleAlias(
-        "es",
-        "safe_feature",
-        (
+        es=(
             "añadir una función de forma segura",
             "anadir una funcion de forma segura",
             "agregar una función de forma segura",
@@ -207,45 +152,23 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "añadir una característica de forma segura",
             "anadir una caracteristica de forma segura",
         ),
-        _CANONICAL_SAFE_FEATURE,
-    ),
-    LocaleAlias(
-        "fr",
-        "safe_feature",
-        (
+        fr=(
             "ajouter une fonctionnalité en toute sécurité",
             "ajouter une fonctionnalite en toute securite",
             "fonctionnalité en toute sécurité",
             "fonctionnalite en toute securite",
         ),
-        _CANONICAL_SAFE_FEATURE,
-    ),
-    LocaleAlias(
-        "de",
-        "safe_feature",
-        ("sicher eine funktion hinzufügen", "sicher eine funktion hinzufuegen"),
-        _CANONICAL_SAFE_FEATURE,
-    ),
-    LocaleAlias(
-        "hi",
-        "safe_feature",
-        (
+        de=("sicher eine funktion hinzufügen", "sicher eine funktion hinzufuegen"),
+        hi=(
             "सुरक्षित तरीके से नई सुविधा जोड़",
             "नई सुविधा सुरक्षित तरीके से जोड़",
             "सुरक्षित रूप से सुविधा जोड़",
         ),
-        _CANONICAL_SAFE_FEATURE,
     ),
-    LocaleAlias(
-        "ja",
-        "issue_to_pr",
-        ("issueをpr", "issueからpr", "イシューをpr", "prにできるよう", "プルリクにできるよう"),
-        _CANONICAL_ISSUE_TO_PR,
-    ),
-    LocaleAlias(
-        "zh",
-        "issue_to_pr",
-        (
+    *_locale_aliases(
+        "issue_to_pr", _CANONICAL_ISSUE_TO_PR,
+        ja=("issueをpr", "issueからpr", "イシューをpr", "prにできるよう", "プルリクにできるよう"),
+        zh=(
             "issue 变成 pr",
             "issue 變成 pr",
             "把这个 issue 整理成 pr",
@@ -253,12 +176,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "转成 pr",
             "轉成 pr",
         ),
-        _CANONICAL_ISSUE_TO_PR,
-    ),
-    LocaleAlias(
-        "ko",
-        "issue_to_pr",
-        (
+        ko=(
             "이 이슈 pr로",
             "이 이슈 pr로 만들",
             "이 이슈 pr로 만들 수 있게",
@@ -269,41 +187,19 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "pr로 만들 수 있게 정리",
             "pr 만들 수 있게 정리",
         ),
-        _CANONICAL_ISSUE_TO_PR,
-    ),
-    LocaleAlias(
-        "es",
-        "issue_to_pr",
-        ("convertir este issue en un pr", "convertir este issue a pr", "preparar este issue para un pr"),
-        _CANONICAL_ISSUE_TO_PR,
-    ),
-    LocaleAlias(
-        "fr",
-        "issue_to_pr",
-        ("transformer cette issue en pr", "préparer cette issue pour une pr", "preparer cette issue pour une pr"),
-        _CANONICAL_ISSUE_TO_PR,
-    ),
-    LocaleAlias(
-        "de",
-        "issue_to_pr",
-        ("issue in einen pr", "dieses issue für einen pr vorbereiten", "dieses issue fuer einen pr vorbereiten"),
-        _CANONICAL_ISSUE_TO_PR,
-    ),
-    LocaleAlias(
-        "hi",
-        "issue_to_pr",
-        (
+        es=("convertir este issue en un pr", "convertir este issue a pr", "preparar este issue para un pr"),
+        fr=("transformer cette issue en pr", "préparer cette issue pour une pr", "preparer cette issue pour une pr"),
+        de=("issue in einen pr", "dieses issue für einen pr vorbereiten", "dieses issue fuer einen pr vorbereiten"),
+        hi=(
             "issue को pr के लिए तैयार",
             "इस issue को pr के लिए तैयार",
             "मुद्दे को pull request के लिए तैयार",
             "मुद्दे को pr के लिए तैयार",
         ),
-        _CANONICAL_ISSUE_TO_PR,
     ),
-    LocaleAlias(
-        "ja",
-        "web_research",
-        (
+    *_locale_aliases(
+        "web_research", _CANONICAL_WEB_RESEARCH,
+        ja=(
             "ウェブ検索",
             "web検索",
             "ネット検索",
@@ -312,12 +208,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "出典をまとめ",
             "情報源を探",
         ),
-        _CANONICAL_WEB_RESEARCH,
-    ),
-    LocaleAlias(
-        "zh",
-        "web_research",
-        (
+        zh=(
             "网页搜索",
             "網頁搜尋",
             "网络搜索",
@@ -330,12 +221,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "最新来源",
             "最新來源",
         ),
-        _CANONICAL_WEB_RESEARCH,
-    ),
-    LocaleAlias(
-        "es",
-        "web_research",
-        (
+        es=(
             "buscar en la web",
             "busca en la web",
             "investigar en internet",
@@ -343,12 +229,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "fuentes recientes",
             "citas actuales",
         ),
-        _CANONICAL_WEB_RESEARCH,
-    ),
-    LocaleAlias(
-        "fr",
-        "web_research",
-        (
+        fr=(
             "rechercher sur le web",
             "cherche sur le web",
             "recherche internet",
@@ -356,36 +237,24 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "sources recentes",
             "sources récentes",
         ),
-        _CANONICAL_WEB_RESEARCH,
-    ),
-    LocaleAlias(
-        "de",
-        "web_research",
-        (
+        de=(
             "im web suchen",
             "websuche",
             "internetrecherche",
             "aktuelle quellen",
             "neueste quellen",
         ),
-        _CANONICAL_WEB_RESEARCH,
-    ),
-    LocaleAlias(
-        "hi",
-        "web_research",
-        (
+        hi=(
             "वेब पर खोज",
             "वेब खोज",
             "ताज़ा स्रोतों",
             "ताजा स्रोतों",
             "मौजूदा स्रोतों",
         ),
-        _CANONICAL_WEB_RESEARCH,
     ),
-    LocaleAlias(
-        "ja",
-        "visual_summary",
-        (
+    *_locale_aliases(
+        "visual_summary", _CANONICAL_VISUAL_SUMMARY,
+        ja=(
             "画像を作って",
             "画像で説明",
             "説明する画像",
@@ -393,12 +262,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "インフォグラフィック",
             "ポスターを作って",
         ),
-        _CANONICAL_VISUAL_SUMMARY,
-    ),
-    LocaleAlias(
-        "zh",
-        "visual_summary",
-        (
+        zh=(
             "解释 cron 功能的图片",
             "解释功能的图片",
             "说明图片",
@@ -410,12 +274,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "海报",
             "海報",
         ),
-        _CANONICAL_VISUAL_SUMMARY,
-    ),
-    LocaleAlias(
-        "es",
-        "visual_summary",
-        (
+        es=(
             "haz una imagen",
             "hacer una imagen",
             "crea una imagen",
@@ -427,12 +286,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "póster",
             "poster",
         ),
-        _CANONICAL_VISUAL_SUMMARY,
-    ),
-    LocaleAlias(
-        "fr",
-        "visual_summary",
-        (
+        fr=(
             "fais une image",
             "faire une image",
             "crée une image",
@@ -442,12 +296,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "infographie",
             "affiche",
         ),
-        _CANONICAL_VISUAL_SUMMARY,
-    ),
-    LocaleAlias(
-        "de",
-        "visual_summary",
-        (
+        de=(
             "erstelle ein bild",
             "mach ein bild",
             "bild das",
@@ -457,7 +306,6 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "infografik",
             "poster",
         ),
-        _CANONICAL_VISUAL_SUMMARY,
     ),
     LocaleAlias(
         "ko",
@@ -475,22 +323,16 @@ _ALIASES: tuple[LocaleAlias, ...] = (
         ),
         _CANONICAL_MATERIALS_PACKAGE,
     ),
-    LocaleAlias(
-        "ja",
-        "paper_learning",
-        (
+    *_locale_aliases(
+        "paper_learning", _CANONICAL_PAPER_LEARNING,
+        ja=(
             "論文pdfをやさしく説明",
             "論文pdfを簡単に説明",
             "この論文pdfを説明",
             "この論文をやさしく説明",
             "この論文を要約",
         ),
-        _CANONICAL_PAPER_LEARNING,
-    ),
-    LocaleAlias(
-        "zh",
-        "paper_learning",
-        (
+        zh=(
             "解释这篇论文 pdf",
             "解釋這篇論文 pdf",
             "简单解释这篇论文",
@@ -498,12 +340,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "总结这篇论文",
             "總結這篇論文",
         ),
-        _CANONICAL_PAPER_LEARNING,
-    ),
-    LocaleAlias(
-        "es",
-        "paper_learning",
-        (
+        es=(
             "explicame este paper",
             "explícame este paper",
             "explica este paper",
@@ -513,12 +350,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "paper en un nivel fácil",
             "paper en un nivel facil",
         ),
-        _CANONICAL_PAPER_LEARNING,
-    ),
-    LocaleAlias(
-        "fr",
-        "paper_learning",
-        (
+        fr=(
             "explique ce pdf de recherche",
             "explique cet article",
             "explique ce papier",
@@ -526,12 +358,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "resume ce papier",
             "simplement ce papier",
         ),
-        _CANONICAL_PAPER_LEARNING,
-    ),
-    LocaleAlias(
-        "de",
-        "paper_learning",
-        (
+        de=(
             "erkläre dieses paper",
             "erklaere dieses paper",
             "erkläre dieses pdf",
@@ -539,23 +366,16 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "dieses paper einfach",
             "dieses paper zusammenfassen",
         ),
-        _CANONICAL_PAPER_LEARNING,
-    ),
-    LocaleAlias(
-        "hi",
-        "paper_learning",
-        (
+        hi=(
             "शोध पत्र pdf को आसान स्तर पर समझाओ",
             "इस शोध पत्र pdf को आसान स्तर पर समझाओ",
             "शोध पत्र को आसान स्तर पर समझाओ",
             "इस paper को आसान स्तर पर समझाओ",
         ),
-        _CANONICAL_PAPER_LEARNING,
     ),
-    LocaleAlias(
-        "ja",
-        "source_finder",
-        (
+    *_locale_aliases(
+        "source_finder", _CANONICAL_SOURCE_FINDER,
+        ja=(
             "論文とデータセットを探",
             "論文pdfとデータセットを探",
             "論文pdfとデータセット",
@@ -565,12 +385,7 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "公開pdfを探",
             "発表資料を探",
         ),
-        _CANONICAL_SOURCE_FINDER,
-    ),
-    LocaleAlias(
-        "zh",
-        "source_finder",
-        (
+        zh=(
             "找这个主题的论文pdf和数据集",
             "找這個主題的論文pdf和資料集",
             "论文pdf和数据集",
@@ -584,24 +399,14 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "公开 pdf 链接",
             "公開 pdf 連結",
         ),
-        _CANONICAL_SOURCE_FINDER,
-    ),
-    LocaleAlias(
-        "es",
-        "source_finder",
-        (
+        es=(
             "encuentra el paper y el dataset",
             "encuentra papers y datasets",
             "buscar paper y dataset",
             "encuentra el repositorio github",
             "encuentra fuentes descargables",
         ),
-        _CANONICAL_SOURCE_FINDER,
-    ),
-    LocaleAlias(
-        "fr",
-        "source_finder",
-        (
+        fr=(
             "trouve le dépôt github",
             "trouve le depot github",
             "trouve le pdf public",
@@ -609,31 +414,20 @@ _ALIASES: tuple[LocaleAlias, ...] = (
             "trouve des sources téléchargeables",
             "trouve des sources telechargeables",
         ),
-        _CANONICAL_SOURCE_FINDER,
-    ),
-    LocaleAlias(
-        "de",
-        "source_finder",
-        (
+        de=(
             "finde paper und dataset",
             "finde papers und datasets",
             "finde das github repository",
             "finde öffentliche pdfs",
             "finde offentliche pdfs",
         ),
-        _CANONICAL_SOURCE_FINDER,
-    ),
-    LocaleAlias(
-        "hi",
-        "source_finder",
-        (
+        hi=(
             "शोध पत्र pdf और डेटा सेट ढूंढो",
             "शोध पत्र pdf और डेटासेट ढूंढो",
             "पेपर और डेटा सेट ढूंढो",
             "github रिपॉजिटरी ढूंढो",
             "सार्वजनिक pdf लिंक ढूंढो",
         ),
-        _CANONICAL_SOURCE_FINDER,
     ),
 )
 

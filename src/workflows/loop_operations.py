@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import partial as _partial
 from typing import Any, Final
 
 from ..system.local_store import FileLockTimeout
@@ -184,6 +185,18 @@ def _count(name: str, description: str, *, default: int = 0) -> LoopFieldSpec:
 
 _LOOP_CARD_ARTIFACTS: Final[tuple[str, ...]] = ("loop", "status_card")
 
+# Existing-loop mutations require a revision guard on both surfaces.
+# Select native exposure explicitly. Initial setup and status have different
+# loop-id requirements and declare all their flags at the call site.
+_cli_mutation = _partial(
+    LoopActionSpec, mutating=True, requires_loop_id=True, revision_guard=True, native_tool=False,
+    artifacts=_LOOP_CARD_ARTIFACTS,
+)
+_native_mutation = _partial(_cli_mutation, native_tool=True)
+_cli_read = _partial(
+    LoopActionSpec, mutating=False, requires_loop_id=True, revision_guard=False, native_tool=False,
+)
+
 _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
     LoopActionSpec(
         "assess",
@@ -258,15 +271,10 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
         artifacts=(),
         fields=(_text("loop_id", "Loop to read; omit to list every loop."),),
     ),
-    LoopActionSpec(
+    _native_mutation(
         "feedback",
         "omh loop feedback",
         "Record one feedback cycle: observed artifacts, an internal gap, or an external wait.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=True,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _texts("observed_artifacts", "References to artifacts already observed this cycle."),
             _text("internal_gap", "The one actionable gap the loop can close locally."),
@@ -275,30 +283,20 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
             _flag("budget_exhausted", "Checkpoint because the budget ran out."),
         ),
     ),
-    LoopActionSpec(
+    _native_mutation(
         "permit",
         "omh loop permit",
         "Widen or narrow the authority envelope; forbid always wins over allow.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=True,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _texts("allow_actions", "Loop actions to allow.", enum=LOOP_ACTIONS),
             _texts("forbid_actions", "Loop actions to forbid.", enum=LOOP_ACTIONS),
             _texts("allowed_executors", "Executors to add to the envelope."),
         ),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "tick",
         "omh loop tick",
         "Prepare the next runtime queue item for this loop.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _text("trigger", "What caused this tick.",
                   enum=("manual", "scheduled", "wrapper", "automation"), default="manual"),
@@ -313,15 +311,10 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
             _text("note", "Operator note stored with the prepared item."),
         ),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "sticky_rule_declare",
         "omh loop sticky-rule declare",
         "Declare a rule the loop re-reads on a cadence instead of forgetting it.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _text("rule_id", "Stable id for this rule.", required=True),
             _text("text", "The rule itself.", required=True),
@@ -333,38 +326,26 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
                    default=LOOP_STICKY_RULE_DEFAULT_MAX_REPEATS),
         ),
     ),
-    LoopActionSpec(
+    _native_mutation(
         "run_once",
         "omh loop run-once",
         "Take one legal advancement: prepare at most one queue item, or report why none was taken.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=True,
         artifacts=("loop", "run_once", "status_card"),
     ),
-    LoopActionSpec(
+    _cli_read(
         "goal_driver_handoff",
         "omh loop goal-driver-handoff",
         "Build the prepared handoff text for the selected goal driver. Preparing is not dispatching.",
-        mutating=False,
-        requires_loop_id=True,
-        revision_guard=False,
-        native_tool=False,
         artifacts=("goal_driver_handoff",),
         fields=(
             _texts("gate_commands", "Gate commands the driver must run."),
             _count("max_turns", "Turn ceiling for the handoff."),
         ),
     ),
-    LoopActionSpec(
+    _native_mutation(
         "goal_driver_observe",
         "omh loop goal-driver-observe",
         "Record one bounded observation from the loop's goal driver.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=True,
         artifacts=("goal_driver_observation", "native_goal_status", "loop", "status_card"),
         fields=(
             # Not named `observation`: every OMH plugin tool already spells the
@@ -374,73 +355,47 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
                           "The driver observation object, already parsed.", required=True),
         ),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "driver_bind",
         "omh loop driver-bind",
         "Bind an external executor goal driver from an observed capability snapshot.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             LoopFieldSpec("binding_observation", OBJECT,
                           "The binding observation object, already parsed.", required=True),
         ),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "migrate_driver",
         "omh loop migrate-driver",
         "Report, or with apply perform, the loop_cycle/v1 to v2 driver migration.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
         artifacts=("loop", "applied", "status_card"),
         fields=(_flag("apply", "Write the migration instead of only reporting it."),),
     ),
-    LoopActionSpec(
+    _cli_read(
         "queue_list",
         "omh loop queue list",
         "List this loop's runtime queue items.",
-        mutating=False,
-        requires_loop_id=True,
-        revision_guard=False,
-        native_tool=False,
         artifacts=("loop_queue",),
         fields=(_flag("include_observed", "Include items that already carry observed evidence."),),
     ),
-    LoopActionSpec(
+    _cli_read(
         "queue_inspect",
         "omh loop queue inspect",
         "Inspect one queue item in full.",
-        mutating=False,
-        requires_loop_id=True,
-        revision_guard=False,
-        native_tool=False,
         artifacts=(),
         fields=(_text("queue_id", "Queue item to inspect.", required=True),),
     ),
-    LoopActionSpec(
+    _cli_read(
         "queue_handoff",
         "omh loop queue handoff",
         "Build the prepared handoff for one queue item. Preparing is not dispatching.",
-        mutating=False,
-        requires_loop_id=True,
-        revision_guard=False,
-        native_tool=False,
         artifacts=("queue_handoff",),
         fields=(_text("queue_id", "Queue item to hand off.", required=True),),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "queue_dispatch",
         "omh loop queue dispatch",
         "Record that an operator dispatched one queue item to an executor.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _text("queue_id", "Queue item dispatched.", required=True),
             _text("executor", "Executor the item was dispatched to.",
@@ -451,15 +406,10 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
             _text("summary", "Short metadata-only summary."),
         ),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "queue_recover_dispatch",
         "omh loop queue recover-dispatch",
         "Close out a failed or unknown dispatch attempt and record the replacement.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _text("queue_id", "Queue item being recovered.", required=True),
             _text("prior_attempt_id", "Dispatch attempt being closed out."),
@@ -475,14 +425,10 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
             _text("summary", "Short metadata-only summary."),
         ),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "queue_observe_codex",
         "omh loop queue observe-codex",
         "Observe one queue item from a Codex session log.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
         artifacts=("loop", "narration"),
         fields=(
             _text("queue_id", "Queue item observed.", required=True),
@@ -493,26 +439,17 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
             _text("summary", "Short metadata-only summary."),
         ),
     ),
-    LoopActionSpec(
+    _cli_read(
         "queue_narrate",
         "omh loop queue narrate",
         "Render the operator-facing narration for this loop or one of its queue items.",
-        mutating=False,
-        requires_loop_id=True,
-        revision_guard=False,
-        native_tool=False,
         artifacts=("narration",),
         fields=(_text("queue_id", "Queue item to narrate; omit for the whole loop."),),
     ),
-    LoopActionSpec(
+    _native_mutation(
         "queue_observe",
         "omh loop queue observe",
         "Record observed evidence against one prepared queue item, moving it out of prepared_not_observed.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=True,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _text("queue_id", "Queue item observed.", required=True),
             _texts("evidence_refs", "References to the observed evidence.", required=True),
@@ -523,15 +460,10 @@ _ACTION_SPECS: Final[tuple[LoopActionSpec, ...]] = (
             _text("summary", "Short metadata-only summary."),
         ),
     ),
-    LoopActionSpec(
+    _cli_mutation(
         "queue_block",
         "omh loop queue block",
         "Mark one queue item blocked with the reason that blocks it.",
-        mutating=True,
-        requires_loop_id=True,
-        revision_guard=True,
-        native_tool=False,
-        artifacts=_LOOP_CARD_ARTIFACTS,
         fields=(
             _text("queue_id", "Queue item to block.", required=True),
             _text("reason", "Why the item is blocked.", required=True),

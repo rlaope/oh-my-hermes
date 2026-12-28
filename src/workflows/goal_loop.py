@@ -2214,6 +2214,55 @@ def recover_loop_queue_item_dispatch(
     )
 
 
+def _finish_queue_observation(
+    cycle: dict[str, Any],
+    runtime: dict[str, Any],
+    item: dict[str, Any],
+    *,
+    cause: str,
+    evidence_refs: list[str],
+    observed_at: str,
+) -> dict[str, Any]:
+    """Advance an observed item only if its phase gate is still current."""
+    runtime["last_queue_id"] = str(item["queue_id"])
+    runtime["last_queue_status"] = "observed"
+    cycle["runtime"] = runtime
+    phase_gate = str(item.get("phase_gate", ""))
+    if phase_gate and _queue_phase_is_current(cycle, item):
+        transition_loop_phase(
+            cycle,
+            to_phase=str(item.get("target_phase", item.get("phase", ""))),
+            phase_gate=phase_gate,
+            transition_kind="observed_progress",
+            cause=cause,
+            source_ref=str(item["queue_id"]),
+            evidence_refs=evidence_refs,
+            observed_at=observed_at,
+        )
+        item["phase_transition_status"] = "observed"
+    elif phase_gate:
+        item["phase_transition_status"] = "superseded"
+    else:
+        set_loop_phase(
+            cycle,
+            to_phase="feedback",
+            transition_kind="legacy_queue_observation",
+            cause=cause,
+            source_ref=str(item["queue_id"]),
+            evidence_refs=evidence_refs,
+            observed_at=observed_at,
+        )
+    if item.get("phase_transition_status") != "superseded":
+        cycle["wait_reason"] = "none"
+        cycle["next_action"] = (
+            "record_feedback"
+            if cycle["phase"] == "feedback"
+            else "continue_loop"
+        )
+    cycle["updated_at"] = utc_now()
+    return cycle
+
+
 def observe_codex_loop_queue_item(
     paths: OmhPaths,
     loop_id: str,
@@ -2269,43 +2318,9 @@ def observe_codex_loop_queue_item(
         item["observed_at"] = observed_at
         item["observed_evidence_refs"] = _safe_list([*_string_list(item.get("observed_evidence_refs", [])), *all_refs], limit=320)
         item["observation_summary"] = executor_session["summary"] or "Codex progress observed for this loop queue item."
-        runtime["last_queue_id"] = str(item["queue_id"])
-        runtime["last_queue_status"] = "observed"
-        cycle["runtime"] = runtime
-        phase_gate = str(item.get("phase_gate", ""))
-        if phase_gate and _queue_phase_is_current(cycle, item):
-            transition_loop_phase(
-                cycle,
-                to_phase=str(item.get("target_phase", item.get("phase", ""))),
-                phase_gate=phase_gate,
-                transition_kind="observed_progress",
-                cause="codex_queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=all_refs,
-                observed_at=observed_at,
-            )
-            item["phase_transition_status"] = "observed"
-        elif phase_gate:
-            item["phase_transition_status"] = "superseded"
-        else:
-            set_loop_phase(
-                cycle,
-                to_phase="feedback",
-                transition_kind="legacy_queue_observation",
-                cause="codex_queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=all_refs,
-                observed_at=observed_at,
-            )
-        if item.get("phase_transition_status") != "superseded":
-            cycle["wait_reason"] = "none"
-            cycle["next_action"] = (
-                "record_feedback"
-                if cycle["phase"] == "feedback"
-                else "continue_loop"
-            )
-        cycle["updated_at"] = utc_now()
-        return cycle
+        return _finish_queue_observation(
+            cycle, runtime, item, cause="codex_queue_observation", evidence_refs=all_refs, observed_at=observed_at,
+        )
 
     return _guarded_cycle_update(
         paths,
@@ -2415,43 +2430,9 @@ def observe_loop_queue_item(
             subagent_evidence_refs=subagent_refs,
             connector_evidence_refs=connector_refs,
         )
-        runtime["last_queue_id"] = str(item["queue_id"])
-        runtime["last_queue_status"] = "observed"
-        cycle["runtime"] = runtime
-        phase_gate = str(item.get("phase_gate", ""))
-        if phase_gate and _queue_phase_is_current(cycle, item):
-            transition_loop_phase(
-                cycle,
-                to_phase=str(item.get("target_phase", item.get("phase", ""))),
-                phase_gate=phase_gate,
-                transition_kind="observed_progress",
-                cause="queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=aggregate_refs,
-                observed_at=observed_at,
-            )
-            item["phase_transition_status"] = "observed"
-        elif phase_gate:
-            item["phase_transition_status"] = "superseded"
-        else:
-            set_loop_phase(
-                cycle,
-                to_phase="feedback",
-                transition_kind="legacy_queue_observation",
-                cause="queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=aggregate_refs,
-                observed_at=observed_at,
-            )
-        if item.get("phase_transition_status") != "superseded":
-            cycle["wait_reason"] = "none"
-            cycle["next_action"] = (
-                "record_feedback"
-                if cycle["phase"] == "feedback"
-                else "continue_loop"
-            )
-        cycle["updated_at"] = utc_now()
-        return cycle
+        return _finish_queue_observation(
+            cycle, runtime, item, cause="queue_observation", evidence_refs=aggregate_refs, observed_at=observed_at,
+        )
 
     return _guarded_cycle_update(
         paths,
@@ -3190,72 +3171,47 @@ def _non_negative_count(value: object) -> int:
 
 def _next_runtime_plan(cycle: dict[str, Any], envelope: dict[str, Any]) -> dict[str, str]:
     wait_reason = str(cycle.get("wait_reason", "none"))
+    phase = "waiting"
+    phase_gate = ""
     if wait_reason == "permission_required":
-        return {
-            "planned_action": "request_permission",
-            "phase": "waiting",
-            "phase_gate": "",
-            "status": "blocked_by_permission",
-            "next_action": "request_permission",
-            "reason": "The loop has no allowed action yet.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
-    if wait_reason == "waiting_external_observation":
-        return {
-            "planned_action": "wait_for_external_observation",
-            "phase": "waiting",
-            "phase_gate": "",
-            "status": "blocked_by_wait",
-            "next_action": "record_external_wait",
-            "reason": "The loop is waiting for external evidence and should not auto-continue.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
-    if wait_reason in {"context_exhausted", "budget_exhausted"}:
-        return {
-            "planned_action": "checkpoint_resume",
-            "phase": "waiting",
-            "phase_gate": "",
-            "status": "blocked_by_wait",
-            "next_action": "record_checkpoint",
-            "reason": "The loop needs a checkpoint before more context or budget is available.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
-
-    planned_action, phase, phase_gate = _phase_runtime_action(str(cycle.get("phase", "interview")))
-    allowed = set(_string_set(envelope.get("allowed_actions", [])))
-    if planned_action not in allowed:
-        return {
-            "planned_action": planned_action,
-            "phase": str(cycle.get("phase", "interview")),
-            "phase_gate": "",
-            "status": "blocked_by_permission",
-            "next_action": "request_permission",
-            "reason": f"`{planned_action}` is outside the current authority envelope.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
+        planned_action = "request_permission"
+        status = "blocked_by_permission"
+        next_action = "request_permission"
+        reason = "The loop has no allowed action yet."
+    elif wait_reason == "waiting_external_observation":
+        planned_action = "wait_for_external_observation"
+        status = "blocked_by_wait"
+        next_action = "record_external_wait"
+        reason = "The loop is waiting for external evidence and should not auto-continue."
+    elif wait_reason in {"context_exhausted", "budget_exhausted"}:
+        planned_action = "checkpoint_resume"
+        status = "blocked_by_wait"
+        next_action = "record_checkpoint"
+        reason = "The loop needs a checkpoint before more context or budget is available."
+    else:
+        planned_action, phase, phase_gate = phase_target(str(cycle.get("phase", "interview")))
+        allowed = _string_set(envelope.get("allowed_actions", []))
+        if planned_action not in allowed:
+            phase = str(cycle.get("phase", "interview"))
+            phase_gate = ""
+            status = "blocked_by_permission"
+            next_action = "request_permission"
+            reason = f"`{planned_action}` is outside the current authority envelope."
+        else:
+            status = "prepared_not_observed"
+            next_action = "observe_runtime_queue"
+            reason = "Prepared the next loop step for a wrapper, scheduler, or executor to observe."
     return {
         "planned_action": planned_action,
         "phase": phase,
         "phase_gate": phase_gate,
-        "status": "prepared_not_observed",
-        "next_action": "observe_runtime_queue",
-        "reason": "Prepared the next loop step for a wrapper, scheduler, or executor to observe.",
+        "status": status,
+        "next_action": next_action,
+        "reason": reason,
         "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
         "cost_policy_ref": LOOP_COST_POLICY_REF,
         "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
     }
-
-
-def _phase_runtime_action(phase: str) -> tuple[str, str, str]:
-    return phase_target(phase)
 
 
 def _runtime_queue_item(

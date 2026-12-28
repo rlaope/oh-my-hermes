@@ -1675,6 +1675,32 @@ def _dispatch_decision(
     )
 
 
+def _dispatch_match(
+    definition: SkillDefinition,
+    message: str,
+    *,
+    source: str,
+    selected_skill: str,
+    selected_harness: str,
+    score: int,
+    threshold: str,
+    reason: str,
+    matched: tuple[str, ...],
+) -> ChatRouteDecision:
+    """Use one score and reason for the selected match and its sole recommendation."""
+    recommendation = recommendation_for_definition(definition, message, matched=matched, score=score, why=reason)
+    return _dispatch_decision(
+        source=source,
+        selected_skill=selected_skill,
+        selected_harness=selected_harness,
+        score=score,
+        threshold=threshold,
+        reason=reason,
+        message=message,
+        recommendations=(recommendation,),
+    )
+
+
 def route_chat_message(
     message: str,
     *,
@@ -3253,22 +3279,16 @@ def _meta_router_fast_path_decision(
         "Leading /omh command with an imperative remainder; consult the live "
         "catalog and select the workflow(s)."
     )
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         definition,
         message,
-        matched=("meta_router_command", "token:/omh"),
-        score=12,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=12,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("meta_router_command", "token:/omh"),
     )
 
 
@@ -3375,22 +3395,16 @@ def _spending_loop_decision(message: str, *, source: str, min_confidence: str) -
     selected_harness = primary_harness_for_skill(selected_skill)
     # The explicit-invocation path's score: the loop's prompt names the spend.
     score = 12
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         definition,
         message,
-        matched=("spending_loop", "native_loop_prompt"),
-        score=score,
-        why=SPENDING_LOOP_REASON,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=SPENDING_LOOP_REASON,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("spending_loop", "native_loop_prompt"),
     )
 
 
@@ -3749,22 +3763,16 @@ def _agent_ops_status_fast_path_decision(
         "or gateway policy card."
     )
     definition = _skill_definition_by_name(_AGENT_OPS_STATUS_FAST_PATH_SKILL)
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         definition,
         message,
-        matched=("agent_ops_status_fast_path", f"phrase:{matched_phrase}"),
-        score=14,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=_AGENT_OPS_STATUS_FAST_PATH_SKILL,
         selected_harness=selected_harness,
         score=14,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("agent_ops_status_fast_path", f"phrase:{matched_phrase}"),
     )
 
 
@@ -5359,62 +5367,43 @@ def _operator_surface_fast_path_patterns() -> tuple[tuple[str, str, str, str, st
     return tuple(patterns)
 
 
+_OPERATOR_GUARD_MARKERS = {
+    "img-summary": ("guard:img_summary",),
+    "paper-learning": ("guard:paper_learning",),
+    "long-document-reading": ("guard:long_document_reading",),
+    "doctor": ("guard:doctor_health", "guard_fast_path:doctor_health_before_skill_catalog"),
+    "github-event-ops": ("guard:github_event_ops",),
+    "github-issue-intake": ("guard:github_issue_intake",),
+    "memory-new": ("guard:memory_new", "guard_fast_path:memory_new_before_existing_memory_curation"),
+    "memory-sync": ("guard:memory_curation", "guard_fast_path:memory_curation_before_generic_clarification"),
+    "external-connector-readiness": (
+        "guard:memory_provider_lifecycle",
+        "guard_fast_path:memory_provider_lifecycle_before_toggle_or_file_operation",
+    ),
+    "executor-runtime-readiness": ("guard:executor_runtime_readiness",),
+    "harness-session-inventory": ("guard:harness_session_inventory",),
+    "workspace-file-operator": ("guard:workspace_file_operator",),
+    "command-operator": ("guard:command_operator",),
+    "connector-operator": ("guard:connector_operator",),
+    "live-info-operator": ("guard:live_info_operator",),
+    "content-operator": ("guard:content_operator",),
+    "media-input-operator": ("guard:media_input",),
+    "data-analysis": ("guard:data_analysis",),
+    "context-budget-review": ("guard:context_budget",),
+    "agent-debug": ("guard:agent_debug",),
+    "instinct-ledger": ("guard:instinct_ledger",),
+    "skill-scout": ("guard:skill_scout",),
+    "skill-health": ("guard:skill_health",),
+}
+
+
 def _operator_surface_extra_markers(skill: str, phrase: str) -> tuple[str, ...]:
     normalized = _fast_path_text(phrase)
     if skill == "ultrawork":
         if any(marker in normalized for marker in ("friren", "프리렌", "author", "merge", "머지", "커밋")):
             return ("guard:coding_handoff_status", "guard:merge_author_constraint")
-    if skill == "img-summary":
-        return ("guard:img_summary",)
-    if skill == "paper-learning":
-        return ("guard:paper_learning",)
-    if skill == "long-document-reading":
-        return ("guard:long_document_reading",)
-    if skill == "doctor":
-        return ("guard:doctor_health", "guard_fast_path:doctor_health_before_skill_catalog")
-    if skill == "github-event-ops":
-        return ("guard:github_event_ops",)
-    if skill == "github-issue-intake":
-        return ("guard:github_issue_intake",)
-    if skill == "memory-new":
-        return ("guard:memory_new", "guard_fast_path:memory_new_before_existing_memory_curation")
-    if skill == "memory-sync":
-        return ("guard:memory_curation", "guard_fast_path:memory_curation_before_generic_clarification")
-    if skill == "external-connector-readiness":
-        return (
-            "guard:memory_provider_lifecycle",
-            "guard_fast_path:memory_provider_lifecycle_before_toggle_or_file_operation",
-        )
-    if skill == "executor-runtime-readiness":
-        return ("guard:executor_runtime_readiness",)
-    if skill == "harness-session-inventory":
-        return ("guard:harness_session_inventory",)
-    if skill == "workspace-file-operator":
-        return ("guard:workspace_file_operator",)
-    if skill == "command-operator":
-        return ("guard:command_operator",)
-    if skill == "connector-operator":
-        return ("guard:connector_operator",)
-    if skill == "live-info-operator":
-        return ("guard:live_info_operator",)
-    if skill == "content-operator":
-        return ("guard:content_operator",)
-    if skill == "media-input-operator":
-        return ("guard:media_input",)
-    if skill == "data-analysis":
-        return ("guard:data_analysis",)
-    if skill == "context-budget-review":
-        return ("guard:context_budget",)
-    if skill == "agent-debug":
-        return ("guard:agent_debug",)
-    if skill == "instinct-ledger":
-        return ("guard:instinct_ledger",)
-    if skill == "skill-scout":
-        return ("guard:skill_scout",)
-    if skill == "skill-health":
-        return ("guard:skill_health",)
     if skill != "ralplan":
-        return ()
+        return _OPERATOR_GUARD_MARKERS.get(skill, ())
     if any(marker in normalized for marker in ("safe", "safely", "안전", "सुरक्षित")):
         markers = ["guard:safe_feature_change"]
         if "안전" in normalized:
@@ -5756,55 +5745,38 @@ def _is_content_operator_research_connector_or_materials_request(message: str) -
     )
 
 
+_OPERATOR_PHRASE_MARKERS = {
+    "operator_surface_fast_path:visual": "phrase:visual_request",
+    "operator_surface_fast_path:paper": "phrase:paper_learning_request",
+    "operator_surface_fast_path:long_document": "phrase:long_document_request",
+    "operator_surface_fast_path:web_research": "phrase:web_research_request",
+    "operator_surface_fast_path:source": "phrase:source_request",
+    "operator_surface_fast_path:delivery": "phrase:delivery_request",
+    "operator_surface_fast_path:doctor": "phrase:doctor_health",
+    "operator_surface_fast_path:github_event": "phrase:github_event",
+    "operator_surface_fast_path:memory": "phrase:memory_curation",
+    "operator_surface_fast_path:executor": "phrase:executor_request",
+    "operator_surface_fast_path:materials": "phrase:materials_request",
+    "operator_surface_fast_path:command_operator": "phrase:command_operator_request",
+    "operator_surface_fast_path:connector_operator": "phrase:connector_operator_request",
+    "operator_surface_fast_path:live_info": "phrase:live_info_request",
+    "operator_surface_fast_path:content_operator": "phrase:content_request",
+    "operator_surface_fast_path:media_input": "phrase:media_input_request",
+    "operator_surface_fast_path:data_analysis": "phrase:data_analysis_request",
+    "operator_surface_fast_path:workspace_file": "phrase:workspace_file_request",
+    "operator_surface_fast_path:harness_inventory": "phrase:harness_inventory_request",
+    "operator_surface_fast_path:automation": "phrase:automation_request",
+    "operator_surface_fast_path:agent_board": "phrase:agent_topology_request",
+}
+
+
 def _operator_surface_phrase_marker(marker: str, phrase: str) -> str:
     if marker == "operator_surface_fast_path:planning":
         normalized = _fast_path_text(phrase)
         if any(value in normalized for value in ("risk", "risky", "위험")):
             return "phrase:planning_risk"
         return "phrase:planning_safe_change"
-    if marker == "operator_surface_fast_path:visual":
-        return "phrase:visual_request"
-    if marker == "operator_surface_fast_path:paper":
-        return "phrase:paper_learning_request"
-    if marker == "operator_surface_fast_path:long_document":
-        return "phrase:long_document_request"
-    if marker == "operator_surface_fast_path:web_research":
-        return "phrase:web_research_request"
-    if marker == "operator_surface_fast_path:source":
-        return "phrase:source_request"
-    if marker == "operator_surface_fast_path:delivery":
-        return "phrase:delivery_request"
-    if marker == "operator_surface_fast_path:doctor":
-        return "phrase:doctor_health"
-    if marker == "operator_surface_fast_path:github_event":
-        return "phrase:github_event"
-    if marker == "operator_surface_fast_path:memory":
-        return "phrase:memory_curation"
-    if marker == "operator_surface_fast_path:executor":
-        return "phrase:executor_request"
-    if marker == "operator_surface_fast_path:materials":
-        return "phrase:materials_request"
-    if marker == "operator_surface_fast_path:command_operator":
-        return "phrase:command_operator_request"
-    if marker == "operator_surface_fast_path:connector_operator":
-        return "phrase:connector_operator_request"
-    if marker == "operator_surface_fast_path:live_info":
-        return "phrase:live_info_request"
-    if marker == "operator_surface_fast_path:content_operator":
-        return "phrase:content_request"
-    if marker == "operator_surface_fast_path:media_input":
-        return "phrase:media_input_request"
-    if marker == "operator_surface_fast_path:data_analysis":
-        return "phrase:data_analysis_request"
-    if marker == "operator_surface_fast_path:workspace_file":
-        return "phrase:workspace_file_request"
-    if marker == "operator_surface_fast_path:harness_inventory":
-        return "phrase:harness_inventory_request"
-    if marker == "operator_surface_fast_path:automation":
-        return "phrase:automation_request"
-    if marker == "operator_surface_fast_path:agent_board":
-        return "phrase:agent_topology_request"
-    return "phrase:operator_surface"
+    return _OPERATOR_PHRASE_MARKERS.get(marker, "phrase:operator_surface")
 
 
 def _operator_surface_score(skill: str, extra_markers: tuple[str, ...]) -> int:
@@ -6011,22 +5983,16 @@ def _guarded_fast_path_dispatch(
     if blocked_fn(fast_text) or not signal_fn(fast_text):
         return None
     selected_harness = primary_harness_for_skill(selected_skill)
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=matched,
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=matched,
     )
 
 
@@ -6063,22 +6029,16 @@ def _specialist_domain_fast_path_decision(
     selected_harness = primary_harness_for_skill(selected_skill)
     reason = "Matched a complete specialist-domain trigger or a normalized domain cue pair."
     score = 54
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=tuple(f"domain:{cue}" for cue in matched_cues),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=tuple(f"domain:{cue}" for cue in matched_cues),
     )
 
 
@@ -6284,22 +6244,16 @@ def _capability_toggle_fast_path_decision(
         f"{'disable' if wants_off else 'enable'} verb; route to capability policy before scoring workflows."
     )
     score = 58
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=(f"capability_family:{family_id}", "capability_state:off" if wants_off else "capability_state:on"),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=(f"capability_family:{family_id}", "capability_state:off" if wants_off else "capability_state:on"),
     )
 
 
@@ -6417,27 +6371,21 @@ def _ulw_owner_choice_fast_path_decision(
         "show executor readiness and let the user's choice select the coding owner."
     )
     score = 30
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=(
-            "ulw_owner_choice:named_cli",
-            "guard:executor_runtime_readiness",
-            "operator_surface_fast_path:owner_choice",
-            "guard_fast_path:ulw_owner_choice_before_engine_route",
-        ),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=(
+            "ulw_owner_choice:named_cli",
+            "guard:executor_runtime_readiness",
+            "operator_surface_fast_path:owner_choice",
+            "guard_fast_path:ulw_owner_choice_before_engine_route",
+        ),
     )
 
 
@@ -6459,22 +6407,16 @@ def _coding_status_board_fast_path_decision(
     selected_harness = primary_harness_for_skill(selected_skill)
     reason = "Asked what is running with no other owner; show the observed coding status board."
     score = 34
-    recommendation = recommendation_for_definition(
+    return _dispatch_match(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=("status_board:running_question",),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
         source=source,
         selected_skill=selected_skill,
         selected_harness=selected_harness,
         score=score,
         threshold=min_confidence,
         reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        matched=("status_board:running_question",),
     )
 
 
