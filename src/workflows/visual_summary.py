@@ -130,58 +130,28 @@ IMAGE_GENERATION_SETUP_OPTIONS = (
 )
 
 _SOURCE_KIND_ALIASES = {
-    "meeting": "meeting",
-    "conversation": "meeting",
-    "minutes": "meeting",
-    "회의": "meeting",
-    "회의록": "meeting",
-    "github_pr": "github_pr",
-    "pr": "github_pr",
-    "pull_request": "github_pr",
-    "review_card": "github_pr",
-    "issue_feedback": "issue_feedback",
-    "issue": "issue_feedback",
-    "bug": "issue_feedback",
-    "feedback": "issue_feedback",
-    "triage": "issue_feedback",
-    "이슈": "issue_feedback",
-    "버그": "issue_feedback",
-    "피드백": "issue_feedback",
-    "research_briefing": "research_briefing",
-    "research": "research_briefing",
-    "news": "research_briefing",
-    "competitor": "research_briefing",
-    "briefing": "research_briefing",
-    "리서치": "research_briefing",
-    "뉴스": "research_briefing",
-    "경쟁사": "research_briefing",
-    "브리핑": "research_briefing",
-    "report_summary": "report_summary",
-    "report": "report_summary",
-    "digest": "report_summary",
-    "status_report": "report_summary",
-    "리포트": "report_summary",
-    "보고서": "report_summary",
-    "release_announcement": "release_announcement",
-    "release": "release_announcement",
-    "announcement": "release_announcement",
-    "update": "release_announcement",
-    "릴리즈": "release_announcement",
-    "업데이트": "release_announcement",
-    "공지": "release_announcement",
+    alias: kind
+    for kind, spellings in (
+        ("meeting", ("meeting", "conversation", "minutes", "회의", "회의록")),
+        ("github_pr", ("github_pr", "pr", "pull_request", "review_card")),
+        ("issue_feedback", ("issue_feedback", "issue", "bug", "feedback", "triage", "이슈", "버그", "피드백")),
+        (
+            "research_briefing",
+            ("research_briefing", "research", "news", "competitor", "briefing", "리서치", "뉴스", "경쟁사", "브리핑"),
+        ),
+        ("report_summary", ("report_summary", "report", "digest", "status_report", "리포트", "보고서")),
+        ("release_announcement", ("release_announcement", "release", "announcement", "update", "릴리즈", "업데이트", "공지")),
+    )
+    for alias in spellings
 }
 _OBSERVATION_TYPE_ALIASES = {
-    "generated-image": "generated_image_observed",
-    "generated_image": "generated_image_observed",
-    "generated_image_observed": "generated_image_observed",
-    "image": "generated_image_observed",
-    "visual-qa": "visual_qa_observed",
-    "visual_qa": "visual_qa_observed",
-    "visual_qa_observed": "visual_qa_observed",
-    "qa": "visual_qa_observed",
-    "delivery": "delivery_observed",
-    "delivered": "delivery_observed",
-    "delivery_observed": "delivery_observed",
+    alias: observation
+    for observation, spellings in (
+        ("generated_image_observed", ("generated-image", "generated_image", "generated_image_observed", "image")),
+        ("visual_qa_observed", ("visual-qa", "visual_qa", "visual_qa_observed", "qa")),
+        ("delivery_observed", ("delivery", "delivered", "delivery_observed")),
+    )
+    for alias in spellings
 }
 _DEFAULT_AUDIENCE = {
     "meeting": "meeting participants",

@@ -6779,23 +6779,17 @@ def build_chat_response_from_route(
             claim_boundary=evidence_boundary,
             extra_state=route_state,
         )
+    next_action = "answer_clarification"
+    primary_action = "answer:clarify"
+    primary_label = "Answer clarification"
+    claim_boundary = "No execution has started."
+    lookup_kind = ""
     if action == "clarify":
         copy = chat_copy("clarify", locale=copy_locale)
         body = domain_expert_question_body(domain_routing_context)
         if body is None:
             body = copy.body if localized_copy else str(decision.get("clarification") or copy.body)
-        return _chat_response(
-            kind="clarification",
-            headline=copy.headline,
-            body=body,
-            phase="clarifying",
-            next_action="answer_clarification",
-            thread_key=thread_key,
-            actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="No execution has started.",
-            extra_state={"route_action": action, "confidence": decision.get("confidence", "low")},
-        )
-    if action == "fallback" and _is_file_lookup_fallback(decision):
+    elif action == "fallback" and _is_file_lookup_fallback(decision):
         copy = chat_copy("file_lookup", locale=copy_locale)
         # The card copy in every locale, not only the localized ones. The
         # router's clarification for this fallback is a constant addressed to
@@ -6804,61 +6798,44 @@ def build_chat_response_from_route(
         # Hermes through `routing_instruction` and the route explanation, which
         # is where an instruction belongs.
         body = copy.body
-        return _chat_response(
-            kind="clarification",
-            headline=copy.headline,
-            body=body,
-            phase="clarifying",
-            next_action="answer_file_lookup",
-            thread_key=thread_key,
-            actions=[
-                _action("answer:file_lookup", "Answer file lookup", "primary"),
-                _action("cancel", "Cancel", "secondary"),
-            ],
-            claim_boundary="No OMH workflow, execution, or file inspection has started.",
-            extra_state={
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "lookup_kind": "file_or_text",
-                "routing_instruction": decision.get("routing_instruction", ""),
-            },
-        )
-    if action == "fallback" and _is_direct_answer_fallback(decision):
+        lookup_kind = "file_or_text"
+        next_action = "answer_file_lookup"
+        primary_action = "answer:file_lookup"
+        primary_label = "Answer file lookup"
+        claim_boundary = "No OMH workflow, execution, or file inspection has started."
+    elif action == "fallback" and _is_direct_answer_fallback(decision):
         copy = chat_copy("direct_answer", locale=copy_locale)
         # Same as the file-lookup fallback above: this decision's clarification
         # is a constant instruction to Hermes, not a sentence for the reader.
         body = copy.body
-        return _chat_response(
-            kind="clarification",
-            headline=copy.headline,
-            body=body,
-            phase="clarifying",
-            next_action="answer_directly",
-            thread_key=thread_key,
-            actions=[
-                _action("answer:direct", "Answer directly", "primary"),
-                _action("cancel", "Cancel", "secondary"),
-            ],
-            claim_boundary="No OMH workflow, picker, handoff, execution, or file inspection has started.",
-            extra_state={
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "lookup_kind": "direct_answer",
-                "routing_instruction": decision.get("routing_instruction", ""),
-            },
-        )
-    copy = chat_copy("generic_clarify", locale=copy_locale)
-    body = domain_expert_question_body(domain_routing_context) or copy.body
-    return _chat_response(
+        lookup_kind = "direct_answer"
+        next_action = "answer_directly"
+        primary_action = "answer:direct"
+        primary_label = "Answer directly"
+        claim_boundary = "No OMH workflow, picker, handoff, execution, or file inspection has started."
+    else:
+        copy = chat_copy("generic_clarify", locale=copy_locale)
+        body = domain_expert_question_body(domain_routing_context) or copy.body
+    response = _chat_response
+    headline = copy.headline
+    actions = [
+        _action(primary_action, primary_label, "primary"),
+        _action("cancel", "Cancel", "secondary"),
+    ]
+    state = {"route_action": action, "confidence": decision.get("confidence", "low")}
+    if lookup_kind:
+        state["lookup_kind"] = lookup_kind
+        state["routing_instruction"] = decision.get("routing_instruction", "")
+    return response(
         kind="clarification",
-        headline=copy.headline,
+        headline=headline,
         body=body,
         phase="clarifying",
-        next_action="answer_clarification",
+        next_action=next_action,
         thread_key=thread_key,
-        actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-        claim_boundary="No execution has started.",
-        extra_state={"route_action": action, "confidence": decision.get("confidence", "low")},
+        actions=actions,
+        claim_boundary=claim_boundary,
+        extra_state=state,
     )
 
 
@@ -7607,50 +7584,36 @@ def build_chat_response_from_delegation(delegation_payload: dict[str, object], *
     if action == "clarify":
         workflow = str(delegation.get("recommended_workflow", ""))
         policy_state = _delegation_policy_state(delegation_payload)
+        next_action = "answer_clarification"
         if workflow in _RETAINED_DELEGATION_SKILLS:
-            return _chat_response(
-                kind="clarification",
-                headline="I need one clarification before starting this Hermes workflow.",
-                body="This stays with Hermes; I will clarify scope and evidence boundaries before preparing the retained brief.",
-                phase="clarifying",
-                next_action="answer_clarification",
-                thread_key=thread_key,
-                actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-                claim_boundary="Retained Hermes guidance is not observed work.",
-                extra_state={
-                    "delegation_action": action,
-                    "intent": delegation.get("intent", "unknown"),
-                    "recommended_workflow": workflow,
-                },
-            )
-        return _chat_response(
-            kind="clarification",
-            headline="I need one clarification before sending this to an executor.",
-            body="The request looks like coding work, but the handoff is not specific enough yet.",
-            phase="clarifying",
-            next_action="answer_clarification",
-            thread_key=thread_key,
-            actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="No executor handoff is dispatchable.",
-            extra_state={
-                "delegation_action": action,
-                "intent": delegation.get("intent", "unknown"),
-                **policy_state,
-            },
-        )
+            headline = "I need one clarification before starting this Hermes workflow."
+            body = "This stays with Hermes; I will clarify scope and evidence boundaries before preparing the retained brief."
+            claim_boundary = "Retained Hermes guidance is not observed work."
+            fields = {"recommended_workflow": workflow}
+        else:
+            headline = "I need one clarification before sending this to an executor."
+            body = "The request looks like coding work, but the handoff is not specific enough yet."
+            claim_boundary = "No executor handoff is dispatchable."
+            fields = policy_state
+    else:
+        fields = None
+        next_action = "route_coding_request"
+        headline = "I need to route this before coding delegation."
+        body = "I will ask for the missing outcome before preparing an executor handoff."
+        claim_boundary = "No executor handoff is dispatchable."
     return _chat_response(
         kind="clarification",
-        headline="I need to route this before coding delegation.",
-        body="I will ask for the missing outcome before preparing an executor handoff.",
+        headline=headline,
+        body=body,
         phase="clarifying",
-        next_action="route_coding_request",
+        next_action=next_action,
         thread_key=thread_key,
         actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-        claim_boundary="No executor handoff is dispatchable.",
+        claim_boundary=claim_boundary,
         extra_state={
             "delegation_action": action,
             "intent": delegation.get("intent", "unknown"),
-            **_delegation_policy_state(delegation_payload),
+            **(fields if fields is not None else _delegation_policy_state(delegation_payload)),
         },
     )
 
