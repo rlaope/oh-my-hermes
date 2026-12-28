@@ -194,6 +194,10 @@ def _loop_start(loop_id: str, summary: str, reframe: str, criterion: str, *optio
     ]
 
 
+def _loop_queue(action: str, loop_id: str, queue_id: str, *options: str) -> list[str]:
+    return ["loop", "queue", action, "--loop", loop_id, "--queue", queue_id, *options]
+
+
 def _goal_observation(loop_id: str, observation: str, *options: str) -> list[str]:
     return ["loop", "goal-driver-observe", "--loop", loop_id, "--observation-json", observation, *options]
 
@@ -6696,7 +6700,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(queue_list["queue"][0]["queue_id"], queue_id)
             self.assertEqual(queue_list["queue"][0]["workflow_pattern"], "adversarial_verification")
 
-            queue_handoff = self._cli_json(home + ["loop", "queue", "handoff", "--loop", "loop-cli", "--queue", queue_id])["queue_handoff"]
+            queue_handoff = self._cli_json(home + _loop_queue("handoff", "loop-cli", queue_id))["queue_handoff"]
             self.assertEqual(queue_handoff["schema_version"], "loop_queue_handoff/v1")
             self.assertEqual(queue_handoff["queue_id"], queue_id)
             self.assertIn("Continue OMH loop", queue_handoff["handoff_text"])
@@ -6711,24 +6715,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(goal_driver["gate_commands"][0]["command_line"], "/goal gate add true")
 
             dispatched = self._cli_json(
-                home
-                + [
-                    "loop",
-                    "queue",
-                    "dispatch",
-                    "--loop",
-                    "loop-cli",
-                    "--queue",
-                    queue_id,
-                    "--executor",
-                    "codex",
-                    "--codex-session-ref",
-                    "codex-session-cli",
-                    "--evidence-ref",
-                    "wrapper:codex-dispatch:cli",
-                    "--summary",
-                    "Codex session opened for this loop tick.",
-                ]
+                home + _loop_queue(
+                    "dispatch", "loop-cli", queue_id,
+                    "--executor", "codex",
+                    "--codex-session-ref", "codex-session-cli",
+                    "--evidence-ref", "wrapper:codex-dispatch:cli",
+                    "--summary", "Codex session opened for this loop tick.",
+                )
             )
             self.assertEqual(dispatched["loop"]["runtime"]["queue"][0]["status"], "prepared_not_observed")
             self.assertEqual(dispatched["loop"]["runtime"]["queue"][0]["executor_session"]["dispatch_status"], "dispatched")
@@ -6736,59 +6729,35 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             first_attempt_id = dispatched["loop"]["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
 
             recovered = self._cli_json(
-                home
-                + [
-                    "loop",
-                    "queue",
-                    "recover-dispatch",
-                    "--loop",
-                    "loop-cli",
-                    "--queue",
-                    queue_id,
-                    "--prior-attempt-id",
-                    first_attempt_id,
-                    "--prior-outcome",
-                    "delivery_unknown",
-                    "--outcome-evidence-ref",
-                    "wrapper:ack-timeout:cli",
-                    "--executor",
-                    "codex",
-                    "--codex-session-ref",
-                    "codex-session-cli-2",
-                    "--evidence-ref",
-                    "wrapper:codex-dispatch:cli-2",
-                ]
+                home + _loop_queue(
+                    "recover-dispatch", "loop-cli", queue_id,
+                    "--prior-attempt-id", first_attempt_id,
+                    "--prior-outcome", "delivery_unknown",
+                    "--outcome-evidence-ref", "wrapper:ack-timeout:cli",
+                    "--executor", "codex",
+                    "--codex-session-ref", "codex-session-cli-2",
+                    "--evidence-ref", "wrapper:codex-dispatch:cli-2",
+                )
             )
             recovery_session = recovered["loop"]["runtime"]["queue"][0]["executor_session"]
             self.assertEqual(len(recovery_session["dispatch_attempts"]), 2)
             self.assertEqual(recovery_session["dispatch_attempts"][0]["delivery_outcome"], "delivery_unknown")
             second_attempt_id = recovery_session["active_attempt_id"]
 
-            narration = self._cli_json(home + ["loop", "queue", "narrate", "--loop", "loop-cli", "--queue", queue_id])["narration"]
+            narration = self._cli_json(home + _loop_queue("narrate", "loop-cli", queue_id))["narration"]
             self.assertEqual(narration["schema_version"], "loop_cycle_narration/v1")
             self.assertIn("Codex", narration["executor_status"])
 
             codex_observed = self._cli_json(
-                home
-                + [
-                    "loop",
-                    "queue",
-                    "observe-codex",
-                    "--loop",
-                    "loop-cli",
-                    "--queue",
-                    queue_id,
+                home + _loop_queue(
+                    "observe-codex", "loop-cli", queue_id,
                     "--codex-log-text",
                     '{"type":"tool_call","tool":"rg","args":"rg loop"}\n{"role":"assistant","content":"I defined the issue and started implementation."}',
-                    "--codex-log-ref",
-                    "codex-log:cli",
-                    "--evidence-ref",
-                    "codex-jsonl:cli",
-                    "--dispatch-attempt-id",
-                    second_attempt_id,
-                    "--summary",
-                    "Codex defined the issue and started implementation.",
-                ]
+                    "--codex-log-ref", "codex-log:cli",
+                    "--evidence-ref", "codex-jsonl:cli",
+                    "--dispatch-attempt-id", second_attempt_id,
+                    "--summary", "Codex defined the issue and started implementation.",
+                )
             )
             self.assertEqual(codex_observed["loop"]["runtime"]["queue"][0]["status"], "observed")
             self.assertEqual(codex_observed["loop"]["runtime"]["queue"][0]["executor_session"]["dispatch_status"], "progress_observed")
@@ -6855,18 +6824,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             block_queue_id = self._cli_json(home + ["loop", "tick", "--loop", "loop-block"])["loop"]["runtime"]["queue"][0]["queue_id"]
             blocked = self._cli_json(
-                home
-                + [
-                    "loop",
-                    "queue",
-                    "block",
-                    "--loop",
-                    "loop-block",
-                    "--queue",
-                    block_queue_id,
-                    "--reason",
-                    "Need maintainer approval",
-                ]
+                home + _loop_queue(
+                    "block", "loop-block", block_queue_id,
+                    "--reason", "Need maintainer approval",
+                )
             )
             self.assertEqual(blocked["loop"]["runtime"]["queue"][0]["status"], "blocked")
             self.assertEqual(blocked["loop"]["runtime"]["queue"][0]["blocker_reason"], "Need maintainer approval")

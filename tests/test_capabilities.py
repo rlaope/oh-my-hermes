@@ -155,58 +155,42 @@ class CapabilityManifestTests(unittest.TestCase):
             "agent-evaluation", "rules-distill", "agent-debug", "instinct-ledger", "skill-scout",
             "skill-health", "toolbelt-readiness",
         )
-        self.assertEqual(projection["workflow_to_family"]["img-summary"], "create_materials_and_visuals")
-        self.assertEqual(projection["workflow_to_family"]["content-operator"], "create_materials_and_visuals")
-        self.assertEqual(projection["workflow_to_family"]["frontend"], "create_materials_and_visuals")
-        self.assertEqual(projection["workflow_to_family"]["accessibility-audit"], "create_materials_and_visuals")
-        self.assertEqual(projection["workflow_to_family"]["visual-qa"], "create_materials_and_visuals")
-        self.assertEqual(projection["workflow_to_family"]["wiki"], "retain_knowledge")
-        self.assertEqual(projection["workflow_to_family"]["paper-learning"], "learn_and_gather")
-        self.assertEqual(projection["workflow_to_family"]["data-analysis"], "learn_and_gather")
-        self.assertEqual(projection["workflow_to_family"]["ultrawork"], "delegate_coding_and_ship")
-        self.assertEqual(projection["workflow_to_family"]["executor-runtime-readiness"], "delegate_coding_and_ship")
-        self.assertEqual(projection["workflow_to_family"]["dynamic-workflow"], "delegate_coding_and_ship")
-        self.assertEqual(projection["workflow_to_family"]["build-failure-triage"], "delegate_coding_and_ship")
-        self.assertEqual(projection["workflow_to_family"]["verification-gate"], "delegate_coding_and_ship")
-        self.assertEqual(projection["workflow_to_family"]["github-event-ops"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["github-issue-intake"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["agent-board"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["gateway-intent-card"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["voice-operator"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["browser-operator"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["workspace-file-operator"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["command-operator"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["connector-operator"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["workspace-audit"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["production-audit"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["agent-evaluation"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["rules-distill"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["agent-debug"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["failure-signal-audit"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["instinct-ledger"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["skill-scout"], "operate_and_observe")
-        self.assertEqual(projection["workflow_to_family"]["skill-health"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("wiki")["id"], "retain_knowledge")
-        self.assertEqual(family_for_workflow("code-review")["id"], "delegate_coding_and_ship")
-        self.assertEqual(family_for_workflow("executor-runtime-readiness")["id"], "delegate_coding_and_ship")
-        self.assertEqual(family_for_workflow("dynamic-workflow")["id"], "delegate_coding_and_ship")
-        self.assertEqual(family_for_workflow("accessibility-audit")["id"], "create_materials_and_visuals")
-        self.assertEqual(family_for_workflow("workflow-learning")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("gateway-intent-card")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("voice-operator")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("browser-operator")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("workspace-file-operator")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("command-operator")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("connector-operator")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("agent-debug")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("failure-signal-audit")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("instinct-ledger")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("skill-scout")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("skill-health")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("toolbelt-readiness")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("workspace-audit")["id"], "operate_and_observe")
-        self.assertEqual(family_for_workflow("verification-gate")["id"], "delegate_coding_and_ship")
-        self.assertEqual(family_for_workflow("build-failure-triage")["id"], "delegate_coding_and_ship")
+        for family, workflows in (
+            ("create_materials_and_visuals", (
+                "img-summary", "content-operator", "frontend", "accessibility-audit", "visual-qa",
+            )),
+            ("retain_knowledge", ("wiki",)),
+            ("learn_and_gather", ("paper-learning", "data-analysis")),
+            ("delegate_coding_and_ship", (
+                "ultrawork", "executor-runtime-readiness", "dynamic-workflow", "build-failure-triage",
+                "verification-gate",
+            )),
+            ("operate_and_observe", (
+                "github-event-ops", "github-issue-intake", "agent-board", "gateway-intent-card",
+                "voice-operator", "browser-operator", "workspace-file-operator", "command-operator",
+                "connector-operator", "workspace-audit", "production-audit", "agent-evaluation",
+                "rules-distill", "agent-debug", "failure-signal-audit", "instinct-ledger", "skill-scout",
+                "skill-health",
+            )),
+        ):
+            for workflow in workflows:
+                self.assertEqual(projection["workflow_to_family"][workflow], family, workflow)
+        for family, workflows in (
+            ("retain_knowledge", ("wiki",)),
+            ("delegate_coding_and_ship", (
+                "code-review", "executor-runtime-readiness", "dynamic-workflow",
+            )),
+            ("create_materials_and_visuals", ("accessibility-audit",)),
+            ("operate_and_observe", (
+                "workflow-learning", "gateway-intent-card", "voice-operator", "browser-operator",
+                "workspace-file-operator", "command-operator", "connector-operator", "agent-debug",
+                "failure-signal-audit", "instinct-ledger", "skill-scout", "skill-health",
+                "toolbelt-readiness", "workspace-audit",
+            )),
+            ("delegate_coding_and_ship", ("verification-gate", "build-failure-triage")),
+        ):
+            for workflow in workflows:
+                self.assertEqual(family_for_workflow(workflow)["id"], family, workflow)
         self.assertIn("Codex", families["delegate_coding_and_ship"]["executor_choices"])
         self.assertIn("Claude Code", families["delegate_coding_and_ship"]["executor_choices"])
         self.assertIn("Hermes", families["delegate_coding_and_ship"]["executor_choices"])
@@ -268,25 +252,20 @@ class CapabilityManifestTests(unittest.TestCase):
             "workspace-file-operator", "command-operator", "connector-operator", "live-info-operator",
             "workspace-audit", "instinct-ledger", "toolbelt-readiness",
         )
-        self.assertEqual(summary["workflow_to_family"]["code-review"], "delegate_coding_and_ship")
-        self.assertEqual(summary["workflow_to_family"]["executor-runtime-readiness"], "delegate_coding_and_ship")
-        self.assertEqual(summary["workflow_to_family"]["accessibility-audit"], "create_materials_and_visuals")
-        self.assertEqual(summary["workflow_to_family"]["content-operator"], "create_materials_and_visuals")
-        self.assertEqual(summary["workflow_to_family"]["build-failure-triage"], "delegate_coding_and_ship")
-        self.assertEqual(summary["workflow_to_family"]["verification-gate"], "delegate_coding_and_ship")
-        self.assertEqual(summary["workflow_to_family"]["github-event-ops"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["github-issue-intake"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["agent-board"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["voice-operator"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["browser-operator"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["workspace-file-operator"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["command-operator"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["connector-operator"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["live-info-operator"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["workspace-audit"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["instinct-ledger"], "operate_and_observe")
-        self.assertEqual(summary["workflow_to_family"]["wiki"], "retain_knowledge")
-        self.assertEqual(summary["workflow_to_family"]["data-analysis"], "learn_and_gather")
+        for family, workflows in (
+            ("delegate_coding_and_ship", ("code-review", "executor-runtime-readiness")),
+            ("create_materials_and_visuals", ("accessibility-audit", "content-operator")),
+            ("delegate_coding_and_ship", ("build-failure-triage", "verification-gate")),
+            ("operate_and_observe", (
+                "github-event-ops", "github-issue-intake", "agent-board", "voice-operator",
+                "browser-operator", "workspace-file-operator", "command-operator", "connector-operator",
+                "live-info-operator", "workspace-audit", "instinct-ledger",
+            )),
+            ("retain_knowledge", ("wiki",)),
+            ("learn_and_gather", ("data-analysis",)),
+        ):
+            for workflow in workflows:
+                self.assertEqual(summary["workflow_to_family"][workflow], family, workflow)
         self.assertEqual(lanes["intent_to_plan"]["owner_role"], "planner")
         self.assertEqual(lanes["retained_knowledge"]["owner_role"], "memory-keeper")
         self.assertIn("loop", lanes["intent_to_plan"]["primary_skills"])

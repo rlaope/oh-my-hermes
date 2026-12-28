@@ -427,11 +427,21 @@ class FanoutArtifactTests(unittest.TestCase):
                 write_fanout_contract(paths, contract)
 
 
+def _run_dry_args(owner: str, repo: Path, goal: tuple[str, ...], *options: str) -> list[str]:
+    return ["coding", "run", "--owner", owner, "--goal", *goal, "--repo-root", str(repo), *options, "--dry-run"]
+
+
 class FanoutCliTests(unittest.TestCase):
-    def _prepare_split(self, base, root):
-        return run_cli(
+    def _record_split(self, base: list[str], root: Path) -> str:
+        result = run_cli(
             base + _prepare_fanout_args("split", "work", "--units", str(self._units_file(root)), "--record"),
         )
+        return assert_cli_json(self, result)["fanout_id"]
+
+    def _recorded_contract(self, base: list[str], root: Path):
+        fanout_id = self._record_split(base, root)
+        path = root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
+        return fanout_id, path, json.loads(path.read_text(encoding="utf-8"))
 
     def test_prepare_freezes_recorded_and_prepared_owner_snapshots(self) -> None:
         with temporary_root() as root:
@@ -529,18 +539,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_fanout_brief_omits_non_scalar_model_route_fields(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = self._prepare_split(base, root)
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root
-                / ".omh"
-                / "coding"
-                / "fanout"
-                / fanout_id
-                / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["units"][0]["handoff"]["model_route"] = {
                 "schema_version": "coding_model_route/v2",
                 "selected_model": {"INVALID_DICT_SENTINEL": "secret"},
@@ -561,18 +560,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_fanout_dispatch_refuses_invalid_evidence_before_git_resolution(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = self._prepare_split(base, root)
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root
-                / ".omh"
-                / "coding"
-                / "fanout"
-                / fanout_id
-                / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["units"][0]["handoff"]["executor_capability_snapshot"] = "invalid"
             write_json_fixture(contract_path, contract)
             goal = root / "goal.txt"
@@ -591,13 +579,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_recorded_v2_cannot_be_relabelled_as_legacy(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = self._prepare_split(base, root)
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["schema_version"] = "fanout_contract/v1"
             for unit in contract["units"]:
                 unit["handoff"].pop("executor_capability_snapshot", None)
@@ -751,9 +733,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_goal_mismatch_refuses_before_git_resolution(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = self._prepare_split(base, root)
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
+            fanout_id = self._record_split(base, root)
             goal = root / "goal.txt"
             goal.write_text("different goal", encoding="utf-8")
 
@@ -770,13 +750,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_fanout_brief_bounds_invalid_owner_metadata(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = self._prepare_split(base, root)
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["units"][0]["owner"] = "x" * 100_000
             write_json_fixture(contract_path, contract)
 
@@ -791,13 +765,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_fanout_brief_bounds_oversized_model_metadata(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = self._prepare_split(base, root)
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             oversized = "SENTINEL-" + ("x" * 100_000)
             contract["units"][0]["handoff"]["model_route"] = {
                 "schema_version": oversized,
@@ -826,9 +794,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_fanout_dispatch_rejects_open_provenance_schema(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = self._prepare_split(base, root)
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
+            fanout_id = self._record_split(base, root)
             provenance_path = (
                 root / ".omh" / "coding" / "fanout" / fanout_id / "contract_provenance.json"
             )
@@ -1055,24 +1021,9 @@ class FanoutCliTests(unittest.TestCase):
             base = cli_homes(root / ".omh", root / ".hermes")
 
             payload = assert_cli_json(self, run_cli(
-                base
-                + [
-                    "coding",
-                    "run",
-                    "--owner",
-                    "claude-code",
-                    "--goal",
-                    "Research",
-                    "pricing",
-                    "approaches",
-                    "and",
-                    "write",
-                    "a",
-                    "summary.",
-                    "--repo-root",
-                    str(repo),
-                    "--dry-run",
-                ]
+                base + _run_dry_args(
+                    "claude-code", repo, ("Research", "pricing", "approaches", "and", "write", "a", "summary."),
+                )
             ))
             self.assertEqual(payload["schema_version"], "coding_run/v1")
             assert_fields(self, payload, owner="claude-code", isolation="isolated_worktree")
@@ -1135,24 +1086,10 @@ class FanoutCliTests(unittest.TestCase):
             base = cli_homes(omh_home, root / ".hermes")
 
             stdout = assert_cli_ok(self, run_cli(
-                base
-                + [
-                    "coding",
-                    "run",
-                    "--owner",
-                    "claude-code",
-                    "--goal",
-                    "Summarize",
-                    "pricing",
-                    "notes.",
-                    "--repo-root",
-                    str(repo),
-                    "--model",
-                    "opus",
-                    "--effort",
-                    "high",
-                    "--dry-run",
-                ]
+                base + _run_dry_args(
+                    "claude-code", repo, ("Summarize", "pricing", "notes."),
+                    "--model", "opus", "--effort", "high",
+                )
             ))
             unit_result = json.loads(stdout)["dispatch"]["units"][0]
             self.assertEqual(unit_result["model"], "opus")
@@ -1189,24 +1126,10 @@ class FanoutCliTests(unittest.TestCase):
             base = cli_homes(root / ".omh", root / ".hermes")
 
             stdout = assert_cli_ok(self, run_cli(
-                base
-                + [
-                    "coding",
-                    "run",
-                    "--owner",
-                    "codex",
-                    "--goal",
-                    "Summarize",
-                    "pricing",
-                    "notes.",
-                    "--repo-root",
-                    str(repo),
-                    "--model",
-                    "gpt-codex-max",
-                    "--effort",
-                    "high",
-                    "--dry-run",
-                ]
+                base + _run_dry_args(
+                    "codex", repo, ("Summarize", "pricing", "notes."),
+                    "--model", "gpt-codex-max", "--effort", "high",
+                )
             ))
             unit_result = json.loads(stdout)["dispatch"]["units"][0]
             self.assertEqual(unit_result["model"], "gpt-codex-max")
