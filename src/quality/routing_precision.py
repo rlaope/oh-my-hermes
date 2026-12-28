@@ -10292,14 +10292,18 @@ def build_routing_precision_demo(*, source: str = "discord") -> RoutingPrecision
         _evaluate_intervention_case(case, source=source)
         for case in ROUTING_INTERVENTION_CASES
     ]
-    passing_count = sum(1 for row in rows if bool(row["passed"]))
+    passing_count = direct_count = file_lookup_count = 0
+    overroute_count = catalog_picker_count = generic_ack_count = 0
+    for row in rows:
+        observed = _nested(row, "observed")
+        passing_count += bool(row["passed"])
+        direct_count += observed.get("next_action") == "answer_directly"
+        file_lookup_count += observed.get("next_action") == "answer_file_lookup"
+        overroute_count += bool(observed.get("overrouted"))
+        catalog_picker_count += bool(observed.get("catalog_picker_opened"))
+        generic_ack_count += observed.get("response_kind") == "ack"
     intervention_passing_count = sum(1 for row in intervention_rows if bool(row["passed"]))
-    direct_count = sum(1 for row in rows if _nested(row, "observed").get("next_action") == "answer_directly")
-    file_lookup_count = sum(1 for row in rows if _nested(row, "observed").get("next_action") == "answer_file_lookup")
-    overroute_count = sum(1 for row in rows if bool(_nested(row, "observed").get("overrouted")))
-    catalog_picker_count = sum(1 for row in rows if bool(_nested(row, "observed").get("catalog_picker_opened")))
-    generic_ack_count = sum(1 for row in rows if _nested(row, "observed").get("response_kind") == "ack")
-    missed_intervention_count = sum(1 for row in intervention_rows if not bool(row["passed"]))
+    missed_intervention_count = len(intervention_rows) - intervention_passing_count
     intervention_generic_ack_count = sum(
         1 for row in intervention_rows if _nested(row, "observed").get("response_kind") == "ack"
     )
@@ -10505,24 +10509,14 @@ def intervention_case_verdict(
     return {"passed": bool(row.get("passed"))}
 
 
-def _evaluate_precision_case(
-    case: RoutingPrecisionCase,
-    *,
-    source: str,
-    interaction: dict[str, object] | None = None,
-) -> dict[str, object]:
-    # `interaction` lets a caller that already routed this message hand the
-    # payload in instead of routing it a second time. It changes no verdict --
-    # the evaluator below is unchanged -- and it is what keeps a second reader
-    # of these corpora from routing several hundred messages twice.
-    if interaction is None:
-        interaction = precision_case_interaction(case, source=source)
+def _case_observation(
+    interaction: dict[str, object], message: str, source: str, *, negative: bool
+) -> tuple[dict[str, object], dict[str, object], list[str]]:
+    """Read the same public fields for both corpora. Only negative controls measure over-routing."""
     response = _nested(interaction, "chat_response")
     route = _nested(interaction, "route")
     response_state = _nested(response, "state")
-    actions = _mapping_rows(response.get("actions"))
-    action_ids = [str(action.get("id", "")) for action in actions]
-    observed = {
+    observed: dict[str, object] = {
         "schema_version": interaction.get("schema_version"),
         "source": interaction.get("source"),
         "mode": interaction.get("mode"),
@@ -10537,23 +10531,43 @@ def _evaluate_precision_case(
         "catalog_picker_opened": response.get("kind") == "skill_picker" or bool(response_state.get("skill_picker")),
         "catalog_question": bool(response_state.get("catalog_question")),
         "capability_summary_opened": bool(response_state.get("capability_summary")),
-        "workflow_card_opened": response.get("kind") not in {"clarification", "skill_picker"},
-        "handoff_action_count": sum(1 for action_id in action_ids if _is_handoff_action(action_id)),
-        "raw_message_echoed": _interaction_visible_text_contains(interaction, case.message),
-        "claim_boundary": response.get("claim_boundary"),
     }
-    observed["overrouted"] = (
-        observed["route_action"] == "dispatch"
-        or observed["workflow_card_opened"]
-        or observed["catalog_picker_opened"]
-        or int(observed["handoff_action_count"] or 0) > 0
+    if negative:
+        observed["workflow_card_opened"] = response.get("kind") not in {"clarification", "skill_picker"}
+    observed["handoff_action_count"] = sum(
+        _is_handoff_action(str(action.get("id", ""))) for action in _mapping_rows(response.get("actions"))
     )
+    observed["raw_message_echoed"] = _interaction_visible_text_contains(interaction, message)
+    observed["claim_boundary"] = response.get("claim_boundary")
+    if negative:
+        observed["overrouted"] = (
+            observed["route_action"] == "dispatch"
+            or observed["workflow_card_opened"]
+            or observed["catalog_picker_opened"]
+            or int(observed["handoff_action_count"] or 0) > 0
+        )
 
     issues: list[str] = []
     if observed["schema_version"] != "chat_interaction/v1":
         issues.append(f"unexpected schema {observed['schema_version']}")
     if observed["source"] != source:
         issues.append(f"unexpected source {observed['source']}")
+    return route, observed, issues
+
+
+def _evaluate_precision_case(
+    case: RoutingPrecisionCase,
+    *,
+    source: str,
+    interaction: dict[str, object] | None = None,
+) -> dict[str, object]:
+    # `interaction` lets a caller that already routed this message hand the
+    # payload in instead of routing it a second time. It changes no verdict --
+    # the evaluator below is unchanged -- and it is what keeps a second reader
+    # of these corpora from routing several hundred messages twice.
+    if interaction is None:
+        interaction = precision_case_interaction(case, source=source)
+    route, observed, issues = _case_observation(interaction, case.message, source, negative=True)
     # `fallback` is the ordinary negative-control shape; `clarify` is equally
     # non-hijacking — the router asks one question instead of opening a
     # workflow, picker, or handoff — but it is accepted only for cases that
@@ -10634,36 +10648,7 @@ def _evaluate_intervention_case(
     # See `_evaluate_precision_case` for why `interaction` is accepted.
     if interaction is None:
         interaction = intervention_case_interaction(case, source=source)
-    response = _nested(interaction, "chat_response")
-    route = _nested(interaction, "route")
-    response_state = _nested(response, "state")
-    actions = _mapping_rows(response.get("actions"))
-    action_ids = [str(action.get("id", "")) for action in actions]
-    observed = {
-        "schema_version": interaction.get("schema_version"),
-        "source": interaction.get("source"),
-        "mode": interaction.get("mode"),
-        "route_action": route.get("action"),
-        "route_workflow": route.get("selected_skill"),
-        "route_confidence": route.get("confidence"),
-        "route_reason": route.get("reason"),
-        "next_action": interaction.get("next_action"),
-        "response_kind": response.get("kind"),
-        "plain_headline": response.get("plain_headline"),
-        "lookup_kind": response_state.get("lookup_kind"),
-        "catalog_picker_opened": response.get("kind") == "skill_picker" or bool(response_state.get("skill_picker")),
-        "catalog_question": bool(response_state.get("catalog_question")),
-        "capability_summary_opened": bool(response_state.get("capability_summary")),
-        "handoff_action_count": sum(1 for action_id in action_ids if _is_handoff_action(action_id)),
-        "raw_message_echoed": _interaction_visible_text_contains(interaction, case.message),
-        "claim_boundary": response.get("claim_boundary"),
-    }
-
-    issues: list[str] = []
-    if observed["schema_version"] != "chat_interaction/v1":
-        issues.append(f"unexpected schema {observed['schema_version']}")
-    if observed["source"] != source:
-        issues.append(f"unexpected source {observed['source']}")
+    route, observed, issues = _case_observation(interaction, case.message, source, negative=False)
     if observed["route_action"] != case.expected_route_action:
         issues.append(f"expected route action {case.expected_route_action}, observed {observed['route_action']}")
     if observed["route_workflow"] != case.expected_workflow:

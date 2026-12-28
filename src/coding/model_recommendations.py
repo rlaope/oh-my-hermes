@@ -321,7 +321,18 @@ _LUNA = _candidate(
 # is a Hermes setup slot, and `x_platform_data` is separate because it is a
 # domain affinity.
 def _with_effort(candidate: Mapping[str, object], effort: str) -> dict[str, object]:
-    return dict(deepcopy(dict(candidate)), reasoning_effort=effort)
+    # _candidate builds string fields and a single mutable provider list.
+    # Each occurrence, even in the same chain, owns its copy of that list.
+    return {
+        **candidate,
+        "preferred_provider_families": list(candidate["preferred_provider_families"]),
+        "reasoning_effort": effort,
+    }
+
+
+def _candidate_chain(effort: str, *candidates: Mapping[str, object]) -> list[dict[str, object]]:
+    """Build an independent ordered chain when every candidate takes the same effort."""
+    return [_with_effort(candidate, effort) for candidate in candidates]
 
 
 # Every category carries an explicit default reasoning effort (owner decision,
@@ -377,13 +388,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # decision, 2026-12-10), ahead of the unchanged Opus, Sol, Kimi run.
         # (gemini-4-neon, high) labels "deep" as its head. (claude-opus-5-6,
         # high) projects to artistry, where it is second instead of third.
-        "deep": [
-            _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_GEMINI_CARBON, "high"),
-            _with_effort(_OPUS_56, "high"),
-            _with_effort(_SOL, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
+        "deep": _candidate_chain("high", _GEMINI_NEON, _GEMINI_CARBON, _OPUS_56, _SOL, _KIMI_K31_PRO),
         # Architecture and system-design lanes (owner request, 2026-08-19):
         # deepest declared effort across three provider ecosystems so a
         # rejected ecosystem cannot exhaust the chain. Efforts stay xhigh
@@ -422,50 +427,25 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # at the end of a cheap lane inverts cost order, so Sonnet 5.6 closes
         # it one tier down. Gemini 3.5 Flash-Lite sits second here, in quick
         # and in simple-work (owner decision, 2026-12-10).
-        "unspecified-low": [
-            _with_effort(_GLM_53, "low"),
-            _with_effort(_GEMINI_FLASH_LITE, "low"),
-            _with_effort(_DEEPSEEK_FLASH, "low"),
-            _with_effort(_SOL, "low"),
-            _with_effort(_SONNET_56, "low"),
-        ],
+        "unspecified-low": _candidate_chain(
+            "low", _GLM_53, _GEMINI_FLASH_LITE, _DEEPSEEK_FLASH, _SOL, _SONNET_56
+        ),
         # Fable left the tail for the same cost-order reason; Haiku 5.5
         # is the Claude entry at this tier.
-        "quick": [
-            _with_effort(_GLM_53_FLASH, "low"),
-            _with_effort(_GEMINI_FLASH_LITE, "low"),
-            _with_effort(_LUNA, "low"),
-            _with_effort(_HAIKU_55, "low"),
-            _with_effort(_KIMI_K31_PRO, "low"),
-        ],
+        "quick": _candidate_chain("low", _GLM_53_FLASH, _GEMINI_FLASH_LITE, _LUNA, _HAIKU_55, _KIMI_K31_PRO),
         # Writing keeps the (claude-opus-5-6, medium) label: it is earlier in
         # canonical order than capable, whose head is the same pair.
-        "writing": [
-            _with_effort(_OPUS_56, "medium"),
-            _with_effort(_SONNET_56, "medium"),
-            _with_effort(_KIMI_K31_PRO, "medium"),
-            _with_effort(_GEMINI, "medium"),
-        ],
+        "writing": _candidate_chain("medium", _OPUS_56, _SONNET_56, _KIMI_K31_PRO, _GEMINI),
         # Fable heads visual-engineering ahead of Opus (owner decision,
         # 2026-11-10), the second exception to Opus before Fable after
         # ultrabrain. Projection: (claude-fable-5-2,
         # high) heads no other chain and labels "visual-engineering". Gemini 4
         # Hydrogen replaced Argon as its Gemini entry, second (owner decision,
         # 2026-12-10).
-        "visual-engineering": [
-            _with_effort(_FABLE_52, "high"),
-            _with_effort(_GEMINI_HYDROGEN, "high"),
-            _with_effort(_OPUS_56, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
+        "visual-engineering": _candidate_chain("high", _FABLE_52, _GEMINI_HYDROGEN, _OPUS_56, _KIMI_K31_PRO),
         # Gemini leads artistry (owner pick); Gemini 4 Neon replaced Argon as
         # that entry (owner decision, 2026-12-10).
-        "artistry": [
-            _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_OPUS_56, "high"),
-            _with_effort(_FABLE_52, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
+        "artistry": _candidate_chain("high", _GEMINI_NEON, _OPUS_56, _FABLE_52, _KIMI_K31_PRO),
         # The three categories below are appended rather than interleaved
         # (owner request, 2026-09-11). Position is not cosmetic: canonical
         # order breaks head and chain-position ties in `mixture_category_for`,
@@ -475,24 +455,13 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # categories, spanning three provider ecosystems. Labelled "writing"
         # by projection: its head is writing's (collision above). Gemini 4
         # Hydrogen sits second (owner decision, 2026-12-10).
-        "capable": [
-            _with_effort(_OPUS_56, "medium"),
-            _with_effort(_GEMINI_HYDROGEN, "medium"),
-            _with_effort(_SOL, "medium"),
-            _with_effort(_FABLE_52, "medium"),
-            _with_effort(_KIMI_K31_PRO, "medium"),
-        ],
+        "capable": _candidate_chain("medium", _OPUS_56, _GEMINI_HYDROGEN, _SOL, _FABLE_52, _KIMI_K31_PRO),
         # simple-work: cheap models for work that is small rather than fast.
         # It differs from quick in what leads — quick leads with the
         # cheapest-available GLM tier, simple-work leads with a GPT-family
         # small model — so a user who wants GPT behavior on a trivial task
         # has somewhere to ask for it. Low throughout, matching quick.
-        "simple-work": [
-            _with_effort(_LUNA, "low"),
-            _with_effort(_GEMINI_FLASH_LITE, "low"),
-            _with_effort(_HAIKU_55, "low"),
-            _with_effort(_DEEPSEEK_FLASH, "low"),
-        ],
+        "simple-work": _candidate_chain("low", _LUNA, _GEMINI_FLASH_LITE, _HAIKU_55, _DEEPSEEK_FLASH),
         # deep-work: a long task at frontier depth. Effort is `max` so that
         # its label survives (owner choice, 2026-10-13): at `high` the head
         # would be deep's, and because a head match resolves in canonical
@@ -534,20 +503,12 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # grounding (Hermes guide), so Argon on a Gemini API key keeps the
         # head, and a plan-only machine falls through to the GPT and Claude
         # entries rather than to a Gemini model that cannot ground.
-        "google-search": [
-            _with_effort(_GEMINI, "medium"),
-            _with_effort(_SOL, "medium"),
-            _with_effort(_OPUS_56, "medium"),
-        ],
+        "google-search": _candidate_chain("medium", _GEMINI, _SOL, _OPUS_56),
         # x-search: live search on X. Grok 4.7 leads. Gemini 4 Hydrogen
         # replaced Argon as the Gemini entry (owner decision, 2026-12-10) and
         # sits ahead of Kimi K3.1 Pro, so a non-Google entry still closes the
         # chain behind the plan model.
-        "x-search": [
-            _with_effort(_GROK_47, "high"),
-            _with_effort(_GEMINI_HYDROGEN, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
+        "x-search": _candidate_chain("high", _GROK_47, _GEMINI_HYDROGEN, _KIMI_K31_PRO),
         # review-deep: diff-level correctness, a different model trying to
         # break the diff (bugs, edge cases). It took the slot and the label of
         # `review` when the category split in two (owner decision,
@@ -556,25 +517,14 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # role still resolves through unspecified-high/unspecified-low and
         # never reaches this chain. Kimi K3.1 Pro left the tail, so
         # (kimi-k3.1-pro, xhigh) now projects to forensics.
-        "review-deep": [
-            _with_effort(_SOL, "xhigh"),
-            _with_effort(_OPUS_56, "xhigh"),
-        ],
+        "review-deep": _candidate_chain("xhigh", _SOL, _OPUS_56),
         # swarm: many parallel workers on separate slices, so cost leads. No
         # plan model (owner decision, 2026-12-10): parallel workers would hit
         # the plan's per-minute limit and its pooled 429 together.
-        "swarm": [
-            _with_effort(_DEEPSEEK_FLASH, "low"),
-            _with_effort(_GLM_53_FLASH, "low"),
-            _with_effort(_LUNA, "low"),
-        ],
+        "swarm": _candidate_chain("low", _DEEPSEEK_FLASH, _GLM_53_FLASH, _LUNA),
         # forensics: root-causing a live symptom or a captured trace. Its
         # head labels "forensics" since 2026-11-09 (no collision).
-        "forensics": [
-            _with_effort(_ASTRA, "xhigh"),
-            _with_effort(_OPUS_56, "xhigh"),
-            _with_effort(_KIMI_K31_PRO, "xhigh"),
-        ],
+        "forensics": _candidate_chain("xhigh", _ASTRA, _OPUS_56, _KIMI_K31_PRO),
         # synthesize: merging many results into one answer. Gemini closes it
         # at `high`, the rung it carries in every other chain that names it
         # at depth. Labelled "architect" by projection (collision above).
@@ -593,10 +543,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # rule above holds. Its head is deep's head (accepted collision,
         # 2026-12-10): deep keeps the (gemini-4-neon, high) label, and
         # review-wide is a label only a routed lane carries.
-        "review-wide": [
-            _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_OPUS_56, "high"),
-        ],
+        "review-wide": _candidate_chain("high", _GEMINI_NEON, _OPUS_56),
     },
     "role_suggestions": {
         "main": [

@@ -178,67 +178,51 @@ MODEL_CATALOG_KINDS: Final[tuple[str, ...]] = (
     "user_identity_config",
 )
 
+
+_SOL_ROLES: Final = ("brain", "implementation", "docs", "review", "research", "design_visual")
+
+
+def _frontier_option(
+    model_id: str,
+    label: str,
+    *,
+    roles: tuple[str, ...] = ("brain", "review", "design_visual"),
+) -> dict[str, object]:
+    """The five-rung frontier catalog entry, including retired explicit overrides."""
+    return {
+        "model_id": model_id,
+        "label": label,
+        "tier": "frontier",
+        "recommended_roles": roles,
+        "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
+    }
+
+
 EXECUTOR_MODEL_OPTIONS: Final[dict[str, tuple[dict[str, object], ...]]] = {
     "codex": (
-        {
-            # GPT-6.3 Astra (2026-12-11) takes every chain slot GPT-6.2 Astra
-            # held and leads deep-work (owner decision, 2026-12-12). The
-            # documented API ladder starts at `low` (`none` and `minimal` are
-            # raised to `low`); the exact contract lives in `model_contracts.py`.
-            # Listed first because it heads the frontier chains below.
-            "model_id": "gpt-6.3-astra",
-            "label": "GPT-6.3 Astra (frontier reasoning)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            # GPT-6.2 Sol (2026-11-17) takes every chain slot GPT-6.1 Sol held
-            # (owner decision, 2026-11-18), on the same ladder terms as the
-            # row above. The label claims no default.
-            "model_id": "gpt-6.2-sol",
-            "label": "GPT-6.2 Sol (coding workhorse)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "implementation", "docs", "review", "research", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
+        # GPT-6.3 Astra (2026-12-11) takes every chain slot GPT-6.2 Astra
+        # held and leads deep-work (owner decision, 2026-12-12). The
+        # documented API ladder starts at `low` (`none` and `minimal` are
+        # raised to `low`); the exact contract lives in `model_contracts.py`.
+        # Listed first because it heads the frontier chains below.
+        _frontier_option("gpt-6.3-astra", "GPT-6.3 Astra (frontier reasoning)"),
+        # GPT-6.2 Sol (2026-11-17) takes every chain slot GPT-6.1 Sol held
+        # (owner decision, 2026-11-18), on the same ladder terms as the
+        # row above. The label claims no default.
+        _frontier_option("gpt-6.2-sol", "GPT-6.2 Sol (coding workhorse)", roles=_SOL_ROLES),
         # GPT-6.2 Astra left every shipped chain on 2026-12-12 (superseded by
         # GPT-6.3 Astra above), following GPT-6 Astra and GPT-6.1 Sol on
         # 2026-11-18. These rows stay for the reason the GPT-6 Sol and GPT-5.6
         # rows below stay: each is this catalog's authority over the effort of
         # an explicit `--model` override. Their ladders are unchanged.
-        {
-            "model_id": "gpt-6.2-astra",
-            "label": "GPT-6.2 Astra (previous Astra generation)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            "model_id": "gpt-6-astra",
-            "label": "GPT-6 Astra (older Astra generation)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            "model_id": "gpt-6.1-sol",
-            "label": "GPT-6.1 Sol (previous Sol generation)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "implementation", "docs", "review", "research", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            # GPT-6 Sol left every shipped chain on 2026-10-01 (superseded by
-            # GPT-6.1 Sol). The row stays for the reason the GPT-5.6 rows
-            # below stay: it is this catalog's authority over the effort of
-            # an explicit `--model gpt-6-sol`. Its ladder is unchanged.
-            "model_id": "gpt-6-sol",
-            "label": "GPT-6 Sol (older Sol generation)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "implementation", "docs", "review", "research", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
+        _frontier_option("gpt-6.2-astra", "GPT-6.2 Astra (previous Astra generation)"),
+        _frontier_option("gpt-6-astra", "GPT-6 Astra (older Astra generation)"),
+        _frontier_option("gpt-6.1-sol", "GPT-6.1 Sol (previous Sol generation)", roles=_SOL_ROLES),
+        # GPT-6 Sol left every shipped chain on 2026-10-01 (superseded by
+        # GPT-6.1 Sol). The row stays for the reason the GPT-5.6 rows
+        # below stay: it is this catalog's authority over the effort of
+        # an explicit `--model gpt-6-sol`. Its ladder is unchanged.
+        _frontier_option("gpt-6-sol", "GPT-6 Sol (older Sol generation)", roles=_SOL_ROLES),
         # The two GPT-5.6 rows stay after they left every shipped chain: a
         # row is this catalog's authority over the effort of an explicit
         # `--model` override, and without it the retired id would pass any
@@ -263,62 +247,24 @@ EXECUTOR_MODEL_OPTIONS: Final[dict[str, tuple[dict[str, object], ...]]] = {
         },
     ),
     "claude-code": (
-        {
-            # The pinned Opus generation the Claude chain heads on (owner
-            # decision, 2026-12-22); the `opus` alias row below is its
-            # always-resolving tail. Ladder from the exact contract.
-            "model_id": "claude-opus-5-6",
-            "label": "Claude Opus 5.6 (pinned Opus generation; heads the Claude chain)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            # Claude Fable 5.2 (2026-11-09) takes the Fable 5.1 row's place in
-            # the chain (owner decision, 2026-11-10). The Claude Code client
-            # needs v2.1.290 or newer for this id (observed, model contract
-            # `surface_notes.claude_code`). Ladder from the exact contract.
-            "model_id": "claude-fable-5-2",
-            "label": "Claude Fable 5.2 (most capable widely released tier)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            "model_id": "claude-mythos-5-2",
-            "label": "Claude Mythos 5.2 (Fable 5.2 weights, verified organizations only)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            "model_id": "claude-opus-5-5",
-            "label": "Claude Opus 5.5 (previous Opus generation)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            "model_id": "claude-fable-5-1",
-            "label": "Claude Fable 5.1 (previous Fable generation)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            "model_id": "claude-mythos-5-1",
-            "label": "Claude Mythos 5.1 (Fable 5.1 weights, Project Glasswing access only)",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
-        {
-            "model_id": "opus",
-            "label": "Claude Opus tier alias",
-            "tier": "frontier",
-            "recommended_roles": ("brain", "review", "design_visual"),
-            "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-        },
+        # The pinned Opus generation the Claude chain heads on (owner
+        # decision, 2026-12-22); the `opus` alias row below is its
+        # always-resolving tail. Ladder from the exact contract.
+        _frontier_option("claude-opus-5-6", "Claude Opus 5.6 (pinned Opus generation; heads the Claude chain)"),
+        # Claude Fable 5.2 (2026-11-09) takes the Fable 5.1 row's place in
+        # the chain (owner decision, 2026-11-10). The Claude Code client
+        # needs v2.1.290 or newer for this id (observed, model contract
+        # `surface_notes.claude_code`). Ladder from the exact contract.
+        _frontier_option("claude-fable-5-2", "Claude Fable 5.2 (most capable widely released tier)"),
+        _frontier_option(
+            "claude-mythos-5-2", "Claude Mythos 5.2 (Fable 5.2 weights, verified organizations only)",
+        ),
+        _frontier_option("claude-opus-5-5", "Claude Opus 5.5 (previous Opus generation)"),
+        _frontier_option("claude-fable-5-1", "Claude Fable 5.1 (previous Fable generation)"),
+        _frontier_option(
+            "claude-mythos-5-1", "Claude Mythos 5.1 (Fable 5.1 weights, Project Glasswing access only)",
+        ),
+        _frontier_option("opus", "Claude Opus tier alias"),
         {
             "model_id": "sonnet",
             "label": "Claude standard tier alias",
@@ -473,6 +419,10 @@ def _CLAUDE_FRONTIER_CHAIN(effort: str) -> tuple[dict[str, str], ...]:
     return tuple({"model_id": model_id, "reasoning_effort": effort} for model_id in CLAUDE_FRONTIER_CHAIN_MODELS)
 
 
+def _single_model(model_id: str, effort: str = "") -> tuple[dict[str, str], ...]:
+    return ({"model_id": model_id, "reasoning_effort": effort},)
+
+
 BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]] = {
     # Codex: the same GPT generation the Hermes lane ships. GPT-6.3 Astra heads
     # the full-depth categories on its own (owner decision, 2026-12-12: GPT-6.2
@@ -489,23 +439,23 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
     # to `medium` but defaults GPT-6.1 Sol (and 6.2 Sol and 6.2 Astra) to
     # `low`, so an empty effort would have lowered those slots silently. Editorial and unmeasured.
     "codex": {
-        "ultrabrain": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "xhigh"},),
-        "deep": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
-        "architect": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "xhigh"},),
-        "unspecified-high": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "unspecified-low": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "quick": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "low"},),
-        "writing": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "visual-engineering": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "artistry": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
+        "ultrabrain": _single_model("gpt-6.3-astra", "xhigh"),
+        "deep": _single_model("gpt-6.2-sol", "high"),
+        "architect": _single_model("gpt-6.3-astra", "xhigh"),
+        "unspecified-high": _single_model("gpt-6.2-sol", "medium"),
+        "unspecified-low": _single_model("gpt-6.2-sol", "medium"),
+        "quick": _single_model("gpt-6.2-sol", "low"),
+        "writing": _single_model("gpt-6.2-sol", "medium"),
+        "visual-engineering": _single_model("gpt-6.2-sol", "medium"),
+        "artistry": _single_model("gpt-6.2-sol", "medium"),
         # The three appended categories keep this profile's rule: Sol at the
         # effort the tier wants, and Astra only where the category is about
         # depth rather than cost. deep-work is the one that earns Astra here,
         # and Sol does not trail it -- same shape as ultrabrain and architect
         # above, for the same reason.
-        "capable": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "simple-work": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "low"},),
-        "deep-work": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "high"},),
+        "capable": _single_model("gpt-6.2-sol", "medium"),
+        "simple-work": _single_model("gpt-6.2-sol", "low"),
+        "deep-work": _single_model("gpt-6.3-astra", "high"),
         # The six routing-recipe categories (2026-10-28) keep the same rule.
         # forensics is the depth category, so it alone earns Astra, at xhigh
         # like ultrabrain; review-deep and synthesize are frontier-shaped but
@@ -513,13 +463,13 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
         # two search lanes and swarm are cost-tier Sol. review-wide
         # (2026-12-10) is Sol at `high`, the effort the Hermes lane's
         # review-wide chain names: this profile has no Gemini entry to lead it.
-        "google-search": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "x-search": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "medium"},),
-        "review-deep": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "xhigh"},),
-        "swarm": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "low"},),
-        "forensics": ({"model_id": "gpt-6.3-astra", "reasoning_effort": "xhigh"},),
-        "synthesize": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
-        "review-wide": ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},),
+        "google-search": _single_model("gpt-6.2-sol", "medium"),
+        "x-search": _single_model("gpt-6.2-sol", "medium"),
+        "review-deep": _single_model("gpt-6.2-sol", "xhigh"),
+        "swarm": _single_model("gpt-6.2-sol", "low"),
+        "forensics": _single_model("gpt-6.3-astra", "xhigh"),
+        "synthesize": _single_model("gpt-6.2-sol", "high"),
+        "review-wide": _single_model("gpt-6.2-sol", "high"),
     },
     # Claude Code: every frontier category runs the owner-ordered Claude chain
     # (owner decision, 2026-10-13, reversing the 2026-09-06 Fable -> Opus
@@ -544,16 +494,16 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
         "deep": _CLAUDE_FRONTIER_CHAIN("high"),
         "architect": _CLAUDE_FRONTIER_CHAIN("xhigh"),
         "unspecified-high": _CLAUDE_FRONTIER_CHAIN("medium"),
-        "unspecified-low": ({"model_id": "sonnet", "reasoning_effort": ""},),
-        "quick": ({"model_id": "haiku", "reasoning_effort": ""},),
-        "writing": ({"model_id": "haiku", "reasoning_effort": ""},),
+        "unspecified-low": _single_model("sonnet"),
+        "quick": _single_model("haiku"),
+        "writing": _single_model("haiku"),
         "visual-engineering": _CLAUDE_FRONTIER_CHAIN("high"),
-        "artistry": ({"model_id": "sonnet", "reasoning_effort": ""},),
+        "artistry": _single_model("sonnet"),
         # capable and deep-work are frontier-shaped, so they run the ordered
         # Claude chain at their declared effort; simple-work is a cost-tier
         # pick and joins the existing haiku lanes.
         "capable": _CLAUDE_FRONTIER_CHAIN("medium"),
-        "simple-work": ({"model_id": "haiku", "reasoning_effort": ""},),
+        "simple-work": _single_model("haiku"),
         "deep-work": _CLAUDE_FRONTIER_CHAIN("high"),
         # The six routing-recipe categories (2026-10-28): review-deep,
         # forensics and synthesize are frontier-shaped and run the ordered
@@ -562,10 +512,10 @@ BUILTIN_CATEGORY_MODELS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]]
         # Claude's own search grounding from this table -- it names a model,
         # not a tool. review-wide (2026-12-10) runs the ordered chain at
         # `high`, the effort the Hermes lane's review-wide chain names.
-        "google-search": ({"model_id": "sonnet", "reasoning_effort": ""},),
-        "x-search": ({"model_id": "sonnet", "reasoning_effort": ""},),
+        "google-search": _single_model("sonnet"),
+        "x-search": _single_model("sonnet"),
         "review-deep": _CLAUDE_FRONTIER_CHAIN("xhigh"),
-        "swarm": ({"model_id": "haiku", "reasoning_effort": ""},),
+        "swarm": _single_model("haiku"),
         "forensics": _CLAUDE_FRONTIER_CHAIN("xhigh"),
         "synthesize": _CLAUDE_FRONTIER_CHAIN("xhigh"),
         "review-wide": _CLAUDE_FRONTIER_CHAIN("high"),
@@ -604,15 +554,21 @@ def merged_category_chain(
     return tuple(merged)
 
 
-def _derived_role_chains() -> dict[str, dict[str, tuple[dict[str, str], ...]]]:
+def _derived_chains(
+    sources: Mapping[str, tuple[str, ...]],
+) -> dict[str, dict[str, tuple[dict[str, str], ...]]]:
     return {
         profile: {
-            role: chain
-            for role, categories in CATEGORY_ROLE_SOURCES.items()
-            if ":" not in role and (chain := merged_category_chain(category_models, categories))
+            name: chain
+            for name, categories in sources.items()
+            if (chain := merged_category_chain(category_models, categories))
         }
         for profile, category_models in BUILTIN_CATEGORY_MODELS.items()
     }
+
+
+def _derived_role_chains() -> dict[str, dict[str, tuple[dict[str, str], ...]]]:
+    return _derived_chains({role: names for role, names in CATEGORY_ROLE_SOURCES.items() if ":" not in role})
 
 
 # Ordered per-role chains: head is the deterministic selection, later entries
@@ -628,15 +584,9 @@ ROLE_MODEL_CHAINS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]] = _de
 # no entry here on purpose: it IS the role chain above.
 RESEARCH_DEPTHS: Final[tuple[str, ...]] = ("shallow", "standard", "deep")
 
+
 def _derived_depth_chains() -> dict[str, dict[str, tuple[dict[str, str], ...]]]:
-    return {
-        profile: {
-            depth: chain
-            for depth in ("shallow", "deep")
-            if (chain := merged_category_chain(category_models, CATEGORY_ROLE_SOURCES[f"research:{depth}"]))
-        }
-        for profile, category_models in BUILTIN_CATEGORY_MODELS.items()
-    }
+    return _derived_chains({depth: CATEGORY_ROLE_SOURCES[f"research:{depth}"] for depth in ("shallow", "deep")})
 
 
 RESEARCH_DEPTH_CHAINS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]] = _derived_depth_chains()
@@ -656,15 +606,9 @@ RESEARCH_DEPTH_CHAINS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]] =
 # that declares both keeps depth for research and records scale as skipped.
 TASK_SCALES: Final[tuple[str, ...]] = ("small", "standard", "large")
 
+
 def _derived_scale_chains() -> dict[str, dict[str, tuple[dict[str, str], ...]]]:
-    return {
-        profile: {
-            scale: chain
-            for scale, categories in CATEGORY_SCALE_SOURCES.items()
-            if (chain := merged_category_chain(category_models, categories))
-        }
-        for profile, category_models in BUILTIN_CATEGORY_MODELS.items()
-    }
+    return _derived_chains(CATEGORY_SCALE_SOURCES)
 
 
 TASK_SCALE_CHAINS: Final[dict[str, dict[str, tuple[dict[str, str], ...]]]] = _derived_scale_chains()
@@ -726,6 +670,9 @@ _MODEL_FAMILY_ALIASES: Final[tuple[tuple[str, str], ...]] = (
     ("glm4-", "glm"),
     ("glm5-", "glm"),
 )
+# Skip the Python alias scan for regular IDs. Preserve declaration order
+# inside each table, including gpt-oss- before the broader gpt- prefix.
+_ALIAS_PREFIXES: Final = tuple(prefix for prefix, _ in _MODEL_FAMILY_ALIASES)
 _MODEL_FAMILY_ALIAS_EXCLUSIONS: Final[tuple[str, ...]] = ("openai-gpt-image-",)
 # Ollama names a local model `name:tag` (`qwen4:35b-a3b`, `llama3.3:70b`,
 # `gemma4:31b`), where the name is a library entry, not a vendor id with a dash
@@ -822,9 +769,10 @@ def model_family(model_id: str) -> str:
     name, colon, tag = normalized.partition(":")
     if colon and name in OLLAMA_LIBRARY_FAMILIES and _OLLAMA_TAG.fullmatch(tag):
         return OLLAMA_LIBRARY_FAMILIES[name]
-    for prefix, family in _MODEL_FAMILY_ALIASES:
-        if normalized.startswith(prefix):
-            return family
+    if normalized.startswith(_ALIAS_PREFIXES):
+        for prefix, family in _MODEL_FAMILY_ALIASES:
+            if normalized.startswith(prefix):
+                return family
     for prefix, family in _MODEL_FAMILY_PREFIXES:
         if normalized.startswith(prefix):
             return family
@@ -1210,181 +1158,100 @@ def resolve_model_route(
         )
     role_chain = _generative_chain(role_chain, attempted)
 
+    # The selected model, its effort and its advisory chain all describe
+    # one decision. Keep the attempt history separate from the common payload.
+    selected = model
+    chain_effort = ""
+    if not model:
+        attempted.append({"stage": "requested_model", "outcome": "skipped", "reason": "no model requested"})
+
     if model:
         attempted.append(
             {"stage": "requested_model", "outcome": "selected", "reason": f"request names `{model}`"}
         )
-        selected_effort, effort_change = _selected_effort(
-            options, effort, "", model, authoritative=effort_authoritative, profile=profile
-        )
-        return _route_payload(
-            profile,
-            status="routed",
-            provenance="request_named_model",
-            role=normalized_role,
-            selected_model=model,
-            selected_reasoning_effort=selected_effort,
-            effort_change=effort_change,
-            catalog_kind=catalog_kind,
-            catalog_fingerprint=catalog_fingerprint,
-            domain=domain,
-            depth=depth,
-            category=category,
-            identity_id=identity_id if identity_chain else "",
-            identity_fingerprint=identity_fingerprint,
-            chain=_chain_payload(options, role_chain, selected_model=""),
-            attempted=attempted,
-            candidates=candidates,
-            reasons=role_reasons + [f"The request names `{model}` directly, so the catalog is advisory only."],
-        )
-    attempted.append({"stage": "requested_model", "outcome": "skipped", "reason": "no model requested"})
-
-    if not options and not identity_chain:
+        status = "routed"
+        provenance = "request_named_model"
+        reason = f"The request names `{model}` directly, so the catalog is advisory only."
+    elif not options and not identity_chain:
         attempted.append(
             {"stage": "role_chain", "outcome": "skipped", "reason": "profile has no model catalog"}
         )
         attempted.append(
             {"stage": "executor_default", "outcome": "selected", "reason": "no catalog; executor CLI default applies"}
         )
-        selected_effort, effort_change = _selected_effort(
-            options, effort, "", "", authoritative=effort_authoritative
-        )
-        return _route_payload(
-            profile,
-            status="no_model_catalog",
-            provenance="no_catalog",
-            role=normalized_role,
-            selected_reasoning_effort=selected_effort,
-            effort_change=effort_change,
-            catalog_kind=catalog_kind,
-            catalog_fingerprint=catalog_fingerprint,
-            domain=domain,
-            depth=depth,
-            category=category,
-            chain=[],
-            attempted=attempted,
-            candidates=[],
-            reasons=role_reasons
-            + [
-                f"No built-in model catalog exists for `{profile or 'unknown'}`; the executor CLI default applies.",
-            ],
-        )
-
-    if normalized_role or category or identity_chain:
-        if role_chain:
-            head = role_chain[0]
-            selected = str(head.get("model_id", ""))
-            selected_stage = (
-                "requested_identity" if identity_chain else ("category_chain" if category else "role_chain")
+        status = "no_model_catalog"
+        provenance = "no_catalog"
+        reason = f"No built-in model catalog exists for `{profile or 'unknown'}`; the executor CLI default applies."
+    elif (normalized_role or category or identity_chain) and role_chain:
+        head = role_chain[0]
+        selected = str(head.get("model_id", ""))
+        status = "routed"
+        if identity_chain:
+            stage = "requested_identity"
+            provenance = "identity_chain_head"
+            selection = f"identity `{identity_id}` chain head `{selected}`"
+            reason = (
+                f"Identity `{identity_id}` routes to its ordered chain head for `{profile}`; "
+                f"role `{normalized_role or 'none'}` and category `{category or 'none'}` "
+                "remain independent metadata."
             )
-            attempted.append(
-                {
-                    "stage": selected_stage,
-                    "outcome": "selected",
-                    "reason": (
-                        f"identity `{identity_id}` chain head `{selected}`"
-                        if identity_chain
-                        else (
-                            f"chain head `{selected}` for category `{category}`"
-                            if category
-                            else f"chain head `{selected}` for role `{normalized_role}`"
-                        )
-                    ),
-                }
+        elif category:
+            stage = "category_chain"
+            provenance = "category_chain_head"
+            selection = f"chain head `{selected}` for category `{category}`"
+            reason = (
+                f"Category `{category}` routes to its ordered chain head for `{profile}`; "
+                f"role `{normalized_role or 'none'}` remains independent metadata."
             )
-            selected_effort, effort_change = _selected_effort(
-                options, effort, str(head.get("reasoning_effort", "") or ""), selected,
-                authoritative=effort_authoritative, profile=profile,
-            )
-            return _route_payload(
-                profile,
-                status="routed",
-                provenance=(
-                    "identity_chain_head"
-                    if identity_chain
-                    else ("category_chain_head" if category else "role_chain_head")
-                ),
-                role=normalized_role,
-                selected_model=selected,
-                selected_reasoning_effort=selected_effort,
-                effort_change=effort_change,
-                catalog_kind=catalog_kind,
-                catalog_fingerprint=catalog_fingerprint,
-                domain=domain,
-                depth=depth,
-                category=category,
-                identity_id=identity_id if identity_chain else "",
-                identity_fingerprint=identity_fingerprint,
-                chain=_chain_payload(options, role_chain, selected_model=selected),
-                attempted=attempted,
-                candidates=candidates,
-                reasons=role_reasons
-                + [
-                    (
-                        f"Identity `{identity_id}` routes to its ordered chain head for `{profile}`; "
-                        f"role `{normalized_role or 'none'}` and category `{category or 'none'}` "
-                        "remain independent metadata."
-                        if identity_chain
-                        else (
-                            f"Category `{category}` routes to its ordered chain head for `{profile}`; "
-                            f"role `{normalized_role or 'none'}` remains independent metadata."
-                            if category
-                            else f"Role `{normalized_role}` routes to its ordered chain head for `{profile}`."
-                        )
-                    ),
-                ],
-            )
-        # Unreachable-by-construction under the bidirectional parity gate
-        # (every catalog profile carries a chain for every role); kept as a
-        # structural net so a future catalog edit fails loudly instead of
-        # guessing. Tested via a constructed chain-gap dict.
+        else:
+            stage = "role_chain"
+            provenance = "role_chain_head"
+            selection = f"chain head `{selected}` for role `{normalized_role}`"
+            reason = f"Role `{normalized_role}` routes to its ordered chain head for `{profile}`."
+        attempted.append({"stage": stage, "outcome": "selected", "reason": selection})
+        chain_effort = str(head.get("reasoning_effort", "") or "")
+    elif normalized_role or category or identity_chain:
+        # Kept as a structural net for an injected or incomplete catalog.
         attempted.append(
             {"stage": "role_chain", "outcome": "unavailable", "reason": f"no chain declared for role `{normalized_role}`"}
         )
+        status = "choice_required"
+        provenance = "role_unchained"
+        reason = (
+            f"Role `{normalized_role}` has no declared chain for `{profile}`; "
+            f"pick one of the {len(candidates)} catalog options or name a model."
+        )
+    else:
+        attempted.append({"stage": "role_chain", "outcome": "skipped", "reason": "no role declared"})
+        attempted.append(
+            {"stage": "executor_default", "outcome": "selected", "reason": "no model or role; executor CLI default applies"}
+        )
+        status = "model_unrouted"
+        provenance = "executor_default"
+        reason = (
+            "No model or role was requested, so the executor CLI default model applies."
+            if not raw_role
+            else "No usable model or role remained, so the executor CLI default model applies."
+        )
+
+    if status == "routed":
+        selected_effort, effort_change = _selected_effort(
+            options, effort, chain_effort, selected, authoritative=effort_authoritative, profile=profile
+        )
+        # A named override leaves the catalog advisory, even when it names the head.
+        chain = _chain_payload(options, role_chain, selected_model="" if model else selected)
+    else:
         selected_effort, effort_change = _selected_effort(
             options, effort, "", "", authoritative=effort_authoritative
         )
-        return _route_payload(
-            profile,
-            status="choice_required",
-            provenance="role_unchained",
-            role=normalized_role,
-            selected_reasoning_effort=selected_effort,
-            effort_change=effort_change,
-            catalog_kind=catalog_kind,
-            catalog_fingerprint=catalog_fingerprint,
-            domain=domain,
-            depth=depth,
-            category=category,
-            identity_id=identity_id if identity_chain else "",
-            identity_fingerprint=identity_fingerprint,
-            chain=[],
-            attempted=attempted,
-            candidates=candidates,
-            reasons=role_reasons
-            + [
-                f"Role `{normalized_role}` has no declared chain for `{profile}`; "
-                f"pick one of the {len(candidates)} catalog options or name a model.",
-            ],
-        )
-    attempted.append({"stage": "role_chain", "outcome": "skipped", "reason": "no role declared"})
-
-    attempted.append(
-        {"stage": "executor_default", "outcome": "selected", "reason": "no model or role; executor CLI default applies"}
-    )
-    unrouted_reason = (
-        "No model or role was requested, so the executor CLI default model applies."
-        if not raw_role
-        else "No usable model or role remained, so the executor CLI default model applies."
-    )
-    selected_effort, effort_change = _selected_effort(
-        options, effort, "", "", authoritative=effort_authoritative
-    )
+        chain = []
+    role_reasons.append(reason)
     return _route_payload(
         profile,
-        status="model_unrouted",
-        provenance="executor_default",
+        status=status,
+        provenance=provenance,
         role=normalized_role,
+        selected_model=selected,
         selected_reasoning_effort=selected_effort,
         effort_change=effort_change,
         catalog_kind=catalog_kind,
@@ -1394,10 +1261,10 @@ def resolve_model_route(
         category=category,
         identity_id=identity_id if identity_chain else "",
         identity_fingerprint=identity_fingerprint,
-        chain=[],
+        chain=chain,
         attempted=attempted,
         candidates=candidates,
-        reasons=role_reasons + [unrouted_reason],
+        reasons=role_reasons,
     )
 
 

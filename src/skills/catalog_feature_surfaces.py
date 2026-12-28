@@ -64,6 +64,65 @@ _CURATOR_LEDGER_FILE = "`skills/.curator_ledger.jsonl` under the active profile'
 _CURATOR_LEDGER_LIMIT = "which lists only the 20 newest entries by default"
 _CURATOR_LEDGER_EMPTY = "An empty ledger is unknown, not clean, because `skills.ledger: false` turns it off."
 
+# These ordered inputs and outputs are shared by the skill and its harness.
+# Each declaration keeps its extra requirements beside the workflow that needs them.
+_BROWSER_OPERATOR_OUTPUTS_COMMON = (
+    "browser_task_card/v1",
+    "browser_interaction_scope/v1",
+    "browser_auth_boundary/v1",
+    "browser_observation_manifest/v1 when observed",
+    "browser_confirmation_gate/v1 when destructive",
+)
+_CONNECTOR_OPERATOR_OUTPUTS_COMMON = (
+    "connector_task_card/v1",
+    "connector_scope/v1",
+    "connector_auth_boundary/v1",
+    "connector_confirmation_gate/v1 when mutating or sending",
+    "connector_result_manifest/v1 when observed",
+)
+_PROMPT_IMPORT_READINESS_OUTPUTS_COMMON = (
+    "prompt_import_readiness_card/v1",
+    "prompt_compatibility_audit/v1 for explicitly named local files",
+    "prompt_source_inventory/v1",
+    "prompt_format_matrix/v1",
+    "argument_interpolation_policy/v1",
+    "slash_command_collision_report/v1",
+    "prompt_trust_review/v1",
+    "prompt_import_manifest/v1 when observed",
+)
+_PHYSICAL_DEVICE_READINESS_OUTPUTS_COMMON = (
+    "physical_device_readiness_card/v1",
+    "device_safety_envelope/v1",
+    "hazard_and_actuator_inventory/v1",
+    "sensor_camera_gate_policy/v1",
+    "operator_approval_policy/v1",
+    "dry_run_and_simulation_policy/v1",
+    "emergency_stop_and_rollback_plan/v1",
+    "device_trial_manifest/v1 when observed",
+)
+_MEDIA_INPUT_OPERATOR_OUTPUTS_COMMON = (
+    "media_input_task_card/v1",
+    "media_source_scope/v1",
+    "transcript_boundary/v1",
+    "media_summary_plan/v1",
+    "media_result_manifest/v1 when observed",
+)
+_FAILURE_SIGNAL_AUDIT_OUTPUTS = (
+    "failure_signal_audit_plan/v1",
+    "silent_failure_finding/v1 when observed",
+    "fallback_risk_matrix/v1",
+    "propagation_gap_map/v1",
+    "false_green_status_review/v1",
+    "remediation_handoff/v1 when needed",
+)
+_INSTINCT_LEDGER_OUTPUTS = (
+    "instinct_ledger_plan/v1",
+    "instinct_candidate/v1",
+    "project_instinct_scope_map/v1",
+    "instinct_promotion_review/v1",
+    "instinct_export_review/v1 when requested",
+)
+
 _FEATURE_SURFACE_SKILLS = (
     _feature_surface_skill(
         "github-event-ops",
@@ -780,11 +839,7 @@ _FEATURE_SURFACE_SKILLS = (
         good_prompt="browser-operator open the staging checkout URL, click login, fill the form, and capture blockers.",
         bad_prompt="browser-operator export the customer list from the production admin with the saved login and no confirmation.",
         expected_outputs=(
-            "browser_task_card/v1",
-            "browser_interaction_scope/v1",
-            "browser_auth_boundary/v1",
-            "browser_observation_manifest/v1 when observed",
-            "browser_confirmation_gate/v1 when destructive",
+            *_BROWSER_OPERATOR_OUTPUTS_COMMON,
             "browser_adapter_capabilities/v1 when acquired",
             "browser_session_lease/v1 when acquired",
             "browser_page_state/v1 when observed",
@@ -1064,11 +1119,7 @@ _FEATURE_SURFACE_SKILLS = (
         good_prompt="connector-operator draft an email to the customer and prepare a confirmation gate before sending.",
         bad_prompt="connector-operator send the Jira update with hidden credentials and claim it was delivered.",
         expected_outputs=(
-            "connector_task_card/v1",
-            "connector_scope/v1",
-            "connector_auth_boundary/v1",
-            "connector_confirmation_gate/v1 when mutating or sending",
-            "connector_result_manifest/v1 when observed",
+            *_CONNECTOR_OPERATOR_OUTPUTS_COMMON,
             "next action",
             "prepared-vs-observed boundary",
         ),
@@ -1450,14 +1501,7 @@ _FEATURE_SURFACE_SKILLS = (
         good_prompt="prompt-import-readiness review Codex and Claude Code prompt folders before exposing them as Hermes slash commands with $ARGUMENTS mapping.",
         bad_prompt="prompt-import-readiness silently import every external prompt, overwrite slash commands, and claim the prompts are trusted without review.",
         expected_outputs=(
-            "prompt_import_readiness_card/v1",
-            "prompt_compatibility_audit/v1 for explicitly named local files",
-            "prompt_source_inventory/v1",
-            "prompt_format_matrix/v1",
-            "argument_interpolation_policy/v1",
-            "slash_command_collision_report/v1",
-            "prompt_trust_review/v1",
-            "prompt_import_manifest/v1 when observed",
+            *_PROMPT_IMPORT_READINESS_OUTPUTS_COMMON,
             "next action",
             "prepared-vs-observed boundary",
         ),
@@ -1539,14 +1583,7 @@ _FEATURE_SURFACE_SKILLS = (
         good_prompt="physical-device-readiness check Snapmaker printer safety with camera gate, slicer dry-run, heat command approval, and emergency-stop evidence before printing.",
         bad_prompt="physical-device-readiness start the printer, heat the bed, flip relays, and claim the robot is safe without observed operator approval or device telemetry.",
         expected_outputs=(
-            "physical_device_readiness_card/v1",
-            "device_safety_envelope/v1",
-            "hazard_and_actuator_inventory/v1",
-            "sensor_camera_gate_policy/v1",
-            "operator_approval_policy/v1",
-            "dry_run_and_simulation_policy/v1",
-            "emergency_stop_and_rollback_plan/v1",
-            "device_trial_manifest/v1 when observed",
+            *_PHYSICAL_DEVICE_READINESS_OUTPUTS_COMMON,
             "next action",
             "prepared-vs-observed boundary",
         ),
@@ -1732,11 +1769,7 @@ _FEATURE_SURFACE_SKILLS = (
         good_prompt="media-input-operator transcribe this audio meeting and summarize action items with evidence and timestamp boundaries.",
         bad_prompt="media-input-operator invent a YouTube transcript and claim the timestamps are verified without media evidence.",
         expected_outputs=(
-            "media_input_task_card/v1",
-            "media_source_scope/v1",
-            "transcript_boundary/v1",
-            "media_summary_plan/v1",
-            "media_result_manifest/v1 when observed",
+            *_MEDIA_INPUT_OPERATOR_OUTPUTS_COMMON,
             "next action",
             "prepared-vs-observed boundary",
         ),
@@ -2355,14 +2388,7 @@ _FEATURE_SURFACE_SKILLS = (
         boundary="A failure signal audit is not remediation, code modification, runtime repair, console/network pass, incident closure, verification, review, CI, merge-readiness, merge, or proof that hidden failures no longer exist.",
         good_prompt="failure-signal-audit check this frontend and agent trace for swallowed errors, false green status, and dangerous fallbacks.",
         bad_prompt="failure-signal-audit silently patch every catch block and claim the system is reliable now.",
-        expected_outputs=(
-            "failure_signal_audit_plan/v1",
-            "silent_failure_finding/v1 when observed",
-            "fallback_risk_matrix/v1",
-            "propagation_gap_map/v1",
-            "false_green_status_review/v1",
-            "remediation_handoff/v1 when needed",
-        ),
+        expected_outputs=_FAILURE_SIGNAL_AUDIT_OUTPUTS,
         artifact_expectations=(
             "failure_signal_audit_plan/v1 with source boundary, surfaces, evidence types, and stop condition",
             "silent_failure_finding/v1 only from observed code, trace, console, network, test, or runtime evidence",
@@ -2427,13 +2453,7 @@ _FEATURE_SURFACE_SKILLS = (
         boundary="An instinct ledger is not hook installation, automatic observation, model training, hidden memory mutation, skill mutation, prompt mutation, global rule promotion, import, export, or proof that future behavior changed. Record only reviewed candidate instincts, confidence, scope, promotion state, and evidence gaps.",
         good_prompt="instinct-ledger turn these repeated OMH review lessons into project-scoped instincts and show which ones could be promoted globally.",
         bad_prompt="instinct-ledger silently install hooks, learn from every prompt, and mutate all skills globally.",
-        expected_outputs=(
-            "instinct_ledger_plan/v1",
-            "instinct_candidate/v1",
-            "project_instinct_scope_map/v1",
-            "instinct_promotion_review/v1",
-            "instinct_export_review/v1 when requested",
-        ),
+        expected_outputs=_INSTINCT_LEDGER_OUTPUTS,
         artifact_expectations=(
             "instinct_candidate/v1 with trigger, action, confidence, domain, scope, source evidence, non-goals, and review state",
             "project_instinct_scope_map/v1 separating project, global, imported, and promotion-candidate instincts",

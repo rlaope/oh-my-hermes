@@ -90,6 +90,7 @@ from .omh_help import (
     is_omh_quickstart_question,
     is_omh_status_question,
 )
+from . import policy as _policy
 from .policy import (
     CONFIDENCE_LEVELS,
     MEMORY_CURATION_INTENT_PHRASES,
@@ -1393,7 +1394,7 @@ _DIRECT_ANSWER_SETUP_KEYWORDS = (
     "path in bash",
     "shell profile",
 )
-_DIRECT_ANSWER_HARD_BLOCKERS = (
+_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES = (
     "omh",
     "oh-my-hermes",
     "oh my hermes",
@@ -1409,6 +1410,8 @@ _DIRECT_ANSWER_HARD_BLOCKERS = (
     "repo",
     "repository",
     "codebase",
+)
+_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES = (
     "research",
     "paper",
     "arxiv",
@@ -1418,6 +1421,10 @@ _DIRECT_ANSWER_HARD_BLOCKERS = (
     "image",
     "poster",
     "summary card",
+)
+_DIRECT_ANSWER_HARD_BLOCKERS = (
+    *_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES,
+    *_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES,
 )
 _DIRECT_ANSWER_TEXT_TRANSFORM_STARTERS = (
     "summarize this",
@@ -1479,21 +1486,7 @@ _DIRECT_ANSWER_KOREAN_TEXT_TRANSFORM_ACTIONS = (
     "교정",
 )
 _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS = (
-    "omh",
-    "oh-my-hermes",
-    "oh my hermes",
-    "hermes",
-    "workflow",
-    "workflows",
-    "skill",
-    "skills",
-    "codex",
-    "claude",
-    "pr",
-    "issue",
-    "repo",
-    "repository",
-    "codebase",
+    *_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES,
     "readme",
     "file",
     "files",
@@ -1508,15 +1501,7 @@ _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS = (
     "docs/",
     "src/",
     "tests/",
-    "research",
-    "paper",
-    "arxiv",
-    "doi",
-    "link",
-    "pdf",
-    "image",
-    "poster",
-    "summary card",
+    *_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES,
     "visual card",
     "meeting",
     "meeting notes",
@@ -1541,35 +1526,13 @@ _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS = (
     "스킬",
 )
 _DIRECT_ANSWER_BLOCKERS = (
-    "omh",
-    "oh-my-hermes",
-    "oh my hermes",
-    "hermes",
-    "workflow",
-    "workflows",
-    "skill",
-    "skills",
-    "codex",
-    "claude",
-    "pr",
-    "issue",
-    "repo",
-    "repository",
-    "codebase",
+    *_DIRECT_ANSWER_WORKFLOW_BLOCKER_PHRASES,
     "implement",
     "fix",
     "build",
     "create",
     "generate",
-    "research",
-    "paper",
-    "arxiv",
-    "doi",
-    "link",
-    "pdf",
-    "image",
-    "poster",
-    "summary card",
+    *_DIRECT_ANSWER_RESEARCH_BLOCKER_PHRASES,
     "회의",
     "요약",
     "논문",
@@ -2406,27 +2369,21 @@ def _classify_route(
             reason_code=trivial_decision.reason_code,
         )
         return decision
-    fast_omh_help_decision = _omh_help_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_omh_help_decision is not None:
-        return fast_omh_help_decision.to_dict()
-    # Sits above the bounded-direct-task path on purpose: its terms already
-    # include "change a setting"/"설정 하나만", which would deflect a capability
-    # toggle into a direct answer instead of the policy that applies it.
-    fast_capability_toggle_decision = _capability_toggle_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_capability_toggle_decision is not None:
-        return fast_capability_toggle_decision.to_dict()
+    for route_early in (
+        _omh_help_fast_path_decision,
+        # Above the bounded-direct-task path on purpose: "change a setting"/"설정 하나만"
+        # would deflect a capability toggle into a direct answer instead of the policy that applies it.
+        _capability_toggle_fast_path_decision,
+    ):
+        early = route_early(
+            message,
+            routing_message=routing_message,
+            query=query,
+            source=source,
+            min_confidence=min_confidence,
+        )
+        if early is not None:
+            return early.to_dict()
     fast_maintenance_task_decision = _maintenance_task_fast_path_decision(
         message,
         routing_message=routing_message,
@@ -2503,22 +2460,12 @@ def _classify_route(
         routing_message,
         specialist_domain_signal,
     )
-    fast_workflow_learning_decision = _workflow_learning_feedback_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_workflow_learning_decision is not None:
-        return fast_workflow_learning_decision.to_dict()
-    fast_meta_router_decision = _meta_router_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_meta_router_decision is not None:
-        return fast_meta_router_decision.to_dict()
+    for route_before_catalog in (_workflow_learning_feedback_fast_path_decision, _meta_router_fast_path_decision):
+        early = route_before_catalog(
+            message, routing_message=routing_message, source=source, min_confidence=min_confidence
+        )
+        if early is not None:
+            return early.to_dict()
     fast_catalog_decision = _catalog_fast_path_decision(
         message,
         routing_message=routing_message,
@@ -2527,32 +2474,18 @@ def _classify_route(
     )
     if fast_catalog_decision.decision is not None:
         return fast_catalog_decision.decision.to_dict()
-    fast_file_lookup_decision = _file_lookup_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_file_lookup_decision is not None:
-        return fast_file_lookup_decision.to_dict()
-    fast_agent_ops_status_decision = _agent_ops_status_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_agent_ops_status_decision is not None:
-        return fast_agent_ops_status_decision.to_dict()
-    # Deliberately BELOW agent-ops: "뭐해"/"지금뭐함" already dispatch there at
-    # score 14, and this path must never take a route that is already decided.
-    fast_status_board_decision = _coding_status_board_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if fast_status_board_decision is not None:
-        return fast_status_board_decision.to_dict()
+    for route_after_catalog in (
+        _file_lookup_fast_path_decision,
+        _agent_ops_status_fast_path_decision,
+        # Deliberately BELOW agent-ops: "뭐해"/"지금뭐함" already dispatch there at
+        # score 14, and this path must never take a route that is already decided.
+        _coding_status_board_fast_path_decision,
+    ):
+        early = route_after_catalog(
+            message, routing_message=routing_message, source=source, min_confidence=min_confidence
+        )
+        if early is not None:
+            return early.to_dict()
     fast_operator_surface_decision = _operator_surface_fast_path_decision(
         message,
         routing_message=routing_message,
@@ -2577,40 +2510,18 @@ def _classify_route(
         )
     ):
         return fast_operator_surface_decision.to_dict()
-    fast_feedback_triage_decision = _feedback_triage_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if (
-        fast_feedback_triage_decision is not None
-        and not (
-            specialist_domain_signal is not None
-            and (
-                specialist_operator_override is None
-                or specialist_operator_override.skill != fast_feedback_triage_decision.selected_skill
-            )
+    for route_product in (_feedback_triage_fast_path_decision, _product_shaping_fast_path_decision):
+        product = route_product(
+            message, routing_message=routing_message, source=source, min_confidence=min_confidence
         )
-    ):
-        return fast_feedback_triage_decision.to_dict()
-    fast_product_shaping_decision = _product_shaping_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
-    if (
-        fast_product_shaping_decision is not None
-        and not (
-            specialist_domain_signal is not None
-            and (
-                specialist_operator_override is None
-                or specialist_operator_override.skill != fast_product_shaping_decision.selected_skill
+        if product is not None and (
+            specialist_domain_signal is None
+            or (
+                specialist_operator_override is not None
+                and specialist_operator_override.skill == product.selected_skill
             )
-        )
-    ):
-        return fast_product_shaping_decision.to_dict()
+        ):
+            return product.to_dict()
     if len(compound_domain_signals) > 1 and specialist_operator_override is None:
         return _multiple_complete_domain_intents_decision(
             message,
@@ -4015,6 +3926,8 @@ _MAKE_WORDS = frozenset({"make", "build", "create", "redesign", "need", "needs",
 _KOREAN_MAKE_STEMS = ("만들", "올려", "높여", "끌어올려", "개선해", "바꿔")
 
 
+# Expand only the cues that both the fast path and scoring guards admit. Phrases
+# unique to a path stay in that path's own table, in their original match order.
 _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     (
         "ralplan",
@@ -4590,20 +4503,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     ),
     (
         "external-connector-readiness",
-        (
-            "memory provider readiness",
-            "memory provider posture",
-            "memory provider lifecycle",
-            "memory provider adoption",
-            "memory provider retention",
-            "memory provider portability",
-            "memory provider sync failure",
-            "switch memory provider",
-            "switching memory providers",
-            "disable memory provider",
-            "delete provider memory",
-            "export memory provider data",
-        ),
+        MEMORY_PROVIDER_LIFECYCLE_READINESS_PHRASES,
         "operator_surface_fast_path:memory_provider_lifecycle",
         "Clear memory-provider lifecycle request; assess isolation, hooks, retention, deletion, export, and switching before the provider is enabled or removed.",
     ),
@@ -4706,41 +4606,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     ),
     (
         "command-operator",
-        (
-            "command operator",
-            "terminal command",
-            "terminal task",
-            "shell command",
-            "shell task",
-            "cli command",
-            "command execution",
-            "run command",
-            "run this command",
-            "execute command",
-            "execute this command",
-            "run npm test",
-            "run tests",
-            "npm test",
-            "pnpm test",
-            "bun test",
-            "uv run",
-            "python -m unittest",
-            "pytest",
-            "make test",
-            "cargo test",
-            "go test",
-            "summarize command output",
-            "터미널 명령",
-            "터미널에서",
-            "셸 명령",
-            "쉘 명령",
-            "명령 실행",
-            "명령어 실행",
-            "실행 준비",
-            "npm test 실행",
-            "테스트 실행",
-            "결과 요약",
-        ),
+        _policy._COMMAND_OPERATOR_PHRASES,
         "operator_surface_fast_path:command_operator",
         "Clear terminal/CLI command request; prepare command scope, safety gates, cwd, timeout, and observed-result boundaries without scoring every workflow.",
     ),
@@ -4752,46 +4618,11 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "external connector action",
             "send an email",
             "send the email",
-            "send email",
-            "email customer",
-            "gmail draft",
-            "gmail send",
-            "create linear ticket",
-            "create linear issue",
-            "linear ticket",
-            "linear issue",
-            "update linear",
-            "jira ticket",
-            "jira issue",
-            "create jira issue",
-            "open jira ticket",
+            *_policy._CONNECTOR_MAIL_AND_TICKET_PHRASES,
             "notion page",
             "update notion",
             "crm update",
-            "calendar invite",
-            "google calendar",
-            "send slack dm",
-            "slack dm",
-            "discord dm",
-            "post to discord",
-            "post to slack",
-            "discord post",
-            "slack post",
-            "connector action",
-            "이메일 보내",
-            "이메일 발송",
-            "메일 보내",
-            "gmail 초안",
-            "linear ticket",
-            "linear 티켓",
-            "linear 이슈",
-            "jira 티켓",
-            "jira 이슈",
-            "notion 페이지",
-            "노션 페이지",
-            "캘린더 초대",
-            "외부 앱",
-            "외부 커넥터",
+            *_policy._CONNECTOR_CALENDAR_AND_MESSAGING_PHRASES,
         ),
         "operator_surface_fast_path:connector_operator",
         "Clear external app or SaaS connector action request; prepare provider, auth, target, payload, confirmation, and observed-result boundaries without scoring every workflow.",
@@ -4801,17 +4632,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
         (
             "live info operator",
             "live information",
-            "weather today",
-            "current weather",
-            "weather forecast",
-            "stock price",
-            "crypto price",
-            "btc price",
-            "exchange rate",
-            "sports score",
-            "game score",
-            "time zone",
-            "timezone",
+            *_policy._LIVE_INFO_WEATHER_TO_TIME_PHRASES,
             "time in",
             "map directions",
             "directions to",
@@ -4821,14 +4642,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "현재 날씨",
             "날씨 예보",
             "주가",
-            "코인 가격",
-            "환율",
-            "스포츠 점수",
-            "경기 결과",
-            "시간대",
-            "현재 시간",
-            "지도",
-            "길찾기",
+            *_policy._LIVE_INFO_KOREAN_MARKET_TO_MAP_PHRASES,
         ),
         "operator_surface_fast_path:live_info",
         "Clear live information lookup request; prepare provider, freshness, units, source-quality, and observed-result boundaries without scoring every workflow.",
@@ -4836,40 +4650,10 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "content-operator",
         (
-            "content operator",
-            "content workflow",
-            "writing workflow",
-            "publish-ready writing",
-            "publish ready writing",
-            "release notes",
-            "release note draft",
-            "newsletter draft",
-            "customer announcement",
-            "customer copy",
-            "product copy",
-            "landing page copy",
-            "social post draft",
+            *_policy._CONTENT_PUBLISHING_PHRASES,
             "linkedin launch post",
             "linkedin post",
-            "email draft",
-            "draft an email",
-            "rewrite for executives",
-            "summarize for customers",
-            "style guide rewrite",
-            "audience and tone",
-            "tone of voice",
-            "콘텐츠 오퍼레이터",
-            "글쓰기 워크플로",
-            "릴리즈 노트",
-            "릴리즈노트",
-            "뉴스레터 초안",
-            "고객 공지문",
-            "고객 공지",
-            "고객용 요약",
-            "메일 초안",
-            "이메일 초안",
-            "채널별 톤",
-            "문체 가이드",
+            *_policy._CONTENT_EDITING_PHRASES,
         ),
         "operator_surface_fast_path:content_operator",
         "Clear quality-controlled content request; prepare source scope, audience, tone, review, hallucination, and output-evidence boundaries without scoring every workflow.",
@@ -4877,70 +4661,10 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "media-input-operator",
         (
-            "media input operator",
-            "media input",
-            "audio transcription",
-            "audio transcript",
-            "transcribe audio",
-            "transcribe this audio",
-            "meeting recording",
-            "recording transcript",
-            "video transcript",
-            "youtube summary",
-            "youtube video",
-            "summarize youtube",
-            "summarize this youtube",
-            "video summary",
-            "summarize this video",
-            "ocr image",
-            "image ocr",
-            "photo ocr",
-            "picture ocr",
-            "graphic ocr",
-            "screenshot ocr",
-            "ocr this image",
-            "ocr receipt image",
-            "ocr this receipt image",
-            "receipt ocr",
-            "receipt image ocr",
+            *_policy._MEDIA_TRANSCRIPTION_PHRASES,
+            *_policy._MEDIA_RECORDING_AND_OCR_PHRASES,
             "receipt text from image",
-            "receipt fields from image",
-            "receipt image extraction",
-            "receipt image text",
-            "receipt image fields",
-            "parse receipt image",
-            "receipt image parse",
-            "receipt image into fields",
-            "image text extraction",
-            "extract text from image",
-            "extract text from this image",
-            "screenshot text extraction",
-            "extract text from screenshot",
-            "extract text from this screenshot",
-            "screenshot to text",
-            "with timestamps",
-            "clip summary",
-            "podcast summary",
-            "webinar summary",
-            "오디오 전사",
-            "음성 전사",
-            "회의 녹음",
-            "녹음 요약",
-            "영상 요약",
-            "유튜브 요약",
-            "youtube 요약",
-            "이미지 ocr",
-            "이미지 OCR",
-            "이미지 텍스트 추출",
-            "이미지에서 텍스트 추출",
-            "영수증 ocr",
-            "영수증 OCR",
-            "영수증 이미지 ocr",
-            "영수증 이미지 OCR",
-            "스크린샷 텍스트 추출",
-            "스크린샷에서 텍스트 추출",
-            "타임스탬프",
-            "타임라인 요약",
+            *_policy._MEDIA_EXTRACTION_AND_SUMMARY_PHRASES,
         ),
         "operator_surface_fast_path:media_input",
         "Clear media input request; prepare source, permission, extraction, transcript, timestamp, and observed-result boundaries without scoring every workflow.",
@@ -5089,24 +4813,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "session inventory",
             "session adapter",
             "session adapters",
-            "mcp inventory",
-            "mcp config inventory",
-            "mcp drift",
-            "harness drift",
-            "connector drift",
-            "worktree inventory",
-            "worktree lifecycle",
-            "operator inventory",
-            "control pane inventory",
-            "codex session inventory",
-            "claude code session inventory",
-            "세션 인벤토리",
-            "하네스 세션",
-            "하네스 드리프트",
-            "mcp 인벤토리",
-            "mcp 설정 드리프트",
-            "워크트리 인벤토리",
-            "커넥터 드리프트",
+            *_policy._HARNESS_INVENTORY_AND_DRIFT_PHRASES,
         ),
         "operator_surface_fast_path:harness_inventory",
         "Clear harness/session/MCP inventory request; prepare the drift-aware inventory without scoring every workflow.",
@@ -5529,6 +5236,11 @@ def _operator_surface_fast_path_match(
     for skill, phrase, normalized_pattern, normalized_compact, marker, reason in _operator_surface_fast_path_patterns():
         if only_skill is not None and skill != only_skill:
             continue
+        if marker == "operator_surface_fast_path:memory_recall_incident":
+            if not contains_cue_phrase(message, (phrase,)):
+                continue
+        elif normalized_pattern not in text and not (normalized_compact and normalized_compact in compact):
+            continue
         if skill == "live-info-operator" and normalized_pattern == "환율" and "전환율" in text:
             continue
         # "at the same time instead" holds "time in", as a word it does not say.
@@ -5538,12 +5250,7 @@ def _operator_surface_fast_path_match(
             continue
         if skill == "instinct-ledger" and not _instinct_ledger_history_phrase_spoken(text, phrase):
             continue
-        if marker == "operator_surface_fast_path:memory_recall_incident":
-            if contains_cue_phrase(message, (phrase,)):
-                return skill, phrase, marker, reason
-            continue
-        if normalized_pattern in text or (normalized_compact and normalized_compact in compact):
-            return skill, phrase, marker, reason
+        return skill, phrase, marker, reason
     skill, phrase = _screen_design_match(text)
     if not skill or only_skill not in (None, skill):
         return None
@@ -7535,16 +7242,13 @@ def explicit_skill_invocation(
     message = executable_routing_text(message)
     definitions = definitions or routable_definitions()
     names = {definition.name for definition in definitions}
-    selected = (
-        explicit_skill_name(message, names, query)
-        or _verb_invoked_skill_name(message, names)
-        or _verb_invoked_public_display_name(message, names)
-    )
+    selected = explicit_skill_name(message, names, query) or _verb_invoked_skill_name(message, names)
     # Explicit naming cannot turn employer work into candidate work. This
     # consumer also feeds the fast path, which bypasses recommendation guards.
-    normalized = normalized_phrase(message)
-    if selected == "ai-job-search" and employer_hiring_intent(normalized, routing_tokens(normalized)):
-        return None
+    if selected == "ai-job-search":
+        normalized = normalized_phrase(message)
+        if employer_hiring_intent(normalized, routing_tokens(normalized)):
+            return None
     return selected
 
 
@@ -7556,25 +7260,6 @@ _VERB_INVOCATION_CUES = frozenset({"use", "run", "invoke", "apply"})
 # Politeness or sequencing openers that may precede the verb without changing
 # the imperative reading.
 _VERB_INVOCATION_LEADING_FILLERS = frozenset({"please", "pls", "kindly", "ok", "okay", "now", "first", "then"})
-
-
-def _verb_invoked_public_display_name(message: str, names: set[str]) -> str | None:
-    """Resolve an imperative public label that intentionally remains uncanonicalized."""
-
-    public_names = {
-        display_name: canonical_name
-        for display_name, canonical_name in _canonical_skill_by_display_name().items()
-        if canonical_name in names and display_name != canonical_name
-    }
-    display_name = _verb_invocation_candidate(message)
-    canonical_name = public_names.get(display_name)
-    if (
-        canonical_name is not None
-        and _verb_invocation_name_is_distinctive(display_name)
-        and not _explicit_skill_candidate_is_negated(message, display_name, canonical_name)
-    ):
-        return canonical_name
-    return None
 
 
 def _verb_invocation_candidate(message: str) -> str:
@@ -7602,14 +7287,24 @@ def _verb_invoked_skill_name(message: str, names: set[str]) -> str | None:
       rollout" never promotes `plan`.
     """
     candidate = _verb_invocation_candidate(message)
+    if not _verb_invocation_name_is_distinctive(candidate):
+        return None
     if (
         candidate in names
-        and _verb_invocation_name_is_distinctive(candidate)
         and candidate not in SKILL_INVOCATION_MARKERS
         and candidate not in OMH_INVOCATION_MARKERS
         and not _explicit_skill_candidate_is_negated(message, candidate)
     ):
         return candidate
+    # A public label may have intentionally survived the display-name rewrite.
+    canonical = _canonical_skill_by_display_name().get(candidate)
+    if (
+        canonical is not None
+        and canonical in names
+        and canonical != candidate
+        and not _explicit_skill_candidate_is_negated(message, candidate, canonical)
+    ):
+        return canonical
     return None
 
 
@@ -8233,6 +7928,10 @@ def _is_heavy_lane_vagueness_reason(reason: str) -> bool:
 def _is_plain_direct_answer_question(message: str, *, candidate_score: int) -> bool:
     if candidate_score > 4:
         return False
+    return _plain_answer_matches(message, fast=False)
+
+
+def _plain_answer_matches(message: str, *, fast: bool) -> bool:
     text = message.strip().lower()
     if not text:
         return False
@@ -8251,6 +7950,10 @@ def _is_plain_direct_answer_question(message: str, *, candidate_score: int) -> b
         return True
     if _contains_direct_answer_blocker(text) or _contains_direct_answer_blocker(direct_text):
         return False
+    if fast:
+        if not direct_text.startswith(("please explain", "explain ", "describe ", "tell me ")):
+            return False
+        return any(keyword in direct_text for keyword in _DIRECT_ANSWER_KEYWORDS + _DIRECT_ANSWER_SETUP_KEYWORDS)
     if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_STARTERS):
         return True
     return any(keyword in direct_text for keyword in _DIRECT_ANSWER_KEYWORDS) and "?" in text
@@ -8421,36 +8124,7 @@ def _is_domain_lane_concept_question(message: str) -> bool:
 
 
 def _is_fast_plain_direct_answer_question(message: str) -> bool:
-    text = message.strip().lower()
-    if not text:
-        return False
-    direct_text = _strip_direct_answer_soft_prefix(text)
-    if _is_plain_setup_how_to_question(direct_text):
-        return True
-    if _is_plain_conversational_turn(direct_text):
-        return True
-    if _is_plain_simple_answerable_request(text, direct_text):
-        return True
-    if _is_direct_answer_concept_question(text, direct_text):
-        return True
-    if _is_plain_text_transform_question(text, direct_text):
-        return True
-    if _is_plain_error_or_log_help_question(text, direct_text):
-        return True
-    if _contains_direct_answer_blocker(text) or _contains_direct_answer_blocker(direct_text):
-        return False
-    if not any(
-        direct_text.startswith(starter)
-        for starter in (
-            "please explain",
-            "explain ",
-            "describe ",
-            "tell me ",
-        )
-    ):
-        return False
-    keywords = _DIRECT_ANSWER_KEYWORDS + _DIRECT_ANSWER_SETUP_KEYWORDS
-    return any(keyword in direct_text for keyword in keywords)
+    return _plain_answer_matches(message, fast=True)
 
 
 def _strip_direct_answer_soft_prefix(text: str) -> str:

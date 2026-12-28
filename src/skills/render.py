@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields, replace
 from typing import Literal
-from functools import lru_cache
+from functools import lru_cache, wraps
 import json
 import re
 
@@ -127,6 +127,24 @@ class SkillReferenceTemplate:
             "content",
             translate_sibling_mentions(self.content, owner=self.skill_name, path=self.relative_path),
         )
+
+
+def _reference_templates(skill: str, *pages: tuple[str, str]) -> list[SkillReferenceTemplate]:
+    """Render one skill's pages in their declared installation order."""
+    return [SkillReferenceTemplate(skill, path, content) for path, content in pages]
+
+
+def _cached_reference_templates(
+    producer: Callable[[], list[SkillReferenceTemplate]],
+) -> Callable[[], list[SkillReferenceTemplate]]:
+    """Share rendered pages across callers while handing each caller a fresh list."""
+    cached = lru_cache(maxsize=1)(producer)
+
+    @wraps(producer)
+    def templates() -> list[SkillReferenceTemplate]:
+        return cached().copy()
+
+    return templates
 
 
 TARGET_TOPOLOGY_SCHEMA = "omh_target_topology/v1"
@@ -2562,19 +2580,16 @@ HANDOVER_QUIZ_BASIS = (
 )
 
 
+@_cached_reference_templates
 def wiki_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_wiki_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _wiki_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate("wiki", "references/wiki-blueprint.md", _wiki_blueprint_reference()),
-        SkillReferenceTemplate("wiki", "references/wiki-patterns.md", _wiki_patterns_reference()),
-        SkillReferenceTemplate("wiki", "references/wiki-operations.md", _wiki_operations_reference()),
-        SkillReferenceTemplate("wiki", "references/vault-knowledge.md", _vault_knowledge_reference()),
-        SkillReferenceTemplate("wiki", "references/wiki-ecosystem.md", _wiki_ecosystem_reference()),
-        SkillReferenceTemplate("wiki", "references/handover-artifacts.md", _handover_artifacts_reference()),
+    return _reference_templates(
+        "wiki",
+        ("references/wiki-blueprint.md", _wiki_blueprint_reference()),
+        ("references/wiki-patterns.md", _wiki_patterns_reference()),
+        ("references/wiki-operations.md", _wiki_operations_reference()),
+        ("references/vault-knowledge.md", _vault_knowledge_reference()),
+        ("references/wiki-ecosystem.md", _wiki_ecosystem_reference()),
+        ("references/handover-artifacts.md", _handover_artifacts_reference()),
     )
 
 
@@ -3002,16 +3017,13 @@ progressive guidance. Block's Buzz relay and CLI own their runtime semantics.
     return SkillTemplate(template.name, content)
 
 
+@_cached_reference_templates
 def buzz_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_buzz_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _buzz_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate("buzz", "references/setup.md", _setup_reference()),
-        SkillReferenceTemplate("buzz", "references/media.md", _media_reference()),
-        SkillReferenceTemplate("buzz", "references/self-host.md", _self_host_reference()),
+    return _reference_templates(
+        "buzz",
+        ("references/setup.md", _setup_reference()),
+        ("references/media.md", _media_reference()),
+        ("references/self-host.md", _self_host_reference()),
     )
 
 
@@ -4044,26 +4056,20 @@ Every command below runs through the `terminal` tool from Hermes' built-in `pdf`
 
 
 def long_document_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "long-document-reading",
-            LONG_DOCUMENT_LIMITS_REFERENCE_PATH,
-            _long_document_limits_reference(),
-        )
-    ]
+    return _reference_templates(
+        "long-document-reading",
+        (LONG_DOCUMENT_LIMITS_REFERENCE_PATH, _long_document_limits_reference()),
+    )
 
 
 APPLICATION_THREAT_MODEL_METHOD_REFERENCE_PATH = "references/threat-model-method.md"
 
 
 def application_threat_model_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "application-threat-model",
-            APPLICATION_THREAT_MODEL_METHOD_REFERENCE_PATH,
-            _application_threat_model_method_reference(),
-        )
-    ]
+    return _reference_templates(
+        "application-threat-model",
+        (APPLICATION_THREAT_MODEL_METHOD_REFERENCE_PATH, _application_threat_model_method_reference()),
+    )
 
 
 def _application_threat_model_method_reference() -> str:
@@ -4159,18 +4165,11 @@ TODO_CHECKLIST_CLOSING_REFERENCE_PATH = "references/closing-a-story.md"
 
 
 def todo_checklist_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "todo-checklist",
-            TODO_CHECKLIST_DISCIPLINE_REFERENCE_PATH,
-            _todo_checklist_discipline_reference(),
-        ),
-        SkillReferenceTemplate(
-            "todo-checklist",
-            TODO_CHECKLIST_CLOSING_REFERENCE_PATH,
-            _todo_checklist_closing_reference(),
-        ),
-    ]
+    return _reference_templates(
+        "todo-checklist",
+        (TODO_CHECKLIST_DISCIPLINE_REFERENCE_PATH, _todo_checklist_discipline_reference()),
+        (TODO_CHECKLIST_CLOSING_REFERENCE_PATH, _todo_checklist_closing_reference()),
+    )
 
 
 def _todo_checklist_discipline_reference() -> str:
@@ -4470,18 +4469,11 @@ APP_DEBUGGING_METHOD_REFERENCE_PATH = "references/hypothesis-and-race-method.md"
 
 
 def app_debugging_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "app-debugging",
-            APP_DEBUGGING_METHOD_REFERENCE_PATH,
-            _app_debugging_method_reference(),
-        ),
-        SkillReferenceTemplate(
-            "app-debugging",
-            "references/debugging-skill-composition.md",
-            _debugging_skill_composition_reference(),
-        ),
-    ]
+    return _reference_templates(
+        "app-debugging",
+        (APP_DEBUGGING_METHOD_REFERENCE_PATH, _app_debugging_method_reference()),
+        ("references/debugging-skill-composition.md", _debugging_skill_composition_reference()),
+    )
 
 
 def _debugging_skill_composition_reference() -> str:
@@ -4650,13 +4642,10 @@ AGENT_DEBUG_SESSION_FORENSICS_REFERENCE_PATH = "references/session-forensics.md"
 
 
 def agent_debug_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "agent-debug",
-            AGENT_DEBUG_SESSION_FORENSICS_REFERENCE_PATH,
-            _agent_debug_session_forensics_reference(),
-        )
-    ]
+    return _reference_templates(
+        "agent-debug",
+        (AGENT_DEBUG_SESSION_FORENSICS_REFERENCE_PATH, _agent_debug_session_forensics_reference()),
+    )
 
 
 def _agent_debug_session_forensics_reference() -> str:
@@ -4729,13 +4718,7 @@ RELATIONAL_DB_REFERENCE_PATH = "references/engine-lock-tables.md"
 
 
 def relational_db_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "relational-db",
-            RELATIONAL_DB_REFERENCE_PATH,
-            _relational_db_reference(),
-        )
-    ]
+    return _reference_templates("relational-db", (RELATIONAL_DB_REFERENCE_PATH, _relational_db_reference()))
 
 
 def _relational_db_reference() -> str:
@@ -4834,13 +4817,7 @@ RELEASE_CUT_REFERENCE_PATH = "references/release-and-rollback-method.md"
 
 
 def release_cut_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "release-cut",
-            RELEASE_CUT_REFERENCE_PATH,
-            _release_cut_reference(),
-        )
-    ]
+    return _reference_templates("release-cut", (RELEASE_CUT_REFERENCE_PATH, _release_cut_reference()))
 
 
 def _release_cut_reference() -> str:
@@ -4898,13 +4875,7 @@ DATA_PIPELINES_REFERENCE_PATH = "references/pipeline-method.md"
 
 
 def data_pipelines_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "data-pipelines",
-            DATA_PIPELINES_REFERENCE_PATH,
-            _data_pipelines_reference(),
-        )
-    ]
+    return _reference_templates("data-pipelines", (DATA_PIPELINES_REFERENCE_PATH, _data_pipelines_reference()))
 
 
 def _data_pipelines_reference() -> str:
@@ -4976,13 +4947,7 @@ MODEL_FINETUNING_REFERENCE_PATH = "references/finetuning-method.md"
 
 
 def model_finetuning_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "model-finetuning",
-            MODEL_FINETUNING_REFERENCE_PATH,
-            _model_finetuning_reference(),
-        )
-    ]
+    return _reference_templates("model-finetuning", (MODEL_FINETUNING_REFERENCE_PATH, _model_finetuning_reference()))
 
 
 def _model_finetuning_reference() -> str:
@@ -5042,13 +5007,7 @@ MOBILE_RELEASE_REFERENCE_PATH = "references/mobile-release-method.md"
 
 
 def mobile_release_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "mobile-release",
-            MOBILE_RELEASE_REFERENCE_PATH,
-            _mobile_release_reference(),
-        )
-    ]
+    return _reference_templates("mobile-release", (MOBILE_RELEASE_REFERENCE_PATH, _mobile_release_reference()))
 
 
 def _mobile_release_reference() -> str:
@@ -5109,13 +5068,7 @@ INTERNAL_AUDIT_REFERENCE_PATH = "references/control-audit-method.md"
 
 
 def internal_audit_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "internal-audit",
-            INTERNAL_AUDIT_REFERENCE_PATH,
-            _internal_audit_reference(),
-        )
-    ]
+    return _reference_templates("internal-audit", (INTERNAL_AUDIT_REFERENCE_PATH, _internal_audit_reference()))
 
 
 def _internal_audit_reference() -> str:
@@ -5187,13 +5140,7 @@ DATA_SHARE_REVIEW_REFERENCE_PATH = "references/data-share-method.md"
 
 
 def data_share_review_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "data-share-review",
-            DATA_SHARE_REVIEW_REFERENCE_PATH,
-            _data_share_review_reference(),
-        )
-    ]
+    return _reference_templates("data-share-review", (DATA_SHARE_REVIEW_REFERENCE_PATH, _data_share_review_reference()))
 
 
 AGENT_BOARD_REFERENCE_PATH = "references/board-prepare.md"
@@ -5328,13 +5275,7 @@ SPEND_GATE_REFERENCE_PATH = "references/spend-rails.md"
 
 
 def spend_gate_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "spend-gate",
-            SPEND_GATE_REFERENCE_PATH,
-            _spend_gate_reference(),
-        )
-    ]
+    return _reference_templates("spend-gate", (SPEND_GATE_REFERENCE_PATH, _spend_gate_reference()))
 
 
 _SEP = r"[\s\-‐-―−.]{0,3}"
@@ -5494,13 +5435,7 @@ IAC_CHANGE_REFERENCE_PATH = "references/iac-change-method.md"
 
 
 def iac_change_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "iac-change",
-            IAC_CHANGE_REFERENCE_PATH,
-            _iac_change_reference(),
-        )
-    ]
+    return _reference_templates("iac-change", (IAC_CHANGE_REFERENCE_PATH, _iac_change_reference()))
 
 
 def _iac_change_reference() -> str:
@@ -5555,13 +5490,7 @@ AGENT_INSTRUCTIONS_REFERENCE_PATH = "references/instruction-file-method.md"
 
 
 def agent_instructions_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "agent-instructions",
-            AGENT_INSTRUCTIONS_REFERENCE_PATH,
-            _agent_instructions_reference(),
-        )
-    ]
+    return _reference_templates("agent-instructions", (AGENT_INSTRUCTIONS_REFERENCE_PATH, _agent_instructions_reference()))
 
 
 def _agent_instructions_reference() -> str:
@@ -5631,13 +5560,10 @@ SECURITY_EVENT_RESPONSE_REFERENCE_PATH = "references/event-containment-order.md"
 
 
 def security_event_response_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "security-event-response",
-            SECURITY_EVENT_RESPONSE_REFERENCE_PATH,
-            _security_event_response_reference(),
-        )
-    ]
+    return _reference_templates(
+        "security-event-response",
+        (SECURITY_EVENT_RESPONSE_REFERENCE_PATH, _security_event_response_reference()),
+    )
 
 
 def _security_event_response_reference() -> str:
@@ -5701,13 +5627,7 @@ GIT_WORKFLOW_REFERENCE_PATH = "references/git-repair-method.md"
 
 
 def git_workflow_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "git-workflow",
-            GIT_WORKFLOW_REFERENCE_PATH,
-            _git_workflow_reference(),
-        )
-    ]
+    return _reference_templates("git-workflow", (GIT_WORKFLOW_REFERENCE_PATH, _git_workflow_reference()))
 
 
 def _git_workflow_reference() -> str:
@@ -5794,13 +5714,10 @@ COMMIT_PR_AUTHORING_REFERENCE_PATH = "references/commit-and-pr-conventions.md"
 
 
 def commit_pr_authoring_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "commit-pr-authoring",
-            COMMIT_PR_AUTHORING_REFERENCE_PATH,
-            _commit_pr_authoring_reference(),
-        )
-    ]
+    return _reference_templates(
+        "commit-pr-authoring",
+        (COMMIT_PR_AUTHORING_REFERENCE_PATH, _commit_pr_authoring_reference()),
+    )
 
 
 def _commit_pr_authoring_reference() -> str:
@@ -5874,13 +5791,10 @@ LIVE_INCIDENT_METHOD_REFERENCE_PATH = "references/incident-command-method.md"
 
 
 def live_incident_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate(
-            "live-incident-response",
-            LIVE_INCIDENT_METHOD_REFERENCE_PATH,
-            _live_incident_method_reference(),
-        )
-    ]
+    return _reference_templates(
+        "live-incident-response",
+        (LIVE_INCIDENT_METHOD_REFERENCE_PATH, _live_incident_method_reference()),
+    )
 
 
 def _live_incident_method_reference() -> str:
@@ -6149,18 +6063,15 @@ def loop_skill() -> SkillTemplate:
     return SkillTemplate(template.name, template.content.replace(marker, sections + marker, 1))
 
 
+@_cached_reference_templates
 def loop_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_loop_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _loop_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate("loop", "references/goal-constraint-discipline.md", _goal_constraint_discipline_reference()),
-        SkillReferenceTemplate("loop", "references/measured-loop-discipline.md", _measured_loop_discipline_reference()),
-        SkillReferenceTemplate("loop", "references/board-iteration.md", _board_iteration_reference()),
-        SkillReferenceTemplate("loop", "references/loop-design-review.md", _loop_design_review_reference()),
-        SkillReferenceTemplate("loop", "references/experiment-tree.md", _experiment_tree_reference()),
+    return _reference_templates(
+        "loop",
+        ("references/goal-constraint-discipline.md", _goal_constraint_discipline_reference()),
+        ("references/measured-loop-discipline.md", _measured_loop_discipline_reference()),
+        ("references/board-iteration.md", _board_iteration_reference()),
+        ("references/loop-design-review.md", _loop_design_review_reference()),
+        ("references/experiment-tree.md", _experiment_tree_reference()),
     )
 
 
@@ -6552,19 +6463,12 @@ The finish-line-with-fence pairing, the separate judge, the stricter review for 
 """
 
 
+@_cached_reference_templates
 def context_budget_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_context_budget_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _context_budget_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "context-budget-review", "references/cache-placement.md", _cache_placement_reference()
-        ),
-        SkillReferenceTemplate(
-            "context-budget-review", "references/route-capacity.md", _route_capacity_reference()
-        ),
+    return _reference_templates(
+        "context-budget-review",
+        ("references/cache-placement.md", _cache_placement_reference()),
+        ("references/route-capacity.md", _route_capacity_reference()),
     )
 
 
@@ -6684,17 +6588,9 @@ Cache hit and creation counters are provider or host telemetry. Never claim a hi
 """
 
 
+@_cached_reference_templates
 def idea_to_deploy_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_idea_to_deploy_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _idea_to_deploy_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "idea-to-deploy", "references/project-bootstrap.md", _project_bootstrap_reference()
-        ),
-    )
+    return _reference_templates("idea-to-deploy", ("references/project-bootstrap.md", _project_bootstrap_reference()))
 
 
 def _project_bootstrap_reference() -> str:
@@ -6994,32 +6890,17 @@ A completion claim citing this guide is therefore citing a plan. `verification-g
 """
 
 
+@_cached_reference_templates
 def ultrawork_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_ultrawork_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _ultrawork_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate("ultrawork", "references/tdd-red-green.md", _tdd_red_green_reference()),
-        SkillReferenceTemplate(
-            "ultrawork",
-            "references/dependency-topology.md",
-            _dependency_topology_reference(),
-        ),
-        SkillReferenceTemplate(
-            "ultrawork",
-            "references/campaign-orchestrator.md",
-            _campaign_orchestrator_reference(),
-        ),
-        SkillReferenceTemplate("ultrawork", "references/kanban-lane.md", _kanban_lane_reference()),
-        SkillReferenceTemplate("ultrawork", "references/team-lane.md", _team_lane_reference()),
-        SkillReferenceTemplate("ultrawork", "references/native-delegation.md", _native_delegation_reference()),
-        SkillReferenceTemplate(
-            "ultrawork",
-            "references/execution-rulings.md",
-            _execution_rulings_reference(),
-        ),
+    return _reference_templates(
+        "ultrawork",
+        ("references/tdd-red-green.md", _tdd_red_green_reference()),
+        ("references/dependency-topology.md", _dependency_topology_reference()),
+        ("references/campaign-orchestrator.md", _campaign_orchestrator_reference()),
+        ("references/kanban-lane.md", _kanban_lane_reference()),
+        ("references/team-lane.md", _team_lane_reference()),
+        ("references/native-delegation.md", _native_delegation_reference()),
+        ("references/execution-rulings.md", _execution_rulings_reference()),
     )
 
 
@@ -7568,16 +7449,11 @@ This discipline adapts the red/green/refactor practice popularized by Kent Beck 
 """
 
 
+@_cached_reference_templates
 def maestro_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_maestro_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _maestro_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "maestro", "references/executor-prompt-composition.md", _executor_prompt_composition_reference()
-        ),
+    return _reference_templates(
+        "maestro",
+        ("references/executor-prompt-composition.md", _executor_prompt_composition_reference()),
     )
 
 
@@ -7642,16 +7518,11 @@ Dispatch ends at spawn and exit -- it never merges (`docs/FANOUT.md`, `DISPATCH_
 """
 
 
+@_cached_reference_templates
 def adversarial_consensus_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_adversarial_consensus_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _adversarial_consensus_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "adversarial-consensus", "references/consensus-protocol.md", _consensus_protocol_reference()
-        ),
+    return _reference_templates(
+        "adversarial-consensus",
+        ("references/consensus-protocol.md", _consensus_protocol_reference()),
     )
 
 
@@ -8290,21 +8161,14 @@ The symptom match, the minimise step, and the probe tag adapt ideas from Matt Po
 """
 
 
+@_cached_reference_templates
 def llm_app_dev_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_llm_app_dev_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _llm_app_dev_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate("llm-app-dev", "references/build-rails.md", _llm_app_build_rails_reference()),
-        SkillReferenceTemplate("llm-app-dev", "references/eval-harness.md", _llm_app_eval_harness_reference()),
-        SkillReferenceTemplate("llm-app-dev", "references/public-board.md", _llm_app_public_board_reference()),
-        SkillReferenceTemplate(
-            "llm-app-dev",
-            LLM_APP_DEV_STATEFUL_CONTRACTS_REFERENCE_PATH,
-            llm_app_stateful_contracts_reference(),
-        ),
+    return _reference_templates(
+        "llm-app-dev",
+        ("references/build-rails.md", _llm_app_build_rails_reference()),
+        ("references/eval-harness.md", _llm_app_eval_harness_reference()),
+        ("references/public-board.md", _llm_app_public_board_reference()),
+        (LLM_APP_DEV_STATEFUL_CONTRACTS_REFERENCE_PATH, llm_app_stateful_contracts_reference()),
     )
 
 
@@ -8666,15 +8530,12 @@ Load `references/project-terms.md` for source grammar, authority, freshness, and
     return SkillTemplate(template.name, template.content.replace(marker, protocol + marker, 1))
 
 
+@_cached_reference_templates
 def context_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_context_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _context_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate("context", "references/project-terms.md", _context_project_terms_reference()),
-        SkillReferenceTemplate("context", "references/decision-frontier.md", _context_decision_frontier_reference()),
+    return _reference_templates(
+        "context",
+        ("references/project-terms.md", _context_project_terms_reference()),
+        ("references/decision-frontier.md", _context_decision_frontier_reference()),
     )
 
 
@@ -8881,21 +8742,14 @@ before mutation unless that separate action is authorized.
     return SkillTemplate("product-docs", _frontmatter("product-docs", definition.description) + "\n" + body)
 
 
+@_cached_reference_templates
 def docs_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_docs_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _docs_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate("product-docs", "references/product-and-sources.md", _docs_product_reference()),
-        SkillReferenceTemplate("product-docs", "references/capability-map.md", _docs_capability_reference()),
-        SkillReferenceTemplate(
-            "product-docs",
-            "references/model-routing-and-local-state.md",
-            _docs_model_routing_and_local_state_reference(),
-        ),
-        SkillReferenceTemplate("product-docs", "references/long-term-memory.md", _docs_memory_reference()),
+    return _reference_templates(
+        "product-docs",
+        ("references/product-and-sources.md", _docs_product_reference()),
+        ("references/capability-map.md", _docs_capability_reference()),
+        ("references/model-routing-and-local-state.md", _docs_model_routing_and_local_state_reference()),
+        ("references/long-term-memory.md", _docs_memory_reference()),
     )
 
 
@@ -10080,20 +9934,12 @@ was right.
 """
 
 
+@_cached_reference_templates
 def research_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_research_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _research_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "research",
-            "references/briefing-format.md",
-            _research_briefing_format_reference(),
-        ),
-        SkillReferenceTemplate("research", "references/evidence-records.md",
-                               _research_evidence_records_reference()),
+    return _reference_templates(
+        "research",
+        ("references/briefing-format.md", _research_briefing_format_reference()),
+        ("references/evidence-records.md", _research_evidence_records_reference()),
     )
 
 
@@ -10399,19 +10245,9 @@ Supply the labels with the payload instead: `role_labels` maps a role to its lab
 A briefing is prepared decision context. It is not execution, review, CI, merge-readiness, or merge evidence, and neither is any figure inside it. A rendered page is a page: calling it a PDF requires observed file evidence, and the format handoff is `handoff_prepared` until then.
 """
 
+@_cached_reference_templates
 def ai_slop_cleaner_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_ai_slop_cleaner_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _ai_slop_cleaner_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "ai-slop-cleaner",
-            "references/cleanup-passes.md",
-            _ai_slop_cleanup_passes_reference(),
-        ),
-    )
+    return _reference_templates("ai-slop-cleaner", ("references/cleanup-passes.md", _ai_slop_cleanup_passes_reference()))
 
 
 def _ai_slop_cleanup_passes_reference() -> str:
@@ -10534,18 +10370,11 @@ MIT License, Copyright 2026 Matt Pocock.
 """
 
 
+@_cached_reference_templates
 def ai_slop_ui_review_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_ai_slop_ui_review_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _ai_slop_ui_review_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "ai-slop-cleaner",
-            "references/ui-review-checklist.md",
-            _ai_slop_ui_review_checklist_reference(),
-        ),
+    return _reference_templates(
+        "ai-slop-cleaner",
+        ("references/ui-review-checklist.md", _ai_slop_ui_review_checklist_reference()),
     )
 
 
@@ -10595,23 +10424,12 @@ reconstructed in OMH's own wording; the cleanup treatments are OMH's.
 """
 
 
+@_cached_reference_templates
 def frontend_refactor_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_frontend_refactor_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _frontend_refactor_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "frontend-refactor",
-            "references/refactor-passes.md",
-            _frontend_refactor_passes_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend-refactor",
-            "references/state-discipline.md",
-            _frontend_state_discipline_reference(),
-        ),
+    return _reference_templates(
+        "frontend-refactor",
+        ("references/refactor-passes.md", _frontend_refactor_passes_reference()),
+        ("references/state-discipline.md", _frontend_state_discipline_reference()),
     )
 
 
@@ -10946,18 +10764,11 @@ One test per contract row, reading writes back through the interface, and stand-
 """
 
 
+@_cached_reference_templates
 def legal_compliance_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_legal_compliance_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _legal_compliance_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "legal-compliance-review",
-            "references/negotiation-preparation.md",
-            _negotiation_preparation_reference(),
-        ),
+    return _reference_templates(
+        "legal-compliance-review",
+        ("references/negotiation-preparation.md", _negotiation_preparation_reference()),
     )
 
 
@@ -11039,18 +10850,11 @@ in this workflow.
 """
 
 
+@_cached_reference_templates
 def security_safety_review_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_security_safety_review_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _security_safety_review_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "security-safety-review",
-            "references/credential-rotation.md",
-            _credential_rotation_reference(),
-        ),
+    return _reference_templates(
+        "security-safety-review",
+        ("references/credential-rotation.md", _credential_rotation_reference()),
     )
 
 
@@ -11144,28 +10948,13 @@ with the old one.
 """
 
 
+@_cached_reference_templates
 def verification_gate_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_verification_gate_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _verification_gate_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "verification-gate",
-            "references/generated-artifact-provenance.md",
-            _generated_artifact_provenance_reference(),
-        ),
-        SkillReferenceTemplate(
-            "verification-gate",
-            "references/adaptation-quality.md",
-            _adaptation_quality_reference(),
-        ),
-        SkillReferenceTemplate(
-            "verification-gate",
-            "references/test-authoring.md",
-            _test_authoring_reference(),
-        ),
+    return _reference_templates(
+        "verification-gate",
+        ("references/generated-artifact-provenance.md", _generated_artifact_provenance_reference()),
+        ("references/adaptation-quality.md", _adaptation_quality_reference()),
+        ("references/test-authoring.md", _test_authoring_reference()),
     )
 
 
@@ -11429,18 +11218,11 @@ observed evidence.
 """
 
 
+@_cached_reference_templates
 def external_connector_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_external_connector_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _external_connector_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "external-connector-readiness",
-            "references/memory-provider-trial.md",
-            _memory_provider_trial_reference(),
-        ),
+    return _reference_templates(
+        "external-connector-readiness",
+        ("references/memory-provider-trial.md", _memory_provider_trial_reference()),
     )
 
 
@@ -11514,18 +11296,11 @@ trial did not include.
 """
 
 
+@_cached_reference_templates
 def automation_blueprint_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_automation_blueprint_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _automation_blueprint_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "automation-blueprint",
-            "references/recurring-surface-choice.md",
-            _recurring_surface_choice_reference(),
-        ),
+    return _reference_templates(
+        "automation-blueprint",
+        ("references/recurring-surface-choice.md", _recurring_surface_choice_reference()),
     )
 
 
@@ -11802,11 +11577,12 @@ not a boundary against one that sets out to evade it.
 
 
 def app_work_intake_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate("app-work-intake", "references/spec-to-pr.md", _spec_to_pr_reference()),
-        SkillReferenceTemplate("app-work-intake", "references/inbox-to-work.md", _inbox_to_work_reference()),
-        SkillReferenceTemplate("app-work-intake", "references/alert-to-fix.md", _alert_to_fix_reference()),
-    ]
+    return _reference_templates(
+        "app-work-intake",
+        ("references/spec-to-pr.md", _spec_to_pr_reference()),
+        ("references/inbox-to-work.md", _inbox_to_work_reference()),
+        ("references/alert-to-fix.md", _alert_to_fix_reference()),
+    )
 
 
 # The PR watch page in github-event-ops owns the watch, the fix-round cap, the
@@ -12441,28 +12217,13 @@ delivery from Hermes (`{NATIVE_CRON_TOOL}` list, `hermes cron runs`).
 """
 
 
+@_cached_reference_templates
 def refactor_plan_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_refactor_plan_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _refactor_plan_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "refactor-plan",
-            "references/refactor-phases.md",
-            _refactor_phases_reference(),
-        ),
-        SkillReferenceTemplate(
-            "refactor-plan",
-            "references/dependency-upgrade.md",
-            _dependency_upgrade_reference(),
-        ),
-        SkillReferenceTemplate(
-            "refactor-plan",
-            "references/interface-shaping.md",
-            _interface_shaping_reference(),
-        ),
+    return _reference_templates(
+        "refactor-plan",
+        ("references/refactor-phases.md", _refactor_phases_reference()),
+        ("references/dependency-upgrade.md", _dependency_upgrade_reference()),
+        ("references/interface-shaping.md", _interface_shaping_reference()),
     )
 
 
@@ -12749,23 +12510,12 @@ make its phases' verification claims true in advance.
 """
 
 
+@_cached_reference_templates
 def inference_serving_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_inference_serving_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _inference_serving_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "inference-serving",
-            "references/serving-runbooks.md",
-            _serving_runbooks_reference(),
-        ),
-        SkillReferenceTemplate(
-            "inference-serving",
-            "references/serving-bench.md",
-            _serving_bench_reference(),
-        ),
+    return _reference_templates(
+        "inference-serving",
+        ("references/serving-runbooks.md", _serving_runbooks_reference()),
+        ("references/serving-bench.md", _serving_bench_reference()),
     )
 
 
@@ -12919,23 +12669,12 @@ capacity guarantee, review, CI, or merge evidence.
 """
 
 
+@_cached_reference_templates
 def tech_debt_audit_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_tech_debt_audit_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _tech_debt_audit_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "tech-debt-audit",
-            "references/debt-dimensions.md",
-            _debt_dimensions_reference(),
-        ),
-        SkillReferenceTemplate(
-            "tech-debt-audit",
-            "references/architecture-deepening.md",
-            _architecture_deepening_reference(),
-        ),
+    return _reference_templates(
+        "tech-debt-audit",
+        ("references/debt-dimensions.md", _debt_dimensions_reference()),
+        ("references/architecture-deepening.md", _architecture_deepening_reference()),
     )
 
 
@@ -13165,23 +12904,12 @@ evidence, and every fix it recommends is separate coding work.
 """
 
 
+@_cached_reference_templates
 def strategy_brief_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_strategy_brief_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _strategy_brief_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "strategy-brief",
-            "references/decision-records.md",
-            _decision_records_reference(),
-        ),
-        SkillReferenceTemplate(
-            "strategy-brief",
-            "references/capacity-planning.md",
-            _capacity_planning_reference(),
-        ),
+    return _reference_templates(
+        "strategy-brief",
+        ("references/decision-records.md", _decision_records_reference()),
+        ("references/capacity-planning.md", _capacity_planning_reference()),
     )
 
 
@@ -13344,18 +13072,11 @@ reviewed, or merged.
 """
 
 
+@_cached_reference_templates
 def agent_evaluation_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_agent_evaluation_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _agent_evaluation_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "agent-evaluation",
-            "references/self-evaluation-loops.md",
-            _self_evaluation_loops_reference(),
-        ),
+    return _reference_templates(
+        "agent-evaluation",
+        ("references/self-evaluation-loops.md", _self_evaluation_loops_reference()),
     )
 
 
@@ -13483,19 +13204,9 @@ about the world.
 """
 
 
+@_cached_reference_templates
 def accessibility_audit_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_accessibility_audit_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _accessibility_audit_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "accessibility-audit",
-            "references/a11y-rules.md",
-            _a11y_rules_reference(),
-        ),
-    )
+    return _reference_templates("accessibility-audit", ("references/a11y-rules.md", _a11y_rules_reference()))
 
 
 def _a11y_rules_reference() -> str:
@@ -13628,18 +13339,11 @@ produced these findings is not a keyboard walk.
 """
 
 
+@_cached_reference_templates
 def agent_ops_review_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_agent_ops_review_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _agent_ops_review_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "agent-ops-review",
-            "references/instrumentation-ladder.md",
-            _instrumentation_ladder_reference(),
-        ),
+    return _reference_templates(
+        "agent-ops-review",
+        ("references/instrumentation-ladder.md", _instrumentation_ladder_reference()),
     )
 
 
@@ -13715,19 +13419,9 @@ evidence.
 """
 
 
+@_cached_reference_templates
 def frontend_performance_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_frontend_performance_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _frontend_performance_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "frontend",
-            "references/web-vitals-budgets.md",
-            _web_vitals_budgets_reference(),
-        ),
-    )
+    return _reference_templates("frontend", ("references/web-vitals-budgets.md", _web_vitals_budgets_reference()))
 
 
 def _web_vitals_budgets_reference() -> str:
@@ -13819,19 +13513,9 @@ fast for anyone in particular until the field percentile says so.
 
 
 
+@_cached_reference_templates
 def scroll_motion_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_scroll_motion_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _scroll_motion_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "frontend",
-            "references/scroll-motion-libraries.md",
-            _scroll_motion_libraries_reference(),
-        ),
-    )
+    return _reference_templates("frontend", ("references/scroll-motion-libraries.md", _scroll_motion_libraries_reference()))
 
 
 def _scroll_motion_libraries_reference() -> str:
@@ -13973,38 +13657,15 @@ project version, license review, teardown evidence, and rendered states.
 """
 
 
+@_cached_reference_templates
 def frontend_design_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_frontend_design_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _frontend_design_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "frontend",
-            "references/component-registry-adoption.md",
-            _component_registry_adoption_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/chart-styling.md",
-            _chart_styling_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/forms-and-input.md",
-            _forms_and_input_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/mobile-density-gate.md",
-            mobile_density_gate_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/editorial-layout.md",
-            editorial_layout_reference(),
-        ),
+    return _reference_templates(
+        "frontend",
+        ("references/component-registry-adoption.md", _component_registry_adoption_reference()),
+        ("references/chart-styling.md", _chart_styling_reference()),
+        ("references/forms-and-input.md", _forms_and_input_reference()),
+        ("references/mobile-density-gate.md", mobile_density_gate_reference()),
+        ("references/editorial-layout.md", editorial_layout_reference()),
     )
 
 
@@ -14481,19 +14142,9 @@ the supported modes and applicable loading, no-data, and error states.
 """
 
 
+@_cached_reference_templates
 def rendered_scene_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_rendered_scene_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _rendered_scene_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "frontend",
-            "references/rendered-scene-craft.md",
-            _rendered_scene_craft_reference(),
-        ),
-    )
+    return _reference_templates("frontend", ("references/rendered-scene-craft.md", _rendered_scene_craft_reference()))
 
 
 def _rendered_scene_craft_reference() -> str:
@@ -14573,19 +14224,9 @@ captures from the target revision.
 """
 
 
+@_cached_reference_templates
 def playable_check_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_playable_check_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _playable_check_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "visual-qa",
-            "references/playable-check.md",
-            _playable_check_reference(),
-        ),
-    )
+    return _reference_templates("visual-qa", ("references/playable-check.md", _playable_check_reference()))
 
 
 def _playable_check_reference() -> str:
@@ -14638,38 +14279,15 @@ whose capture paths exist from the target revision; the rest stay
 """
 
 
+@_cached_reference_templates
 def apple_design_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_apple_design_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _apple_design_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "apple-design",
-            "references/platform-foundations.md",
-            _apple_platform_foundations_reference(),
-        ),
-        SkillReferenceTemplate(
-            "apple-design",
-            "references/materials-and-accessibility.md",
-            _apple_materials_and_accessibility_reference(),
-        ),
-        SkillReferenceTemplate(
-            "apple-design",
-            "references/product-visual-production.md",
-            _apple_product_visual_production_reference(),
-        ),
-        SkillReferenceTemplate(
-            "apple-design",
-            "references/web-production-libraries.md",
-            _apple_web_production_libraries_reference(),
-        ),
-        SkillReferenceTemplate(
-            "apple-design",
-            "references/review-playbook.md",
-            _apple_review_playbook_reference(),
-        ),
+    return _reference_templates(
+        "apple-design",
+        ("references/platform-foundations.md", _apple_platform_foundations_reference()),
+        ("references/materials-and-accessibility.md", _apple_materials_and_accessibility_reference()),
+        ("references/product-visual-production.md", _apple_product_visual_production_reference()),
+        ("references/web-production-libraries.md", _apple_web_production_libraries_reference()),
+        ("references/review-playbook.md", _apple_review_playbook_reference()),
     )
 
 
@@ -15334,19 +14952,9 @@ read as references; the wording here is OMH's own.
 """
 
 
+@_cached_reference_templates
 def award_judging_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_award_judging_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _award_judging_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "visual-qa",
-            "references/award-judging-model.md",
-            _award_judging_model_reference(),
-        ),
-    )
+    return _reference_templates("visual-qa", ("references/award-judging-model.md", _award_judging_model_reference()))
 
 
 def _award_judging_model_reference() -> str:
@@ -16276,18 +15884,11 @@ indices or timestamps are prepared claims, not observed evidence.
 # --- live repository state, or a status line (cache-placement rule).
 
 
+@_cached_reference_templates
 def requirement_coverage_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_requirement_coverage_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _requirement_coverage_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "verification-gate",
-            "references/requirement-coverage-map.md",
-            _requirement_coverage_map_reference(),
-        ),
+    return _reference_templates(
+        "verification-gate",
+        ("references/requirement-coverage-map.md", _requirement_coverage_map_reference()),
     )
 
 
@@ -16414,19 +16015,9 @@ missing measurement.
 """
 
 
+@_cached_reference_templates
 def deep_interview_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_deep_interview_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _deep_interview_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "deep-interview",
-            "references/ambiguity-taxonomy.md",
-            _ambiguity_taxonomy_reference(),
-        ),
-    )
+    return _reference_templates("deep-interview", ("references/ambiguity-taxonomy.md", _ambiguity_taxonomy_reference()))
 
 
 def _ambiguity_taxonomy_reference() -> str:
@@ -16541,19 +16132,9 @@ assumption marked `unconfirmed`, and stop.
 """
 
 
+@_cached_reference_templates
 def file_ownership_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_file_ownership_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _file_ownership_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "ultrawork",
-            "references/file-ownership-manifest.md",
-            _file_ownership_manifest_reference(),
-        ),
-    )
+    return _reference_templates("ultrawork", ("references/file-ownership-manifest.md", _file_ownership_manifest_reference()))
 
 
 def _file_ownership_manifest_reference() -> str:
@@ -16669,19 +16250,9 @@ reads as one of them.
 """
 
 
+@_cached_reference_templates
 def review_lens_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_review_lens_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _review_lens_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "code-review",
-            "references/review-lenses.md",
-            _review_lenses_reference(),
-        ),
-    )
+    return _reference_templates("code-review", ("references/review-lenses.md", _review_lenses_reference()))
 
 
 def _review_lenses_reference() -> str:
@@ -16785,18 +16356,11 @@ nothing returns nothing, and reports it.
 """
 
 
+@_cached_reference_templates
 def requirements_quality_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_requirements_quality_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _requirements_quality_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "todo-checklist",
-            "references/requirements-quality-checklist.md",
-            _requirements_quality_checklist_reference(),
-        ),
+    return _reference_templates(
+        "todo-checklist",
+        ("references/requirements-quality-checklist.md", _requirements_quality_checklist_reference()),
     )
 
 
@@ -16894,19 +16458,9 @@ the requirements are fit to build from. It says nothing at all about the build.
 """
 
 
+@_cached_reference_templates
 def prose_lexicon_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_prose_lexicon_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _prose_lexicon_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "ai-slop-cleaner",
-            "references/prose-lexicon.md",
-            _prose_lexicon_reference(),
-        ),
-    )
+    return _reference_templates("ai-slop-cleaner", ("references/prose-lexicon.md", _prose_lexicon_reference()))
 
 
 def _prose_lexicon_reference() -> str:
@@ -16994,19 +16548,9 @@ a correct document into a confident wrong one.
 """
 
 
+@_cached_reference_templates
 def plan_constitution_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_plan_constitution_reference_templates_cached())
-
-
-@lru_cache(maxsize=1)
-def _plan_constitution_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
-    return (
-        SkillReferenceTemplate(
-            "plan",
-            "references/project-constitution.md",
-            _project_constitution_reference(),
-        ),
-    )
+    return _reference_templates("plan", ("references/project-constitution.md", _project_constitution_reference()))
 
 
 def _project_constitution_reference() -> str:
@@ -17152,10 +16696,11 @@ What stays with `ask`:
 
 
 def decision_prototype_reference_templates() -> list[SkillReferenceTemplate]:
-    return [
-        SkillReferenceTemplate("decision-prototype", "references/spike-composition.md", _spike_composition_reference()),
-        SkillReferenceTemplate("decision-prototype", "references/artifact-shapes.md", _decision_prototype_artifact_shapes_reference()),
-    ]
+    return _reference_templates(
+        "decision-prototype",
+        ("references/spike-composition.md", _spike_composition_reference()),
+        ("references/artifact-shapes.md", _decision_prototype_artifact_shapes_reference()),
+    )
 
 
 def _decision_prototype_artifact_shapes_reference() -> str:

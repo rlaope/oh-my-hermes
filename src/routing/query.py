@@ -9,8 +9,8 @@ re-deriving the chain at its call site:
    regions removed. `has_strong_named_catalog_owner` reads it for the
    negated-name check.
 3. `scrubbed` -- `scrub_diagnostic_status_text(executable)`: diagnostic status
-   lines removed. The scorer passes it to `explicit_skill_invocation` and to
-   `_score_definition` as `routing_query`.
+   lines removed. The scorer reads it for explicit invocations, negated
+   skill names and path matches.
 4. `routing_text` -- `prepare_routing_text(_strip_path_like_fragments(scrubbed))`:
    path-like fragments neutralized, then locale aliases applied.
 5. `normalized` -- `normalized_phrase(routing_text.scoring_text)`: what every

@@ -57,7 +57,7 @@ from .skill_eval_cues import (
 )
 from .path_signal import PATH_GLOB_SCORE, matching_path_glob, path_mentions
 from .query import RoutingQuery
-from ..plugin_bundle.omh.hermes_session_commands import LOOP_TIMER_NONE
+from ..plugin_bundle.omh.hermes_session_commands import LOOP_TIMER_NONE as LOOP_TIMER_NONE
 from .policy import (
     RETIRED_SKILL_TARGETS,
     appearance_edit_request,
@@ -284,36 +284,40 @@ _RISKY_REFACTOR_FOLLOWUP_GUIDANCE_PREFIX = (
     "Treat this as a follow-up only after an accepted reviewed plan; do not present cleanup "
     "as the first action for risk-marked refactoring language. "
 )
+
+
+def _normalized_phrases(*phrases: str) -> tuple[str, ...]:
+    """Fold each trigger once at import while retaining phrase order and duplicates."""
+    return tuple(map(normalized_phrase, phrases))
+
+
 # Complete phrases that mean the adversarial round explicitly. Without the
 # direct match these lose to `plan`, which scores 18 on any sentence containing
 # the word: "adversarial planning for the redis migration" gave `plan` +5 name,
 # +2 phase, +3 trigger token and +6 metadata against this workflow's +6 phrase.
 # The boost is sized above that band and below the guard rules', so an explicit
 # adversarial request wins while a bare planning request is untouched.
-_ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "adversarial-consensus",
-        "adversarial consensus",
-        "adversarial planning",
-        "adversarial plan review",
-        "red team this plan",
-        "red-team this plan",
-        "red team the proposal",
-        "red-team the proposal",
-        "multi-perspective review",
-        "multiple perspectives",
-        "independent perspectives",
-        "attack this proposal",
-        "poke holes in this",
-        "hyperplan",
-        "적대적 검토",
-        "다관점 검토",
-        "여러 관점에서 검토",
-        "레드팀 검토",
-        "이 계획 반박",
-        "허점 찾아",
-    )
+_ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES = _normalized_phrases(
+    "adversarial-consensus",
+    "adversarial consensus",
+    "adversarial planning",
+    "adversarial plan review",
+    "red team this plan",
+    "red-team this plan",
+    "red team the proposal",
+    "red-team the proposal",
+    "multi-perspective review",
+    "multiple perspectives",
+    "independent perspectives",
+    "attack this proposal",
+    "poke holes in this",
+    "hyperplan",
+    "적대적 검토",
+    "다관점 검토",
+    "여러 관점에서 검토",
+    "레드팀 검토",
+    "이 계획 반박",
+    "허점 찾아",
 )
 # Complete phrases that mean building an LLM feature, not discussing one. The
 # workflow's own tokens are held back by `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS`
@@ -342,20 +346,17 @@ _ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES = tuple(
 # `todo` and `checklist` are deliberately absent: boosted, they would take "add
 # a TODO comment" and "make a checklist of the files you changed" back again,
 # which is what the token guard exists to prevent.
-_TODO_CHECKLIST_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "todo-checklist",
-        "$todo",
-        "plan checklist",
-        "todo checklist",
-        "phase checklist",
-        "declare a plan checklist",
-        "declare the plan todo",
-        "show the plan todo",
-        "clear the plan todo",
-        "plan todo",
-    )
+_TODO_CHECKLIST_EXPLICIT_PHRASES = _normalized_phrases(
+    "todo-checklist",
+    "$todo",
+    "plan checklist",
+    "todo checklist",
+    "phase checklist",
+    "declare a plan checklist",
+    "declare the plan todo",
+    "show the plan todo",
+    "clear the plan todo",
+    "plan todo",
 )
 
 # Match the entire original turn. A phrase also hits "close the story book",
@@ -392,28 +393,25 @@ _WHOLE_REQUEST_TRIGGERS: dict[str, frozenset[str]] = {
 # already dropped this skill for a sentence in which none of the words beside
 # them is code. "race condition" is not: "watch out for the race condition in
 # this handler" is a warning, not a request, and stays a clarify.
-_APP_DEBUGGING_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "app-debugging",
-        "application debugging",
-        "root cause",
-        "root-cause",
-        "flaky test",
-        "flaky tests",
-        "test is flaky",
-        "intermittent test failure",
-        "fails intermittently",
-        "fails one run in",
-        "passes locally but fails in ci",
-        "heisenbug",
-        "bug disappears",
-        "disappears when i add a print",
-        "lost update",
-        "update is lost",
-        "wrong return value",
-        "returns the wrong value",
-    )
+_APP_DEBUGGING_EXPLICIT_PHRASES = _normalized_phrases(
+    "app-debugging",
+    "application debugging",
+    "root cause",
+    "root-cause",
+    "flaky test",
+    "flaky tests",
+    "test is flaky",
+    "intermittent test failure",
+    "fails intermittently",
+    "fails one run in",
+    "passes locally but fails in ci",
+    "heisenbug",
+    "bug disappears",
+    "disappears when i add a print",
+    "lost update",
+    "update is lost",
+    "wrong return value",
+    "returns the wrong value",
 )
 
 # `relational-db` holds back every token its phrases are built from, which
@@ -425,37 +423,34 @@ _APP_DEBUGGING_EXPLICIT_PHRASES = tuple(
 # ("what index", "alter table", "took a lock", "need to shard", "partition the
 # table") are safe to boost because `EVERYDAY_SENSE_PHRASES` has already
 # dropped this skill when no database word stands beside them.
-_RELATIONAL_DB_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "relational-db",
-        "online migration",
-        "migration for a large table",
-        "lock-safe ddl",
-        "alter table",
-        "took a lock",
-        "table lock",
-        "lock during deploy",
-        "create index concurrently",
-        "which index",
-        "what index",
-        "missing index",
-        "seq scan",
-        "seq-scans",
-        "sequential scan",
-        "explain analyze",
-        "n+1",
-        "n+1 query",
-        "n+1 queries",
-        "need to shard",
-        "shard the database",
-        "database sharding",
-        "table partitioning",
-        "partition the table",
-        "index bloat",
-        "postgres lock",
-        "mysql online ddl",
-    )
+_RELATIONAL_DB_EXPLICIT_PHRASES = _normalized_phrases(
+    "relational-db",
+    "online migration",
+    "migration for a large table",
+    "lock-safe ddl",
+    "alter table",
+    "took a lock",
+    "table lock",
+    "lock during deploy",
+    "create index concurrently",
+    "which index",
+    "what index",
+    "missing index",
+    "seq scan",
+    "seq-scans",
+    "sequential scan",
+    "explain analyze",
+    "n+1",
+    "n+1 query",
+    "n+1 queries",
+    "need to shard",
+    "shard the database",
+    "database sharding",
+    "table partitioning",
+    "partition the table",
+    "index bloat",
+    "postgres lock",
+    "mysql online ddl",
 )
 
 # `release-cut` holds back every token its phrases are built from, which left
@@ -466,32 +461,29 @@ _RELATIONAL_DB_EXPLICIT_PHRASES = tuple(
 # phrases that are also ordinary English ("cut a release", "release
 # candidate") are safe to boost because `EVERYDAY_SENSE_PHRASES` has already
 # dropped this skill when no word of shipping software stands beside them.
-_RELEASE_CUT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "release-cut",
-        "release cut",
-        "cut a release",
-        "cut the release",
-        "cut a new release",
-        "tag a release",
-        "tag the release",
-        "release candidate",
-        "version the release",
-        "semver bump",
-        "roll back the last deploy",
-        "roll back the deploy",
-        "roll back the release",
-        "roll back to the previous version",
-        "rollback trigger",
-        "rollback command",
-        "canary release",
-        "canary deploy",
-        "set up a canary",
-        "staged rollout",
-        "progressive rollout",
-        "percentage rollout",
-    )
+_RELEASE_CUT_EXPLICIT_PHRASES = _normalized_phrases(
+    "release-cut",
+    "release cut",
+    "cut a release",
+    "cut the release",
+    "cut a new release",
+    "tag a release",
+    "tag the release",
+    "release candidate",
+    "version the release",
+    "semver bump",
+    "roll back the last deploy",
+    "roll back the deploy",
+    "roll back the release",
+    "roll back to the previous version",
+    "rollback trigger",
+    "rollback command",
+    "canary release",
+    "canary deploy",
+    "set up a canary",
+    "staged rollout",
+    "progressive rollout",
+    "percentage rollout",
 )
 
 # `agent-instructions` holds back every token its phrases are built from.
@@ -504,10 +496,7 @@ _RELEASE_CUT_EXPLICIT_PHRASES = tuple(
 # "harness"), so only complete phrases score. The shared ones are also said of a
 # person's ability and reach here only alone or beside a word of agent skills
 # (`EVERYDAY_SENSE_PHRASES`); the Korean ones pass `skill_eval_korean_match`.
-_SKILL_EVAL_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (*SKILL_EVAL_JOB_PHRASES, *SKILL_EVAL_SHARED_PHRASES)
-)
+_SKILL_EVAL_EXPLICIT_PHRASES = _normalized_phrases(*SKILL_EVAL_JOB_PHRASES, *SKILL_EVAL_SHARED_PHRASES)
 
 # `heretic` names a training-free edit of a model's behavior. Every everyday
 # token its phrases are built from is held back, so only these complete phrases
@@ -515,35 +504,29 @@ _SKILL_EVAL_EXPLICIT_PHRASES = tuple(
 # also said of a page, an email or a person; the everyday-sense check withdraws
 # them before this runs unless they come alone or beside a word of model
 # weights. The Korean phrases pass `heretic_korean_match`.
-_HERETIC_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        *HERETIC_SHARED_PHRASES,
-        "abliteration",
-        "abliterate",
-        "abliterating",
-        "directional ablation",
-        "refusal suppression",
-        "refusal direction",
-        "training-free steering",
-        "model steering",
-    )
+_HERETIC_EXPLICIT_PHRASES = _normalized_phrases(
+    *HERETIC_SHARED_PHRASES,
+    "abliteration",
+    "abliterate",
+    "abliterating",
+    "directional ablation",
+    "refusal suppression",
+    "refusal direction",
+    "training-free steering",
+    "model steering",
 )
 
-_AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "agent-instructions",
-        "agent instruction file",
-        "agent instructions file",
-        "instructions file for agents",
-        *(
-            f"{verb} {article}{name}"
-            for verb in ("set up", "update", "write", "create", "refresh", "maintain", "rewrite")
-            for article in ("", "an ", "a ", "our ", "the ", "my ")
-            for name in ("agents.md", "claude.md", "gemini.md", ".cursorrules", "cursor rules", "copilot-instructions.md")
-        ),
-    )
+_AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = _normalized_phrases(
+    "agent-instructions",
+    "agent instruction file",
+    "agent instructions file",
+    "instructions file for agents",
+    *(
+        f"{verb} {article}{name}"
+        for verb in ("set up", "update", "write", "create", "refresh", "maintain", "rewrite")
+        for article in ("", "an ", "a ", "our ", "the ", "my ")
+        for name in ("agents.md", "claude.md", "gemini.md", ".cursorrules", "cursor rules", "copilot-instructions.md")
+    ),
 )
 
 # `model-finetuning` holds back every everyday token its phrases are built from.
@@ -551,35 +534,32 @@ _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = tuple(
 # "sft", "dpo" or "lora" is not: people fine-tune an email or a workout, a DPO
 # is a data protection officer, and LoRa is a radio; those route here only
 # beside a word of model training (`EVERYDAY_SENSE_PHRASES`).
-_MODEL_FINETUNING_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "model-finetuning",
-        "model finetuning",
-        "model fine-tuning",
-        "fine-tune a model",
-        "fine-tune the model",
-        "fine tune a model",
-        "fine tune the model",
-        "fine-tuning a model",
-        "fine-tuning the model",
-        "fine-tuned model",
-        "fine-tuned checkpoint",
-        "supervised fine-tuning",
-        "direct preference optimization",
-        "lora adapter",
-        "qlora",
-        "rlvr",
-        "untuned baseline",
-        # Two method names side by side name the method choice itself; one of
-        # them alone is weak evidence and a DPO is also an officer.
-        "sft vs dpo",
-        "sft or dpo",
-        "sft and dpo",
-        "sft then dpo",
-        "dpo vs sft",
-        "dpo or sft",
-    )
+_MODEL_FINETUNING_EXPLICIT_PHRASES = _normalized_phrases(
+    "model-finetuning",
+    "model finetuning",
+    "model fine-tuning",
+    "fine-tune a model",
+    "fine-tune the model",
+    "fine tune a model",
+    "fine tune the model",
+    "fine-tuning a model",
+    "fine-tuning the model",
+    "fine-tuned model",
+    "fine-tuned checkpoint",
+    "supervised fine-tuning",
+    "direct preference optimization",
+    "lora adapter",
+    "qlora",
+    "rlvr",
+    "untuned baseline",
+    # Two method names side by side name the method choice itself; one of
+    # them alone is weak evidence and a DPO is also an officer.
+    "sft vs dpo",
+    "sft or dpo",
+    "sft and dpo",
+    "sft then dpo",
+    "dpo vs sft",
+    "dpo or sft",
 )
 
 # `model-compression` holds back every everyday token its phrases are built
@@ -590,46 +570,43 @@ _MODEL_FINETUNING_EXPLICIT_PHRASES = tuple(
 # method verb on "the model" is listed too; it reaches scoring only beside a
 # word of model weights or on its own (`EVERYDAY_SENSE_PHRASES`), because a 3D
 # asset or a business model is compressed and distilled as well.
-_MODEL_COMPRESSION_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "model-compression",
-        *MODEL_COMPRESSION_SHARED_PHRASES,
-        *(
-            f"{verb} {family}"
-            for verb in ("quantize", "quantise", "quantizing", "prune", "pruning", "distill", "distil", "distilling")
-            for family in ("llama", "qwen", "deepseek", "gpt-oss")
-        ),
-        *(f"convert {target} to gguf" for target in ("it", "this model", "the model", "our model", "my model")),
-        "quantization-aware training",
-        "quantization aware training",
-        "model quantization",
-        "weight quantization",
-        "llm quantization",
-        "llm compression",
-        "int4 quantization",
-        "int8 quantization",
-        "fp8 quantization",
-        "bitsandbytes quantization",
-        "model pruning",
-        "2:4 sparsity",
-        "model distillation",
-        "smaller student model",
-        "gptq",
-        "awq",
-        "sparsegpt",
-        "llm-compressor",
-        "llmcompressor",
-        "llama-quantize",
-        "모델 양자화",
-        "모델을 양자화",
-        "모델 증류",
-        "모델을 증류",
-        "모델 프루닝",
-        "모델을 프루닝",
-        "모델 가지치기",
-        "양자화 인식 학습",
-    )
+_MODEL_COMPRESSION_EXPLICIT_PHRASES = _normalized_phrases(
+    "model-compression",
+    *MODEL_COMPRESSION_SHARED_PHRASES,
+    *(
+        f"{verb} {family}"
+        for verb in ("quantize", "quantise", "quantizing", "prune", "pruning", "distill", "distil", "distilling")
+        for family in ("llama", "qwen", "deepseek", "gpt-oss")
+    ),
+    *(f"convert {target} to gguf" for target in ("it", "this model", "the model", "our model", "my model")),
+    "quantization-aware training",
+    "quantization aware training",
+    "model quantization",
+    "weight quantization",
+    "llm quantization",
+    "llm compression",
+    "int4 quantization",
+    "int8 quantization",
+    "fp8 quantization",
+    "bitsandbytes quantization",
+    "model pruning",
+    "2:4 sparsity",
+    "model distillation",
+    "smaller student model",
+    "gptq",
+    "awq",
+    "sparsegpt",
+    "llm-compressor",
+    "llmcompressor",
+    "llama-quantize",
+    "모델 양자화",
+    "모델을 양자화",
+    "모델 증류",
+    "모델을 증류",
+    "모델 프루닝",
+    "모델을 프루닝",
+    "모델 가지치기",
+    "양자화 인식 학습",
 )
 # Korean phrases a game asset, a team's know-how, a photo or distilled water
 # share ("3D 모델 경량화", "노하우를 지식 증류", "색상 양자화", "증류수"). They
@@ -669,33 +646,30 @@ _MODEL_COMPRESSION_DISTILL_TOKENS = frozenset({"distill", "distil", "distilling"
 # snacking, a factory tests quality control, and a bridge has a material
 # weakness; those route here only beside a word of auditing
 # (`EVERYDAY_SENSE_PHRASES`).
-_INTERNAL_AUDIT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "internal-audit",
-        "internal audit",
-        "internal control audit",
-        "test of controls",
-        "tests of controls",
-        "sox 404",
-        "sox testing",
-        "sox control",
-        "icfr",
-        "itgc",
-        "itgcs",
-        "significant deficiency",
-        "control deficiency",
-        "deficiency severity",
-        "reperform",
-        "reperform the control",
-        "reperformance",
-        "re-performance",
-        "audit sampling",
-        "attribute sampling",
-        "audit evidence",
-        "audit workpaper",
-        "segregation of duties",
-    )
+_INTERNAL_AUDIT_EXPLICIT_PHRASES = _normalized_phrases(
+    "internal-audit",
+    "internal audit",
+    "internal control audit",
+    "test of controls",
+    "tests of controls",
+    "sox 404",
+    "sox testing",
+    "sox control",
+    "icfr",
+    "itgc",
+    "itgcs",
+    "significant deficiency",
+    "control deficiency",
+    "deficiency severity",
+    "reperform",
+    "reperform the control",
+    "reperformance",
+    "re-performance",
+    "audit sampling",
+    "attribute sampling",
+    "audit evidence",
+    "audit workpaper",
+    "segregation of duties",
 )
 
 
@@ -705,38 +679,35 @@ _INTERNAL_AUDIT_EXPLICIT_PHRASES = tuple(
 # and a password prompt all say them; those route here only beside a word of
 # release work (`EVERYDAY_SENSE_PHRASES`). "app store review" is not boosted:
 # a user leaves an app store review.
-_MOBILE_RELEASE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "mobile-release",
-        "mobile release",
-        "mobile app release",
-        "ios release",
-        "android release",
-        "app store release",
-        "app store submission",
-        "submit to the app store",
-        "app store connect",
-        "testflight",
-        "play store release",
-        "play store rollout",
-        "play store staged rollout",
-        "google play rollout",
-        "play console",
-        "internal testing track",
-        "closed testing track",
-        "phased release",
-        "provisioning profile",
-        "provisioning profiles",
-        "distribution certificate",
-        "play app signing",
-        "android keystore",
-        "upload keystore",
-        "privacy manifest",
-        "data safety form",
-        "required reason api",
-        "required reason apis",
-    )
+_MOBILE_RELEASE_EXPLICIT_PHRASES = _normalized_phrases(
+    "mobile-release",
+    "mobile release",
+    "mobile app release",
+    "ios release",
+    "android release",
+    "app store release",
+    "app store submission",
+    "submit to the app store",
+    "app store connect",
+    "testflight",
+    "play store release",
+    "play store rollout",
+    "play store staged rollout",
+    "google play rollout",
+    "play console",
+    "internal testing track",
+    "closed testing track",
+    "phased release",
+    "provisioning profile",
+    "provisioning profiles",
+    "distribution certificate",
+    "play app signing",
+    "android keystore",
+    "upload keystore",
+    "privacy manifest",
+    "data safety form",
+    "required reason api",
+    "required reason apis",
 )
 
 # `terminal-theme` holds back every token its phrases are built from, which left
@@ -745,21 +716,18 @@ _MOBILE_RELEASE_EXPLICIT_PHRASES = tuple(
 # safe to boost because `everyday_sense_phrase_unanchored` has already dropped
 # this skill when no word that makes or shows a look stands beside them, or when
 # the message asks for something else (`terminal_theme_other_sense`).
-_TERMINAL_THEME_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "terminal-theme",
-        "terminal theme",
-        "omher theme",
-        "terminal background",
-        "terminal wallpaper",
-        "terminal colour scheme",
-        "terminal color scheme",
-        "make my terminal feel like",
-        "make my terminal look like",
-        "theme for my terminal",
-        "theme my terminal",
-    )
+_TERMINAL_THEME_EXPLICIT_PHRASES = _normalized_phrases(
+    "terminal-theme",
+    "terminal theme",
+    "omher theme",
+    "terminal background",
+    "terminal wallpaper",
+    "terminal colour scheme",
+    "terminal color scheme",
+    "make my terminal feel like",
+    "make my terminal look like",
+    "theme for my terminal",
+    "theme my terminal",
 )
 
 # `data-pipelines` holds back every everyday token its phrases are built from.
@@ -767,33 +735,30 @@ _TERMINAL_THEME_EXPLICIT_PHRASES = tuple(
 # "lineage" or "duplicate events" is not: a team backfills a position, a family
 # has a lineage, and a calendar has duplicate events; those phrases route here
 # only beside a word of data engineering (`EVERYDAY_SENSE_PHRASES`).
-_DATA_PIPELINES_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "data-pipelines",
-        "data pipeline",
-        "data pipelines",
-        "etl pipeline",
-        "etl job",
-        "etl backfill",
-        "airflow dag",
-        "airflow etl",
-        "airflow backfill",
-        "dbt model",
-        "spark job",
-        "kafka topic",
-        "kafka events",
-        "kafka consumer",
-        "data backfill",
-        "replay events",
-        "replay the events",
-        "event replay",
-        "exactly-once",
-        "data lineage",
-        "data quality check",
-        "schema evolution",
-        "late arriving data",
-    )
+_DATA_PIPELINES_EXPLICIT_PHRASES = _normalized_phrases(
+    "data-pipelines",
+    "data pipeline",
+    "data pipelines",
+    "etl pipeline",
+    "etl job",
+    "etl backfill",
+    "airflow dag",
+    "airflow etl",
+    "airflow backfill",
+    "dbt model",
+    "spark job",
+    "kafka topic",
+    "kafka events",
+    "kafka consumer",
+    "data backfill",
+    "replay events",
+    "replay the events",
+    "event replay",
+    "exactly-once",
+    "data lineage",
+    "data quality check",
+    "schema evolution",
+    "late arriving data",
 )
 
 # `iac-change` holds back every everyday token its phrases are built from.
@@ -805,35 +770,32 @@ _DATA_PIPELINES_EXPLICIT_PHRASES = tuple(
 # stays a clarification. "helm chart" is safe to boost because
 # `EVERYDAY_SENSE_PHRASES` has already dropped this skill when no word of
 # infrastructure stands beside it.
-_IAC_CHANGE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "iac-change",
-        "iac change",
-        "infrastructure as code",
-        "infrastructure-as-code",
-        "terraform plan",
-        "terraform apply",
-        "terraform state",
-        "terraform drift",
-        "terraform module",
-        "terraform change",
-        "tofu plan",
-        "pulumi preview",
-        "pulumi up",
-        "cloudformation change set",
-        "helm diff",
-        "helm chart",
-        "helm chart change",
-        "kubectl apply",
-        "kubectl diff",
-        "kubernetes manifest",
-        "kubernetes manifests",
-        "k8s manifest",
-        "k8s manifests",
-        "staged apply",
-        "stage the apply",
-    )
+_IAC_CHANGE_EXPLICIT_PHRASES = _normalized_phrases(
+    "iac-change",
+    "iac change",
+    "infrastructure as code",
+    "infrastructure-as-code",
+    "terraform plan",
+    "terraform apply",
+    "terraform state",
+    "terraform drift",
+    "terraform module",
+    "terraform change",
+    "tofu plan",
+    "pulumi preview",
+    "pulumi up",
+    "cloudformation change set",
+    "helm diff",
+    "helm chart",
+    "helm chart change",
+    "kubectl apply",
+    "kubectl diff",
+    "kubernetes manifest",
+    "kubernetes manifests",
+    "k8s manifest",
+    "k8s manifests",
+    "staged apply",
+    "stage the apply",
 )
 
 # `security-event-response` holds back every token its phrases are built from,
@@ -845,37 +807,34 @@ _IAC_CHANGE_EXPLICIT_PHRASES = tuple(
 # ("security advisory", "leaked secret") are safe to boost because
 # `EVERYDAY_SENSE_PHRASES` has already dropped this skill when no word of code
 # stands beside them.
-_SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "security-event-response",
-        "security event response",
-        "triage this cve",
-        "cve in our dependency",
-        "cve in a dependency",
-        "security advisory",
-        "dependabot alert",
-        "dependabot security",
-        "vulnerable dependency",
-        "vulnerability in our dependency",
-        "npm audit",
-        "committed a secret",
-        "committed an api key",
-        "leaked secret",
-        "leaked a secret",
-        "leaked credential",
-        "leaked api key",
-        "leaked an api key",
-        "leaked aws key",
-        "leaked an aws key",
-        "secret in git history",
-        "secret in the history",
-        "dependency license",
-        "dependency's license",
-        "license compatibility",
-        "gpl dependency",
-        "agpl dependency",
-    )
+_SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES = _normalized_phrases(
+    "security-event-response",
+    "security event response",
+    "triage this cve",
+    "cve in our dependency",
+    "cve in a dependency",
+    "security advisory",
+    "dependabot alert",
+    "dependabot security",
+    "vulnerable dependency",
+    "vulnerability in our dependency",
+    "npm audit",
+    "committed a secret",
+    "committed an api key",
+    "leaked secret",
+    "leaked a secret",
+    "leaked credential",
+    "leaked api key",
+    "leaked an api key",
+    "leaked aws key",
+    "leaked an aws key",
+    "secret in git history",
+    "secret in the history",
+    "dependency license",
+    "dependency's license",
+    "license compatibility",
+    "gpl dependency",
+    "agpl dependency",
 )
 
 # `git-workflow` holds back every token its phrases are built from, which left
@@ -885,39 +844,36 @@ _SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES = tuple(
 # English ("resolve the conflict", "force push", "cherry-pick", "bisect",
 # "rewrite history") are safe to boost because `EVERYDAY_SENSE_PHRASES` has
 # already dropped this skill when no git word stands beside them.
-_GIT_WORKFLOW_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "git-workflow",
-        "git workflow",
-        "merge conflict",
-        "merge conflicts",
-        "rebase conflict",
-        "conflict markers",
-        "resolve the conflict",
-        "resolve this conflict",
-        "git bisect",
-        "bisect",
-        "which commit broke",
-        "find the commit that broke",
-        "rewrite history",
-        "rewrite the history",
-        "branch history",
-        "branch's history",
-        "interactive rebase",
-        "squash commits",
-        "squash the commits",
-        "force push",
-        "force-push",
-        "force-with-lease",
-        "git reset",
-        "lost commit",
-        "cherry-pick",
-        "stacked prs",
-        "stacked branches",
-        "rebase the stack",
-        "detached head",
-    )
+_GIT_WORKFLOW_EXPLICIT_PHRASES = _normalized_phrases(
+    "git-workflow",
+    "git workflow",
+    "merge conflict",
+    "merge conflicts",
+    "rebase conflict",
+    "conflict markers",
+    "resolve the conflict",
+    "resolve this conflict",
+    "git bisect",
+    "bisect",
+    "which commit broke",
+    "find the commit that broke",
+    "rewrite history",
+    "rewrite the history",
+    "branch history",
+    "branch's history",
+    "interactive rebase",
+    "squash commits",
+    "squash the commits",
+    "force push",
+    "force-push",
+    "force-with-lease",
+    "git reset",
+    "lost commit",
+    "cherry-pick",
+    "stacked prs",
+    "stacked branches",
+    "rebase the stack",
+    "detached head",
 )
 
 # `commit-pr-authoring` holds back every token of its phrases, which leaves a
@@ -926,44 +882,38 @@ _GIT_WORKFLOW_EXPLICIT_PHRASES = tuple(
 # passed". Listed are the phrases that name the text being written. The PR
 # phrases are safe to boost because `EVERYDAY_SENSE_PHRASES` has already
 # dropped this skill when nothing beside them is code.
-_COMMIT_PR_AUTHORING_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "commit-pr-authoring",
-        "commit message",
-        "commit messages",
-        "squash message",
-        "pr body",
-        "pr description",
-        "pull request body",
-        "pull request description",
-        "pr template",
-    )
+_COMMIT_PR_AUTHORING_EXPLICIT_PHRASES = _normalized_phrases(
+    "commit-pr-authoring",
+    "commit message",
+    "commit messages",
+    "squash message",
+    "pr body",
+    "pr description",
+    "pull request body",
+    "pull request description",
+    "pr template",
 )
 
-_LLM_APP_DEV_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "llm-app-dev",
-        "llm app development",
-        "llm application development",
-        "build an llm app",
-        "build an llm feature",
-        "llm feature development",
-        "build a rag pipeline",
-        "retrieval augmented generation",
-        "structured output schema",
-        "json schema output",
-        "prompt versioning",
-        "llm eval suite",
-        "llm 앱 개발",
-        "llm 애플리케이션 개발",
-        "llm 기능 개발",
-        "rag 파이프라인 구축",
-        "구조화된 출력 스키마",
-        "프롬프트 버전 관리",
-        "llm 평가셋",
-    )
+_LLM_APP_DEV_EXPLICIT_PHRASES = _normalized_phrases(
+    "llm-app-dev",
+    "llm app development",
+    "llm application development",
+    "build an llm app",
+    "build an llm feature",
+    "llm feature development",
+    "build a rag pipeline",
+    "retrieval augmented generation",
+    "structured output schema",
+    "json schema output",
+    "prompt versioning",
+    "llm eval suite",
+    "llm 앱 개발",
+    "llm 애플리케이션 개발",
+    "llm 기능 개발",
+    "rag 파이프라인 구축",
+    "구조화된 출력 스키마",
+    "프롬프트 버전 관리",
+    "llm 평가셋",
 )
 # A public board is a publication destination. The OMH agent board and the
 # coding status board are coordination surfaces that happen to share the word,
@@ -979,17 +929,14 @@ _LLM_APP_DEV_EXPLICIT_PHRASES = tuple(
 # packs the way every other non-English phrase does, and no pack carries this
 # intent yet. A non-English public-board request still reaches the workflow
 # through its existing LLM-app-development pack phrases.
-_PUBLIC_BOARD_DESTINATION_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "public board",
-        "public message board",
-        "public bulletin board",
-        "public posting board",
-        "public discussion board",
-        "public forum board",
-        "posting board",
-    )
+_PUBLIC_BOARD_DESTINATION_PHRASES = _normalized_phrases(
+    "public board",
+    "public message board",
+    "public bulletin board",
+    "public posting board",
+    "public discussion board",
+    "public forum board",
+    "posting board",
 )
 _PUBLIC_BOARD_PRODUCT_TERMS = frozenset(
     {
@@ -1001,171 +948,150 @@ _PUBLIC_BOARD_PRODUCT_TERMS = frozenset(
         "llm",
     }
 )
-_FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "failure-signal-audit",
-        "failure signal audit",
-        "silent failure hunter",
-        "silent failure audit",
-        "hidden failure audit",
-        "false green audit",
-        "실패 신호 감사",
-        "실패 신호",
-    )
+_FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES = _normalized_phrases(
+    "failure-signal-audit",
+    "failure signal audit",
+    "silent failure hunter",
+    "silent failure audit",
+    "hidden failure audit",
+    "false green audit",
+    "실패 신호 감사",
+    "실패 신호",
 )
-_ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "accessibility-audit",
-        "accessibility audit",
-        "a11y audit",
-        "a11y architect",
-        "wcag audit",
-        "wcag 2.2",
-        "wcag 2.2 aa",
-        "screen reader",
-        "keyboard navigation",
-        "focus order",
-        "focus trap",
-        "target size",
-        "touch target",
-        "접근성 감사",
-        "접근성 검토",
-        "접근성 검사",
-        "스크린리더",
-        "키보드 내비게이션",
-        "포커스 순서",
-        "터치 타깃",
-    )
+_ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES = _normalized_phrases(
+    "accessibility-audit",
+    "accessibility audit",
+    "a11y audit",
+    "a11y architect",
+    "wcag audit",
+    "wcag 2.2",
+    "wcag 2.2 aa",
+    "screen reader",
+    "keyboard navigation",
+    "focus order",
+    "focus trap",
+    "target size",
+    "touch target",
+    "접근성 감사",
+    "접근성 검토",
+    "접근성 검사",
+    "스크린리더",
+    "키보드 내비게이션",
+    "포커스 순서",
+    "터치 타깃",
 )
-_BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "build-failure-triage",
-        "build failure triage",
-        "build failure",
-        "build fix",
-        "build failed",
-        "build failing",
-        "compile error",
-        "compilation error",
-        "typecheck failed",
-        "typecheck failure",
-        "type check failed",
-        "tsc failed",
-        "lint failed",
-        "lint failure",
-        "test failed",
-        "test failure",
-        "tests failed",
-        "ci failed",
-        "ci failure",
-        "github actions failed",
-        "pr checks failed",
-        "pr check failure",
-        "dco failed",
-        "dco failure",
-        "pytest failed",
-        "pytest failure",
-        "npm build failed",
-        "cargo build failed",
-        "빌드 실패",
-        "빌드 고쳐",
-        "컴파일 에러",
-        "타입체크 실패",
-        "테스트 실패",
-        "CI 실패",
-        "체크 실패",
-        "DCO 실패",
-    )
+_BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES = _normalized_phrases(
+    "build-failure-triage",
+    "build failure triage",
+    "build failure",
+    "build fix",
+    "build failed",
+    "build failing",
+    "compile error",
+    "compilation error",
+    "typecheck failed",
+    "typecheck failure",
+    "type check failed",
+    "tsc failed",
+    "lint failed",
+    "lint failure",
+    "test failed",
+    "test failure",
+    "tests failed",
+    "ci failed",
+    "ci failure",
+    "github actions failed",
+    "pr checks failed",
+    "pr check failure",
+    "dco failed",
+    "dco failure",
+    "pytest failed",
+    "pytest failure",
+    "npm build failed",
+    "cargo build failed",
+    "빌드 실패",
+    "빌드 고쳐",
+    "컴파일 에러",
+    "타입체크 실패",
+    "테스트 실패",
+    "CI 실패",
+    "체크 실패",
+    "DCO 실패",
 )
-_BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "build-failure-triage",
-        "build failure triage",
-        "triage",
-        "minimal fix",
-        "minimal-fix",
-        "minimal safe fix",
-        "root cause",
-        "root-cause",
-        "diagnose",
-        "classify",
-        "failure log",
-        "log into",
-        "원인",
-        "분류",
-        "최소 수정",
-    )
+_BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES = _normalized_phrases(
+    "build-failure-triage",
+    "build failure triage",
+    "triage",
+    "minimal fix",
+    "minimal-fix",
+    "minimal safe fix",
+    "root cause",
+    "root-cause",
+    "diagnose",
+    "classify",
+    "failure log",
+    "log into",
+    "원인",
+    "분류",
+    "최소 수정",
 )
-_FIXED_OR_PASS_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "fixed",
-        "resolved",
-        "passed",
-        "passing",
-        "green",
-        "now passes",
-        "now passing",
-        "고쳤",
-        "수정 완료",
-        "해결",
-        "통과했",
-        "통과됨",
-        "통과 완료",
-    )
+_FIXED_OR_PASS_PHRASES = _normalized_phrases(
+    "fixed",
+    "resolved",
+    "passed",
+    "passing",
+    "green",
+    "now passes",
+    "now passing",
+    "고쳤",
+    "수정 완료",
+    "해결",
+    "통과했",
+    "통과됨",
+    "통과 완료",
 )
-_VERIFY_OR_MERGE_READY_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "verify",
-        "verification",
-        "verification gate",
-        "verify before merge",
-        "merge readiness",
-        "merge-ready",
-        "ready to merge",
-        "before merge",
-        "evidence matrix",
-        "fresh rerun",
-        "rerun evidence",
-        "검증",
-        "머지 가능",
-        "머지 전",
-    )
+_VERIFY_OR_MERGE_READY_PHRASES = _normalized_phrases(
+    "verify",
+    "verification",
+    "verification gate",
+    "verify before merge",
+    "merge readiness",
+    "merge-ready",
+    "ready to merge",
+    "before merge",
+    "evidence matrix",
+    "fresh rerun",
+    "rerun evidence",
+    "검증",
+    "머지 가능",
+    "머지 전",
 )
-_BUILD_OR_CHECK_CONTEXT_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "build",
-        "compile",
-        "typecheck",
-        "type check",
-        "tsc",
-        "lint",
-        "test",
-        "tests",
-        "pytest",
-        "ci",
-        "github actions",
-        "pr check",
-        "pr checks",
-        "check",
-        "checks",
-        "dco",
-        "failure",
-        "failed",
-        "failing",
-        "빌드",
-        "컴파일",
-        "타입체크",
-        "테스트",
-        "체크",
-        "실패",
-    )
+_BUILD_OR_CHECK_CONTEXT_PHRASES = _normalized_phrases(
+    "build",
+    "compile",
+    "typecheck",
+    "type check",
+    "tsc",
+    "lint",
+    "test",
+    "tests",
+    "pytest",
+    "ci",
+    "github actions",
+    "pr check",
+    "pr checks",
+    "check",
+    "checks",
+    "dco",
+    "failure",
+    "failed",
+    "failing",
+    "빌드",
+    "컴파일",
+    "타입체크",
+    "테스트",
+    "체크",
+    "실패",
 )
 _HARNESS_SESSION_INVENTORY_INTENT_PHRASES = (
     "harness-session-inventory",
@@ -2928,27 +2854,7 @@ def recommendation_for_definition(
 @message_cache(maxsize=8192, text_size=lambda key, apply_guardrails: max(len(key.raw), len(key.original)))
 def _recommend_skills_cached(key: _RawMessageKey, apply_guardrails: bool) -> tuple[Recommendation, ...]:
     q = key.query or RoutingQuery.from_message(key.raw)
-    prepared_definitions = _prepared_routable_definitions()
-    definitions = [prepared.definition for prepared in prepared_definitions]
-    explicit_skill = explicit_skill_invocation(q.scrubbed, {definition.name for definition in definitions})
-    if explicit_skill and is_missed_route_feedback(q.normalized):
-        explicit_skill = None
-    if explicit_skill == "skill" and _skill_scout_candidate_alias_intent_match(q.normalized):
-        explicit_skill = None
-    return _scored_field(
-        q.raw,
-        raw_query=q.original,
-        routing_query=q.scrubbed,
-        routing_text=q.routing_text,
-        normalized_query=q.normalized,
-        query_tokens=set(q.tokens),
-        prepared_definitions=prepared_definitions,
-        definitions=definitions,
-        explicit_skill=explicit_skill,
-        apply_guardrails=apply_guardrails,
-        loop_timer=q.loop_timer,
-        shielded=q.shielded,
-    )
+    return _scored_field(q, read_invocation=True, apply_guardrails=apply_guardrails)
 
 
 def scored_field_winner_without_explicit_invocation(query: str | RoutingQuery, candidate: str = "") -> str:
@@ -2972,23 +2878,7 @@ def scored_field_winner_without_explicit_invocation(query: str | RoutingQuery, c
     the market and competitors for this category.", so the bare-first-word
     invocation this comparison exists to protect could never stand again.
     """
-    q = RoutingQuery.coerce(query)
-    prepared_definitions = _prepared_routable_definitions()
-    field = _scored_field(
-        q.raw,
-        raw_query=q.original,
-        routing_query=q.scrubbed,
-        routing_text=q.routing_text,
-        normalized_query=q.normalized,
-        query_tokens=set(q.tokens),
-        prepared_definitions=prepared_definitions,
-        definitions=[prepared.definition for prepared in prepared_definitions],
-        explicit_skill=None,
-        apply_guardrails=True,
-        name_credited_skill=candidate or None,
-        loop_timer=q.loop_timer,
-        shielded=q.shielded,
-    )
+    field = _scored_field(RoutingQuery.coerce(query), name_credited_skill=candidate or None)
     return field[0].skill if field else ""
 
 
@@ -3000,66 +2890,51 @@ def confident_scored_field_winner(query: str | RoutingQuery) -> str:
     low-confidence top ("jev, is this README clear?" scoring `code-review`
     at `low`) is no partner at all.
     """
-    q = RoutingQuery.coerce(query)
-    prepared_definitions = _prepared_routable_definitions()
-    field = _scored_field(
-        q.raw,
-        raw_query=q.original,
-        routing_query=q.scrubbed,
-        routing_text=q.routing_text,
-        normalized_query=q.normalized,
-        query_tokens=set(q.tokens),
-        prepared_definitions=prepared_definitions,
-        definitions=[prepared.definition for prepared in prepared_definitions],
-        explicit_skill=None,
-        apply_guardrails=True,
-        loop_timer=q.loop_timer,
-        shielded=q.shielded,
-    )
+    field = _scored_field(RoutingQuery.coerce(query))
     return field[0].skill if field and field[0].confidence == "high" else ""
 
 
 def _scored_field(
-    query: str,
+    q: RoutingQuery,
     *,
-    routing_query: str,
-    routing_text: object,
-    normalized_query: str,
-    query_tokens: set[str],
-    prepared_definitions: tuple[_PreparedDefinition, ...],
-    definitions: list[SkillDefinition],
-    explicit_skill: str | None,
-    apply_guardrails: bool,
+    read_invocation: bool = False,
+    apply_guardrails: bool = True,
     name_credited_skill: str | None = None,
-    loop_timer: str = LOOP_TIMER_NONE,
-    shielded: bool = False,
-    raw_query: str = "",
 ) -> tuple[Recommendation, ...]:
+    prepared_definitions = _prepared_routable_definitions()
+    definitions = [prepared.definition for prepared in prepared_definitions]
+    normalized_query = q.normalized
+    query_tokens = set(q.tokens)
+    explicit_skill = None
+    if read_invocation:
+        explicit_skill = explicit_skill_invocation(q.scrubbed, {definition.name for definition in definitions})
+        if explicit_skill and is_missed_route_feedback(normalized_query):
+            explicit_skill = None
+        if explicit_skill == "skill" and _skill_scout_candidate_alias_intent_match(normalized_query):
+            explicit_skill = None
+    # The whole request and the text where a name can be declined are two
+    # different stages. Neither depends on the skill being scored.
+    whole_request = whole_request_skill(q.original)
+    normalized_scrubbed = normalized_phrase(q.scrubbed)
     ecosystem_identity_connector_match = _ecosystem_identity_connector_explicit_match(normalized_query)
-    domain_signal = specialist_domain_route_signal(routing_text.scoring_text)
-    domain_operator_override = specialist_domain_operator_override(
-        routing_text.scoring_text,
-        domain_signal,
-    )
+    domain_signal = specialist_domain_route_signal(q.routing_text.scoring_text)
+    domain_operator_override = specialist_domain_operator_override(q.routing_text.scoring_text, domain_signal)
     excluded_domain_skills = excluded_specialist_domain_skills(normalized_query)
     scored = []
     for prepared in prepared_definitions:
         recommendation = _score_definition(
             prepared,
-            normalized_query,
+            q,
             query_tokens,
-            routing_query,
-            routing_text.locale_matches,
+            whole_request=whole_request,
+            normalized_scrubbed=normalized_scrubbed,
             explicit_skill=explicit_skill,
             domain_signal=None if domain_operator_override is not None else domain_signal,
             domain_operator_override=domain_operator_override,
             name_credited_skill=name_credited_skill,
-            shielded=shielded,
-            raw_query=raw_query,
         )
-        if recommendation is not None:
-            scored.append(replace(recommendation, suggested_prompt=_suggested_prompt(recommendation.skill, query)))
-    scored = [recommendation for recommendation in scored if recommendation.skill not in excluded_domain_skills]
+        if recommendation is not None and recommendation.skill not in excluded_domain_skills:
+            scored.append(recommendation)
     # A `jev-*` skill is reached only through `routing/jev_addressing.py`, as
     # the explicit skill. Its whole-phrase triggers and its name would still
     # score a sentence that merely mentions it ("review the
@@ -3075,13 +2950,13 @@ def _scored_field(
     matches = scored
     if apply_guardrails:
         guards = active_routing_guard_rules(
-            normalized_query, query_tokens, explicit_skill=explicit_skill, loop_timer=loop_timer
+            normalized_query, query_tokens, explicit_skill=explicit_skill, loop_timer=q.loop_timer
         )
         # The frontend design guard admits a whole request, and
         # `normalized_query` has lost whatever masking, path stripping or a
         # reply pointer removed ("대시보드 `schema.sql` 다시 디자인해줘" reads as
         # the bare redesign). The shape must hold on the message as sent too.
-        if (shielded or raw_query) and not frontend_design_guard_applies(normalized_phrase(raw_query)):
+        if (q.shielded or q.original) and not frontend_design_guard_applies(normalized_phrase(q.original)):
             guards = tuple(guard for guard in guards if guard.id != FRONTEND_DESIGN_GUARD.id)
         public_plugin_connector_match = _public_plugin_connector_readiness_match(normalized_query)
         if (
@@ -3093,7 +2968,7 @@ def _scored_field(
             guards = tuple(guard for guard in guards if guard.id != _TOOLBELT_READINESS_GUARD_ID)
         if public_plugin_connector_match or _skill_scout_candidate_alias_intent_match(normalized_query):
             guards = tuple(guard for guard in guards if guard.id != "ops_observability_before_generic_loop")
-        matches = _ensure_guardrail_candidates(matches, definitions, guards, query)
+        matches = _ensure_guardrail_candidates(matches, definitions, guards, q.raw)
         matches = _apply_guardrail_reranking(
             matches,
             guards=guards,
@@ -3103,10 +2978,10 @@ def _scored_field(
         if explicit_skill != "img-summary" and not visual_guard_active:
             matches = [recommendation for recommendation in matches if recommendation.skill != "img-summary"]
             if not matches:
-                matches = _fallback_recommendations(definitions, query)
+                matches = _fallback_recommendations(definitions, q.raw)
                 return tuple(matches)
     if not matches:
-        matches = _fallback_recommendations(definitions, query)
+        matches = _fallback_recommendations(definitions, q.raw)
         return tuple(matches)
     matches.sort(key=lambda recommendation: (-recommendation.score, recommendation.skill))
     matches = _prioritize_guarded_workflow_learning(matches)
@@ -4959,7 +4834,7 @@ def _one_word_self_name(definition: SkillDefinition) -> str:
 # an external product name the repo does not ship, yet a user who types it
 # still means this skill.
 _SCORING_ONLY_TRIGGERS = SCORING_ONLY_TRIGGERS
-_OPS_REVIEW_KOREAN_PAIR = tuple(normalized_phrase(word) for word in ("리스크", "블로커"))
+_OPS_REVIEW_KOREAN_PAIR = _normalized_phrases("리스크", "블로커")
 
 
 def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
@@ -4998,33 +4873,31 @@ def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
 
 def _score_definition(
     prepared: _PreparedDefinition,
-    normalized_query: str,
+    q: RoutingQuery,
     query_tokens: set[str],
-    original_query: str,
-    locale_matches: tuple[str, ...],
     *,
+    whole_request: str,
+    normalized_scrubbed: str,
     explicit_skill: str | None,
     domain_signal: DomainRouteSignal | None,
     domain_operator_override: DomainOperatorOverride | None,
     name_credited_skill: str | None = None,
-    shielded: bool = False,
-    raw_query: str = "",
 ) -> Recommendation | None:
+    normalized_query = q.normalized
     definition = prepared.definition
     policy = prepared.policy
     if definition.name == "ai-job-search" and employer_hiring_intent(normalized_query, query_tokens):
         return None
-    if explicit_skill != definition.name and _explicit_skill_candidate_is_negated(
-        original_query,
-        definition.name,
-        # "award-bar-score 말고 visual-qa" declines the old name and asks for the new one.
-        *(
-            name
-            for name, target in RETIRED_SKILL_TARGETS.items()
-            if target == definition.name and not contains_cue_phrase(original_query, (definition.name,))
-        ),
+    if explicit_skill != definition.name and (
+        prepared.name_phrase in normalized_scrubbed or definition.name in RETIRED_SKILL_TARGETS.values()
     ):
-        return None
+        # "award-bar-score 말고 visual-qa" declines the old name and asks for the new one.
+        aliases = (
+            name for name, target in RETIRED_SKILL_TARGETS.items()
+            if target == definition.name and not contains_cue_phrase(q.scrubbed, (definition.name,))
+        )
+        if _explicit_skill_candidate_is_negated(q.scrubbed, definition.name, *aliases):
+            return None
     score = 0
     matched: set[str] = set()
     ecosystem_identity_connector_match = definition.name == "external-connector-readiness" and (
@@ -5036,7 +4909,7 @@ def _score_definition(
     # eighth meant editing the function every skill is scored by. The rules
     # live in `_SKILL_OFFERS_ITSELF` at the foot of this module now: same
     # predicates, same evaluation order, one row per skill.
-    offers_itself = _offers_itself_predicate(definition.name, shielded=shielded, raw=raw_query)
+    offers_itself = _offers_itself_predicate(definition.name, shielded=q.shielded, raw=q.original)
     if (
         offers_itself is not None
         and (
@@ -5093,7 +4966,9 @@ def _score_definition(
         query_tokens = _tokens(trigger_text)
     held_back_pack_phrase_scored = False
     for trigger_phrase in prepared.plain_trigger_phrases:
-        if trigger_phrase == self_name or trigger_phrase in _WHOLE_REQUEST_TRIGGERS.get(definition.name, ()):
+        if trigger_phrase not in trigger_text or trigger_phrase == self_name:
+            continue
+        if trigger_phrase in _WHOLE_REQUEST_TRIGGERS.get(definition.name, ()):
             continue
         if _trigger_phrase_match(trigger_text, trigger_phrase):
             # One held-back pack phrase per skill: see `_held_back_pack_phrases`.
@@ -5156,7 +5031,7 @@ def _score_definition(
         definition.name == "ai-slop-cleaner"
         and "trigger:ai slop" in matched
         and not query_tokens & _SLOP_CLEANER_TARGET_TOKENS
-        and not path_mentions(normalized_phrase(original_query))
+        and not path_mentions(normalized_scrubbed)
     ):
         matched.discard("trigger:ai slop")
         matched.add("trigger:slop")
@@ -5239,12 +5114,12 @@ def _score_definition(
     ):
         score += 12
         matched.add("direct:ops_review_risks_and_blockers")
-    if whole_request_skill(raw_query) == definition.name:
+    if whole_request == definition.name:
         score += 30
         matched.add("direct:whole_request_trigger")
     if definition.name == "todo-checklist" and (
         _todo_checklist_explicit_match(normalized_query)
-        or " ".join(normalized_phrase(raw_query).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
+        or " ".join(normalized_phrase(q.original).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
     ):
         score += 30
         matched.add("direct:todo_checklist")
@@ -5362,7 +5237,7 @@ def _score_definition(
     # only the file. Paths are stripped from `normalized_query` before scoring,
     # so they are read from the original request (#1716).
     if definition.path_globs and explicit_skill != definition.name:
-        glob = matching_path_glob(normalized_phrase(original_query), definition.path_globs)
+        glob = matching_path_glob(normalized_scrubbed, definition.path_globs)
         if glob and query_tokens & _tokens(" ".join(definition.triggers)):
             score += PATH_GLOB_SCORE
             matched.add(f"path:{glob}")
@@ -5378,8 +5253,8 @@ def _score_definition(
     if score <= 0:
         return None
 
-    if score > 0:
-        matched.update(f"locale:{match}" for match in locale_matches)
+    if q.routing_text.locale_matches:
+        matched.update(f"locale:{match}" for match in q.routing_text.locale_matches)
 
     matched_tuple = tuple(sorted(matched))
     return Recommendation(
@@ -5397,7 +5272,7 @@ def _score_definition(
         next_action=policy.next_action,
         evidence_boundary=policy.evidence_boundary,
         wrapper_guidance=policy.wrapper_guidance,
-        suggested_prompt=_suggested_prompt(definition.name, original_query),
+        suggested_prompt=_suggested_prompt(definition.name, q.raw),
     )
 
 
@@ -6290,26 +6165,23 @@ def _failure_signal_audit_explicit_match(normalized_query: str) -> bool:
 
 
 
-_APPLE_DESIGN_SPECIALIST_PHRASES = tuple(
-    normalized_phrase(phrase)
-    for phrase in (
-        "apple design",
-        "apple ui design",
-        "apple hig",
-        "human interface guidelines",
-        "ios design guidelines",
-        "macos app design",
-        "apple-inspired web",
-        "liquid glass review",
-        "liquid glass design",
-        "apple 3d hero",
-        "apple-style 3d",
-        "apple product render",
-        "apple product visual",
-        "apple studio lighting",
-        "apple-style landing visual",
-        "apple product page",
-    )
+_APPLE_DESIGN_SPECIALIST_PHRASES = _normalized_phrases(
+    "apple design",
+    "apple ui design",
+    "apple hig",
+    "human interface guidelines",
+    "ios design guidelines",
+    "macos app design",
+    "apple-inspired web",
+    "liquid glass review",
+    "liquid glass design",
+    "apple 3d hero",
+    "apple-style 3d",
+    "apple product render",
+    "apple product visual",
+    "apple studio lighting",
+    "apple-style landing visual",
+    "apple product page",
 )
 _APPLE_DESIGN_PLATFORM_TOKENS = frozenset({"apple", "human", "ios", "macos", "liquid"})
 
@@ -6388,17 +6260,20 @@ def _capitalize_sentence(value: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+_MATCH_SOURCE_LABELS = {
+    "category": "workflow category",
+    "description": "catalog description",
+    "locale": "deterministic multilingual hint",
+    "metadata": "catalog keywords",
+    "name": "workflow name",
+    "phase": "workflow phase",
+    "trigger": "workflow trigger language",
+    "use_when": "catalog use-when guidance",
+}
+
+
 def _match_source_label(source: str) -> str:
-    return {
-        "category": "workflow category",
-        "description": "catalog description",
-        "locale": "deterministic multilingual hint",
-        "metadata": "catalog keywords",
-        "name": "workflow name",
-        "phase": "workflow phase",
-        "trigger": "workflow trigger language",
-        "use_when": "catalog use-when guidance",
-    }.get(source, source.replace("_", " "))
+    return _MATCH_SOURCE_LABELS.get(source) or source.replace("_", " ")
 
 
 def _human_join(items: list[str]) -> str:
@@ -6488,12 +6363,8 @@ _INFRASTRUCTURE_DIAGRAM_TOKENS = frozenset(
 _KOREAN_DIAGRAM_PREFIX = normalized_phrase("다이어그램")
 _KOREAN_VISUALIZE_PREFIX = normalized_phrase("시각화")
 # The English code targets and infrastructure words above, in Korean.
-_KOREAN_CODE_DIAGRAM_PREFIXES = tuple(
-    normalized_phrase(word) for word in ("코드", "레포", "저장소", "모듈", "패키지", "클래스", "폴더", "디렉터리")
-)
-_KOREAN_INFRASTRUCTURE_DIAGRAM_PREFIXES = tuple(
-    normalized_phrase(word) for word in ("클라우드", "인프라", "쿠버네티스", "서브넷")
-)
+_KOREAN_CODE_DIAGRAM_PREFIXES = _normalized_phrases("코드", "레포", "저장소", "모듈", "패키지", "클래스", "폴더", "디렉터리")
+_KOREAN_INFRASTRUCTURE_DIAGRAM_PREFIXES = _normalized_phrases("클라우드", "인프라", "쿠버네티스", "서브넷")
 
 
 def _codebase_uml_offers_itself(normalized_query: str, query_tokens: set[str]) -> bool:
