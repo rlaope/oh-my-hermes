@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "b80cc229c1b9d6e3a4157c38456673d0fd61e726",
+  "source_commit": "b4f791e7d15e751d22e2b4a96cf1df74a0ddb406",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -61,14 +61,14 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "54cf8f5ff0723ca54ad42185edd1fafbca771fe361ccb845e5435ee4244cfa81",
+        "site/index.html": "df86a54ea69dbfbc81d41f85ee979f0113b825d9a7b9cb86f0de5e6f4b94d3bd",
         "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf"
       },
       "metadata": {
-        "title": "omher・OMH Desktop・Oh My Hermes（OMH）｜Hermes Agent のアプリとプラグイン",
-        "description": "macOS、Windows、Linux 向けの OMH Desktop で、手元の Hermes の会話を再開し、並列タスクの進捗を確認できます。omher でボットを管理したり、Oh My Hermes（OMH）プラグインで Hermes Agent にモデルチェーンやスキルを追加したりできます。",
+        "title": "Oh-My-Hermes｜Hermes Agent のための omher・OMH Desktop・OMH",
+        "description": "macOS、Windows、Linux 向けの OMH Desktop で、手元の Hermes の会話を再開し、並列タスクの進捗を確認できます。omher でボットを管理したり、Oh-My-Hermes（OMH）プラグインで Hermes Agent にモデルチェーンやスキルを追加したりできます。",
         "breadcrumb_name": "ホーム",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {
           "/0/@graph/0/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
           "/0/@graph/1/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
@@ -83,15 +83,15 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "87854b80891f2618285babcfef07b0eafe46c8261e13d0daf16957dafffe8399",
+        "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
         "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
-        "title": "スタートガイド｜Oh My Hermes",
-        "description": "Oh My Hermes の導入手順、モデルの選び方、Agents、DAG、Persistent の使い分けを紹介します。OMH ターミナルと omher デスクトップアプリで使える機能も確認できます。",
+        "title": "スタートガイド｜Oh-My-Hermes",
+        "description": "Oh-My-Hermes の導入手順、モデルの選び方、Agents、DAG、Persistent の使い分けを紹介します。OMH ターミナルと omher デスクトップアプリで使える機能も確認できます。",
         "breadcrumb_name": "スタートガイド",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [],
@@ -224,13 +224,13 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "66bd084850989e24eb3cf872e39237808d345062dc4bc637dc6ad7bb8b38c3ba"
+        "site/desktop/index.html": "b4c9e1f8d3aef35053d6782dae25ddf875e92b696331996fdee1b239bdc193a7"
       },
       "metadata": {
         "title": "omher｜Hermes Agent ボットのデスクトップアプリ",
         "description": "omher は Hermes Agent ボット向けのオープンソースデスクトップアプリです。macOS・Windows・Linux で、ボット、スレッド、ターミナル、読み取り専用の実行グラフを一つのウィンドウに表示します。",
         "breadcrumb_name": "omher デスクトップ",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {
           "/0/@graph/0/description": "omher は、Oh My Hermes（OMH）プロジェクトが提供する、Hermes Agent ボット向けのオープンソースデスクトップアプリです。macOS・Windows・Linux に対応し、同じマシンにインストール済みの Hermes Agent 上で、フォークせずに動作します。Hermes の各プロファイルが一つのボットとなり、各ボットに一つのメインチャットがあります。ほかの場所でそのボットが何をしているかも確認できます。"
         }
@@ -254,13 +254,13 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "3417e1f3eec17f15a9dd621421ade795436d394e13accc2cbced7b4a51228a79"
+        "site/features/index.html": "20e44175eb06329525ec6ac9ba5107633d5231315f5282b61af60dc61ff5769a"
       },
       "metadata": {
         "title": "OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド",
         "description": "OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、DAG の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。",
         "breadcrumb_name": "OMH の機能",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [],
@@ -269,13 +269,13 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "5455388eb604622d17fed6388e0a8ff4f133026ca47954a631a500e6d3b5c02b"
+        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
       },
       "metadata": {
-        "title": "Oh My Hermes よくある質問｜インストール、更新、作業の再開",
-        "description": "Hermes Agent への Oh My Hermes（OMH）の導入から、omher デスクトップアプリでの作業再開までを案内します。更新が反映されない場合の対処法、モデルの利用料金、個人情報の扱い、安全な不具合報告の方法も確認できます。",
+        "title": "Oh-My-Hermes よくある質問｜インストール、更新、作業の再開",
+        "description": "Hermes Agent への Oh-My-Hermes（OMH）の導入から、omher デスクトップアプリでの作業再開までを案内します。更新が反映されない場合の対処法、モデルの利用料金、個人情報の扱い、安全な不具合報告の方法も確認できます。",
         "breadcrumb_name": "よくある質問",
-        "image_alt": "Oh My Hermes と、Hermes ボットを管理するデスクトップアプリ omher",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [
@@ -427,13 +427,13 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "0c379823ada1630b0c7b88a15609adc1fd69ba65acccbf165094e5c6b2483c26"
+        "site/docs/memory/index.html": "570a2103688e03dd1ab522f80780f883fa676d0285aa710c938b17336bc05267"
       },
       "metadata": {
         "title": "OMH 長期プロジェクトメモリ｜Hermes Agent",
         "description": "OMH の長期プロジェクトメモリで、レビュー済みの決定をスコープ付きで保存し、予算内の想起コンテキストを準備する仕組みを説明します。保存・選択・配信・モデル利用を区別し、読み取り専用の境界を確認します。",
         "breadcrumb_name": "長期プロジェクトメモリ",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [
@@ -451,13 +451,13 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "466962aaadd34528bc8c24b4f90990881ebfbf9e1e7195ed8c050c39189e8c73"
+        "site/docs/skill-router/index.html": "80454cb51a74f5e3f96cc23cc0418b345196cf7146589a3d6218f44ebf88ddab"
       },
       "metadata": {
         "title": "OMH スキルルーター｜Hermes Agent のワークフロー選択",
         "description": "OMH スキルルーターの dispatch・clarify・fallback、候補の根拠、読み込み可否を説明します。ルートヒント、スキルの読み込み、実際のツール実行を区別し、モデルルーティングとの違いも確認できます。",
         "breadcrumb_name": "スキルルーター",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [
@@ -475,13 +475,13 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "e2a465bda604d4bd9662f639f1d1fe5e760736e7e91c41acca0d7f3e91d863d1"
+        "site/docs/plugin/index.html": "70d6962b7ef19c6e8703d64b267eab113996978edddb45da3b2277e3c4c7630f"
       },
       "metadata": {
         "title": "OMH プラグイン｜Hermes Agent への導入と互換性",
         "description": "OMH プラグインのインストール、セットアップ、有効化、メモリプロバイダーの選択、更新と削除の範囲を説明します。互換性の宣言と、実際に観測した読み込み・機能実行を分けて診断できます。",
         "breadcrumb_name": "プラグイン",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [
@@ -499,13 +499,13 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "c53fa9559328edc5feb15d80e076bfc2f5778e3f21588c111c184a8e3d5a481b"
+        "site/docs/tui/index.html": "c97b5ebc7fda1bd063eeba91bcf361d7b69e9b1ae60808a3fefdb75d56877edd"
       },
       "metadata": {
         "title": "OMH ターミナル UI｜セッション・グラフ操作・復旧",
         "description": "OMH のターミナル UI で Hermes セッションを再開し、実行ツリーと対象を指定した操作を確認する方法を説明します。Esc が止める範囲、子の一時停止、ゲートウェイ復旧時の制約を明確にします。",
         "breadcrumb_name": "ターミナル UI",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [
@@ -523,13 +523,13 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "1ea93a37bda8fb32cece4048815856601425407f12257805168452cfccc61f0f"
+        "site/docs/dag-ulw/index.html": "be545638022a1afe4078eecfdd3f695ef28744efb0a74151e536076f246575cd"
       },
       "metadata": {
-        "title": "DAG によるグラフエンジニアリング｜Oh My Hermes",
+        "title": "DAG によるグラフエンジニアリング｜Oh-My-Hermes",
         "description": "DAG は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。",
         "breadcrumb_name": "DAG",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "faq": [
@@ -551,13 +551,13 @@
     "/blog/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/index.html": "1bf9bf942780e16b20e088a35394a96978ffe88f0f0e6868c03dff89f61e012c"
+        "site/blog/index.html": "766d1202e707c95502ca84e52c999ab31f9f4975fc7fc9628cb9cc7aec38dd56"
       },
       "metadata": {
-        "title": "技術ブログ | Oh My Hermes",
-        "description": "Oh My Hermes の開発現場から、気になる挙動に気づいたきっかけや原因を切り分けた手順、修正の効果を確かめるために何を測ったのかを紹介します。",
+        "title": "技術ブログ | Oh-My-Hermes",
+        "description": "Oh-My-Hermes の開発現場から、気になる挙動に気づいたきっかけや原因を切り分けた手順、修正の効果を確かめるために何を測ったのかを紹介します。",
         "breadcrumb_name": "ブログ",
-        "image_alt": "Hermes Agent 用プラグインの Oh My Hermes",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "main_html": "pages/blog/main.html",
@@ -566,13 +566,13 @@
     "/blog/first-memory-save/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/first-memory-save/index.html": "27d5c00f007af8e299e95c39686b59c8b0d762c9cde46d31fab0ff9adb6fc645"
+        "site/blog/first-memory-save/index.html": "3dca82e536d45ec42fc69faedb01623c1bfdbd1f73df38e5ff7ef5d59a84f0ec"
       },
       "metadata": {
-        "title": "なぜ1行の保存に1万個のファイルを開いたのか | Oh My Hermes",
-        "description": "Oh My Hermes を再起動すると、たった1文の保存で1万個の JSON ファイルが再び開かれました。読み込み処理を追うと、フィルターが消えた理由と、セッション開始時に隠れていた処理時間が見えてきました。",
+        "title": "なぜ1行の保存に1万個のファイルを開いたのか | Oh-My-Hermes",
+        "description": "Oh-My-Hermes を再起動すると、たった1文の保存で1万個の JSON ファイルが再び開かれました。読み込み処理を追うと、フィルターが消えた理由と、セッション開始時に隠れていた処理時間が見えてきました。",
         "breadcrumb_name": "プロジェクトメモリ",
-        "image_alt": "Hermes Agent 用プラグインの Oh My Hermes",
+        "image_alt": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
         "jsonld_strings": {}
       },
       "main_html": "pages/blog/first-memory-save/main.html",

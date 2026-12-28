@@ -7,11 +7,11 @@
 
 
 <meta property="og:type" content="article">
-<meta property="og:site_name" content="Oh My Hermes">
+<meta property="og:site_name" content="Oh-My-Hermes">
 
 
 
-<meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+<meta property="og:image" content="https://omher.app/assets/og/omh-share.png?v=2">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -19,7 +19,7 @@
 <meta name="twitter:card" content="summary_large_image">
 
 
-<meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+<meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png?v=2">
 
 <meta name="twitter:site" content="@rlaope">
 <meta name="twitter:creator" content="@rlaope">
@@ -468,7 +468,7 @@ button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
 .topbar :focus-visible{outline-color:#2a0f2c}
 @media (max-width:720px){.guide-page .topbar .nav > a:not(.pill):not(.nav__icon){font-size:14px;padding:9px 5px}.guide-page .topbar .nav > a.nav__dl:not(.pill):not(.nav__icon){padding:11px 13px}.topbar .locale-picker button{font-size:14px;padding:8px 4px}}
 </style>
-<title>Oh My Hermes 入门指南：安装、模型路由与工作流</title><link rel="canonical" href="https://omher.app/zh/guide/"><meta property="og:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="twitter:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="description" content="了解如何安装 Oh My Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta property="og:description" content="了解如何安装 Oh My Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta name="twitter:description" content="了解如何安装 Oh My Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta property="og:image:alt" content="Oh My Hermes 并行智能体与任务验证"><meta name="twitter:image:alt" content="Oh My Hermes 并行智能体与任务验证"><meta property="og:url" content="https://omher.app/zh/guide/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"入门指南","item":"https://omher.app/zh/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+<title>Oh-My-Hermes 入门指南：安装、模型路由与工作流</title><link rel="canonical" href="https://omher.app/zh/guide/"><meta property="og:title" content="Oh-My-Hermes 入门指南：安装、模型路由与工作流"><meta name="twitter:title" content="Oh-My-Hermes 入门指南：安装、模型路由与工作流"><meta name="description" content="了解如何安装 Oh-My-Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta property="og:description" content="了解如何安装 Oh-My-Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta name="twitter:description" content="了解如何安装 Oh-My-Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta property="og:image:alt" content="Oh-My-Hermes：Hermes Agent 的应用与技能"><meta name="twitter:image:alt" content="Oh-My-Hermes：Hermes Agent 的应用与技能"><meta property="og:url" content="https://omher.app/zh/guide/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"入门指南","item":"https://omher.app/zh/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
 <div class="prog" data-prog></div>
 
