@@ -497,7 +497,9 @@ class BuildFixtureTests(unittest.TestCase):
         # Catalog hashes authenticate exact fixture bytes, not Git newline conversion.
         self.git('config', 'core.autocrlf', 'false')
         self.git('add', 'site')
-        self.git('commit', '-qm', 'fixture sources')
+        # Detached maintenance can recreate .git files during temporary-directory cleanup.
+        commit_args = ('-c', 'maintenance.auto=false', 'commit', '-qm')
+        self.git(*commit_args, 'fixture sources')
         commit = self.git('rev-parse', 'HEAD').strip()
         for locale in self.mod.TRANSLATIONS:
             catalog = {'schema_version': 1, 'locale': locale, 'source_commit': commit,
@@ -540,7 +542,7 @@ class BuildFixtureTests(unittest.TestCase):
                 catalog['pages'][path] = entry
             (folder / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False), encoding='utf-8')
         self.git('add', 'tools')
-        self.git('commit', '-qm', 'fixture catalogs')
+        self.git(*commit_args, 'fixture catalogs')
 
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.root, check=True, text=True, capture_output=True).stdout
