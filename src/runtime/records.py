@@ -2076,6 +2076,22 @@ def _require(condition: bool, errors: list[str], message: str) -> None:
         errors.append(message)
 
 
+def _check_keys(
+    record: dict[str, Any], keys: tuple[str, ...] | set[str], label: str, errors: list[str],
+    *, require_all: bool = False, optional: tuple[str, ...] = (),
+) -> None:
+    """Report unknown keys before missing ones. Optional fields never become required."""
+    actual = set(record)
+    expected = keys if isinstance(keys, set) else set(keys)
+    extra = actual - expected
+    if optional:
+        extra.difference_update(optional)
+    if extra:
+        errors.append(f"{label} has unsupported keys: {sorted(extra)}")
+    if require_all and (missing := expected - actual):
+        errors.append(f"{label} is missing keys: {sorted(missing)}")
+
+
 def validate_run_record(run: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     _require(run.get("schema_version") == SCHEMA_VERSION, errors, "run schema_version is invalid")
@@ -2162,22 +2178,36 @@ def validate_wrapper_record(wrapper: dict[str, Any]) -> list[str]:
     return errors
 
 
-def validate_review_record(review: dict[str, Any]) -> list[str]:
+def _gate_record_errors(
+    record: dict[str, Any], label: str, statuses: tuple[str, ...], text_fields: tuple[str, ...],
+    flags: tuple[str, ...] = ("required", "observed"), *, other_fields: tuple[str, ...] = (),
+) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(
-        set(review)
-        - {"schema_version", "run_id", "updated_at", "required", "observed", "status", "reviewer", "evidence_refs", "summary"}
-    )
-    _require(not extra_keys, errors, f"review has unsupported keys: {extra_keys}")
-    _require(review.get("schema_version") == SCHEMA_VERSION, errors, "review schema_version is invalid")
-    for key in ("run_id", "updated_at", "status", "reviewer", "summary"):
-        _require(isinstance(review.get(key), str), errors, f"review {key} must be a string")
-    _require(isinstance(review.get("required"), bool), errors, "review required must be boolean")
-    _require(isinstance(review.get("observed"), bool), errors, "review observed must be boolean")
-    _require(review.get("status") in REVIEW_STATUSES, errors, f"review status is invalid: {review.get('status')!r}")
-    _require(isinstance(review.get("evidence_refs"), list), errors, "review evidence_refs must be a list")
-    for index, value in enumerate(review.get("evidence_refs", []) if isinstance(review.get("evidence_refs"), list) else []):
-        _require(isinstance(value, str), errors, f"review evidence_refs[{index}] must be a string")
+    strings = ("run_id", "updated_at", "status", *text_fields, "summary")
+    _check_keys(record, {"schema_version", "evidence_refs", *strings, *flags, *other_fields}, label, errors)
+    _require(record.get("schema_version") == SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
+    for key in strings:
+        if not isinstance(record.get(key), str):
+            errors.append(f"{label} {key} must be a string")
+    for key in flags:
+        if not isinstance(record.get(key), bool):
+            errors.append(f"{label} {key} must be boolean")
+    _require(record.get("status") in statuses, errors, f"{label} status is invalid: {record.get('status')!r}")
+    return errors
+
+
+def _validate_gate_evidence(record: dict[str, Any], label: str, errors: list[str]) -> None:
+    if not isinstance(record.get("evidence_refs"), list):
+        errors.append(f"{label} evidence_refs must be a list")
+    if isinstance(record.get("evidence_refs"), list):
+        for index, item in enumerate(record.get("evidence_refs", [])):
+            if not isinstance(item, str):
+                errors.append(f"{label} evidence_refs[{index}] must be a string")
+
+
+def validate_review_record(review: dict[str, Any]) -> list[str]:
+    errors = _gate_record_errors(review, "review", REVIEW_STATUSES, ("reviewer",))
+    _validate_gate_evidence(review, "review", errors)
     if review.get("status") == "not_required":
         _require(review.get("required") is False, errors, "review not_required status requires required=false")
         _require(review.get("observed") is True, errors, "review not_required status must be observed")
@@ -2189,18 +2219,7 @@ def validate_review_record(review: dict[str, Any]) -> list[str]:
 
 
 def validate_ci_record(ci: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    extra_keys = sorted(
-        set(ci)
-        - {"schema_version", "run_id", "updated_at", "required", "observed", "status", "provider", "checks", "evidence_refs", "summary"}
-    )
-    _require(not extra_keys, errors, f"ci has unsupported keys: {extra_keys}")
-    _require(ci.get("schema_version") == SCHEMA_VERSION, errors, "ci schema_version is invalid")
-    for key in ("run_id", "updated_at", "status", "provider", "summary"):
-        _require(isinstance(ci.get(key), str), errors, f"ci {key} must be a string")
-    _require(isinstance(ci.get("required"), bool), errors, "ci required must be boolean")
-    _require(isinstance(ci.get("observed"), bool), errors, "ci observed must be boolean")
-    _require(ci.get("status") in CI_STATUSES, errors, f"ci status is invalid: {ci.get('status')!r}")
+    errors = _gate_record_errors(ci, "ci", CI_STATUSES, ("provider",), other_fields=("checks",))
     _require(isinstance(ci.get("checks"), list), errors, "ci checks must be a list")
     checks = ci.get("checks", []) if isinstance(ci.get("checks"), list) else []
     for index, check in enumerate(checks):
@@ -2211,9 +2230,7 @@ def validate_ci_record(ci: dict[str, Any]) -> list[str]:
         _require(isinstance(check.get("name"), str), errors, f"ci checks[{index}].name must be a string")
         _require(bool(str(check.get("name", "")).strip()), errors, f"ci checks[{index}].name must not be empty")
         _require(check.get("status") in CI_CHECK_STATUSES, errors, f"ci checks[{index}].status is invalid: {check.get('status')!r}")
-    _require(isinstance(ci.get("evidence_refs"), list), errors, "ci evidence_refs must be a list")
-    for index, value in enumerate(ci.get("evidence_refs", []) if isinstance(ci.get("evidence_refs"), list) else []):
-        _require(isinstance(value, str), errors, f"ci evidence_refs[{index}] must be a string")
+    _validate_gate_evidence(ci, "ci", errors)
     if ci.get("status") == "not_required":
         _require(ci.get("required") is False, errors, "ci not_required status requires required=false")
         _require(ci.get("observed") is True, errors, "ci not_required status must be observed")
@@ -2230,33 +2247,10 @@ def validate_ci_record(ci: dict[str, Any]) -> list[str]:
 
 
 def validate_merge_record(merge: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    extra_keys = sorted(
-        set(merge)
-        - {
-            "schema_version",
-            "run_id",
-            "updated_at",
-            "observed",
-            "ready",
-            "merged",
-            "status",
-            "target_branch",
-            "merge_commit",
-            "evidence_refs",
-            "summary",
-        }
+    errors = _gate_record_errors(
+        merge, "merge", MERGE_STATUSES, ("target_branch", "merge_commit"), ("observed", "ready", "merged"),
     )
-    _require(not extra_keys, errors, f"merge has unsupported keys: {extra_keys}")
-    _require(merge.get("schema_version") == SCHEMA_VERSION, errors, "merge schema_version is invalid")
-    for key in ("run_id", "updated_at", "status", "target_branch", "merge_commit", "summary"):
-        _require(isinstance(merge.get(key), str), errors, f"merge {key} must be a string")
-    for key in ("observed", "ready", "merged"):
-        _require(isinstance(merge.get(key), bool), errors, f"merge {key} must be boolean")
-    _require(merge.get("status") in MERGE_STATUSES, errors, f"merge status is invalid: {merge.get('status')!r}")
-    _require(isinstance(merge.get("evidence_refs"), list), errors, "merge evidence_refs must be a list")
-    for index, value in enumerate(merge.get("evidence_refs", []) if isinstance(merge.get("evidence_refs"), list) else []):
-        _require(isinstance(value, str), errors, f"merge evidence_refs[{index}] must be a string")
+    _validate_gate_evidence(merge, "merge", errors)
     if merge.get("status") == "not_observed":
         _require(merge.get("observed") is False, errors, "merge not_observed status requires observed=false")
         _require(merge.get("ready") is False, errors, "merge not_observed status requires ready=false")
@@ -2288,8 +2282,7 @@ def validate_merge_record(merge: dict[str, Any]) -> list[str]:
 
 def validate_runtime_observation_record(observation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(set(observation) - set(RUNTIME_OBSERVATION_RECORD_KEYS))
-    _require(not extra_keys, errors, f"runtime_observation has unsupported keys: {extra_keys}")
+    _check_keys(observation, RUNTIME_OBSERVATION_RECORD_KEYS, "runtime_observation", errors)
     _require(
         observation.get("schema_version") == RUNTIME_OBSERVATION_SCHEMA_VERSION,
         errors,
@@ -2370,8 +2363,7 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
     if route_decision:
         _require(isinstance(route_decision, dict), errors, "routing route_decision must be an object")
         if isinstance(route_decision, dict):
-            extra_keys = sorted(set(route_decision) - set(ROUTE_DECISION_KEYS))
-            _require(not extra_keys, errors, f"routing route_decision has unsupported keys: {extra_keys}")
+            _check_keys(route_decision, ROUTE_DECISION_KEYS, "routing route_decision", errors)
             _require(
                 route_decision.get("schema_version") == ROUTE_DECISION_SCHEMA_VERSION,
                 errors,
@@ -2385,8 +2377,7 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
         _require(isinstance(recommendation, dict), errors, f"routing recommendations[{index}] must be an object")
         if not isinstance(recommendation, dict):
             continue
-        extra_keys = sorted(set(recommendation) - set(ROUTING_RECOMMENDATION_KEYS))
-        _require(not extra_keys, errors, f"routing recommendations[{index}] has unsupported keys: {extra_keys}")
+        _check_keys(recommendation, ROUTING_RECOMMENDATION_KEYS, f"routing recommendations[{index}]", errors)
         _require(isinstance(recommendation.get("skill"), str), errors, f"routing recommendations[{index}].skill must be a string")
         _require(isinstance(recommendation.get("score"), int), errors, f"routing recommendations[{index}].score must be an integer")
         _require(isinstance(recommendation.get("confidence"), str), errors, f"routing recommendations[{index}].confidence must be a string")
@@ -2401,8 +2392,7 @@ def validate_routing_record(routing: dict[str, Any]) -> list[str]:
 
 def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(set(delegation) - set(CODING_DELEGATION_RECORD_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation has unsupported keys: {extra_keys}")
+    _check_keys(delegation, CODING_DELEGATION_RECORD_KEYS, "coding_delegation", errors)
     _require(
         delegation.get("schema_version") == CODING_DELEGATION_SCHEMA_VERSION,
         errors,
@@ -2450,8 +2440,7 @@ def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
     _require(isinstance(delegation.get("source_metadata"), dict), errors, "coding_delegation source_metadata must be an object")
     metadata = delegation.get("source_metadata", {})
     if isinstance(metadata, dict):
-        extra_metadata_keys = sorted(set(metadata) - set(CODING_SOURCE_METADATA_KEYS))
-        _require(not extra_metadata_keys, errors, f"coding_delegation source_metadata has unsupported keys: {extra_metadata_keys}")
+        _check_keys(metadata, CODING_SOURCE_METADATA_KEYS, "coding_delegation source_metadata", errors)
         for key, value in metadata.items():
             _require(isinstance(value, str), errors, f"coding_delegation source_metadata.{key} must be a string")
     _require(isinstance(delegation.get("recommendation_evidence"), list), errors, "coding_delegation recommendation_evidence must be a list")
@@ -2459,8 +2448,7 @@ def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
         _require(isinstance(recommendation, dict), errors, f"coding_delegation recommendation_evidence[{index}] must be an object")
         if not isinstance(recommendation, dict):
             continue
-        extra_keys = sorted(set(recommendation) - set(CODING_RECOMMENDATION_KEYS))
-        _require(not extra_keys, errors, f"coding_delegation recommendation_evidence[{index}] has unsupported keys: {extra_keys}")
+        _check_keys(recommendation, CODING_RECOMMENDATION_KEYS, f"coding_delegation recommendation_evidence[{index}]", errors)
         _require(isinstance(recommendation.get("skill"), str), errors, f"coding_delegation recommendation_evidence[{index}].skill must be a string")
         _require(isinstance(recommendation.get("score"), int), errors, f"coding_delegation recommendation_evidence[{index}].score must be an integer")
         _require(isinstance(recommendation.get("confidence"), str), errors, f"coding_delegation recommendation_evidence[{index}].confidence must be a string")
@@ -2470,12 +2458,7 @@ def validate_coding_delegation_record(delegation: dict[str, Any]) -> list[str]:
             errors,
             f"coding_delegation recommendation_evidence[{index}].reasoning_demand is invalid: {recommendation.get('reasoning_demand')!r}",
         )
-    for key in ("acceptance_criteria", "verification"):
-        _require(isinstance(delegation.get(key), list), errors, f"coding_delegation {key} must be a list")
-        if not isinstance(delegation.get(key), list):
-            continue
-        for index, value in enumerate(delegation[key]):
-            _require(isinstance(value, str), errors, f"coding_delegation {key}[{index}] must be a string")
+    _validate_handoff_string_lists(delegation, ("acceptance_criteria", "verification"), "coding_delegation ", errors)
     if "executor_handoff" in delegation:
         errors.extend(validate_coding_executor_handoff(delegation["executor_handoff"]))
     if "runtime_handoff" in delegation:
@@ -2556,8 +2539,7 @@ def validate_coding_plan_artifact(value: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(value, dict):
         return ["coding_delegation plan_artifact must be an object"]
-    extra_keys = sorted(set(value) - set(CODING_PLAN_ARTIFACT_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation plan_artifact has unsupported keys: {extra_keys}")
+    _check_keys(value, CODING_PLAN_ARTIFACT_KEYS, "coding_delegation plan_artifact", errors)
     for key in ("path", "kind", "schema_version", "status", "sha256", "task_statement_sha256"):
         _require(isinstance(value.get(key), str), errors, f"coding_delegation plan_artifact.{key} must be a string")
     _require(value.get("kind") == "hermes_plan", errors, "coding_delegation plan_artifact.kind must be hermes_plan")
@@ -2584,8 +2566,7 @@ def validate_coding_plan_artifact(value: Any) -> list[str]:
 
 def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    extra_keys = sorted(set(session) - set(WRAPPER_SESSION_RECORD_KEYS))
-    _require(not extra_keys, errors, f"wrapper_session has unsupported keys: {extra_keys}")
+    _check_keys(session, WRAPPER_SESSION_RECORD_KEYS, "wrapper_session", errors)
     _require(session.get("schema_version") == WRAPPER_SESSION_SCHEMA_VERSION, errors, "wrapper_session schema_version is invalid")
     _require(session.get("record_type") == WRAPPER_SESSION_RECORD_TYPE, errors, "wrapper_session record_type is invalid")
     for key in ("session_id", "thread_key", "source", "message_sha256", "created_at", "updated_at", "status", "decision"):
@@ -2608,22 +2589,19 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     metadata = session.get("source_metadata")
     _require(isinstance(metadata, dict), errors, "wrapper_session source_metadata must be an object")
     if isinstance(metadata, dict):
-        extra_metadata_keys = sorted(set(metadata) - set(WRAPPER_SESSION_SOURCE_METADATA_KEYS))
-        _require(not extra_metadata_keys, errors, f"wrapper_session source_metadata has unsupported keys: {extra_metadata_keys}")
+        _check_keys(metadata, WRAPPER_SESSION_SOURCE_METADATA_KEYS, "wrapper_session source_metadata", errors)
         for key, value in metadata.items():
             _require(isinstance(value, str), errors, f"wrapper_session source_metadata.{key} must be a string")
     route = session.get("route")
     _require(isinstance(route, dict), errors, "wrapper_session route must be an object")
     if isinstance(route, dict):
-        extra_route_keys = sorted(set(route) - set(WRAPPER_SESSION_ROUTE_KEYS) - set(WRAPPER_SESSION_RETIRED_ROUTE_KEYS))
-        _require(not extra_route_keys, errors, f"wrapper_session route has unsupported keys: {extra_route_keys}")
+        _check_keys(route, WRAPPER_SESSION_ROUTE_KEYS, "wrapper_session route", errors, optional=WRAPPER_SESSION_RETIRED_ROUTE_KEYS)
         if "score" in route:
             _require(isinstance(route["score"], int), errors, "wrapper_session route.score must be an integer")
     plan = session.get("plan")
     _require(isinstance(plan, dict), errors, "wrapper_session plan must be an object")
     if isinstance(plan, dict):
-        extra_plan_keys = sorted(set(plan) - set(WRAPPER_SESSION_PLAN_KEYS))
-        _require(not extra_plan_keys, errors, f"wrapper_session plan has unsupported keys: {extra_plan_keys}")
+        _check_keys(plan, WRAPPER_SESSION_PLAN_KEYS, "wrapper_session plan", errors)
         for key, value in plan.items():
             _require(isinstance(value, str), errors, f"wrapper_session plan.{key} must be a string")
     _require(session.get("work_owner_mode") in CODING_WORK_OWNER_MODES, errors, f"wrapper_session work_owner_mode is invalid: {session.get('work_owner_mode')!r}")
@@ -2660,12 +2638,7 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     provenance = session.get("record_provenance")
     _require(isinstance(provenance, dict), errors, "wrapper_session record_provenance must be an object")
     if isinstance(provenance, dict):
-        extra_provenance_keys = sorted(set(provenance) - set(WRAPPER_SESSION_PROVENANCE_KEYS))
-        _require(
-            not extra_provenance_keys,
-            errors,
-            f"wrapper_session record_provenance has unsupported keys: {extra_provenance_keys}",
-        )
+        _check_keys(provenance, WRAPPER_SESSION_PROVENANCE_KEYS, "wrapper_session record_provenance", errors)
         _require(
             provenance.get("schema_version") == WRAPPER_SESSION_PROVENANCE_SCHEMA_VERSION,
             errors,
@@ -2695,12 +2668,7 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     if platform is not None:
         _require(isinstance(platform, dict), errors, "wrapper_session platform must be an object")
         if isinstance(platform, dict):
-            extra_platform_keys = sorted(set(platform) - set(WRAPPER_SESSION_PLATFORM_KEYS))
-            _require(
-                not extra_platform_keys,
-                errors,
-                f"wrapper_session platform has unsupported keys: {extra_platform_keys}",
-            )
+            _check_keys(platform, WRAPPER_SESSION_PLATFORM_KEYS, "wrapper_session platform", errors)
             missing_platform_keys = [key for key in WRAPPER_SESSION_PLATFORM_KEYS if key not in platform]
             _require(
                 not missing_platform_keys,
@@ -2762,25 +2730,32 @@ def validate_wrapper_session_record(session: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _validate_required_strings(
+    values: Any, required: tuple[str, ...], label: str, errors: list[str], *, noun: str = "values",
+) -> None:
+    if not isinstance(values, list):
+        errors.append(f"{label} must be a list")
+        return
+    for index, value in enumerate(values):
+        if not isinstance(value, str):
+            errors.append(f"{label}[{index}] must be a string")
+    missing = set(required) - {str(value) for value in values}
+    if missing:
+        errors.append(f"{label} must include required {noun}: {sorted(missing)}")
+
+
 def validate_task_prompt_contract(contract: Any, label: str, *, expected_profile: str) -> list[str]:
     errors: list[str] = []
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(set(contract) - set(CODING_TASK_PROMPT_CONTRACT_KEYS))
-    missing_keys = sorted(set(CODING_TASK_PROMPT_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
+    _check_keys(contract, CODING_TASK_PROMPT_CONTRACT_KEYS, label, errors, require_all=True)
     _require(contract.get("schema_version") == TASK_PROMPT_CONTRACT_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
     _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
-    sections = contract.get("required_sections")
-    _require(isinstance(sections, list), errors, f"{label} required_sections must be a list")
-    if isinstance(sections, list):
-        for index, value in enumerate(sections):
-            _require(isinstance(value, str), errors, f"{label} required_sections[{index}] must be a string")
-        missing_sections = sorted(set(TASK_PROMPT_REQUIRED_SECTIONS) - {str(value) for value in sections})
-        _require(not missing_sections, errors, f"{label} required_sections must include required sections: {missing_sections}")
+    _validate_required_strings(
+        contract.get("required_sections"), TASK_PROMPT_REQUIRED_SECTIONS, f"{label} required_sections", errors, noun="sections",
+    )
     for key in ("language_policy", "steering_policy", "claim_boundary"):
         _require(isinstance(contract.get(key), str), errors, f"{label} {key} must be a string")
     boundary = str(contract.get("claim_boundary", "")).lower()
@@ -2793,10 +2768,7 @@ def validate_session_observation_contract(contract: Any, label: str, *, expected
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(set(contract) - set(CODEX_SESSION_OBSERVATION_CONTRACT_KEYS))
-    missing_keys = sorted(set(CODEX_SESSION_OBSERVATION_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
+    _check_keys(contract, CODEX_SESSION_OBSERVATION_CONTRACT_KEYS, label, errors, require_all=True)
     schema_by_profile = {
         "codex": CODEX_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
         "claude-code": CLAUDE_CODE_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
@@ -2833,14 +2805,7 @@ def validate_session_observation_contract(contract: Any, label: str, *, expected
     }
     expected_values = expected_values_by_profile.get(expected_profile, {})
     for key, required_values in expected_values.items():
-        values = contract.get(key)
-        _require(isinstance(values, list), errors, f"{label} {key} must be a list")
-        if not isinstance(values, list):
-            continue
-        for index, value in enumerate(values):
-            _require(isinstance(value, str), errors, f"{label} {key}[{index}] must be a string")
-        missing_values = sorted(set(required_values) - {str(value) for value in values})
-        _require(not missing_values, errors, f"{label} {key} must include required values: {missing_values}")
+        _validate_required_strings(contract.get(key), required_values, f"{label} {key}", errors)
     for key in ("final_answer_rule", "approval_rule", "event_filter_rule", "claim_boundary"):
         _require(isinstance(contract.get(key), str), errors, f"{label} {key} must be a string")
     approval_rule = str(contract.get("approval_rule", "")).lower()
@@ -2876,14 +2841,10 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(
-        set(contract)
-        - set(CODING_EXECUTOR_PROMPTING_CONTRACT_KEYS)
-        - set(CODING_EXECUTOR_PROMPTING_CONTRACT_OPTIONAL_KEYS)
+    _check_keys(
+        contract, CODING_EXECUTOR_PROMPTING_CONTRACT_KEYS, label, errors, require_all=True,
+        optional=CODING_EXECUTOR_PROMPTING_CONTRACT_OPTIONAL_KEYS,
     )
-    missing_keys = sorted(set(CODING_EXECUTOR_PROMPTING_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
     _require(
         contract.get("schema_version") == EXECUTOR_PROMPTING_CONTRACT_SCHEMA_VERSION,
         errors,
@@ -2903,13 +2864,9 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
         errors,
         f"{label} task_source is invalid",
     )
-    sections = contract.get("required_sections")
-    _require(isinstance(sections, list), errors, f"{label} required_sections must be a list")
-    if isinstance(sections, list):
-        for index, value in enumerate(sections):
-            _require(isinstance(value, str), errors, f"{label} required_sections[{index}] must be a string")
-        missing_sections = sorted(set(EXECUTOR_PROMPTING_REQUIRED_SECTIONS) - {str(value) for value in sections})
-        _require(not missing_sections, errors, f"{label} required_sections must include required sections: {missing_sections}")
+    _validate_required_strings(
+        contract.get("required_sections"), EXECUTOR_PROMPTING_REQUIRED_SECTIONS, f"{label} required_sections", errors, noun="sections",
+    )
     for key in (
         "repository_first_policy",
         "docs_consulted_policy",
@@ -2949,17 +2906,9 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
     discipline = contract.get("structural_search_discipline")
     _require(isinstance(discipline, dict), errors, f"{label} structural_search_discipline must be an object")
     if isinstance(discipline, dict):
-        extra_discipline_keys = sorted(set(discipline) - set(CODING_EXECUTOR_STRUCTURAL_SEARCH_DISCIPLINE_KEYS))
-        missing_discipline_keys = sorted(set(CODING_EXECUTOR_STRUCTURAL_SEARCH_DISCIPLINE_KEYS) - set(discipline))
-        _require(
-            not extra_discipline_keys,
-            errors,
-            f"{label} structural_search_discipline has unsupported keys: {extra_discipline_keys}",
-        )
-        _require(
-            not missing_discipline_keys,
-            errors,
-            f"{label} structural_search_discipline is missing keys: {missing_discipline_keys}",
+        _check_keys(
+            discipline, CODING_EXECUTOR_STRUCTURAL_SEARCH_DISCIPLINE_KEYS,
+            f"{label} structural_search_discipline", errors, require_all=True,
         )
         _require(
             discipline.get("schema_version") == STRUCTURAL_SEARCH_DISCIPLINE_CONTRACT_SCHEMA_VERSION,
@@ -2989,10 +2938,10 @@ def validate_executor_prompting_contract(contract: Any, label: str, *, expected_
     steering = contract.get("steering_delta_contract")
     _require(isinstance(steering, dict), errors, f"{label} steering_delta_contract must be an object")
     if isinstance(steering, dict):
-        extra_steering_keys = sorted(set(steering) - set(CODING_EXECUTOR_STEERING_DELTA_CONTRACT_KEYS))
-        missing_steering_keys = sorted(set(CODING_EXECUTOR_STEERING_DELTA_CONTRACT_KEYS) - set(steering))
-        _require(not extra_steering_keys, errors, f"{label} steering_delta_contract has unsupported keys: {extra_steering_keys}")
-        _require(not missing_steering_keys, errors, f"{label} steering_delta_contract is missing keys: {missing_steering_keys}")
+        _check_keys(
+            steering, CODING_EXECUTOR_STEERING_DELTA_CONTRACT_KEYS,
+            f"{label} steering_delta_contract", errors, require_all=True,
+        )
         _require(
             steering.get("schema_version") == EXECUTOR_STEERING_DELTA_CONTRACT_SCHEMA_VERSION,
             errors,
@@ -3036,14 +2985,10 @@ def _validate_executor_throughput_overlay(
     if not isinstance(overlay, dict):
         return errors
     overlay_contract = cast(dict[str, Any], overlay)
-    extra_keys = sorted(
-        set(overlay_contract)
-        - set(CODING_EXECUTOR_THROUGHPUT_OVERLAY_KEYS)
-        - set(CODING_EXECUTOR_THROUGHPUT_OVERLAY_OPTIONAL_KEYS)
+    _check_keys(
+        overlay_contract, CODING_EXECUTOR_THROUGHPUT_OVERLAY_KEYS, label, errors, require_all=True,
+        optional=CODING_EXECUTOR_THROUGHPUT_OVERLAY_OPTIONAL_KEYS,
     )
-    missing_keys = sorted(set(CODING_EXECUTOR_THROUGHPUT_OVERLAY_KEYS) - set(overlay_contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
     _require(
         overlay_contract.get("schema_version") == "executor_throughput_overlay/v1",
         errors,
@@ -3426,8 +3371,7 @@ def validate_executor_selection(selection: Any, label: str) -> list[str]:
     _require(isinstance(selection, dict), errors, f"{label} must be an object")
     if not isinstance(selection, dict):
         return errors
-    extra_keys = sorted(set(selection) - set(CODING_EXECUTOR_SELECTION_KEYS))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
+    _check_keys(selection, CODING_EXECUTOR_SELECTION_KEYS, label, errors)
     _require(selection.get("status") in CODING_EXECUTOR_SELECTION_STATUSES, errors, f"{label} status is invalid: {selection.get('status')!r}")
     _require(isinstance(selection.get("choice_required"), bool), errors, f"{label} choice_required must be boolean")
     _require(isinstance(selection.get("options"), list), errors, f"{label} options must be a list")
@@ -3436,7 +3380,7 @@ def validate_executor_selection(selection: Any, label: str) -> list[str]:
         if not isinstance(option, dict):
             continue
         expected = {"profile", "label", "work_owner_mode", "dispatchable", "recommended_for", "readiness_probe"}
-        _require(not (set(option) - expected), errors, f"{label} options[{index}] has unsupported keys: {sorted(set(option) - expected)}")
+        _check_keys(option, expected, f"{label} options[{index}]", errors)
         _require(option.get("profile") in (*CODING_SELECTED_EXECUTOR_PROFILES, "hermes"), errors, f"{label} options[{index}].profile is invalid: {option.get('profile')!r}")
         _require(option.get("work_owner_mode") in CODING_WORK_OWNER_MODES, errors, f"{label} options[{index}].work_owner_mode is invalid")
         _require(isinstance(option.get("dispatchable"), bool), errors, f"{label} options[{index}].dispatchable must be boolean")
@@ -3456,10 +3400,7 @@ def validate_executor_local_capability_strategy(strategy: Any, label: str, *, ex
     _require(isinstance(strategy, dict), errors, f"{label} must be an object")
     if not isinstance(strategy, dict):
         return errors
-    extra_keys = sorted(set(strategy) - set(EXECUTOR_LOCAL_CAPABILITY_STRATEGY_KEYS))
-    missing_keys = sorted(set(EXECUTOR_LOCAL_CAPABILITY_STRATEGY_KEYS) - set(strategy))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
+    _check_keys(strategy, EXECUTOR_LOCAL_CAPABILITY_STRATEGY_KEYS, label, errors, require_all=True)
     _require(
         strategy.get("schema_version") == EXECUTOR_LOCAL_CAPABILITY_STRATEGY_SCHEMA_VERSION,
         errors,
@@ -3469,11 +3410,7 @@ def validate_executor_local_capability_strategy(strategy: Any, label: str, *, ex
     _require(strategy.get("mode") == "discover_then_use_when_helpful", errors, f"{label} mode is invalid")
     _require(strategy.get("installation_observed") is False, errors, f"{label} installation_observed must be false")
     _require(strategy.get("execution_observed") is False, errors, f"{label} execution_observed must be false")
-    for key in ("preferred_sources",):
-        _require(isinstance(strategy.get(key), list), errors, f"{label} {key} must be a list")
-        if isinstance(strategy.get(key), list):
-            for index, value in enumerate(strategy[key]):
-                _require(isinstance(value, str), errors, f"{label} {key}[{index}] must be a string")
+    _validate_handoff_string_lists(strategy, ("preferred_sources",), f"{label} ", errors)
     stage_guidance = strategy.get("stage_guidance")
     _require(isinstance(stage_guidance, dict), errors, f"{label} stage_guidance must be an object")
     if isinstance(stage_guidance, dict):
@@ -3500,10 +3437,7 @@ def validate_local_capability_report_contract(contract: Any, label: str, *, expe
     _require(isinstance(contract, dict), errors, f"{label} must be an object")
     if not isinstance(contract, dict):
         return errors
-    extra_keys = sorted(set(contract) - set(LOCAL_CAPABILITY_REPORT_CONTRACT_KEYS))
-    missing_keys = sorted(set(LOCAL_CAPABILITY_REPORT_CONTRACT_KEYS) - set(contract))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
+    _check_keys(contract, LOCAL_CAPABILITY_REPORT_CONTRACT_KEYS, label, errors, require_all=True)
     _require(contract.get("schema_version") == LOCAL_CAPABILITY_REPORT_CONTRACT_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
     _require(contract.get("profile") == expected_profile, errors, f"{label} profile must match selected executor")
     _require(contract.get("status") == "prepared_not_observed", errors, f"{label} status must be prepared_not_observed")
@@ -3514,14 +3448,7 @@ def validate_local_capability_report_contract(contract: Any, label: str, *, expe
         "allowed_capability_kinds": LOCAL_CAPABILITY_REPORT_ALLOWED_KINDS,
     }
     for key, required_values in list_requirements.items():
-        values = contract.get(key)
-        _require(isinstance(values, list), errors, f"{label} {key} must be a list")
-        if not isinstance(values, list):
-            continue
-        for index, value in enumerate(values):
-            _require(isinstance(value, str), errors, f"{label} {key}[{index}] must be a string")
-        missing_values = sorted(set(required_values) - {str(value) for value in values})
-        _require(not missing_values, errors, f"{label} {key} must include required values: {missing_values}")
+        _validate_required_strings(contract.get(key), required_values, f"{label} {key}", errors)
 
     for key in ("empty_report_policy", "evidence_rule", "claim_boundary"):
         _require(isinstance(contract.get(key), str), errors, f"{label} {key} must be a string")
@@ -3618,8 +3545,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     runtime_profile = handoff.get("runtime_profile")
     _require(isinstance(runtime_profile, dict), errors, "coding_delegation runtime_handoff runtime_profile must be an object")
     if isinstance(runtime_profile, dict):
-        extra_profile_keys = sorted(set(runtime_profile) - set(CODING_RUNTIME_PROFILE_KEYS))
-        _require(not extra_profile_keys, errors, f"coding_delegation runtime_handoff runtime_profile has unsupported keys: {extra_profile_keys}")
+        _check_keys(runtime_profile, CODING_RUNTIME_PROFILE_KEYS, "coding_delegation runtime_handoff runtime_profile", errors)
         for key in ("profile", "label", "runtime_family", "underlying_agent"):
             if not isinstance(runtime_profile.get(key), str):
                 errors.append(f"coding_delegation runtime_handoff runtime_profile.{key} must be a string")
@@ -3643,8 +3569,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     invocation = handoff.get("invocation")
     _require(isinstance(invocation, dict), errors, "coding_delegation runtime_handoff invocation must be an object")
     if isinstance(invocation, dict):
-        extra_invocation_keys = sorted(set(invocation) - set(CODING_RUNTIME_HANDOFF_INVOCATION_KEYS))
-        _require(not extra_invocation_keys, errors, f"coding_delegation runtime_handoff invocation has unsupported keys: {extra_invocation_keys}")
+        _check_keys(invocation, CODING_RUNTIME_HANDOFF_INVOCATION_KEYS, "coding_delegation runtime_handoff invocation", errors)
         for key in CODING_RUNTIME_HANDOFF_INVOCATION_KEYS:
             if not isinstance(invocation.get(key), str):
                 errors.append(f"coding_delegation runtime_handoff invocation.{key} must be a string")
@@ -3666,11 +3591,9 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
             _require(isinstance(template, dict), errors, f"coding_delegation runtime_handoff runtime_templates[{index}] must be an object")
             if not isinstance(template, dict):
                 continue
-            extra_template_keys = sorted(set(template) - set(CODING_RUNTIME_TEMPLATE_KEYS))
-            _require(
-                not extra_template_keys,
-                errors,
-                f"coding_delegation runtime_handoff runtime_templates[{index}] has unsupported keys: {extra_template_keys}",
+            _check_keys(
+                template, CODING_RUNTIME_TEMPLATE_KEYS,
+                f"coding_delegation runtime_handoff runtime_templates[{index}]", errors,
             )
             for key in CODING_RUNTIME_TEMPLATE_KEYS:
                 if not isinstance(template.get(key), str):
@@ -3690,7 +3613,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     _require(isinstance(team_contract, dict), errors, "coding_delegation runtime_handoff team_contract must be an object")
     if isinstance(team_contract, dict):
         expected = {"modes", "leader_owns", "worker_protocol", "fanout_when", "do_not_fanout_when"}
-        _require(not (set(team_contract) - expected), errors, f"coding_delegation runtime_handoff team_contract has unsupported keys: {sorted(set(team_contract) - expected)}")
+        _check_keys(team_contract, expected, "coding_delegation runtime_handoff team_contract", errors)
         _validate_handoff_string_lists(team_contract, expected, "coding_delegation runtime_handoff team_contract.", errors)
         _require("team" in team_contract.get("modes", []), errors, "coding_delegation runtime_handoff team_contract.modes must include team")
         _require("swarm" in team_contract.get("modes", []), errors, "coding_delegation runtime_handoff team_contract.modes must include swarm")
@@ -3699,7 +3622,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     _require(isinstance(worktree_contract, dict), errors, "coding_delegation runtime_handoff worktree_contract must be an object")
     if isinstance(worktree_contract, dict):
         expected = {"policy", "isolation", "required_before", "not_observed_by_omh"}
-        _require(not (set(worktree_contract) - expected), errors, f"coding_delegation runtime_handoff worktree_contract has unsupported keys: {sorted(set(worktree_contract) - expected)}")
+        _check_keys(worktree_contract, expected, "coding_delegation runtime_handoff worktree_contract", errors)
         for key in ("policy", "isolation"):
             if not isinstance(worktree_contract.get(key), str):
                 errors.append(f"coding_delegation runtime_handoff worktree_contract.{key} must be a string")
@@ -3713,10 +3636,10 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     observation_contract = handoff.get("observation_contract")
     _require(isinstance(observation_contract, dict), errors, "coding_delegation runtime_handoff observation_contract must be an object")
     if isinstance(observation_contract, dict):
-        extra_observation_keys = sorted(set(observation_contract) - set(CODING_RUNTIME_OBSERVATION_CONTRACT_KEYS))
-        missing_observation_keys = sorted(set(CODING_RUNTIME_OBSERVATION_CONTRACT_KEYS) - set(observation_contract))
-        _require(not extra_observation_keys, errors, f"coding_delegation runtime_handoff observation_contract has unsupported keys: {extra_observation_keys}")
-        _require(not missing_observation_keys, errors, f"coding_delegation runtime_handoff observation_contract is missing keys: {missing_observation_keys}")
+        _check_keys(
+            observation_contract, CODING_RUNTIME_OBSERVATION_CONTRACT_KEYS,
+            "coding_delegation runtime_handoff observation_contract", errors, require_all=True,
+        )
         for key in ("record_schema", "record_with", "claim_boundary"):
             if not isinstance(observation_contract.get(key), str):
                 errors.append(f"coding_delegation runtime_handoff observation_contract.{key} must be a string")
@@ -3741,10 +3664,10 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     contract = handoff.get("evidence_contract")
     _require(isinstance(contract, dict), errors, "coding_delegation runtime_handoff evidence_contract must be an object")
     if isinstance(contract, dict):
-        extra_contract_keys = sorted(set(contract) - set(CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS))
-        missing_contract_keys = sorted(set(CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS) - set(contract))
-        _require(not extra_contract_keys, errors, f"coding_delegation runtime_handoff evidence_contract has unsupported keys: {extra_contract_keys}")
-        _require(not missing_contract_keys, errors, f"coding_delegation runtime_handoff evidence_contract is missing keys: {missing_contract_keys}")
+        _check_keys(
+            contract, CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS,
+            "coding_delegation runtime_handoff evidence_contract", errors, require_all=True,
+        )
         for nested_key in CODING_RUNTIME_EVIDENCE_CONTRACT_KEYS:
             nested_value = contract.get(nested_key)
             _require(isinstance(nested_value, list), errors, f"coding_delegation runtime_handoff evidence_contract.{nested_key} must be a list")
@@ -3793,19 +3716,17 @@ def validate_hermes_coding_team_path(path: Any, *, selected: str) -> list[str]:
         "not_observed_by_omh",
         "claim_boundary",
     }
-    extra_keys = sorted(set(path) - allowed_keys)
-    _require(not extra_keys, errors, f"coding_delegation runtime_handoff hermes_coding_team_path has unsupported keys: {extra_keys}")
+    _check_keys(path, allowed_keys, "coding_delegation runtime_handoff hermes_coding_team_path", errors)
     _require(selected == "hermes", errors, "coding_delegation runtime_handoff hermes_coding_team_path is only valid for hermes")
     _require(path.get("schema_version") == "hermes_coding_team_path/v1", errors, "coding_delegation runtime_handoff hermes_coding_team_path schema_version is invalid")
     _require(path.get("profile") == "hermes", errors, "coding_delegation runtime_handoff hermes_coding_team_path profile must be hermes")
     _require(path.get("status") == "prepared_not_observed", errors, "coding_delegation runtime_handoff hermes_coding_team_path status must be prepared_not_observed")
     for key in ("purpose", "claim_boundary"):
         _require(isinstance(path.get(key), str), errors, f"coding_delegation runtime_handoff hermes_coding_team_path.{key} must be a string")
-    for key in ("leader_contract", "worker_contract", "status_ladder", "wrapper_actions", "not_observed_by_omh"):
-        _require(isinstance(path.get(key), list), errors, f"coding_delegation runtime_handoff hermes_coding_team_path.{key} must be a list")
-        if isinstance(path.get(key), list):
-            for index, value in enumerate(path[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff hermes_coding_team_path.{key}[{index}] must be a string")
+    _validate_handoff_string_lists(
+        path, ("leader_contract", "worker_contract", "status_ladder", "wrapper_actions", "not_observed_by_omh"),
+        "coding_delegation runtime_handoff hermes_coding_team_path.", errors,
+    )
     start_modes = path.get("start_modes")
     _require(isinstance(start_modes, list), errors, "coding_delegation runtime_handoff hermes_coding_team_path.start_modes must be a list")
     if isinstance(start_modes, list):
@@ -3896,8 +3817,7 @@ def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
     invocation = handoff.get("invocation")
     _require(isinstance(invocation, dict), errors, "coding_delegation prompt_handoff invocation must be an object")
     if isinstance(invocation, dict):
-        extra_invocation_keys = sorted(set(invocation) - set(CODING_PROMPT_HANDOFF_INVOCATION_KEYS))
-        _require(not extra_invocation_keys, errors, f"coding_delegation prompt_handoff invocation has unsupported keys: {extra_invocation_keys}")
+        _check_keys(invocation, CODING_PROMPT_HANDOFF_INVOCATION_KEYS, "coding_delegation prompt_handoff invocation", errors)
         for key in CODING_PROMPT_HANDOFF_INVOCATION_KEYS:
             if not isinstance(invocation.get(key), str):
                 errors.append(f"coding_delegation prompt_handoff invocation.{key} must be a string")
@@ -3957,10 +3877,7 @@ def validate_isolation_plan(value: Any, label: str) -> list[str]:
     _require(isinstance(value, dict), errors, f"{label} must be an object")
     if not isinstance(value, dict):
         return errors
-    extra_keys = sorted(set(value) - set(ISOLATION_PLAN_KEYS))
-    missing_keys = sorted(set(ISOLATION_PLAN_KEYS) - set(value))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
-    _require(not missing_keys, errors, f"{label} is missing keys: {missing_keys}")
+    _check_keys(value, ISOLATION_PLAN_KEYS, label, errors, require_all=True)
     _require(value.get("schema_version") == ISOLATION_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
     _require(value.get("status") in ISOLATION_STATUSES, errors, f"{label} status is invalid: {value.get('status')!r}")
     _require(value.get("strategy") in ISOLATION_STRATEGIES, errors, f"{label} strategy is invalid: {value.get('strategy')!r}")
@@ -3968,11 +3885,10 @@ def validate_isolation_plan(value: Any, label: str) -> list[str]:
     for key in ("workspace_policy", "session_binding", "claim_boundary"):
         _require(isinstance(value.get(key), str), errors, f"{label} {key} must be a string")
     _require("not proof" in str(value.get("claim_boundary", "")).lower(), errors, f"{label} claim_boundary must preserve observed-evidence boundary")
-    for key in ("reason_codes", "required_before", "recommended_when", "wrapper_actions", "observation_events", "not_observed_by_omh"):
-        _require(isinstance(value.get(key), list), errors, f"{label} {key} must be a list")
-        if isinstance(value.get(key), list):
-            for index, item in enumerate(value[key]):
-                _require(isinstance(item, str), errors, f"{label} {key}[{index}] must be a string")
+    _validate_handoff_string_lists(
+        value, ("reason_codes", "required_before", "recommended_when", "wrapper_actions", "observation_events", "not_observed_by_omh"),
+        f"{label} ", errors,
+    )
     if value.get("strategy") != "same_workspace_ok":
         actions = value.get("wrapper_actions", [])
         _require("prepare_worktree" in actions, errors, f"{label} wrapper_actions must include prepare_worktree when isolation is recommended")
@@ -4017,8 +3933,7 @@ def validate_executor_readiness(value: Any, label: str, *, expected_profile: str
         "command_path",
         "summary",
     }
-    extra_keys = sorted(set(value) - allowed_keys)
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
+    _check_keys(value, allowed_keys, label, errors)
     _require(value.get("schema_version") == EXECUTOR_READINESS_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
     profile = str(value.get("profile", ""))
     _require(profile in ("choose", *CODING_SELECTED_EXECUTOR_PROFILES), errors, f"{label} profile is invalid: {profile!r}")
@@ -4034,20 +3949,16 @@ def validate_executor_readiness(value: Any, label: str, *, expected_profile: str
         _require(isinstance(probe, dict), errors, f"{label} probe must be an object")
         if isinstance(probe, dict):
             expected_probe_keys = {"kind", "command", "args", "timeout_seconds", "captures"}
-            _require(not (set(probe) - expected_probe_keys), errors, f"{label} probe has unsupported keys: {sorted(set(probe) - expected_probe_keys)}")
+            _check_keys(probe, expected_probe_keys, f"{label} probe", errors)
             for key in ("kind", "command"):
                 _require(isinstance(probe.get(key), str), errors, f"{label} probe.{key} must be a string")
             _require(isinstance(probe.get("timeout_seconds"), int), errors, f"{label} probe.timeout_seconds must be an integer")
-            for key in ("args", "captures"):
-                _require(isinstance(probe.get(key), list), errors, f"{label} probe.{key} must be a list")
-                if isinstance(probe.get(key), list):
-                    for index, item in enumerate(probe[key]):
-                        _require(isinstance(item, str), errors, f"{label} probe.{key}[{index}] must be a string")
+            _validate_handoff_string_lists(probe, ("args", "captures"), f"{label} probe.", errors)
     fallback = value.get("fallback_policy")
     _require(isinstance(fallback, dict), errors, f"{label} fallback_policy must be an object")
     if isinstance(fallback, dict):
         expected_fallback_keys = {"when_missing", "retry_after_state_change", "retry_limit", "suggested_actions"}
-        _require(not (set(fallback) - expected_fallback_keys), errors, f"{label} fallback_policy has unsupported keys: {sorted(set(fallback) - expected_fallback_keys)}")
+        _check_keys(fallback, expected_fallback_keys, f"{label} fallback_policy", errors)
         _require(isinstance(fallback.get("when_missing"), str), errors, f"{label} fallback_policy.when_missing must be a string")
         _require(isinstance(fallback.get("retry_after_state_change"), bool), errors, f"{label} fallback_policy.retry_after_state_change must be boolean")
         _require(isinstance(fallback.get("retry_limit"), int), errors, f"{label} fallback_policy.retry_limit must be an integer")
@@ -4153,8 +4064,7 @@ def validate_harness_quality(value: Any, label: str = "harness_quality") -> list
     _require(isinstance(value, dict), errors, f"{label} must be an object")
     if not isinstance(value, dict):
         return errors
-    extra_keys = sorted(set(value) - set(HARNESS_QUALITY_KEYS))
-    _require(not extra_keys, errors, f"{label} has unsupported keys: {extra_keys}")
+    _check_keys(value, HARNESS_QUALITY_KEYS, label, errors)
     _require(value.get("schema_version") == HARNESS_QUALITY_SCHEMA_VERSION, errors, f"{label} schema_version is invalid")
     for key in ("harness", "quality_tier"):
         _require(isinstance(value.get(key), str), errors, f"{label} {key} must be a string")
