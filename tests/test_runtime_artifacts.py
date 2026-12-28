@@ -410,15 +410,15 @@ class RunGateTests(unittest.TestCase):
         def take_back(run_id: str) -> None:
             self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
 
-        def another(run_id: str) -> None:
-            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
-            self.assertEqual(self.verify(run_id, "--postcondition-exit", "tests=1"), 0)
+        def another(run_id: str, log: str) -> None:
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--participants", "codex", "--evidence-ref", log), 0)
+            self.assertEqual(self.verify(run_id, *passed), 0)
 
-        def by_the_older(run_id: str) -> None:
-            take_back(run_id), another(run_id), older(run_id, "delegation", "wrapper")
+        def by_the_older(run_id: str, log: str) -> None:
+            take_back(run_id), another(run_id, log), older(run_id, "delegation", "wrapper")
 
-        def after_the_older(run_id: str) -> None:
-            take_back(run_id), older(run_id, "delegation", "wrapper"), another(run_id)
+        def after_the_older(run_id: str, log: str) -> None:
+            take_back(run_id), older(run_id, "delegation", "wrapper"), another(run_id, log)
 
         passed = "--postcondition-exit", "tests=0"
         self.enterContext(mock.patch.object(runtime_records, "utc_now", return_value="2026-01-01T00:00:00Z"))
@@ -428,10 +428,11 @@ class RunGateTests(unittest.TestCase):
                     run_id = self.contract_run()
                     if old_before:
                         older(run_id, "delegation", "wrapper")
-                    waiting.append(lambda: meanwhile(run_id))
-                    self.assertEqual(self.verify(run_id, *passed), 2)
+                    # Two older records in the same words and the same second are one, as today.
+                    waiting.append(lambda: meanwhile(run_id, "log:2" if old_before and meanwhile is by_the_older else "log:1"))
+                    self.assertEqual(self.gate("review", run_id, "passed"), 2)
                     self.assertIn("changed meanwhile", said.getvalue())
-                    self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+                    self.assertIsNone(show_run(self.paths, run_id)["review"])
 
                     older(run_id, "delegation", "wrapper")  # and each command goes on from there
                     self.assertEqual(self.verify(run_id, *passed), 0, said.getvalue())
