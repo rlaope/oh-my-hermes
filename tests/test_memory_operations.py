@@ -63,6 +63,33 @@ def _process_writer(root: str, operation_id: str, marker: str, barrier: Any, rea
     )
 
 
+def _write_safe_record(paths: OmhPaths, operation_id: str) -> dict:
+    return run_memory_operation(
+        paths,
+        operation_id=operation_id,
+        operation_type="write",
+        steps=[
+            {
+                "name": "write_safe",
+                "action": "write_json",
+                "target": "records/safe.json",
+                "payload": {"summary": "safe value"},
+            }
+        ],
+        now=NOW,
+    )
+
+
+def _copy_record(paths: OmhPaths, operation_id: str, *, name: str, source: str, target: str) -> dict:
+    return run_memory_operation(
+        paths,
+        operation_id=operation_id,
+        operation_type="write",
+        steps=[{"name": name, "action": "copy", "source": source, "target": target}],
+        now=NOW,
+    )
+
+
 class MemoryOperationTests(unittest.TestCase):
     def test_paths_expose_memory_lifecycle_directories(self) -> None:
         with temporary_project_from_name(_paths) as paths:
@@ -166,20 +193,7 @@ class MemoryOperationTests(unittest.TestCase):
             unsafe_path = paths.memory_dir / "records" / f"{unsafe}.json"
             atomic_write_json(unsafe_path, {"summary": "synthetic fixture"}, private=True)
 
-            run_memory_operation(
-                paths,
-                operation_id="op-safe-index",
-                operation_type="write",
-                steps=[
-                    {
-                        "name": "write_safe",
-                        "action": "write_json",
-                        "target": "records/safe.json",
-                        "payload": {"summary": "safe value"},
-                    }
-                ],
-                now=NOW,
-            )
+            _write_safe_record(paths, "op-safe-index")
             index = json.loads(paths.memory_index_path.read_text(encoding="utf-8"))
 
             self.assertNotIn(unsafe, json.dumps(index, sort_keys=True))
@@ -200,20 +214,7 @@ class MemoryOperationTests(unittest.TestCase):
 
                 with self.assertRaises(ValueError):
                     if directory_name == "operations":
-                        run_memory_operation(
-                            paths,
-                            operation_id="op-symlink-parent",
-                            operation_type="write",
-                            steps=[
-                                {
-                                    "name": "write_safe",
-                                    "action": "write_json",
-                                    "target": "records/safe.json",
-                                    "payload": {"summary": "safe value"},
-                                }
-                            ],
-                            now=NOW,
-                        )
+                        _write_safe_record(paths, "op-symlink-parent")
                     else:
                         write_memory_tombstone(
                             paths,
@@ -264,37 +265,21 @@ class MemoryOperationTests(unittest.TestCase):
             _stage(paths, "first.json", {"entry": "first"})
             _stage(paths, "second.json", {"entry": "second"})
             operation_id = "op-request-binding"
-            run_memory_operation(
-                paths,
-                operation_id=operation_id,
-                operation_type="write",
-                steps=[
-                    {
-                        "name": "write_first",
-                        "action": "copy",
-                        "source": "staging/first.json",
-                        "target": "records/first.json",
-                    }
-                ],
-                now=NOW,
+            _copy_record(
+                paths, operation_id,
+                name="write_first",
+                source="staging/first.json",
+                target="records/first.json",
             )
             operation_path = paths.memory_operations_dir / f"{operation_id}.json"
             completed_bytes = operation_path.read_bytes()
 
             with self.assertRaisesRegex(ValueError, "already bound"):
-                run_memory_operation(
-                    paths,
-                    operation_id=operation_id,
-                    operation_type="write",
-                    steps=[
-                        {
-                            "name": "write_second",
-                            "action": "copy",
-                            "source": "staging/second.json",
-                            "target": "records/second.json",
-                        }
-                    ],
-                    now=NOW,
+                _copy_record(
+                    paths, operation_id,
+                    name="write_second",
+                    source="staging/second.json",
+                    target="records/second.json",
                 )
 
             self.assertEqual(operation_path.read_bytes(), completed_bytes)
@@ -574,12 +559,11 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertEqual(persisted["state"], "corrupt")
             self.assertEqual(recover_memory_operations(paths, now=NOW)[0]["state"], "corrupt")
             _stage(paths, "good.json", {"entry": "good"})
-            result = run_memory_operation(
-                paths,
-                operation_id="op-after-corrupt",
-                operation_type="write",
-                steps=[{"name": "copy_good", "action": "copy", "source": "staging/good.json", "target": "records/result.json"}],
-                now=NOW,
+            result = _copy_record(
+                paths, "op-after-corrupt",
+                name="copy_good",
+                source="staging/good.json",
+                target="records/result.json",
             )
             self.assertEqual(result["state"], "completed")
             self.assertTrue((paths.memory_dir / "records/result.json").exists())
@@ -590,21 +574,19 @@ class MemoryOperationTests(unittest.TestCase):
             ensure_dir(paths.memory_dir / "staging", private=True)
             Path(paths.memory_dir / "staging" / "bad.json").symlink_to(paths.memory_dir / "staging" / "good.json")
             with self.assertRaisesRegex(ValueError, "operation source is a symlink"):
-                run_memory_operation(
-                    paths,
-                    operation_id="op-first-fail",
-                    operation_type="write",
-                    steps=[{"name": "copy_bad", "action": "copy", "source": "staging/bad.json", "target": "candidates/result.json"}],
-                    now=NOW,
+                _copy_record(
+                    paths, "op-first-fail",
+                    name="copy_bad",
+                    source="staging/bad.json",
+                    target="candidates/result.json",
                 )
             first_failed, _ = read_json_object_result(paths.memory_operations_dir / "op-first-fail.json")
             self.assertEqual(first_failed["state"], "failed")
-            result = run_memory_operation(
-                paths,
-                operation_id="op-second-ok",
-                operation_type="write",
-                steps=[{"name": "copy_good", "action": "copy", "source": "staging/good.json", "target": "records/result.json"}],
-                now=NOW,
+            result = _copy_record(
+                paths, "op-second-ok",
+                name="copy_good",
+                source="staging/good.json",
+                target="records/result.json",
             )
             self.assertEqual(result["state"], "completed")
             self.assertTrue((paths.memory_dir / "records/result.json").exists())

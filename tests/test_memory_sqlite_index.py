@@ -731,6 +731,18 @@ class Fts5MultilingualTests(unittest.TestCase):
             self.assertEqual(scores, {})
 
 
+def _prefetch_deployment(snapshot, scopes, *, embed_fn):
+    """Run the Korean deployment query without query fallback."""
+    return memory_records.select_prefetch_records(
+        snapshot,
+        "배포 방식",
+        allowed_scopes=scopes,
+        now=NOW,
+        query_fallback=False,
+        embed_fn=embed_fn,
+    )
+
+
 class VectorAndHybridRecallTests(unittest.TestCase):
     def test_vector_pack_unpack_and_cosine_similarity(self) -> None:
         vec = [0.25, -0.5, 0.75, 1.0]
@@ -768,14 +780,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                     def _failing(_text: str, _err: Exception = exc) -> list[float]:
                         raise _err
 
-                    sel_fail = memory_records.select_prefetch_records(
-                        snap,
-                        "배포 방식",
-                        allowed_scopes=[PROJECT],
-                        now=NOW,
-                        query_fallback=False,
-                        embed_fn=_failing,
-                    )
+                    sel_fail = _prefetch_deployment(snap, [PROJECT], embed_fn=_failing)
                     self.assertEqual(sel_fail.pack["included_records"], [])
 
     def test_hybrid_cross_lingual_korean_query_rescues_english_record_and_preserves_all_gates(self) -> None:
@@ -862,14 +867,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                     return [0.98, 0.10]
                 return [0.05, 0.99]
 
-            hybrid_sel = memory_records.select_prefetch_records(
-                snapshot,
-                "배포 방식",
-                allowed_scopes=[PROJECT, GLOBAL],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=mock_embed,
-            )
+            hybrid_sel = _prefetch_deployment(snapshot, [PROJECT, GLOBAL], embed_fn=mock_embed)
             included_ids = [item["record_id"] for item in hybrid_sel.pack["included_records"]]
             self.assertEqual(included_ids, ["mem-deploy-current"])
             self.assertTrue(hybrid_sel.configuration.get("hybrid_semantic"))
@@ -888,14 +886,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
 
             # Second query reuses cached record embeddings in index.sqlite (embeds query only!).
             calls_before_second = len(embed_calls)
-            hybrid_sel_2 = memory_records.select_prefetch_records(
-                snapshot,
-                "배포 방식",
-                allowed_scopes=[PROJECT, GLOBAL],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=mock_embed,
-            )
+            hybrid_sel_2 = _prefetch_deployment(snapshot, [PROJECT, GLOBAL], embed_fn=mock_embed)
             self.assertEqual([item["record_id"] for item in hybrid_sel_2.pack["included_records"]], ["mem-deploy-current"])
             self.assertEqual(len(embed_calls) - calls_before_second, 1)
 
@@ -924,9 +915,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
 
             # Run scoped recall for scope A only -> must NOT wipe scope B's cached embedding!
             snap = memory_records.read_record_store_snapshot((omh_home,))
-            sel = memory_records.select_prefetch_records(
-                snap, "배포 방식", allowed_scopes=[scope_a], now=NOW, query_fallback=False, embed_fn=embed_fn
-            )
+            sel = _prefetch_deployment(snap, [scope_a], embed_fn=embed_fn)
             self.assertEqual([item["record_id"] for item in sel.pack["included_records"]], ["mem-alpha"])
 
             conn = sqlite3.connect(str(sqlite_index_path(memory_dir)))
@@ -951,14 +940,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             # Part 1: no index.sqlite yet -> write_cache=False creates nothing at all.
             before = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             snap = memory_records.read_record_store_snapshot((omh_home,), write_cache=False)
-            sel = memory_records.select_prefetch_records(
-                snap,
-                "배포 방식",
-                allowed_scopes=[PROJECT],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=lambda _text: [1.0, 0.0],
-            )
+            sel = _prefetch_deployment(snap, [PROJECT], embed_fn=lambda _text: [1.0, 0.0])
             after = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             self.assertEqual([item["record_id"] for item in sel.pack["included_records"]], ["mem-ro-embed"])
             self.assertEqual(after, before)
@@ -989,14 +971,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             before_warm = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             with patch.object(memory_sqlite_index, "connect_readonly", side_effect=spy_connect_ro):
                 snap_warm = memory_records.read_record_store_snapshot((omh_home,), write_cache=False)
-                sel_warm = memory_records.select_prefetch_records(
-                    snap_warm,
-                    "배포 방식",
-                    allowed_scopes=[PROJECT],
-                    now=NOW,
-                    query_fallback=False,
-                    embed_fn=lambda _text: [1.0, 0.0],
-                )
+                sel_warm = _prefetch_deployment(snap_warm, [PROJECT], embed_fn=lambda _text: [1.0, 0.0])
             after_warm = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             self.assertEqual([item["record_id"] for item in sel_warm.pack["included_records"]], ["mem-ro-embed"])
             self.assertFalse(shm_seen_during_open)
@@ -1020,14 +995,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
                 vpath.write_text(json.dumps(rev, sort_keys=True), encoding="utf-8", newline="\n")
 
             snap = memory_records.read_record_store_snapshot((home_a, home_b))
-            sel = memory_records.select_prefetch_records(
-                snap,
-                "배포 방식",
-                allowed_scopes=[PROJECT, GLOBAL],
-                now=NOW,
-                query_fallback=False,
-                embed_fn=lambda _text: [1.0, 0.0],
-            )
+            sel = _prefetch_deployment(snap, [PROJECT, GLOBAL], embed_fn=lambda _text: [1.0, 0.0])
             self.assertEqual(
                 sorted(item["record_id"] for item in sel.pack["included_records"]),
                 ["mem-home-a", "mem-home-b"],

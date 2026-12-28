@@ -74,6 +74,20 @@ def _write_fixture_records(omh_home: Path, specs: list[dict[str, object]]) -> No
         )
 
 
+def _record_uses_edge(
+    memory_dir: Path, scope_key: str, source: str, target: str, *, record_id: str, valid_from: str
+) -> str | None:
+    return upsert_entity_edge(
+        memory_dir,
+        scope_key=scope_key,
+        src_entity=source,
+        relation="uses",
+        dst_entity=target,
+        record_id=record_id,
+        valid_from=valid_from,
+    )
+
+
 class BitemporalEntityGraphTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = TemporaryDirectory(prefix="omh-graph-test-")
@@ -106,21 +120,13 @@ class BitemporalEntityGraphTests(unittest.TestCase):
 
     def test_bitemporal_invalidation_and_as_of_vs_active_query(self) -> None:
         scope_key = "project:repo:demo-app"
-        e1 = upsert_entity_edge(
-            self.memory_dir,
-            scope_key=scope_key,
-            src_entity="runtime",
-            relation="uses",
-            dst_entity="python",
+        e1 = _record_uses_edge(
+            self.memory_dir, scope_key, "runtime", "python",
             record_id="rec_py",
             valid_from="2026-01-01T00:00:00Z",
         )
-        e2 = upsert_entity_edge(
-            self.memory_dir,
-            scope_key=scope_key,
-            src_entity="runtime",
-            relation="uses",
-            dst_entity="go",
+        e2 = _record_uses_edge(
+            self.memory_dir, scope_key, "runtime", "go",
             record_id="rec_go",
             valid_from="2026-03-01T00:00:00Z",
         )
@@ -173,31 +179,19 @@ class BitemporalEntityGraphTests(unittest.TestCase):
 
     def test_out_of_order_insert_subsecond_precision_and_malformed_timestamps(self) -> None:
         scope_key = "project:repo:ooo"
-        e_t1 = upsert_entity_edge(
-            self.memory_dir,
-            scope_key=scope_key,
-            src_entity="runtime",
-            relation="uses",
-            dst_entity="python",
+        e_t1 = _record_uses_edge(
+            self.memory_dir, scope_key, "runtime", "python",
             record_id="rec_t1",
             valid_from="2026-01-01T00:00:00.100000Z",
         )
-        e_t3 = upsert_entity_edge(
-            self.memory_dir,
-            scope_key=scope_key,
-            src_entity="runtime",
-            relation="uses",
-            dst_entity="rust",
+        e_t3 = _record_uses_edge(
+            self.memory_dir, scope_key, "runtime", "rust",
             record_id="rec_t3",
             valid_from="2026-01-01T00:00:00.900000Z",
         )
         # Out-of-order insert T2 strictly between T1 and T3 (same second, distinct microseconds).
-        e_t2 = upsert_entity_edge(
-            self.memory_dir,
-            scope_key=scope_key,
-            src_entity="runtime",
-            relation="uses",
-            dst_entity="go",
+        e_t2 = _record_uses_edge(
+            self.memory_dir, scope_key, "runtime", "go",
             record_id="rec_t2",
             valid_from="2026-01-01T00:00:00.500000Z",
         )
@@ -353,24 +347,16 @@ class BitemporalEntityGraphTests(unittest.TestCase):
                 self.assertEqual(extract_entities_from_text(secret_text), [])
                 self.assertEqual(extract_relations_from_text(secret_text), [])
 
-        edge_id = upsert_entity_edge(
-            self.memory_dir,
-            scope_key="project:repo:sec",
-            src_entity="payments-api",
-            relation="uses",
-            dst_entity="sk-live-9f8e7d6c5b4a3210abcdef",
+        edge_id = _record_uses_edge(
+            self.memory_dir, "project:repo:sec", "payments-api", "sk-live-9f8e7d6c5b4a3210abcdef",
             record_id="rec_sec",
             valid_from="2026-05-01T00:00:00Z",
         )
         self.assertIsNone(edge_id)
 
     def test_no_disk_writes_creates_zero_shm_and_refuses_warm_wal_or_journal(self) -> None:
-        upsert_entity_edge(
-            self.memory_dir,
-            scope_key="project:repo:ro",
-            src_entity="api-server",
-            relation="uses",
-            dst_entity="uvicorn",
+        _record_uses_edge(
+            self.memory_dir, "project:repo:ro", "api-server", "uvicorn",
             record_id="rec_ro",
             valid_from="2026-05-01T00:00:00Z",
         )
@@ -381,12 +367,15 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         self.assertFalse(wal_path.exists())
         self.assertFalse(shm_path.exists())
 
-        res = query_entity_neighbors(
-            self.memory_dir,
-            ["api-server"],
-            ["project:repo:ro"],
-            no_disk_writes=True,
-        )
+        def read_neighbors():
+            return query_entity_neighbors(
+                self.memory_dir,
+                ["api-server"],
+                ["project:repo:ro"],
+                no_disk_writes=True,
+            )
+
+        res = read_neighbors()
         self.assertEqual(res["record_ids"], ["rec_ro"])
         self.assertFalse(wal_path.exists())
         self.assertFalse(shm_path.exists())
@@ -394,12 +383,7 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         # Warm -wal present: no_disk_writes=True must return empty and NEVER create -shm!
         wal_path.write_bytes(b"warm-wal-marker")
         try:
-            warm_res = query_entity_neighbors(
-                self.memory_dir,
-                ["api-server"],
-                ["project:repo:ro"],
-                no_disk_writes=True,
-            )
+            warm_res = read_neighbors()
             self.assertEqual(warm_res["record_ids"], [])
             self.assertFalse(shm_path.exists())
         finally:
@@ -408,24 +392,15 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         # Rollback -journal present: no_disk_writes=True must return empty and NEVER create -shm!
         journal_path.write_bytes(b"journal-marker")
         try:
-            j_res = query_entity_neighbors(
-                self.memory_dir,
-                ["api-server"],
-                ["project:repo:ro"],
-                no_disk_writes=True,
-            )
+            j_res = read_neighbors()
             self.assertEqual(j_res["record_ids"], [])
             self.assertFalse(shm_path.exists())
         finally:
             journal_path.unlink()
 
     def test_operational_error_never_unlinks_active_db_while_corrupt_db_self_heals(self) -> None:
-        upsert_entity_edge(
-            self.memory_dir,
-            scope_key="project:repo:op",
-            src_entity="worker",
-            relation="uses",
-            dst_entity="celery",
+        _record_uses_edge(
+            self.memory_dir, "project:repo:op", "worker", "celery",
             record_id="rec_op",
             valid_from="2026-05-01T00:00:00Z",
         )
@@ -434,12 +409,8 @@ class BitemporalEntityGraphTests(unittest.TestCase):
 
         with patch("omh.plugin_bundle.omh.memory_graph._init_schema", side_effect=sqlite3.OperationalError("database is locked")):
             with self.assertRaises(sqlite3.OperationalError):
-                upsert_entity_edge(
-                    self.memory_dir,
-                    scope_key="project:repo:op",
-                    src_entity="worker",
-                    relation="uses",
-                    dst_entity="dramatiq",
+                _record_uses_edge(
+                    self.memory_dir, "project:repo:op", "worker", "dramatiq",
                     record_id="rec_op2",
                     valid_from="2026-05-02T00:00:00Z",
                 )
@@ -447,12 +418,8 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         self.assertEqual(db_path.read_bytes(), before_bytes)
 
         db_path.write_bytes(b"corrupted-not-a-sqlite-header-at-all")
-        healed_id = upsert_entity_edge(
-            self.memory_dir,
-            scope_key="project:repo:op",
-            src_entity="worker",
-            relation="uses",
-            dst_entity="dramatiq",
+        healed_id = _record_uses_edge(
+            self.memory_dir, "project:repo:op", "worker", "dramatiq",
             record_id="rec_healed",
             valid_from="2026-05-03T00:00:00Z",
         )
@@ -699,12 +666,8 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         explicit_scopes = ("project:repo:app", "project:repo:other")
 
         # Pre-seed an unrelated project scope in graph.sqlite to prove scoped rebuild preserves it.
-        upsert_entity_edge(
-            self.paths.memory_dir,
-            scope_key="project:repo:untouched",
-            src_entity="legacy-svc",
-            relation="uses",
-            dst_entity="erlang",
+        _record_uses_edge(
+            self.paths.memory_dir, "project:repo:untouched", "legacy-svc", "erlang",
             record_id="rec_untouched",
             valid_from="2026-05-01T00:00:00Z",
         )

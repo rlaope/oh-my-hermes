@@ -100,11 +100,11 @@ def _move_project_scope() -> dict:
     }
 
 
-def _remember_item(paths, staged: dict, item_id: str) -> None:
-    review_memory_update_batch(
+def _review_item(paths, staged: dict, item_id: str, decision: str) -> dict:
+    return review_memory_update_batch(
         paths,
         staged["batch_id"],
-        {item_id: "remember"},
+        {item_id: decision},
         reviewer_label="operator-label",
     )
 
@@ -411,12 +411,7 @@ class MemoryBatchTests(TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             staged = stage_memory_update_batch(paths, _batch("tampered-review-decision"))
             item_id = staged["items"][0]["item_id"]
-            reviewed = review_memory_update_batch(
-                paths,
-                staged["batch_id"],
-                {item_id: "refuse"},
-                reviewer_label="operator-label",
-            )
+            reviewed = _review_item(paths, staged, item_id, "refuse")
             review_path = paths.memory_dir / "reviews" / f"{reviewed['items'][0]['review_id']}.json"
             review = json.loads(review_path.read_text(encoding="utf-8"))
             review["decision"] = "remember"
@@ -437,12 +432,7 @@ class MemoryBatchTests(TestCase):
             with self.subTest(field=field), temporary_omh_paths(resolve_paths) as paths:
                 staged = stage_memory_update_batch(paths, _batch(f"tampered-review-{field}"))
                 item_id = staged["items"][0]["item_id"]
-                reviewed = review_memory_update_batch(
-                    paths,
-                    staged["batch_id"],
-                    {item_id: "remember"},
-                    reviewer_label="operator-label",
-                )
+                reviewed = _review_item(paths, staged, item_id, "remember")
                 review_path = paths.memory_dir / "reviews" / f"{reviewed['items'][0]['review_id']}.json"
                 review = json.loads(review_path.read_text(encoding="utf-8"))
                 review[field] = value
@@ -508,7 +498,7 @@ class MemoryBatchTests(TestCase):
 
             with patch.object(memory_batches_workflow, "atomic_write_json", side_effect=interrupt_seal):
                 with self.assertRaisesRegex(RuntimeError, "candidate seal interruption"):
-                    _remember_item(paths, staged, item_id)
+                    _review_item(paths, staged, item_id, "remember")
 
             candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
             self.assertNotIn("review_seals", candidate)
@@ -518,7 +508,7 @@ class MemoryBatchTests(TestCase):
             orphan["forged_authorization"] = "accepted"
             write_sorted_json_fixture(review_path, orphan)
 
-            _remember_item(paths, staged, item_id)
+            _review_item(paths, staged, item_id, "remember")
             stored = json.loads(review_path.read_text(encoding="utf-8"))
 
             self.assertNotEqual(stored["reviewed_at"], "2030-01-01T00:00:00Z")
@@ -530,12 +520,7 @@ class MemoryBatchTests(TestCase):
             with self.subTest(mutation=mutation), temporary_omh_paths(resolve_paths) as paths:
                 staged = stage_memory_update_batch(paths, _batch(f"sealed-refusal-{mutation}"))
                 item_id = staged["items"][0]["item_id"]
-                review_memory_update_batch(
-                    paths,
-                    staged["batch_id"],
-                    {item_id: "refuse"},
-                    reviewer_label="operator-label",
-                )
+                _review_item(paths, staged, item_id, "refuse")
                 candidate_path, candidate = _read_candidate(paths, staged)
                 candidate.pop("review_seals")
                 if mutation == "rewrite_request":
@@ -543,7 +528,7 @@ class MemoryBatchTests(TestCase):
                 write_sorted_json_fixture(candidate_path, candidate)
 
                 with self.assertRaisesRegex(ValueError, "immutable"):
-                    _remember_item(paths, staged, item_id)
+                    _review_item(paths, staged, item_id, "remember")
 
                 result = apply_approved_memory_update_batch(paths, staged["batch_id"])
                 self._assert_invalid_review(paths, result)
@@ -566,6 +551,46 @@ class MemoryBatchTests(TestCase):
             self.assertFalse(result["applied"])
             self.assertEqual(result["reason_code"], "scope_precondition_changed")
             self.assertEqual(scope_path.read_bytes(), changed_bytes)
+
+    def _stage_project_move(self, paths, label: str, kind: str, ref: str, **changes) -> dict:
+        batch = _batch(label)
+        updates = batch["updates"]
+        if not isinstance(updates, list) or not isinstance(updates[0], dict):
+            self.fail("batch fixture updates must contain a mapping")
+        updates[0].update(
+            {
+                "op": "change_scope",
+                "from_scope": {"kind": "project", "ref": "default"},
+                "to_scope": {"kind": kind, "ref": ref},
+                **changes,
+            }
+        )
+        return self._stage_and_remember(paths, batch)
+
+    def _interrupted_thread_move(self, paths) -> tuple[Path, dict]:
+        source_path = paths.memory_dir / "scopes" / "project.json"
+        source_path.parent.mkdir(parents=True)
+        write_sorted_json_fixture(source_path, _move_project_scope())
+        staged = self._stage_project_move(
+            paths, "move-target", "thread", "thread-1",
+            key="move_key",
+            summary="Move reviewed value",
+            value="move value",
+        )
+        real_write = memory_batches_workflow.atomic_write_json
+        crashed = False
+
+        def crash_after_first_scope(path, payload, **kwargs):
+            nonlocal crashed
+            real_write(path, payload, **kwargs)
+            if not crashed and "scopes" in Path(path).parts:
+                crashed = True
+                raise RuntimeError("injected crash after first durable scope write")
+
+        with patch.object(memory_batches_workflow, "atomic_write_json", crash_after_first_scope):
+            with self.assertRaisesRegex(RuntimeError, "injected crash"):
+                apply_approved_memory_update_batch(paths, staged["batch_id"])
+        return source_path, staged
 
     def test_change_scope_rejects_source_scope_identity_drift_after_review(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -609,19 +634,7 @@ class MemoryBatchTests(TestCase):
             source_path.parent.mkdir(parents=True)
             source = _live_project_scope()
             write_sorted_json_fixture(source_path, source)
-            batch = _batch("live-target")
-            updates = batch["updates"]
-            if not isinstance(updates, list) or not isinstance(updates[0], dict):
-                self.fail("batch fixture updates must contain a mapping")
-            update = updates[0]
-            update.update(
-                {
-                    "op": "change_scope",
-                    "from_scope": {"kind": "project", "ref": "default"},
-                    "to_scope": {"kind": "run", "ref": "destination"},
-                }
-            )
-            staged = self._stage_and_remember(paths, batch)
+            staged = self._stage_project_move(paths, "live-target", "run", "destination")
             source_bytes = source_path.read_bytes()
             destination_path = paths.memory_dir / "scopes" / "runs" / "destination.json"
             destination_path.parent.mkdir(parents=True)
@@ -644,18 +657,7 @@ class MemoryBatchTests(TestCase):
             source_path.parent.mkdir(parents=True)
             source = _live_project_scope()
             write_sorted_json_fixture(source_path, source)
-            batch = _batch("live-target")
-            updates = batch["updates"]
-            if not isinstance(updates, list) or not isinstance(updates[0], dict):
-                self.fail("batch fixture updates must contain a mapping")
-            updates[0].update(
-                {
-                    "op": "change_scope",
-                    "from_scope": {"kind": "project", "ref": "default"},
-                    "to_scope": {"kind": "run", "ref": "destination"},
-                }
-            )
-            staged = self._stage_and_remember(paths, batch)
+            staged = self._stage_project_move(paths, "live-target", "run", "destination")
             source_bytes = source_path.read_bytes()
             destination_path = paths.memory_dir / "scopes" / "runs" / "destination.json"
             calls = 0
@@ -699,19 +701,7 @@ class MemoryBatchTests(TestCase):
                 "items": [],
                 "tombstones": {},
             })
-            batch = _batch("move-target")
-            updates = batch["updates"]
-            if not isinstance(updates, list) or not isinstance(updates[0], dict):
-                self.fail("batch fixture updates must contain a mapping")
-            updates[0].update(
-                {
-                    "op": "change_scope",
-                    "from_scope": {"kind": "project", "ref": "default"},
-                    "to_scope": {"kind": "run", "ref": "destination"},
-                    "key": "move_key",
-                }
-            )
-            staged = self._stage_and_remember(paths, batch)
+            staged = self._stage_project_move(paths, "move-target", "run", "destination", key="move_key")
             source_bytes = source_path.read_bytes()
             destination_bytes = destination_path.read_bytes()
 
@@ -729,37 +719,7 @@ class MemoryBatchTests(TestCase):
 
     def test_multiscope_retry_recovers_after_first_durable_scope_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            source_path = paths.memory_dir / "scopes" / "project.json"
-            source_path.parent.mkdir(parents=True)
-            write_sorted_json_fixture(source_path, _move_project_scope())
-            batch = _batch("move-target")
-            updates = batch["updates"]
-            if not isinstance(updates, list) or not isinstance(updates[0], dict):
-                self.fail("batch fixture updates must contain a mapping")
-            updates[0].update(
-                {
-                    "op": "change_scope",
-                    "from_scope": {"kind": "project", "ref": "default"},
-                    "to_scope": {"kind": "thread", "ref": "thread-1"},
-                    "key": "move_key",
-                    "summary": "Move reviewed value",
-                    "value": "move value",
-                }
-            )
-            staged = self._stage_and_remember(paths, batch)
-            real_write = memory_batches_workflow.atomic_write_json
-            crashed = False
-
-            def crash_after_first_scope(path, payload, **kwargs):
-                nonlocal crashed
-                real_write(path, payload, **kwargs)
-                if not crashed and "scopes" in Path(path).parts:
-                    crashed = True
-                    raise RuntimeError("injected crash after first durable scope write")
-
-            with patch.object(memory_batches_workflow, "atomic_write_json", crash_after_first_scope):
-                with self.assertRaisesRegex(RuntimeError, "injected crash"):
-                    apply_approved_memory_update_batch(paths, staged["batch_id"])
+            source_path, staged = self._interrupted_thread_move(paths)
 
             recovered = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
@@ -774,37 +734,7 @@ class MemoryBatchTests(TestCase):
 
     def test_multiscope_retry_rejects_scope_identity_drift_after_partial_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            source_path = paths.memory_dir / "scopes" / "project.json"
-            source_path.parent.mkdir(parents=True)
-            write_sorted_json_fixture(source_path, _move_project_scope())
-            batch = _batch("move-target")
-            updates = batch["updates"]
-            if not isinstance(updates, list) or not isinstance(updates[0], dict):
-                self.fail("batch fixture updates must contain a mapping")
-            updates[0].update(
-                {
-                    "op": "change_scope",
-                    "from_scope": {"kind": "project", "ref": "default"},
-                    "to_scope": {"kind": "thread", "ref": "thread-1"},
-                    "key": "move_key",
-                    "summary": "Move reviewed value",
-                    "value": "move value",
-                }
-            )
-            staged = self._stage_and_remember(paths, batch)
-            real_write = memory_batches_workflow.atomic_write_json
-            crashed = False
-
-            def crash_after_first_scope(path, payload, **kwargs):
-                nonlocal crashed
-                real_write(path, payload, **kwargs)
-                if not crashed and "scopes" in Path(path).parts:
-                    crashed = True
-                    raise RuntimeError("injected crash after first durable scope write")
-
-            with patch.object(memory_batches_workflow, "atomic_write_json", crash_after_first_scope):
-                with self.assertRaisesRegex(RuntimeError, "injected crash"):
-                    apply_approved_memory_update_batch(paths, staged["batch_id"])
+            source_path, staged = self._interrupted_thread_move(paths)
 
             altered = json.loads(source_path.read_text(encoding="utf-8"))
             altered["scope"] = {"kind": "thread", "ref": "forged-thread"}
@@ -828,19 +758,7 @@ class MemoryBatchTests(TestCase):
                 source_path = paths.memory_dir / "scopes" / "project.json"
                 source_path.parent.mkdir(parents=True)
                 write_sorted_json_fixture(source_path, _move_project_scope())
-                batch = _batch("move-target")
-                updates = batch["updates"]
-                if not isinstance(updates, list) or not isinstance(updates[0], dict):
-                    self.fail("batch fixture updates must contain a mapping")
-                updates[0].update(
-                    {
-                        "op": "change_scope",
-                        "from_scope": {"kind": "project", "ref": "default"},
-                        "to_scope": {"kind": "run", "ref": "destination"},
-                        "key": "move_key",
-                    }
-                )
-                staged = self._stage_and_remember(paths, batch)
+                staged = self._stage_project_move(paths, "move-target", "run", "destination", key="move_key")
                 source_bytes = source_path.read_bytes()
                 destination_parent = paths.memory_dir / "scopes" / "runs"
                 outside = Path(home) / "outside"
@@ -912,7 +830,7 @@ class MemoryBatchTests(TestCase):
 
             with patch.object(memory_batches_workflow, "atomic_write_json", side_effect=interrupt_seal):
                 with self.assertRaisesRegex(RuntimeError, "candidate seal interruption"):
-                    _remember_item(paths, staged, item_id)
+                    _review_item(paths, staged, item_id, "remember")
 
             candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
             review_path = paths.memory_dir / "reviews" / f"{candidate['items'][0]['review_id']}.json"
@@ -921,7 +839,7 @@ class MemoryBatchTests(TestCase):
             write_sorted_json_fixture(candidate_path, candidate)
 
             with self.assertRaisesRegex(ValueError, "immutable"):
-                _remember_item(paths, staged, item_id)
+                _review_item(paths, staged, item_id, "remember")
 
     def test_review_rejects_tampered_duplicate_candidate_item_id(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -946,12 +864,7 @@ class MemoryBatchTests(TestCase):
             write_sorted_json_fixture(candidate_path, candidate)
 
             with self.assertRaisesRegex(ValueError, "ambiguous"):
-                review_memory_update_batch(
-                    paths,
-                    staged["batch_id"],
-                    {duplicate_id: "remember"},
-                    reviewer_label="operator-label",
-                )
+                _review_item(paths, staged, duplicate_id, "remember")
 
             self.assertFalse((paths.memory_dir / "reviews").exists())
 
@@ -968,7 +881,7 @@ class MemoryBatchTests(TestCase):
                 write_sorted_json_fixture(candidate_path, candidate)
 
                 with self.assertRaises(ValueError):
-                    _remember_item(paths, staged, item_id)
+                    _review_item(paths, staged, item_id, "remember")
 
                 self.assertFalse((paths.memory_dir / "escaped-review.json").exists())
                 self.assertFalse((paths.memory_dir / "reviews").exists())
