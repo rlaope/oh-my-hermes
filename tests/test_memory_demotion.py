@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -73,8 +74,7 @@ class RankingTests(_PlanCase):
             self.assertEqual(plan["schema_version"], MEMORY_DEMOTION_PLAN_SCHEMA_VERSION)
             # No approved records, so every entry qualifies; biggest first.
             self.assertEqual([row["entry_index"] for row in plan["rows"]], [1, 0, 2])
-            self.assertEqual(plan["row_count"], 3)
-            self.assertEqual(plan["already_covered"], [])
+            assert_fields(self, plan, row_count=3, already_covered=[])
             self.assertEqual([row["chars"] for row in plan["rows"]], sorted((len(LONG_ENTRY), len(MEDIUM_ENTRY), len(SHORT_ENTRY)), reverse=True))
 
     def test_max_entries_caps_the_plan_at_the_biggest_rows(self) -> None:
@@ -96,8 +96,7 @@ class RankingTests(_PlanCase):
             row = plan["rows"][0]
             self.assertEqual(summary["label"], "MEMORY.md")
             self.assertEqual(summary["cap"], DEFAULT_MEMORY_FILE_CAP_CHARS)
-            self.assertEqual(summary["entry_count"], 1)
-            self.assertEqual(summary["planned_demotions"], 1)
+            assert_fields(self, summary, entry_count=1, planned_demotions=1)
             self.assertFalse(summary["over_cap"])
             self.assertEqual(
                 summary["estimated_headroom_after"],
@@ -142,8 +141,7 @@ class AlreadyCoveredTests(_PlanCase):
             _write_memory(hermes_home, SHORT_ENTRY)
 
             plan = build_memory_demotion_plan(omh_home, hermes_home)
-            self.assertEqual(plan["already_covered"], [])
-            self.assertEqual(plan["row_count"], 1)
+            assert_fields(self, plan, already_covered=[], row_count=1)
 
 
 class FileLabelTests(_PlanCase):
@@ -163,12 +161,10 @@ class FileLabelTests(_PlanCase):
             _write_memory(hermes_home, LONG_ENTRY)
 
             plan = build_memory_demotion_plan(omh_home, hermes_home, file_label="MEMORIES.md")
-            self.assertEqual(plan["reason_code"], "unknown_file_label")
-            self.assertEqual(plan["requested_file_label"], "MEMORIES.md")
-            self.assertEqual(plan["known_file_labels"], ["MEMORY.md", "USER.md"])
-            self.assertEqual(plan["rows"], [])
-            self.assertEqual(plan["files"], [])
-            self.assertEqual(plan["row_count"], 0)
+            assert_fields(self, plan,
+                reason_code="unknown_file_label", requested_file_label="MEMORIES.md",
+                known_file_labels=["MEMORY.md", "USER.md"], rows=[], files=[], row_count=0,
+            )
 
 
 class ReferenceLineTests(_PlanCase):
@@ -213,10 +209,7 @@ class EmptyStoreTests(_PlanCase):
             omh_home, hermes_home, _ = self._homes(tmp)
 
             plan = build_memory_demotion_plan(omh_home, hermes_home)
-            self.assertEqual(plan["rows"], [])
-            self.assertEqual(plan["already_covered"], [])
-            self.assertEqual(plan["row_count"], 0)
-            self.assertEqual(plan["estimated_savings_chars"], 0)
+            assert_fields(self, plan, rows=[], already_covered=[], row_count=0, estimated_savings_chars=0)
             self.assertEqual([summary["entry_count"] for summary in plan["files"]], [0, 0])
             self.assertEqual(plan["redaction_policy"], "local_content_plan")
             self.assertIn("cannot change it", str(plan["claim_boundary"]))
@@ -228,8 +221,7 @@ class EmptyStoreTests(_PlanCase):
             _write_memory(hermes_home, MEDIUM_ENTRY, SHORT_ENTRY)
 
             plan = build_memory_demotion_plan(omh_home, hermes_home)
-            self.assertEqual(plan["already_covered"], [])
-            self.assertEqual(plan["row_count"], 2)
+            assert_fields(self, plan, already_covered=[], row_count=2)
 
 
 class ArgumentTests(_PlanCase):
@@ -252,8 +244,7 @@ class StagingTests(_PlanCase):
             _omh_home, hermes_home, paths = self._homes(tmp)
             _write_memory(hermes_home, MEDIUM_ENTRY, LONG_ENTRY)
             staged = stage_memory_demotion(paths)
-            self.assertEqual(staged["schema_version"], "memory_demotion_stage/v1")
-            self.assertEqual(staged["staged_count"], 2)
+            assert_fields(self, staged, schema_version="memory_demotion_stage/v1", staged_count=2)
             self.assertEqual([row["status"] for row in staged["staged"]], ["pending_review", "pending_review"])
             self.assertTrue(all(row["candidate_id"] for row in staged["staged"]))
             self.assertTrue(all(row["reference_line"].startswith("[omh#") for row in staged["staged"]))
@@ -279,8 +270,7 @@ class StagingTests(_PlanCase):
             _write_memory(hermes_home, oversized)
             staged = stage_memory_demotion(paths)
             self.assertEqual([row["status"] for row in staged["staged"]], ["summary_bound_exceeded"])
-            self.assertEqual(staged["captured_count"], 0)
-            self.assertEqual(staged["refused_count"], 1)
+            assert_fields(self, staged, captured_count=0, refused_count=1)
             self.assertIn("stays in L1 intact", staged["staged"][0]["detail"])
             # Nothing was captured: the L1 entry remains the only copy and
             # the next plan still proposes it as unstaged work.
@@ -318,9 +308,7 @@ class StagingTests(_PlanCase):
         with TemporaryDirectory() as tmp:
             _omh_home, _hermes_home, paths = self._homes(tmp)
             staged = stage_memory_demotion(paths)
-            self.assertEqual(staged["schema_version"], "memory_demotion_stage/v1")
-            self.assertEqual(staged["staged"], [])
-            self.assertEqual(staged["staged_count"], 0)
+            assert_fields(self, staged, schema_version="memory_demotion_stage/v1", staged=[], staged_count=0)
 
     def test_a_rejected_demotion_reads_as_the_standing_decision(self) -> None:
         from omh.memory import reject_project_memory_candidate, stage_memory_demotion

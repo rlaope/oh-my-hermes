@@ -27,6 +27,8 @@ from omh.plugin_bundle.omh.hermes_delegation import (
 )
 from omh.plugin_bundle.omh import runtime_paths
 from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_fields
 from _module_patch import patch_modules
 
 
@@ -160,8 +162,7 @@ class DelegationRouteWriterTest(unittest.TestCase):
             encoding="utf-8",
         )
         result = write_delegation_route(self.home, model="glm-5.2-ultrafast")
-        self.assertEqual(result["status"], "routed")
-        self.assertEqual(result["previous"], {"model": "old-model"})
+        assert_fields(self, result, status="routed", previous={"model": "old-model"})
         self.assertEqual(
             self.config.read_text(encoding="utf-8"),
             "model: kimi-k3.1-pro\n"
@@ -212,8 +213,7 @@ class DelegationRouteWriterTest(unittest.TestCase):
         self.assertEqual(read_session_provider(self.home), "custom:cli-proxy")
         self.assertEqual(read_delegation_route(self.home), {"provider": "custom:cli-proxy"})
         result = write_delegation_route(self.home, model="vendor/model", provider="custom:cli-proxy")
-        self.assertEqual(result["status"], "routed")
-        self.assertEqual(result["previous"], {"provider": "custom:cli-proxy"})
+        assert_fields(self, result, status="routed", previous={"provider": "custom:cli-proxy"})
         self.assertEqual(read_delegation_route(self.home), {"model": "vendor/model", "provider": "custom:cli-proxy"})
         self.assertIn("provider: 'custom:cli-proxy'", self.config.read_text(encoding="utf-8"))
         for invalid in ("custom: cli-proxy", "custom:", "custom::cli-proxy", "custom:cli-proxy!", "a" * 129):
@@ -383,33 +383,22 @@ class DelegateRouteToolTest(unittest.TestCase):
     def _write_overrides(self, categories: dict) -> None:
         path = self.omh_home / "routing" / "model-chains.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {"schema_version": "mixture_chain_overrides/v1", "categories": categories}
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {"schema_version": "mixture_chain_overrides/v1", "categories": categories})
 
     def _write_provider_routes(self, models: dict) -> None:
         path = self.omh_home / "routing" / "model-providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"schema_version": "model_provider_routes/v1", "models": models}),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {"schema_version": "model_provider_routes/v1", "models": models})
 
     def _record_providers(self, *provider_ids: str) -> None:
         # A route may only name a provider the person configured; these
         # tests route through gateway ids, so record them as held.
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({
-                "schema_version": "provider_entitlements/v1",
-                "providers": {provider_id: "gateway" for provider_id in provider_ids},
-            }),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {
+            "schema_version": "provider_entitlements/v1",
+            "providers": {provider_id: "gateway" for provider_id in provider_ids},
+        })
 
     def test_set_and_clear_expand_one_empty_mapping_and_preserve_surrounding_bytes(self):
         self._record_providers("opencodex")
@@ -654,8 +643,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         )
         before = self.config.read_bytes()
         wrong = self._call(action="fallback", category="quick")
-        self.assertEqual(wrong["status"], "error")
-        self.assertEqual(wrong["position_source"], "provenance")
+        assert_fields(self, wrong, status="error", position_source="provenance")
         self.assertEqual(wrong["from"], "vendor/shared")
         self.assertEqual(self.config.read_bytes(), before)
 
@@ -734,18 +722,13 @@ class DelegateRouteToolTest(unittest.TestCase):
     def test_an_invalid_provider_route_document_is_ignored_whole(self):
         path = self.omh_home / "routing" / "model-providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "model_provider_routes/v1",
-                    "models": {
-                        "gpt-5.6-sol": {"provider": "gateway", "model": "vendor/ok"},
-                        "bad": {"provider": "gateway", "model": "not a token"},
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {
+            "schema_version": "model_provider_routes/v1",
+            "models": {
+                "gpt-5.6-sol": {"provider": "gateway", "model": "vendor/ok"},
+                "bad": {"provider": "gateway", "model": "not a token"},
+            },
+        })
         status = self._call(action="status")
         self.assertTrue(status["provider_routes"].startswith("invalid: "))
         result = self._call(action="set", category="ultrabrain")
@@ -877,8 +860,7 @@ class DelegateRouteToolTest(unittest.TestCase):
     def test_fallback_advances_to_the_next_chain_candidate(self):
         self._call(action="set", category="quick")
         result = self._call(action="fallback", category="quick")
-        self.assertEqual(result["status"], "fell_back")
-        self.assertEqual(result["category"], "quick")
+        assert_fields(self, result, status="fell_back", category="quick")
         self.assertEqual(result["from"], "glm-5.3-flash")
         # quick runs the owner-ordered Flash -> Luna -> Haiku 5.5 -> Kimi
         # sequence (2026-10-13: Fable 5.1 left the tail, a frontier model at
@@ -921,8 +903,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         for _ in range(4):
             self._call(action="fallback", category="quick")
         result = self._call(action="fallback", category="quick")
-        self.assertEqual(result["status"], "exhausted_to_inherit")
-        self.assertEqual(result["category"], "quick")
+        assert_fields(self, result, status="exhausted_to_inherit", category="quick")
         self.assertEqual(result["from"], "kimi-k3.1-pro")
         self.assertEqual(read_delegation_route(self.home), {})
 
@@ -1062,8 +1043,7 @@ class StockConfigRouteTest(unittest.TestCase):
 
         self.assertEqual(result["status"], "routed")
         text = self.config.read_text(encoding="utf-8")
-        self.assertIn("max_iterations: 250", text)
-        self.assertIn("model: 'kimi'", text)
+        assert_contains(self, text, "max_iterations: 250", "model: 'kimi'")
         self.assertNotIn("model: ''", text)
 
     def test_null_values_are_the_same_inherit_family(self):
@@ -1169,8 +1149,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
         for _ in range(4):
             self._call(action="fallback", category="quick", host_session="s1")
         last = self._call(action="fallback", category="quick", host_session="s1")
-        self.assertEqual(last["status"], "exhausted_to_inherit")
-        self.assertEqual(last["route_provenance"], "recorded")
+        assert_fields(self, last, status="exhausted_to_inherit", route_provenance="recorded")
 
         records = load_delegation_route_provenance(self.omh_home)
         self.assertEqual(
@@ -1258,18 +1237,13 @@ class GeminiRouteFallbackTest(unittest.TestCase):
         self.home = Path(self._tmp.name)
         self.omh_home = self.home / ".omh"
         (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
-        (self.home / "auth.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "providers": {"anthropic": {"access_token": "t"}},
-                    "credential_pool": {
-                        "google-ai-ultra": [{"access_token": "x", "source": "manual:loopback_pkce"}]
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(self.home / "auth.json", {
+            "version": 1,
+            "providers": {"anthropic": {"access_token": "t"}},
+            "credential_pool": {
+                "google-ai-ultra": [{"access_token": "x", "source": "manual:loopback_pkce"}]
+            },
+        })
         (self.home / ".env").write_text("GEMINI_API_KEY=abc\n", encoding="utf-8")
 
     def _call(self, **args):

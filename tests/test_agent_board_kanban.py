@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, runtime_checkable
 if TYPE_CHECKING:
     from omh.workflows.agent_board import AgentBoard, AgentBoardRequest, HostIdentity, NativeAction
 
+from _assertions import assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -175,8 +176,7 @@ class AgentBoardFoundation(unittest.TestCase):
             with self.subTest(operation=operation):
                 board = self.board()
                 prepared = self.prepare(board, request(operation, arguments=arguments, **extra))
-                self.assertEqual(prepared["state"], "prepared")
-                self.assertEqual(prepared["schema_version"], "agent_board_request/v1")
+                assert_fields(self, prepared, state="prepared", schema_version="agent_board_request/v1")
                 self.assertEqual(self.action(prepared)["tool_name"], "kanban_" + operation)
                 self.assertEqual(self.action(prepared)["arguments"]["board"], "qa-board")
                 self.assertEqual(prepared["observed_receipts"], [])
@@ -589,8 +589,7 @@ class AgentBoardFoundation(unittest.TestCase):
             self.assertTrue(self.begin(board, prepared, f"call-{n}"))
             receipt = self.observe(board, prepared, result, f"call-{n}")
             assert receipt is not None
-            self.assertEqual(receipt["schema_version"], "agent_board_receipt/v1")
-            self.assertEqual(receipt["state"], "observed")
+            assert_fields(self, receipt, schema_version="agent_board_receipt/v1", state="observed")
             self.assertEqual(receipt["fact"], fact)
             self.assertEqual(receipt["observation_ref"], f"observation:{n}")
             self.assertEqual(receipt["argument_digest"], prepared["argument_digest"])
@@ -716,10 +715,7 @@ class AgentBoardFoundation(unittest.TestCase):
         self.assertFalse(self.begin(board, prepared))
         self.assertTrue(self.begin(board, pristine))
         raw = json.dumps(board.snapshot())
-        self.assertNotIn("host-root-identity", raw)
-        self.assertNotIn("session-1", raw)
-        self.assertNotIn("host-task-1", raw)
-        self.assertNotIn("qa-task", raw)
+        assert_excludes(self, raw, "host-root-identity", "session-1", "host-task-1", "qa-task")
 
     def test_k8_foundation_status_closed_and_projection_fact_cap(self):
         board = self.board()
@@ -767,8 +763,7 @@ class AgentBoardFoundation(unittest.TestCase):
         receipt = self.observe(board, prepared, {"ok": True, "task_id": "T1", "status": "done",
                                                "run_id": 99, "comment_id": 22})
         assert receipt is not None
-        self.assertEqual(receipt["state"], "observed")
-        self.assertEqual(receipt["fact"], "heartbeat")
+        assert_fields(self, receipt, state="observed", fact="heartbeat")
         self.assertTrue({"landed_status", "run_id", "comment_id"}.isdisjoint(receipt))
 
     def test_k8_foundation_failed_task_needs_fresh_show_before_mutation(self):
@@ -869,8 +864,7 @@ class AgentBoardFoundation(unittest.TestCase):
         self.assertEqual([section(action)["id"] for action in cli_actions],
                          ["prepare_agent_board_card", "refresh_status", "show_status"])
         prepare_payload = section(cli_actions[0], "payload")
-        self.assertEqual(prepare_payload["tool_name"], "omh_agent_board")
-        self.assertEqual(prepare_payload["execution_policy"], "prepare_only")
+        assert_fields(self, prepare_payload, tool_name="omh_agent_board", execution_policy="prepare_only")
 
     def test_k8_foundation_qa_does_not_claim_integrated_pass(self):
         name = "five_issue_cases.kanban"

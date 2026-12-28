@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -176,10 +177,7 @@ class ByteEqualityTest(_TodoHomeTest):
         _ = self.advance(item=3, item_text="watch CI", state="active")
 
         third = self.stored()["items"][2]
-        self.assertEqual(third["phase"], "II. Evidence")
-        self.assertEqual(third["depth"], 1)
-        self.assertEqual(third["text"], "watch CI")
-        self.assertEqual(third["state"], "active")
+        assert_fields(self, third, phase="II. Evidence", depth=1, text="watch CI", state="active")
 
 
 class RefusalTest(_TodoHomeTest):
@@ -203,8 +201,7 @@ class RefusalTest(_TodoHomeTest):
         for reference in (0, 3, 99, -1):
             with self.subTest(item=reference):
                 message = self._refusal(item=reference, item_text="open the PR", state="done")
-                self.assertIn("item", message)
-                self.assertIn("2 items", message)
+                assert_contains(self, message, "item", "2 items")
 
     def test_a_non_integer_reference_names_the_field(self):
         # `True` is `1` to Python and would otherwise tick the first item.
@@ -216,15 +213,12 @@ class RefusalTest(_TodoHomeTest):
     def test_a_missing_guard_names_the_field_and_says_what_it_is_for(self):
         message = self._refusal(item=2, item_text="", state="done")
 
-        self.assertIn("item_text", message)
-        self.assertIn("stale index", message)
+        assert_contains(self, message, "item_text", "stale index")
 
     def test_a_guard_that_no_longer_matches_names_the_field_and_the_item(self):
         message = self._refusal(item=2, item_text="land the fix", state="done")
 
-        self.assertIn("item_text", message)
-        self.assertIn("open the PR", message)
-        self.assertIn("action=show", message)
+        assert_contains(self, message, "item_text", "open the PR", "action=show")
 
     def test_a_state_outside_the_enum_names_the_field(self):
         for state in ("", "blocked", "DONE", None, 3):
@@ -239,16 +233,14 @@ class RefusalTest(_TodoHomeTest):
 
         message = self._refusal(item=1, item_text="land the fix", state="active")
 
-        self.assertIn("finished", message)
-        self.assertIn("action=set", message)
+        assert_contains(self, message, "finished", "action=set")
 
     def test_an_absent_record_is_refused_rather_than_declaring_one(self):
         message = self._refusal(
             item=1, item_text="land the fix", state="done", session_ref="no-such-session"
         )
 
-        self.assertIn("no todo record", message)
-        self.assertIn("action=set", message)
+        assert_contains(self, message, "no todo record", "action=set")
         self.assertFalse(todo_path(self.home, "no-such-session").exists())
 
     def test_a_home_with_no_session_directory_reports_an_absent_record(self):
@@ -409,8 +401,7 @@ class DeferralTest(_TodoHomeTest):
         _ = self.advance(item=2, item_text="open the PR", state="done")
 
         record = self.stored()
-        self.assertNotIn("deferred_reason", record)
-        self.assertNotIn("deferred_items_digest", record)
+        assert_excludes(self, record, "deferred_reason", "deferred_items_digest")
 
     def test_re_sending_the_reason_declares_it_against_the_new_item_list(self):
         _ = self.advance(
@@ -595,8 +586,7 @@ class SharedLockTest(_TodoHomeTest):
     def test_the_store_calls_no_lock_backend_of_its_own(self):
         source = Path(todo_store.__file__).read_text(encoding="utf-8")
 
-        self.assertNotIn("fcntl.flock", source)
-        self.assertNotIn("msvcrt.locking", source)
+        assert_excludes(self, source, "fcntl.flock", "msvcrt.locking")
         self.assertIn("from .awareness_delivery import _awareness_delivery_lock", source)
 
     def test_the_shared_lock_file_is_the_one_the_prune_knows(self):

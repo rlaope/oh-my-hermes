@@ -16,6 +16,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.quality.session_usage import (
     COUNT_KEYS,
@@ -131,8 +132,7 @@ class SessionUsageCountTests(unittest.TestCase):
         # The fixture really carries the host's columns and flags; a reader that
         # added `WHERE archived = 0 AND hidden = 0` would report one cli session.
         self.assertEqual(flags, (1, 1, 0.3))
-        self.assertEqual(cli["sessions"], 2)
-        self.assertEqual(cli["omh_tool_names"], {"omh_status": 1, "omh_todo": 1})
+        assert_fields(self, cli, sessions=2, omh_tool_names={"omh_status": 1, "omh_todo": 1})
 
     def test_a_re_persisted_tool_call_id_counts_once(self) -> None:
         # Rows 9 and 10 share tool_call_id c1 (a compaction re-persists the row).
@@ -175,9 +175,7 @@ class SessionUsageCountTests(unittest.TestCase):
 
             tui = build_session_usage(home, source="tui")["rows"][0]
 
-        self.assertEqual(tui["skill_views"], 5)
-        self.assertEqual(tui["omh_skill_views"], 3)
-        self.assertEqual(tui["omh_skill_names"], {"omh-plan": 2, "ulw-work": 1})
+        assert_fields(self, tui, skill_views=5, omh_skill_views=3, omh_skill_names={"omh-plan": 2, "ulw-work": 1})
 
     def test_a_catalog_label_decides_with_or_without_the_description_prefix(self) -> None:
         with_prefix = "[omh] Reviewing a diff: bug-first findings."
@@ -281,11 +279,9 @@ class SessionUsageCountTests(unittest.TestCase):
         # `omh-ultrawork` era of `ulw-work`) and a retired skill's label
         # (`ulw-process`) do, and the fixture's own `omh-plan` reference file
         # and `omh-routing` placeholder are in the hand counts.
-        self.assertEqual(desktop["skill_views"], 8)
-        self.assertEqual(desktop["omh_skill_views"], 4)
-        self.assertEqual(
-            desktop["omh_skill_names"],
-            {"(unparsed)": 1, "omh-routing": 1, "omh-ultrawork": 1, "ulw-process": 1},
+        assert_fields(self, desktop,
+            skill_views=8, omh_skill_views=4,
+            omh_skill_names={"(unparsed)": 1, "omh-routing": 1, "omh-ultrawork": 1, "ulw-process": 1},
         )
 
     def test_since_accepts_iso_or_epoch_and_drops_older_sessions(self) -> None:
@@ -320,8 +316,7 @@ class SessionUsageCountTests(unittest.TestCase):
         # The label the payload prints for untagged rows selects them as a filter.
         self.assertEqual(untagged["rows"], [UNTAGGED_ROW])
         self.assertEqual(untagged["source"]["source_filter"], "(none)")
-        self.assertEqual(unknown["rows"], [])
-        self.assertEqual(unknown["session_count"], 0)
+        assert_fields(self, unknown, rows=[], session_count=0)
         self.assertTrue(unknown["observed"])
         self.assertEqual(unknown["totals"], {key: 0 for key in COUNT_KEYS})
 
@@ -413,8 +408,7 @@ class SessionUsageCliTests(unittest.TestCase):
         self.assertEqual(payload["totals"], TOTALS)
         self.assertEqual(json.loads(flag_stdout), payload)
         self.assertFalse(text_stdout.lstrip().startswith("{"))
-        self.assertIn("OMH session usage: 5 sessions across 4 sources", text_stdout)
-        self.assertIn("Boundary", text_stdout)
+        assert_contains(self, text_stdout, "OMH session usage: 5 sessions across 4 sources", "Boundary")
 
     def test_filters_reach_the_payload_and_an_empty_window_exits_zero(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -432,8 +426,7 @@ class SessionUsageCliTests(unittest.TestCase):
 
         self.assertEqual(status, 0, stderr)
         payload = json.loads(stdout)
-        self.assertEqual(payload["rows"], [])
-        self.assertEqual(payload["session_count"], 0)
+        assert_fields(self, payload, rows=[], session_count=0)
         self.assertTrue(payload["observed"])
         self.assertEqual(payload["source"]["since"], "1970-01-01T00:00:03Z")
         self.assertEqual(payload["source"]["source_filter"], "slack")

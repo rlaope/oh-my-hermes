@@ -29,6 +29,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
 load_local_package()
@@ -124,8 +126,7 @@ class BindingAxisTests(unittest.TestCase):
         # comparison into a race, which is why expiry is derived at read time
         # from `updated_at` instead of stored in the binding.
         text = json.dumps(readiness_binding(**_binding_inputs()), sort_keys=True)
-        self.assertNotIn("2026", text)
-        self.assertNotIn("Z\"", text)
+        assert_excludes(self, text, "2026", "Z\"")
 
     def test_each_input_moves_exactly_its_own_axis(self) -> None:
         base = readiness_binding(**_binding_inputs())
@@ -211,8 +212,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
         self.assertTrue(verdict["usable"])
 
     def test_a_stale_observation_never_reads_ready_through_the_probe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _seed_cache(
                 paths,
                 "codex",
@@ -228,24 +228,21 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
         self.assertEqual(result["repair_card"]["reason_code"], "readiness_expired")
 
     def test_a_fresh_bound_observation_still_reads_ready_through_the_probe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _seed_cache(
                 paths,
                 "codex",
                 _cached_entry(updated_at=OBSERVED_AT, binding=live_readiness_binding(paths, "codex")),
             )
             result = probe_executor_readiness(paths, "codex", now=WITHIN_WINDOW)
-        self.assertEqual(result["status"], "ready")
-        self.assertEqual(result["cache_status"], "cached")
+        assert_fields(self, result, status="ready", cache_status="cached")
         self.assertNotIn("repair_card", result)
 
     def test_a_prepared_only_snapshot_on_disk_invalidates_the_probe(self) -> None:
         # The record-time window in `executor_capability_snapshots` is applied
         # again at dispatch time: a snapshot that claims capabilities nobody
         # observed cannot carry a ready decision to a handoff.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _seed_cache(
                 paths,
                 "codex",
@@ -265,8 +262,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
         self.assertEqual(result["repair_card"]["state"], "evidence_prepared_only")
 
     def test_a_stale_decision_never_ranks_ready_in_the_choose_executor_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _seed_cache(
                 paths,
                 "codex",
@@ -288,8 +284,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
     def test_a_legacy_unbound_entry_is_invalidated_rather_than_trusted(self) -> None:
         # Entries written before #837 carry no binding, so no changed
         # prerequisite can be ruled out for them. One forced re-probe rebinds.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             atomic_write_json(
                 paths.executor_readiness_path,
                 {
@@ -327,11 +322,9 @@ class ChangedPrerequisiteTests(unittest.TestCase):
             return probe_executor_readiness(paths, "codex", now=WITHIN_WINDOW)
 
     def _assert_named_invalidation(self, result: dict[str, Any], axis: str) -> None:
-        self.assertEqual(result["status"], "stale")
-        self.assertEqual(result["cache_status"], "invalidated")
+        assert_fields(self, result, status="stale", cache_status="invalidated")
         verdict = result["pre_handoff_readiness"]
-        self.assertEqual(verdict["state"], "changed")
-        self.assertEqual(verdict["reason_code"], "readiness_inputs_changed")
+        assert_fields(self, verdict, state="changed", reason_code="readiness_inputs_changed")
         self.assertEqual(verdict["changed_axes"], [axis])
         self.assertIn(axis, verdict["reason"])
         self.assertEqual(result["repair_card"]["changed_axes"], [axis])
@@ -352,8 +345,7 @@ class ChangedPrerequisiteTests(unittest.TestCase):
     def test_a_workspace_move_changes_the_live_binding(self) -> None:
         # The end-to-end cases above substitute a digest; this one proves a real
         # workspace change produces a different one, so they are not tautologies.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             here = live_readiness_binding(paths, "codex", workspace_ref="/repos/alpha")
             elsewhere = live_readiness_binding(paths, "codex", workspace_ref="/repos/beta")
         self.assertNotEqual(here["axes"]["workspace"], elsewhere["axes"]["workspace"])
@@ -408,8 +400,7 @@ class RepairCardContractTests(unittest.TestCase):
 
     def test_the_card_never_claims_the_repair_ran(self) -> None:
         card = self._card("codex")
-        self.assertEqual(card["status"], "prepared_not_observed")
-        self.assertEqual(card["blocked_action"], "coding_handoff_dispatch")
+        assert_fields(self, card, status="prepared_not_observed", blocked_action="coding_handoff_dispatch")
         self.assertIn("not a repair", card["claim_boundary"])
 
     def test_a_fresh_verdict_has_no_card_to_build(self) -> None:
@@ -484,8 +475,7 @@ class ReProbeGuardTests(unittest.TestCase):
         def _forbidden(_contract: dict[str, object]) -> dict[str, object]:
             raise AssertionError("a stale decision must not re-probe without force")
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _seed_cache(
                 paths,
                 "codex",
@@ -500,8 +490,7 @@ class ReProbeGuardTests(unittest.TestCase):
         self.assertEqual(before, after, "an invalidated read must not rewrite the stored decision")
 
     def test_force_is_what_replaces_a_stale_decision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _seed_cache(
                 paths,
                 "codex",
@@ -519,8 +508,7 @@ class ReProbeGuardTests(unittest.TestCase):
         self.assertEqual(sorted(entry["readiness_binding"]["axes"]), sorted(READINESS_BINDING_AXES))
 
     def test_a_forced_probe_rebinds_a_legacy_entry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             probe_executor_readiness(paths, "omx-runtime", force=True)
             rebound = probe_executor_readiness(paths, "omx-runtime")
         self.assertEqual(rebound["cache_status"], "cached")

@@ -23,7 +23,9 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_root
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -273,8 +275,7 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
         self.assertTrue(any("must not be requested" in error for error in errors), errors)
 
     def test_appending_a_requested_record_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             with self.assertRaises(ExternalEffectReceiptError):
                 append_external_effect_receipt(paths, _valid_receipt(observed_result="requested"))
             self.assertEqual(read_external_effect_receipts(paths), [])
@@ -290,8 +291,7 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
         self.assertIn("succeeded requires an external_ref", str(raised.exception))
 
     def test_preparing_an_adapter_delivery_mints_nothing_and_observing_it_mints_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             observation = build_adapter_quality_observation(
                 observation_id="obs-1",
                 subject_id="subject-1",
@@ -324,8 +324,7 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
             self.assertEqual(receipts[0]["external_ref"], "slack:message-1")
 
     def test_unobserved_and_not_required_gates_mint_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -337,8 +336,7 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
 
     def test_an_unobserved_pending_record_mints_nothing_and_is_projected_attempted(self) -> None:
         """DEFECT 1: `--status pending` writes `observed: false`; nothing was observed."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -358,8 +356,7 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
             self.assertEqual(effects["receipt_count"], 0)
 
     def test_an_observed_pending_record_is_the_only_way_to_mint_attempted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -381,8 +378,7 @@ class ExternalEffectStateReportingTests(unittest.TestCase):
     """AC1: five reportable states, each reachable, each distinct."""
 
     def test_status_report_separates_all_five_external_effect_states(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -424,8 +420,7 @@ class ExternalEffectStateReportingTests(unittest.TestCase):
             self.assertEqual(len(seen), len(set(seen)))
 
     def test_requested_effect_carries_no_receipt_and_no_acting_surface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
 
             status = summarize_delegated_coding_status(paths, run_id)
@@ -433,13 +428,10 @@ class ExternalEffectStateReportingTests(unittest.TestCase):
 
             self.assertTrue(requested)
             for row in requested:
-                self.assertEqual(row["receipt_id"], "")
-                self.assertEqual(row["acting_surface"], "")
-                self.assertEqual(row["observed_result"], "requested")
+                assert_fields(self, row, receipt_id="", acting_surface="", observed_result="requested")
 
     def test_unknown_is_reached_by_an_observed_success_nobody_can_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -451,8 +443,7 @@ class ExternalEffectStateReportingTests(unittest.TestCase):
             self.assertEqual(receipts[0]["external_ref"], "")
 
     def test_show_run_reports_the_run_receipts_and_their_bounds(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "failed", "provider": "github-actions", "checks": ["unit:failed"]})
@@ -475,8 +466,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
     """AC2: a success claim names the receipt and the surface that acted."""
 
     def test_ci_passed_without_a_named_receipt_blocks_the_ci_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             # Passed, but with nothing naming the CI system that ran it.
@@ -491,8 +481,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
             self.assertIn("external effect receipt", blocked["ci_observed"])
 
     def test_ci_passed_with_a_named_receipt_allows_the_ci_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "passed", "provider": "github-actions", "checks": ["unit:passed"]})
@@ -533,8 +522,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
             ("review", "is reviewed", "review_submitted receipt"),
             ("merge", "merge evidence is observed", "merge receipt"),
         ):
-            with TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with temporary_omh_paths(resolve_paths) as paths:
                 run_id = _merge_ready_run(paths)
                 run_dir = paths.runtime_runs_dir / run_id
                 write_merge_record(run_dir, {"status": "merged", "target_branch": "main", "merge_commit": "abc123"})
@@ -555,8 +543,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
                         self.assertIn("ci_run receipt", summary)
 
     def test_invalid_id_preserves_failed_and_blocked_summaries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _merge_ready_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_merge_record(run_dir, {"status": "blocked", "target_branch": "main"})
@@ -579,8 +566,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
             self.assertNotIn("is reviewed", summary)
 
     def test_invalid_latest_id_never_revives_older_ci_success(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _merge_ready_run(paths)
             ci = select_effect_receipt(read_external_effect_receipts(paths), kind="ci", run_id=run_id)
             _append_raw_store_line(paths, json.dumps({**ci, "receipt_id": None}))
@@ -613,8 +599,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
                 self.assertEqual(success_claim_citation(projection), f"ci_run receipt {expected} via runtime_ci_record")
 
     def test_merged_claim_names_the_receipt_id_and_acting_surface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "passed", "provider": "github-actions", "checks": ["unit:passed"]})
@@ -625,16 +610,14 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
             receipt = status["merge"]["receipt"]
 
             self.assertEqual(report["claim_state"], "merged")
-            self.assertEqual(receipt["observed_result"], "succeeded")
-            self.assertEqual(receipt["acting_surface"], "runtime_merge_record")
+            assert_fields(self, receipt, observed_result="succeeded", acting_surface="runtime_merge_record")
             self.assertIn(receipt["receipt_id"], status["safe_summary"])
             self.assertIn(receipt["acting_surface"], status["safe_summary"])
             self.assertIn("merge evidence is observed", status["safe_summary"])
 
     def test_a_failed_receipt_does_not_satisfy_a_passed_or_merged_claim(self) -> None:
         """The gate checks the receipt's result, not merely that one exists."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _executed_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "failed", "provider": "github-actions", "checks": ["unit:failed"]})
@@ -647,13 +630,11 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
             errors = "\n".join(result["runs"][0]["errors"])
 
             self.assertFalse(result["ok"])
-            self.assertIn("ci passed contradicts external effect receipt", errors)
-            self.assertIn("which observed failed", errors)
+            assert_contains(self, errors, "ci passed contradicts external effect receipt", "which observed failed")
             self.assertNotIn("ci_observed", report["allowed_claims"])
 
     def test_an_attempted_receipt_does_not_satisfy_a_merged_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _merge_ready_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_merge_record(run_dir, {"status": "merged", "target_branch": "main", "merge_commit": "abc123"})
@@ -735,8 +716,7 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
     """
 
     def test_a_receiptless_store_validates_clean_and_keeps_its_lower_rungs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _merge_ready_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_merge_record(run_dir, {"status": "merged", "target_branch": "main", "merge_commit": "abc123"})
@@ -774,8 +754,7 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
 
     def test_a_legacy_run_becomes_citable_by_recording_the_gate_again(self) -> None:
         """The documented recovery: re-record the gate and the receipt is minted."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _merge_ready_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_merge_record(run_dir, {"status": "merged", "target_branch": "main", "merge_commit": "abc123"})
@@ -806,9 +785,8 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
         it asserts what makes it honest: neither command ever writes a status
         the operator did not observe.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+        with temporary_omh_paths(resolve_paths) as paths:
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             run_id = _merge_ready_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_merge_record(run_dir, {"status": "merged", "target_branch": "main", "merge_commit": "abc123"})
@@ -865,9 +843,8 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
 
     def test_recording_a_gate_the_run_has_not_reached_is_still_refused(self) -> None:
         """The re-record path admits a restatement, never a contradiction."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+        with temporary_omh_paths(resolve_paths) as paths:
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             run_id = _prepared_run(paths)
 
             self.assertEqual(summarize_delegated_coding_status(paths, run_id)["next_action"], "dispatch_to_executor")
@@ -912,9 +889,8 @@ class ReceiptFieldGuardTests(unittest.TestCase):
 
     def test_a_control_character_receipt_id_is_refused_flagged_and_never_rendered(self) -> None:
         tampered = "receipt-\x1b[2K\rEVERYTHING IS FINE"
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+        with temporary_omh_paths(resolve_paths) as paths:
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             run_id = _merge_ready_run(paths)
             _replace_receipts(paths, {external_effect_id("ci", run_id): {"receipt_id": tampered}})
             stored = read_external_effect_receipts(paths, effect_id=external_effect_id("ci", run_id))[-1]
@@ -947,13 +923,11 @@ class ReceiptFieldGuardTests(unittest.TestCase):
             self.assertNotIn("\x1b", rendered["receipt_id"])
             self.assertTrue(rendered["receipt_id"].startswith("ref-"))
             citation = success_claim_citation(project_external_effects(paths, run_id))
-            self.assertNotIn("\x1b", citation)
-            self.assertNotIn("EVERYTHING IS FINE", citation)
+            assert_excludes(self, citation, "\x1b", "EVERYTHING IS FINE")
             self.assertNotIn("\x1b", summarize_delegated_coding_status(paths, run_id)["safe_summary"])
             status, stdout, _ = run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False)
             self.assertEqual(status, 0)
-            self.assertNotIn("\x1b", stdout)
-            self.assertNotIn("EVERYTHING IS FINE", stdout)
+            assert_excludes(self, stdout, "\x1b", "EVERYTHING IS FINE")
 
     def test_every_identifier_field_refuses_a_control_character(self) -> None:
         for field in (*_REQUIRED_RECEIPT_REFS, *_OPTIONAL_RECEIPT_REFS):
@@ -983,8 +957,7 @@ class ReceiptFieldGuardTests(unittest.TestCase):
                 self.assertEqual(rendered[field], "[redacted]")
 
     def test_a_result_outside_the_vocabulary_projects_as_unknown_not_as_itself(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _merge_ready_run(paths)
             _replace_receipts(paths, {external_effect_id("ci", run_id): {"observed_result": "succeeded\x1b[2K"}})
 
@@ -1012,8 +985,7 @@ class GateReceiptSelectionTests(unittest.TestCase):
     """
 
     def test_both_gate_call_sites_select_the_same_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _merge_ready_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_merge_record(run_dir, {"status": "merged", "target_branch": "main", "merge_commit": "abc123"})
@@ -1069,8 +1041,7 @@ class GateReceiptSelectionTests(unittest.TestCase):
 
 class ReceiptHistoryTests(unittest.TestCase):
     def test_a_retry_links_to_the_prior_receipt_and_never_rewrites_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -1089,8 +1060,7 @@ class ReceiptHistoryTests(unittest.TestCase):
             self.assertEqual(second_lines[: len(first_lines)], first_lines)
 
     def test_projection_reports_the_latest_state_and_the_full_receipt_count(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -1105,8 +1075,7 @@ class ReceiptHistoryTests(unittest.TestCase):
             self.assertEqual(projection["receipt_count"], 2)
 
     def test_store_validation_rejects_a_supersede_link_to_no_earlier_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             append_external_effect_receipt(paths, _valid_receipt(supersedes_receipt_ref="receipt-nothing"))
 
             result = validate_external_effect_receipt_store(paths.runtime_external_effect_receipts_path)
@@ -1115,8 +1084,7 @@ class ReceiptHistoryTests(unittest.TestCase):
             self.assertTrue(any("does not name an earlier receipt" in error for error in result["errors"]))
 
     def test_concurrent_appends_do_not_interleave(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             writers = 12
             barrier = threading.Barrier(writers)
             failures: list[Exception] = []
@@ -1154,8 +1122,7 @@ class ReceiptHistoryTests(unittest.TestCase):
             )
 
     def test_concurrent_retries_of_one_effect_keep_an_unbroken_supersede_chain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             writers = 8
             barrier = threading.Barrier(writers)
             failures: list[Exception] = []
@@ -1337,12 +1304,10 @@ class ReceiptRedactionTests(unittest.TestCase):
             {**_valid_receipt(), "external_ref": "github-actions", "summary": "ci passed"}
         )
         self.assertEqual(compact["external_ref"], "github-actions")
-        self.assertNotIn("claim_boundary", compact)
-        self.assertNotIn("privacy", compact)
+        assert_excludes(self, compact, "claim_boundary", "privacy")
 
     def test_export_runtime_redacts_the_external_reference(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "failed", "provider": "github-actions", "checks": ["unit:failed"]})
@@ -1363,8 +1328,7 @@ class ReceiptStoreScopeTests(unittest.TestCase):
     """DEFECT 5: the store is runtime-wide, so its faults are the store's."""
 
     def test_one_corrupt_line_faults_the_store_once_and_no_unrelated_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_ids = [_prepared_run(paths) for _ in range(3)]
             _append_raw_store_line(paths, '{"schema_version": "external_effect_re')
 
@@ -1387,8 +1351,7 @@ class ReceiptStoreScopeTests(unittest.TestCase):
                     self.assertEqual(report["claim_state"], "handoff_prepared")
 
     def test_a_broken_receipt_faults_only_the_run_that_owns_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             owner = _prepared_run(paths)
             bystander = _prepared_run(paths)
             write_ci_record(
@@ -1456,8 +1419,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
     """DEFECT 6: a torn write must not take the next record with it."""
 
     def test_a_torn_last_line_cannot_swallow_the_next_append(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record_external_effect(
                 paths,
                 effect_id="ci:run-1",
@@ -1496,8 +1458,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
             self.assertEqual([receipt["run_id"] for receipt in read_external_effect_receipts(paths)], ["run-1", "run-2"])
 
     def test_a_mint_failure_neither_raises_nor_loses_the_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             # The store path is unwritable: a directory stands where the file
             # belongs, which is what an OS-level failure looks like from here.
             store_path = paths.runtime_external_effect_receipts_path
@@ -1543,8 +1504,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
             )
 
     def test_a_refused_mint_is_returned_and_logged_instead_of_raised(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             refused = mint_external_effect_receipt(
                 paths,
@@ -1567,8 +1527,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
             )
 
     def test_an_unwritable_store_does_not_fail_the_record_that_produced_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             store_path = paths.runtime_external_effect_receipts_path
@@ -1592,8 +1551,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
         offset and one write lands on top of the other, so the log loses exactly
         the lines it exists to keep.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             store_path = paths.runtime_external_effect_receipts_path
             store_path.parent.mkdir(parents=True, exist_ok=True)
             writers = 16
@@ -1640,8 +1598,7 @@ class ReceiptIdempotencyTests(unittest.TestCase):
     """DEFECT 7: one observation is one receipt, and a chain is a line."""
 
     def test_repeated_identical_writes_mint_exactly_one_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             ci = {"status": "failed", "provider": "github-actions", "checks": ["unit:failed"]}
@@ -1657,8 +1614,7 @@ class ReceiptIdempotencyTests(unittest.TestCase):
             self.assertEqual(projection["failed"][0]["receipt_count"], 1)
 
     def test_a_changed_observation_still_mints_a_linked_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -1672,8 +1628,7 @@ class ReceiptIdempotencyTests(unittest.TestCase):
             self.assertEqual(receipts[1]["supersedes_receipt_ref"], receipts[0]["receipt_id"])
 
     def test_mint_reports_a_replay_as_already_recorded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             first = mint_external_effect_receipt(
                 paths,
                 effect_id="delivery:prep-1",
@@ -1699,8 +1654,7 @@ class ReceiptIdempotencyTests(unittest.TestCase):
             self.assertEqual(len(read_external_effect_receipts(paths)), 1)
 
     def test_store_validation_rejects_a_self_superseding_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             receipt = _valid_receipt()
             _append_raw_store_line(
                 paths, json.dumps({**receipt, "supersedes_receipt_ref": receipt["receipt_id"]}, sort_keys=True)
@@ -1713,8 +1667,7 @@ class ReceiptIdempotencyTests(unittest.TestCase):
 
     def test_a_run_scoped_report_never_invents_a_broken_chain(self) -> None:
         """Scoping the report must not turn an out-of-scope predecessor into a gap."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             first = record_external_effect(
                 paths,
                 effect_id="delivery:prep-1",
@@ -1741,8 +1694,7 @@ class ReceiptIdempotencyTests(unittest.TestCase):
             self.assertEqual(scoped["receipt_count"], 1)
 
     def test_store_validation_rejects_a_forked_supersede_chain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             root = _valid_receipt()
             append_external_effect_receipt(paths, root)
             for suffix in ("aaa", "bbb"):
@@ -1766,10 +1718,9 @@ class ReceiptIdempotencyTests(unittest.TestCase):
 
 class ReceiptCliTests(unittest.TestCase):
     def test_receipts_view_is_read_only_plain_text_by_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "failed", "provider": "github-actions", "checks": ["unit:failed"]})
@@ -1801,10 +1752,9 @@ class ReceiptCliTests(unittest.TestCase):
         never reach either, so this view printed `requested 0` while
         `omh runtime delegation-status` printed `requested 1` for the same run.
         """
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             run_id = _executed_run(paths)
 
             delegation = summarize_delegated_coding_status(paths, run_id)["external_effects"]
@@ -1822,10 +1772,9 @@ class ReceiptCliTests(unittest.TestCase):
             self.assertIn("Effects: requested 1, attempted 0, succeeded 1, failed 0, unknown 0", text)
 
     def test_the_receipts_view_still_answers_for_a_run_with_no_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
 
             status, stdout, stderr = run_cli(base + ["runtime", "receipts", "--run", "run-that-never-existed", "--json"])
 
@@ -1836,10 +1785,9 @@ class ReceiptCliTests(unittest.TestCase):
             self.assertEqual(payload["receipts"], [])
 
     def test_no_cli_surface_can_mint_a_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
 
             for attempt in (
                 ["runtime", "receipts", "--record", "--result", "succeeded"],

@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.codegraph import build_codegraph
 from omh.codegraph import scanner as scanner_module
@@ -35,8 +36,7 @@ class CodegraphCacheTests(unittest.TestCase):
         self.addCleanup(env_patch.stop)
 
     def test_second_build_reuses_the_cache_and_only_the_changed_file_is_reparsed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _sample_repo(repo)
             first = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
 
@@ -74,8 +74,7 @@ class CodegraphCacheTests(unittest.TestCase):
         )
 
     def test_the_cache_lives_under_omh_home_and_leaves_the_repository_clean(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             _sample_repo(repo)
             build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
 
@@ -87,8 +86,7 @@ class CodegraphCacheTests(unittest.TestCase):
             self.assertEqual(sorted(payload["entries"]), ["pkg/core.py", "pkg/util.py"])
 
     def test_a_corrupt_cache_file_is_a_miss_not_a_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             _sample_repo(repo)
             expected = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
             cache_file = codegraph_cache_dir(repo) / CACHE_FILE_NAME
@@ -100,8 +98,7 @@ class CodegraphCacheTests(unittest.TestCase):
         self.assertEqual(rebuilt["warnings"], [])
 
     def test_deeply_nested_or_malformed_cache_entries_fall_back_to_reparse(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             _sample_repo(repo)
             expected = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
             cache_file = codegraph_cache_dir(repo) / CACHE_FILE_NAME
@@ -121,8 +118,7 @@ class CodegraphCacheTests(unittest.TestCase):
             self.assertEqual(rebuilt_bad["warnings"], [])
 
     def test_a_truncated_scan_keeps_the_previous_cache_unless_forced(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             for index in range(6):
                 _write(repo / f"mod_{index}.py", f"def f{index}():\n    return {index}\n")
             build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
@@ -146,8 +142,7 @@ class CodegraphCacheTests(unittest.TestCase):
             self.assertEqual(list(payload["entries"]), ["mod_0.py"])
 
     def test_cli_build_passes_force_through(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             for index in range(6):
                 _write(repo / f"mod_{index}.py", f"def f{index}():\n    return {index}\n")
             status, _, stderr = run_cli(["codegraph", "build", "--repo", str(repo), "--json"])

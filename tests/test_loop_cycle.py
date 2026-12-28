@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock
 
@@ -192,8 +194,7 @@ class GoalLoopTests(unittest.TestCase):
         )
 
         self.assertEqual(card["schema_version"], LOOP_START_CARD_SCHEMA)
-        self.assertEqual(card["status"], "started_prepared")
-        self.assertEqual(card["next_action"], "start_loop_cycle")
+        assert_fields(self, card, status="started_prepared", next_action="start_loop_cycle")
         self.assertEqual(card["loop_invocation"]["schema_version"], "loop_invocation/v1")
         self.assertEqual(card["loop_invocation"]["authority_interpretation"], "start_or_continue_until_gate")
         self.assertEqual(card["loop_invocation"]["progress_policy"], "do_not_stop_until_gate")
@@ -208,8 +209,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertFalse(card["permission_profile_required"])
 
         natural = build_loop_start_card("Long horizon goal: reduce install friction and verify with a smoke test")
-        self.assertEqual(natural["status"], "ready_to_start")
-        self.assertEqual(natural["next_action"], "choose_permission_profile")
+        assert_fields(self, natural, status="ready_to_start", next_action="choose_permission_profile")
         self.assertTrue(natural["permission_profile_required"])
 
         empty_command = build_loop_start_card("./loop")
@@ -236,9 +236,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(restart_server["loopability"], "direct_task")
 
         ambition = assess_loopability("Make this a 100k-star OSS", expose_goal=False)
-        self.assertEqual(ambition["goal_kind"], "ambition")
-        self.assertEqual(ambition["loopability"], "needs_reframe")
-        self.assertEqual(ambition["north_star"], "{message}")
+        assert_fields(self, ambition, goal_kind="ambition", loopability="needs_reframe", north_star="{message}")
         self.assertIn("bounded_arena", ambition["required_inputs"])
         self.assertIn("first-run experience", ambition["next_loop_goal"])
 
@@ -314,8 +312,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertIn("not a recurring one", comparison["reason"])
 
     def test_loop_cycle_records_permission_profile_without_completion_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             cycle = create_loop_cycle(
                 paths,
@@ -347,8 +344,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(cycle), {"ok": True, "errors": []})
 
     def test_loop_feedback_external_wait_blocks_continuation_copy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Reach major OSS adoption",
@@ -359,14 +355,12 @@ class GoalLoopTests(unittest.TestCase):
             updated = record_loop_feedback(paths, cycle["loop_id"], external_wait="Waiting for public adoption data")
             card = build_loop_status_card(paths, cycle["loop_id"])
 
-        self.assertEqual(updated["phase"], "waiting")
-        self.assertEqual(updated["wait_reason"], "waiting_external_observation")
+        assert_fields(self, updated, phase="waiting", wait_reason="waiting_external_observation")
         self.assertEqual(card["next_action"], "record_external_wait")
         self.assertIn("external evidence", card["safe_copy"]["next_step"])
 
     def test_loop_permission_can_explicitly_add_merge_without_execution_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Finish all release-quality cleanup",
@@ -384,8 +378,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertFalse(card["completion_claim_allowed"])
 
     def test_loop_permission_preserves_explicit_forbidden_actions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Prepare public launch without publishing yet",
@@ -402,8 +395,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(updated["authority_envelope"]["external_action_authority"], "prepare_only")
 
     def test_empty_permission_profile_waits_for_permission_before_continue(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             cycle = create_loop_cycle(
                 paths,
@@ -420,8 +412,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(card["next_action"], "request_permission")
 
     def test_permission_grant_clears_stale_request_permission_action(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Loop that needs a later permit",
@@ -433,13 +424,11 @@ class GoalLoopTests(unittest.TestCase):
             updated = update_loop_permission(paths, cycle["loop_id"], allow_actions=["research"])
             card = build_loop_status_card(paths, cycle["loop_id"])
 
-        self.assertEqual(updated["wait_reason"], "none")
-        self.assertEqual(updated["next_action"], "continue_loop")
+        assert_fields(self, updated, wait_reason="none", next_action="continue_loop")
         self.assertEqual(card["next_action"], "continue_loop")
 
     def test_loop_tick_prepares_runtime_queue_without_observed_execution(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Become a loop engineering reference implementation",
@@ -465,8 +454,7 @@ class GoalLoopTests(unittest.TestCase):
         queue = updated["runtime"]["queue"]
         self.assertEqual(updated["runtime"]["schema_version"], "loop_runtime/v1")
         self.assertEqual(updated["runtime"]["heartbeat_count"], 1)
-        self.assertEqual(updated["next_action"], "observe_runtime_queue")
-        self.assertEqual(updated["phase"], "interview")
+        assert_fields(self, updated, next_action="observe_runtime_queue", phase="interview")
         self.assertEqual(queue[0]["schema_version"], "loop_queue_item/v1")
         self.assertEqual(queue[0]["planned_action"], "planning")
         self.assertEqual(queue[0]["target_phase"], "plan")
@@ -505,8 +493,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(updated), {"ok": True, "errors": []})
 
     def test_loop_tick_prepares_target_phase_and_observation_advances_with_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 loop_id="phase-gated-loop",
@@ -520,8 +507,7 @@ class GoalLoopTests(unittest.TestCase):
             item = prepared["runtime"]["queue"][0]
 
             self.assertEqual(prepared["phase"], "interview")
-            self.assertEqual(item["target_phase"], "plan")
-            self.assertEqual(item["phase_gate"], "goal_contract_observed")
+            assert_fields(self, item, target_phase="plan", phase_gate="goal_contract_observed")
             observed = observe_loop_queue_item(
                 paths,
                 cycle["loop_id"],
@@ -669,8 +655,7 @@ class GoalLoopTests(unittest.TestCase):
                     )
 
     def test_goal_driver_observation_cannot_bypass_executor_dispatch_permission(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 loop_id="native-goal-permission-boundary",
@@ -725,8 +710,7 @@ class GoalLoopTests(unittest.TestCase):
             self.assertEqual(cycle_path.read_bytes(), before)
 
     def test_status_card_carries_a_constraint_assessment(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep the constraint assessment additive on the status card",
@@ -742,8 +726,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_constraint_assessment(assessment), [])
 
     def test_prepared_queue_item_makes_observation_backlog_binding_end_to_end(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Convert prepared queue work into observed evidence",
@@ -762,8 +745,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_constraint_assessment(assessment), [])
 
     def test_loop_run_once_prepares_one_queue_item_without_execution(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep improving loop safety",
@@ -806,16 +788,14 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(claude["loop_mode"], "native")
         self.assertEqual(claude["dispatch_owner"], "executor")
         self.assertIn("native_loop_or_goal", claude["observability"])
-        self.assertEqual(codex["loop_mode"], "omh_managed")
-        self.assertEqual(codex["dispatch_owner"], "omh_wrapper")
+        assert_fields(self, codex, loop_mode="omh_managed", dispatch_owner="omh_wrapper")
         self.assertIn("codex_progress_summary/v1", codex["observability"])
         self.assertEqual(hermes["loop_mode"], "omh_managed")
         self.assertEqual(generic["loop_mode"], "prompt_handoff")
         self.assertIn("not dispatch", codex["claim_boundary"])
 
     def test_loop_codex_dispatch_observation_and_narration_keep_boundaries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Run a coding-agent loop through Codex while Hermes narrates progress",
@@ -875,8 +855,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_queue_dispatch_exact_replay_is_a_no_op(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep dispatch retries auditable",
@@ -912,8 +891,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(replayed["runtime"]["queue"][0]["executor_session"]["active_attempt_id"], replayed["runtime"]["queue"][0]["executor_session"]["dispatch_attempts"][0]["attempt_id"])
 
     def test_loop_queue_dispatch_conflict_preserves_the_first_attempt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep dispatch retries auditable",
@@ -958,8 +936,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(len(session["dispatch_attempts"]), 1)
 
     def test_loop_queue_dispatch_recovery_preserves_attempt_history(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Recover failed executor dispatches",
@@ -991,8 +968,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(session["session_ref"], "codex-session-2")
 
     def test_loop_queue_dispatch_recovery_records_uncertain_prior_outcome(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Recover an unacknowledged executor dispatch",
@@ -1018,8 +994,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertNotEqual(attempts[0]["attempt_id"], attempts[1]["attempt_id"])
 
     def test_loop_queue_observation_requires_attempt_binding_after_recovery(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Bind executor observations to dispatch attempts",
@@ -1068,8 +1043,7 @@ class GoalLoopTests(unittest.TestCase):
         )
 
     def test_loop_cycle_validation_rejects_ambiguous_dispatch_attempt_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, dispatched = _dispatched_cycle(
                 paths,
                 goal_summary="Validate executor dispatch identity",
@@ -1102,8 +1076,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertTrue(any("must identify a recorded dispatch attempt" in error for error in unbound_errors))
 
     def test_loop_cycle_validation_keeps_legacy_single_dispatch_records_readable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, dispatched = _dispatched_cycle(
                 paths,
                 goal_summary="Read legacy executor dispatch state",
@@ -1118,8 +1091,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(legacy), {"ok": True, "errors": []})
 
     def test_loop_queue_observation_cannot_confirm_a_failed_dispatch_attempt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Keep a recorded delivery failure final",
@@ -1158,8 +1130,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(stored["runtime"]["queue"][0]["status"], "prepared_not_observed")
 
     def test_loop_queue_observation_supersedes_rather_than_absorbs_prior_outcome_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Keep delivery evidence attributable",
@@ -1189,8 +1160,7 @@ class GoalLoopTests(unittest.TestCase):
             )
 
         attempt = observed["runtime"]["queue"][0]["executor_session"]["dispatch_attempts"][0]
-        self.assertEqual(attempt["delivery_outcome"], "delivery_confirmed")
-        self.assertEqual(attempt["outcome_evidence_refs"], ["codex-jsonl:1"])
+        assert_fields(self, attempt, delivery_outcome="delivery_confirmed", outcome_evidence_refs=["codex-jsonl:1"])
         self.assertEqual(
             [entry["delivery_outcome"] for entry in attempt["outcome_history"]],
             ["delivery_unknown"],
@@ -1199,8 +1169,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_queue_dispatch_recovery_adopts_a_legacy_dispatch_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, _ = _dispatched_cycle(
                 paths,
                 goal_summary="Recover a record written before attempt history",
@@ -1239,8 +1208,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(recovered), {"ok": True, "errors": []})
 
     def test_loop_queue_handoff_carries_the_dispatch_attempt_id_after_recovery(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Hand the wrapper the identifier observe now needs",
@@ -1277,8 +1245,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_queue_observation_moves_dispatch_status_like_the_codex_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, _ = _dispatched_cycle(
                 paths,
                 goal_summary="Tell the operator what is actually next",
@@ -1302,8 +1269,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_queue_observation_leaves_an_undispatched_session_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Never claim executor progress that did not happen",
@@ -1323,13 +1289,11 @@ class GoalLoopTests(unittest.TestCase):
             )
 
         session = observed["runtime"]["queue"][0]["executor_session"]
-        self.assertEqual(session["dispatch_status"], "not_requested")
-        self.assertEqual(session["dispatch_attempts"], [])
+        assert_fields(self, session, dispatch_status="not_requested", dispatch_attempts=[])
         self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_queue_surfaces_report_an_unaccounted_dispatch_attempt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Make a possible double execution readable",
@@ -1401,8 +1365,7 @@ class GoalLoopTests(unittest.TestCase):
             card = build_loop_status_card(paths, cycle["loop_id"])
 
         item = observed["runtime"]["queue"][0]
-        self.assertEqual(listing["schema_version"], "loop_queue_list/v1")
-        self.assertEqual(listing["pending_queue_count"], 1)
+        assert_fields(self, listing, schema_version="loop_queue_list/v1", pending_queue_count=1)
         self.assertEqual(listing["queue"][0]["workflow_pattern"], "single_step")
         self.assertEqual(listing["queue"][0]["pipeline_step"], "task_discovery")
         self.assertEqual(inspected["queue_item"]["queue_id"], queue_id)
@@ -1421,8 +1384,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertFalse(item["worktree_plan"]["created"])
         self.assertFalse(item["subagent_plan"]["dispatched"])
         self.assertFalse(item["connector_plan"]["dispatched"])
-        self.assertEqual(observed["phase"], "plan")
-        self.assertEqual(observed["next_action"], "continue_loop")
+        assert_fields(self, observed, phase="plan", next_action="continue_loop")
         self.assertEqual(observed["phase_transitions"][-1]["phase_gate"], "goal_contract_observed")
         self.assertEqual(card["runtime_summary"]["pending_queue_count"], 0)
         self.assertEqual(card["runtime_summary"]["observed_queue_count"], 1)
@@ -1481,16 +1443,14 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(blocked_item["status"], "blocked")
         self.assertFalse(blocked_item["observed"])
         self.assertEqual(blocked_item["blocker_reason"], "Need maintainer approval")
-        self.assertEqual(blocked["phase"], "blocked")
-        self.assertEqual(blocked["next_action"], "resolve_runtime_queue_blocker")
+        assert_fields(self, blocked, phase="blocked", next_action="resolve_runtime_queue_blocker")
         self.assertEqual(card["runtime_summary"]["blocked_queue_count"], 1)
         self.assertFalse(blocked_item["worktree_plan"]["created"])
         self.assertFalse(blocked_item["subagent_plan"]["dispatched"])
         self.assertEqual(validate_loop_cycle(blocked), {"ok": True, "errors": []})
 
     def test_goal_driver_handoff_renders_inline_contract_from_linked_goal_criteria(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             goal = create_goal_ledger(
                 paths,
                 "Ship the loop goal-driver handoff capability",
@@ -1527,8 +1487,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertTrue(handoff["caveats"]["every_gate_runs_every_turn"])
 
     def test_loop_goal_driver_observation_records_same_session_continuation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 loop_id="native-goal-observed",
@@ -1571,8 +1530,7 @@ class GoalLoopTests(unittest.TestCase):
             self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_goal_driver_observation_appends_later_same_session_turns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 loop_id="native-goal-observed-chunks",
@@ -1640,8 +1598,7 @@ class GoalLoopTests(unittest.TestCase):
             self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_cycle_rejects_disconnected_or_mismatched_transition_history(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 loop_id="native-goal-history",
@@ -1693,8 +1650,7 @@ class GoalLoopTests(unittest.TestCase):
                 )
 
     def test_loop_goal_driver_observation_rejects_non_contiguous_turns_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 loop_id="native-goal-non-contiguous",
@@ -1725,8 +1681,7 @@ class GoalLoopTests(unittest.TestCase):
             self.assertEqual(cycle_path.read_bytes(), before)
 
     def test_loop_goal_driver_observation_rejects_cross_session_and_single_turn_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 loop_id="native-goal-session-boundary",
@@ -1792,8 +1747,7 @@ class GoalLoopTests(unittest.TestCase):
                 )
 
     def test_goal_driver_handoff_headline_never_starts_with_an_upstream_control_verb(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep the driver headline safe from upstream dispatch",
@@ -1812,8 +1766,7 @@ class GoalLoopTests(unittest.TestCase):
         )
 
     def test_goal_driver_handoff_unlinked_completion_ownership_matches_linked_shape(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep completion ownership shape stable without a linked goal",
@@ -1837,8 +1790,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertTrue(ownership["gate"]["summary"])
 
     def test_goal_driver_handoff_verify_source_falls_back_to_loop_cycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Name the fallback source when no goal ledger is linked",
@@ -1851,8 +1803,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(handoff["verify_source"], "loop_cycle")
 
     def test_goal_driver_handoff_verify_source_is_goal_ledger_when_linked_criteria_feed_the_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             goal = create_goal_ledger(
                 paths,
                 "Feed verify_source from the linked goal ledger",
@@ -1871,8 +1822,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(handoff["verify_source"], "goal_ledger")
 
     def test_goal_driver_handoff_flags_contract_truncation_with_many_long_criteria(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             long_criteria = [f"Criterion {index} " + "x" * 60 for index in range(10)]
             cycle = create_loop_cycle(
                 paths,
@@ -1888,8 +1838,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertTrue(handoff["goal_command"].split("\n")[1].endswith("..."))
 
     def test_goal_driver_handoff_reports_no_truncation_for_short_criteria(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Report no truncation for a short verify line",
@@ -1903,8 +1852,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(handoff["truncated_criteria_count"], 0)
 
     def test_goal_driver_handoff_renders_gate_lines_for_supplied_commands(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Register cheap verification gates for the goal loop",
@@ -1938,8 +1886,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(handoff["gate_defaults"]["timeout_seconds"], 300)
 
     def test_goal_driver_handoff_reports_a_gate_gap_when_no_commands_are_supplied(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Name the verification hole instead of guessing commands",
@@ -1964,8 +1911,7 @@ class GoalLoopTests(unittest.TestCase):
         )
 
     def test_goal_driver_handoff_carries_upstream_turn_ceiling_provenance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Carry the upstream turn budget provenance",
@@ -1982,8 +1928,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(tuned_handoff["max_turns_guidance"]["recommended"], 8)
 
     def test_goal_driver_handoff_refuses_negative_max_turns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Refuse a negative turn ceiling outright",
@@ -1998,8 +1943,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertIn("zero or positive", str(ctx.exception))
 
     def test_goal_driver_handoff_does_not_mutate_the_loop_cycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep the driver builder a pure read",
@@ -2016,8 +1960,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(after), {"ok": True, "errors": []})
 
     def test_goal_driver_handoff_renders_an_external_wait_with_a_wait_state_caveat(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep driving while an external observation is outstanding",
@@ -2033,8 +1976,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertIn("stop when", handoff["wait_state"]["caveat"])
 
     def test_goal_driver_handoff_refuses_a_permission_gated_cycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Loop that still needs authority before any driver text",
@@ -2062,8 +2004,7 @@ class GoalLoopTests(unittest.TestCase):
             ticked = tick_loop_runtime(paths, cycle["loop_id"])
             queue_id = ticked["runtime"]["queue"][0]["queue_id"]
             blocked = block_loop_queue_item(paths, cycle["loop_id"], queue_id, reason="Need maintainer approval")
-            self.assertEqual(blocked["phase"], "blocked")
-            self.assertEqual(blocked["wait_reason"], "none")
+            assert_fields(self, blocked, phase="blocked", wait_reason="none")
 
             with self.assertRaises(ValueError):
                 build_loop_goal_driver_handoff(paths, cycle["loop_id"])
@@ -2088,8 +2029,7 @@ class GoalLoopTests(unittest.TestCase):
         string and upstream `subprocess.run(..., shell=True)` (hermes_cli
         goals.py run_gate; add_gate checks only non-emptiness), where a
         newline is a shell command separator, not formatting."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Refuse malformed gate commands outright",
@@ -2108,8 +2048,7 @@ class GoalLoopTests(unittest.TestCase):
                 self.assertIn("single-line", str(ctx.exception))
 
     def test_goal_driver_handoff_gate_command_length_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Hold the gate command length boundary at 240 characters",
@@ -2125,8 +2064,7 @@ class GoalLoopTests(unittest.TestCase):
             self.assertIn("at most 240", str(ctx.exception))
 
     def test_goal_driver_handoff_refuses_more_than_eight_gate_commands(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Bound the gate count because every gate runs every turn",
@@ -2145,8 +2083,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(len(handoff["gate_commands"]), 8)
 
     def test_goal_driver_handoff_keeps_contract_lines_single_line_for_a_multiline_reframe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep hostile goal text from forging contract lines",
@@ -2166,8 +2103,7 @@ class GoalLoopTests(unittest.TestCase):
             )
 
     def test_goal_driver_handoff_refuses_a_completed_cycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Finished loops render no driver text",
@@ -2186,8 +2122,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertIn("completed loop cycle", str(ctx.exception))
 
     def test_loop_tick_respects_external_wait_and_permission_gate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             waiting = create_loop_cycle(
                 paths,
                 goal_summary="Reach public adoption",
@@ -2218,8 +2153,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(blocked_by_permission["runtime"]["queue"][0]["worktree_plan"]["strategy"], "none")
 
     def test_loop_runtime_validation_rejects_prepared_items_with_observed_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Protect prepared observed boundaries",
@@ -2244,8 +2178,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertIn("runtime.queue[0].connector_plan.dispatched must be false before observation", validation["errors"])
 
     def test_loop_runtime_validation_rejects_observed_status_without_observed_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Protect observed status boundaries",
@@ -2265,8 +2198,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertIn("runtime.queue[0].observed_evidence_refs must include at least one evidence ref when observed", validation["errors"])
 
     def test_loop_runtime_validation_rejects_typed_observed_subplans_without_typed_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Protect typed subplan boundaries",
@@ -2295,8 +2227,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertIn("runtime.queue[0].connector_plan.evidence_refs must include at least one typed evidence ref when observed", validation["errors"])
 
     def test_loop_runtime_validation_rejects_invalid_engineering_and_result_contracts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = create_loop_cycle(
                 paths,
                 goal_summary="Keep loop context bounded",
@@ -2379,8 +2310,7 @@ class LoopCycleMutationGuardTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_loop_mutation_ids_accept_connector_style_ids_and_replay(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = self._cycle(paths)
             loop_id = str(cycle["loop_id"])
             mutation_id = "slack:C123/p1700000000.000100"
@@ -2396,8 +2326,7 @@ class LoopCycleMutationGuardTests(unittest.TestCase):
             self.assertEqual(len(read_loop_cycle(paths, loop_id)["cycles"]), 1)
 
     def test_loop_cycle_validator_rejects_bad_revision_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = self._cycle(paths)
 
             revision_errors = validate_loop_cycle({**cycle, "record_revision": -1})["errors"]
@@ -2411,8 +2340,7 @@ class LoopCycleMutationGuardTests(unittest.TestCase):
         # The confirmed probe: a guarded observation was reverted by a stale
         # record_loop_feedback write, after which the observation's own
         # mutation_id replayed it away and the queue item stayed unobserved.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = self._cycle(paths)
             loop_id = str(cycle["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)

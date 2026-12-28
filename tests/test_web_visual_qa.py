@@ -19,6 +19,26 @@ from omh.workflows.web_visual_qa_contracts import WEB_VISUAL_QA_PASS_BLOCKER_IDS
 from omh.workflows.web_visual_qa_projection import build_prepared_web_visual_qa_chat_state
 
 
+def _layout_criterion() -> dict:
+    return {
+        "criterion_id": "layout",
+        "label": "Text fits",
+        "pass_rule": "No overlap",
+        "severity": "blocking",
+    }
+
+
+def _desktop_capture() -> dict:
+    return {
+        "capture_id": "desktop",
+        "role": "desktop",
+        "path_or_uri": "/tmp/desktop.png",
+        "mime_type": "image/png",
+        "viewport": "desktop-1440",
+        "evidence_summary": "Desktop captured.",
+    }
+
+
 class WebVisualQaTests(unittest.TestCase):
     def test_prepared_preview_exposes_the_validator_blocker_ids(self) -> None:
         preview = build_prepared_web_visual_qa_chat_state()
@@ -28,12 +48,7 @@ class WebVisualQaTests(unittest.TestCase):
 
     def test_v2_pass_requires_exact_lineage_and_all_required_viewports(self) -> None:
         target_lineage = {"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"}
-        criterion = {
-            "criterion_id": "layout",
-            "label": "Text fits",
-            "pass_rule": "No overlap",
-            "severity": "blocking",
-        }
+        criterion = _layout_criterion()
         result = {
             "criterion_id": "layout",
             "status": "pass",
@@ -165,12 +180,7 @@ class WebVisualQaTests(unittest.TestCase):
             target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
             required_viewports=("desktop-1440",),
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             captures=[
                 {
@@ -280,12 +290,7 @@ class WebVisualQaTests(unittest.TestCase):
             target_lineage={"repository": "https://github.com/rlaope/oh-my-hermes", "revision": "abc123"},
             required_viewports=("desktop-1440",),
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             captures=[
                 {
@@ -350,12 +355,7 @@ class WebVisualQaTests(unittest.TestCase):
             risk_level="medium",
             estimated_cost_tier="none",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
         )
 
@@ -384,14 +384,7 @@ class WebVisualQaTests(unittest.TestCase):
                 },
             ],
             captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop captured.",
-                }
+                _desktop_capture()
             ],
             criteria_results=[
                 {
@@ -413,22 +406,10 @@ class WebVisualQaTests(unittest.TestCase):
             "target": "Checkout page",
             "risk_level": "medium",
             "criteria": [
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             "captures": [
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop captured.",
-                }
+                _desktop_capture()
             ],
             "criteria_results": [
                 {
@@ -462,22 +443,10 @@ class WebVisualQaTests(unittest.TestCase):
             "target": "Checkout page",
             "estimated_cost_tier": "low",
             "criteria": [
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             "captures": [
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop captured.",
-                }
+                _desktop_capture()
             ],
             "multimodal_reviews": [
                 {
@@ -527,12 +496,7 @@ class WebVisualQaTests(unittest.TestCase):
             package_id="checkout-attachment-safety",
             target="Checkout page",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             captures=[
                 {
@@ -628,12 +592,7 @@ class WebVisualQaTests(unittest.TestCase):
             package_id="checkout-bad",
             target="Checkout page",
             criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Text fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
+                _layout_criterion()
             ],
             captures=[
                 {
@@ -674,12 +633,7 @@ class WebVisualQaTests(unittest.TestCase):
                 package_id="checkout-qa",
                 target="Checkout page",
                 criteria=[
-                    {
-                        "criterion_id": "layout",
-                        "label": "Text fits",
-                        "pass_rule": "No overlap",
-                        "severity": "blocking",
-                    }
+                    _layout_criterion()
                 ],
             )
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import unittest
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -116,8 +117,7 @@ class PlatformProfileRegistryTests(unittest.TestCase):
             {"platform": "buzz", "conversation_ref": "conv-buzz-1234"},
             source="hermes",
         )
-        self.assertEqual(envelope["platform_id"], "buzz")
-        self.assertEqual(envelope["transport_source"], "hermes")
+        assert_fields(self, envelope, platform_id="buzz", transport_source="hermes")
         for wrong_source in ("generic", "buzz"):
             with self.subTest(source=wrong_source):
                 with self.assertRaises(PlatformContextError):
@@ -243,18 +243,14 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
         self.assertEqual(envelope["schema_version"], "omh_platform_envelope/v1")
         self.assertEqual(envelope["platform_id"], "discord")
         self.assertEqual(envelope["transport_source"], "discord")
-        self.assertIn("render_profile", envelope)
-        self.assertIn("render_profile_provenance", envelope)
-        self.assertIn("format_family", envelope)
-        self.assertIn("capabilities", envelope)
+        assert_contains(self, envelope,
+            "render_profile", "render_profile_provenance", "format_family", "capabilities",
+        )
         for group in ("media", "reply", "reactions", "actions"):
             self.assertIn(group, envelope["capabilities"])
-        self.assertIn("capability_provenance", envelope)
-        self.assertIn("limits", envelope)
-        self.assertIn("limit_provenance", envelope)
-        self.assertIn("identity", envelope)
-        self.assertIn("session_scope", envelope)
-        self.assertIn("claim_boundary", envelope)
+        assert_contains(self, envelope,
+            "capability_provenance", "limits", "limit_provenance", "identity", "session_scope", "claim_boundary",
+        )
 
     def test_claim_boundary_is_fixed_adapter_ownership(self) -> None:
         for platform_id in ("discord", "whatsapp", "api_server"):
@@ -315,14 +311,12 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
 
     def test_render_profile_accepts_known_value(self) -> None:
         envelope = _envelope(render_profile="rich_markdown")
-        self.assertEqual(envelope["render_profile"], "rich_markdown")
-        self.assertEqual(envelope["render_profile_provenance"], "adapter_declared")
+        assert_fields(self, envelope, render_profile="rich_markdown", render_profile_provenance="adapter_declared")
 
     def test_unknown_render_profile_normalizes_down_to_limited(self) -> None:
         envelope = _envelope(render_profile="sparkle_markdown")
-        self.assertEqual(envelope["render_profile"], "limited_markdown")
-        self.assertEqual(
-            envelope["render_profile_provenance"], "normalized_unknown_to_limited"
+        assert_fields(self, envelope,
+            render_profile="limited_markdown", render_profile_provenance="normalized_unknown_to_limited",
         )
 
     def test_non_string_render_profile_rejected(self) -> None:
@@ -542,13 +536,9 @@ class SessionShapeTests(unittest.TestCase):
             capabilities={"media": {"images": True}},
         )
         compact = compact_session_platform(envelope)
-        self.assertNotIn("conversation_ref", compact)
-        self.assertNotIn("thread_ref", compact)
-        self.assertNotIn("user_ref", compact)
-        self.assertNotIn("identity", compact)
-        self.assertNotIn("capabilities", compact)
-        self.assertNotIn("limits", compact)
-        self.assertNotIn("render_profile", compact)
+        assert_excludes(self, compact,
+            "conversation_ref", "thread_ref", "user_ref", "identity", "capabilities", "limits", "render_profile",
+        )
 
     def test_compact_session_event_fallback(self) -> None:
         envelope = _envelope("signal")

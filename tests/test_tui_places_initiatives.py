@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_root
 import json
 import os
 from pathlib import Path
@@ -631,8 +632,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertFalse(store.unmute("job:nightly"))
         self.assertEqual(store.snapshot(), ({"id-1": 1_780_000_001.5, "untimed": 0.0}, frozenset({"incident:x"})))
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
+        with temporary_root() as tmp_path:
             prefs_file = tmp_path / "prefs.json"
             self.assertTrue(store.save(prefs_file))
             # No leftover temp files.
@@ -860,8 +860,7 @@ class TestPlacesReader(unittest.TestCase):
             self.assertFalse(is_rpc_fallback_error(blocked_case), f"must not fallback for {blocked_case!r}")
 
     def test_one_in_flight_per_view_and_coalescing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             pending: list[tuple[str, dict[str, Any], Any, Any]] = []
             snapshots: list[PlacesSnapshot] = []
 
@@ -903,8 +902,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_stale_callback_discard_on_view_switch_and_scope_change(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             pending: list[tuple[str, dict[str, Any], Any, Any]] = []
             snapshots: list[PlacesSnapshot] = []
 
@@ -951,8 +949,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_stop_on_leave_discards_late_callbacks_and_cancels_call_soon(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             pending: list[tuple[str, dict[str, Any], Any, Any]] = []
             queued_ui: list[Any] = []
             snapshots: list[PlacesSnapshot] = []
@@ -990,8 +987,7 @@ class TestPlacesReader(unittest.TestCase):
             self.assertTrue(reader.wait_idle())
 
     def test_rpc_32601_and_4000_fallback_to_sqlite_while_permission_denied_does_not(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _create_state_db(
                 home,
                 rows=[("sess-1", "Cron Run", "Completed report", 1_750_000_123.0, "cron_inbox")],
@@ -1044,8 +1040,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_source_unavailable_kept_separate_from_no_change_and_hold(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             mode = ["ok"]
             snapshots: list[PlacesSnapshot] = []
 
@@ -1102,8 +1097,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_signals_plugin_join_and_no_stale_plugin_bleed_after_stop(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             plugin_enabled = [True]
             snapshots: list[PlacesSnapshot] = []
 
@@ -1183,8 +1177,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_rpc_value_error_does_not_wedge_in_flight(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             snapshots: list[PlacesSnapshot] = []
 
             def raising_rpc(method: str, params: dict[str, Any], on_result: Any, on_unavailable: Any) -> None:
@@ -1199,8 +1192,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_standalone_absent_and_invalid_scope_stay_distinct(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             reader = PlacesReader(home=home, rpc_request=None)
             reader.open("inbox")
             self.assertTrue(reader.wait_idle())
@@ -1221,8 +1213,7 @@ class TestPlacesReader(unittest.TestCase):
             bad.stop()
 
     def test_invalidate_routes_only_matching_events_to_active_view(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             calls: list[str] = []
 
             def rpc(method: str, params: dict[str, Any], on_result: Any, on_unavailable: Any) -> int:
@@ -1240,8 +1231,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_preferences_path_and_profile_scoped_mute_rule_key(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            omh_home = Path(tmp)
+        with temporary_root() as omh_home:
             self.assertEqual(
                 preferences_path(omh_home, "work"),
                 omh_home / "tui" / "places-preferences" / "work.json",
@@ -1333,8 +1323,7 @@ class TestPlacesReader(unittest.TestCase):
     def test_worker_exception_delivers_unavailable_snapshot_instead_of_hanging(self) -> None:
         from unittest import mock
 
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             delivered: list[PlacesSnapshot] = []
             reader = PlacesReader(
                 home=home,

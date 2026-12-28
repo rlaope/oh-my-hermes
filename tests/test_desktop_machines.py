@@ -11,10 +11,10 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from test_desktop_half import NODE, PLUGIN_JS, REACT_SHIM, SDK_SHIM, JSX_SHIM, _rewrite_specifiers
+from test_desktop_half import NODE, SDK_SHIM, _write_desktop_plugin
 
 
-HARNESS = r"""
+_MACHINE_HOST = r"""
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 globalThis.__omh = { gateway: 'open', stored: '', query: {}, context: {}, stats: {}, tips: [], dots: [], badges: [], notified: [] }
@@ -35,7 +35,13 @@ const ctx = {
 mod.default.register(ctx)
 const page = contributions.find(c => c.id === 'dag')
 const walk = x => !x || typeof x !== 'object' ? [] : Array.isArray(x) ? x.flatMap(walk) : [x, ...walk(x.props?.children)]
-const tree = page.render()
+"""
+_CONTROLS = r"""const flush = () => new Promise(resolve => setImmediate(resolve))
+const selection = () => walk(page.render()).find(x => x.type === 'select' && x.props['aria-label'] === 'Machine')
+"""
+REVIEW_BOOT = _MACHINE_HOST + "\n" + _CONTROLS
+
+HARNESS = _MACHINE_HOST + r"""const tree = page.render()
 assert.ok(walk(tree).some(x => x.type === 'select' && x.props['aria-label'] === 'Machine'), 'DAG page must expose a Machine selector')
 assert.equal(typeof mod.refreshMachines, 'function', 'selector must enumerate saved machines through the SDK')
 await mod.refreshMachines()
@@ -46,9 +52,7 @@ assert.match(JSON.stringify(select), /Studio/)
 assert.match(JSON.stringify(select), /disconnected/)
 assert.match(JSON.stringify(select), /on demand/)
 assert.equal(select.props.disabled, false)
-const flush = () => new Promise(resolve => setImmediate(resolve))
-const selection = () => walk(page.render()).find(x => x.type === 'select' && x.props['aria-label'] === 'Machine')
-selection().props.onChange({ target: { value: 'studio' } })
+""" + _CONTROLS + r"""selection().props.onChange({ target: { value: 'studio' } })
 globalThis.__omh.active = 'cloud'
 await mod.refreshMachines()
 assert.equal(selection().props.value, 'studio', 'explicit choice survives ambient changes and refresh')
@@ -193,19 +197,19 @@ console.log(JSON.stringify({ assertions: 'machine selector rendered' }))
 """
 
 
-REVIEW_BOOT = HARNESS.split("const tree = page.render()", 1)[0] + r"""
-const flush = () => new Promise(resolve => setImmediate(resolve))
-const selection = () => walk(page.render()).find(x => x.type === 'select' && x.props['aria-label'] === 'Machine')
-"""
-
-
 @unittest.skipUnless(NODE, "node is required for the Desktop plugin")
 class DesktopMachineTests(unittest.TestCase):
+    def _review(self, script: str, summary: str) -> None:
+        self._run_script(
+            REVIEW_BOOT + script + "for (const fn of disposers) fn()\n"
+            f"console.log(JSON.stringify({{ assertions: {summary!r} }}))\n"
+        )
+
     def test_machine_selector_and_routing(self):
         self._run_script(HARNESS)
 
     def test_supported_unresolved_hud_owner_fails_closed(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 globalThis.__omh.stored = 'duplicate-session'
 globalThis.__omh.query = { data: { active: true, todo: { status: 'established', title: 'Cached other host',
   items: [{ text: 'Cached other host', state: 'active' }], counts: { total: 1, active: 1 } } } }
@@ -223,12 +227,10 @@ const legacy = globalThis.__omh.lastQuery
 assert.equal(legacy.enabled, true, 'older SDK without owner API retains its compatibility path')
 await legacy.queryFn()
 assert.equal(calls.at(-1).opts?.scope, undefined)
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'unresolved HUD owner fails closed; absent API remains compatible' }))
-""")
+""", "unresolved HUD owner fails closed; absent API remains compatible")
 
     def test_all_chats_hud_follows_focused_owner_scope(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 const store = { 'omh-pane-agents-scope': JSON.stringify({ all: true }) }
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v) } } })
 globalThis.__omh.stored = 'same-session'
@@ -250,12 +252,10 @@ assert.deepEqual(pending.queryKey, ['omh', 'hud-all', 'owner-pending'])
 assert.equal(pending.enabled, false, 'unresolved owner must disable all-chats HUD reads')
 await assert.rejects(pending.queryFn(), /owner|scope|unresolved/i)
 assert.equal(calls.length, countBefore, 'unresolved owner must never read ambient /hud for all-chats')
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'all-chats HUD follows focused owner scope and fails closed when unresolved' }))
-""")
+""", "all-chats HUD follows focused owner scope and fails closed when unresolved")
 
     def test_cold_hud_link_retains_exact_owner_and_run(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 globalThis.__omh.owner = { connectionId: 'studio', profile: 'research' }
 globalThis.__omh.active = 'local'
 const originalRoutes = host.profileRoutes
@@ -286,12 +286,10 @@ await flush()
 assert.equal(calls.length, count)
 assert.match(JSON.stringify(page.render()), /unavailable/)
 leave()
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'cold owner and run retained; exact missing profile fails closed' }))
-""")
+""", "cold owner and run retained; exact missing profile fails closed")
 
     def test_refresh_removes_missing_profile_route_and_refuses_old_child_action(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 await mod.refreshMachines()
 mod.selectMachine('studio', 'research')
 const opens = []
@@ -315,12 +313,10 @@ child.props.onClick()
 await flush()
 assert.equal(opens.length, 0, 'stale scoped child action must never call ambient openSession')
 assert.match(JSON.stringify(after), /unavailable/)
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'missing exact route invalidates history and child action' }))
-""")
+""", "missing exact route invalidates history and child action")
 
     def test_saved_offline_machine_without_routes_has_explicit_unavailable_selection(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 const routes = host.profileRoutes
 host.profileRoutes = async () => (await routes()).filter(r => ['local', 'ssh'].includes(r.connectionId))
 await mod.refreshMachines()
@@ -336,12 +332,10 @@ const leave = mod.subscribeRuns(() => {})
 await flush()
 assert.equal(calls.length, before, 'no guessed or ambient requests for unavailable source')
 leave()
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'saved offline source is selected explicitly without prior history or guessed requests' }))
-""")
+""", "saved offline source is selected explicitly without prior history or guessed requests")
 
     def test_initial_machine_choice_never_substitutes_another_owner(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 globalThis.__omh.owner = { connectionId: 'removed', profile: 'research' }
 await mod.refreshMachines()
 assert.deepEqual(mod.machineSelection(), globalThis.__omh.owner)
@@ -350,12 +344,10 @@ const leave = mod.subscribeRuns(() => {})
 await flush()
 assert.equal(calls.length, 0)
 leave()
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'initial missing machine cannot be replaced by another machine' }))
-""")
+""", "initial missing machine cannot be replaced by another machine")
 
     def test_a_missing_link_does_not_open_another_run_in_the_same_chat(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 await mod.refreshMachines()
 const rows = [{ key: 'k', run: 'other', title: 'Other project', state: 'running', session: 'chat' }]
 mod.noteRuns({ runs: rows }, null)
@@ -379,12 +371,10 @@ assert.match(stale, /The run changed/)
 mod.setPagePick({})
 page.render()
 assert.equal(globalThis.__omh.lastQuery.queryKey[3], 'other')
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'only exact run keys may reach an unlisted detail' }))
-""")
+""", "only exact run keys may reach an unlisted detail")
 
     def test_original_chat_opens_on_the_run_owner_and_preserves_the_selection(self):
-        self._run_script(REVIEW_BOOT + r"""
+        self._review(r"""
 await mod.refreshMachines()
 mod.selectMachine('studio', 'research')
 const opens = []
@@ -414,9 +404,7 @@ host.profileRoutes = routes
 mod.selectMachine('local')
 await stale.props.onClick()
 assert.equal(opens.length, 1, 'the previous scoped action must not open an ambient chat')
-for (const fn of disposers) fn()
-console.log(JSON.stringify({ assertions: 'open only a current parent and pin the exact record' }))
-""")
+""", "open only a current parent and pin the exact record")
 
     def test_host_routed_rest_invalidates_old_owner_without_explicit_scope_feature(self):
         self._run_script(REVIEW_BOOT + r"""
@@ -468,8 +456,7 @@ console.log(JSON.stringify({ assertions: 'implicit REST follows the focused owne
     def _run_script(self, script):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sdk = root / "sdk.mjs"
-            sdk.write_text(SDK_SHIM + r"""
+            plugin, sdk = _write_desktop_plugin(root, sdk=SDK_SHIM + r"""
 export const ROUTES_AREA = 'routes'
 export const SIDEBAR_NAV_AREA = 'sidebar.nav'
 export const SESSION_ROW_AREAS = { trailing: 'sessionRow.trailing' }
@@ -490,15 +477,7 @@ host.profileRoutes = async () => ['local', 'studio', 'cloud', 'ssh'].flatMap(con
 host.activeConnectionId = () => globalThis.__omh.active || 'local'
 host.state.profile = { get: () => 'default' }
 host.state.focusedSessionOwner = { get: () => globalThis.__omh.owner || { connectionId: 'local', profile: 'default' } }
-""", encoding="utf-8")
-            react = root / "react.mjs"
-            react.write_text(REACT_SHIM, encoding="utf-8")
-            jsx = root / "jsx.mjs"
-            jsx.write_text(JSX_SHIM, encoding="utf-8")
-            plugin = root / "plugin.mjs"
-            plugin.write_text(_rewrite_specifiers(PLUGIN_JS.read_text(encoding="utf-8"), {
-                "@hermes/plugin-sdk": sdk.as_uri(), "react": react.as_uri(), "react/jsx-runtime": jsx.as_uri(),
-            }), encoding="utf-8")
+""")
             harness = root / "harness.mjs"
             harness.write_text(script, encoding="utf-8")
             result = subprocess.run([str(NODE), str(harness), str(plugin), str(sdk)], text=True, capture_output=True, timeout=30)

@@ -5,6 +5,7 @@ No fabricated translation is written to site/, and no byte-freshness gate is use
 """
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 import copy
 import hashlib
 import importlib.util
@@ -37,8 +38,7 @@ class PhaseBPatchTests(unittest.TestCase):
         source = '<svg data-graph viewBox="0 0 20 20" aria-label="Source"><path d="M0,0Z"/></svg>'
         patch = {'selector': '[data-graph=""]', 'expect': {'text': ''}, 'attrs': {'aria-label': '그래프'}}
         result = mod.apply_patches(source, [patch], 1)
-        self.assertIn('<path d="M0,0Z"/>', result)
-        self.assertIn('aria-label="그래프"', result)
+        assert_contains(self, result, '<path d="M0,0Z"/>', 'aria-label="그래프"')
         self.assertNotIn('>그래프<', result)
         self.assertEqual(mod.Document(result).one('svg').attrs['viewbox'], '0 0 20 20')
 
@@ -100,8 +100,7 @@ class PhaseBPatchTests(unittest.TestCase):
                 self.assertEqual(page['url'], canonical)
                 self.assertEqual(page['mainEntityOfPage'], canonical)
                 self.assertEqual(page[key], '번역한 제목')
-                self.assertEqual(page['description'], '번역한 설명')
-                self.assertEqual(page['inLanguage'], 'ko')
+                assert_fields(self, page, description='번역한 설명', inLanguage='ko')
                 self.assertEqual(page['author'], entity['author'])
                 parents = ['/ko/']
                 if kind == 'BlogPosting':
@@ -130,8 +129,7 @@ class PhaseBPatchTests(unittest.TestCase):
         source = '<html><head>\n \t\n' + script + style + '\n<meta charset="utf-8"> \t<title>Source</title>\t \n  <meta name="description" content="Source"> <meta name="viewport" content="width=device-width">\n</head><body> \t\n' + main + script + '\n \t</body></html>'
         result = mod.set_head(source, '/', 'ko', entry, common)
         self.assertIn('<head>\n \t\n' + script + style, result)
-        self.assertIn('<meta charset="utf-8"> \t\t \n', result)
-        self.assertIn('\n   <meta name="viewport"', result)
+        assert_contains(self, result, '<meta charset="utf-8"> \t\t \n', '\n   <meta name="viewport"')
         self.assertIn(main + script + '\n \t</body>', result)
         self.assertEqual(result.count(script), 2)
 
@@ -205,8 +203,7 @@ class ReviewedModelPatchTests(unittest.TestCase):
             for locale in ['ko', 'ja', 'zh']:
                 catalog = json.loads((ROOT / 'tools/site_locales' / locale / 'catalog.json').read_text(encoding='utf-8'))
                 fallback = next(p for p in catalog['pages']['/guide/']['patches'] if p['selector'] in {'.g-fall', '[data-fall=""]'})
-                self.assertNotIn('inner_html', fallback)
-                self.assertNotIn('text', fallback)
+                assert_excludes(self, fallback, 'inner_html', 'text')
                 reference = mod.git_blob(ROOT, catalog['source_commit'], 'site/guide/index.html').decode()
                 stale = copy.deepcopy(fallback)
                 stale['expect']['text'] = 'An unpinned expectation'
@@ -302,10 +299,8 @@ class DataBoundaryTests(unittest.TestCase):
         self.assertTrue({'Physics core', 'scroll', 'the real run', 'what OMH does', 'Every lane accepted', 'Replaying', 'Workflows', 'Just say'} <= keys)
         self.assertFalse({'deep', 'Model One', 'high'} & keys)
         result = mod.bake_runtime(source, {k: '시험 ' + k for k in keys}, 1)
-        self.assertNotIn('>Just say<', result)
-        self.assertNotIn('aria-label="Workflows"', result)
-        self.assertIn("m:'Model One'", result)
-        self.assertIn("'deep'", result)
+        assert_excludes(self, result, '>Just say<', 'aria-label="Workflows"')
+        assert_contains(self, result, "m:'Model One'", "'deep'")
 
     def test_semantic_drift_rejects_modified_own_regions_and_generated_prose(self):
         mod = renderer()
@@ -347,8 +342,7 @@ class DataBoundaryTests(unittest.TestCase):
         self.assertEqual(keys, {"hi.", "{skill_count} skills. i know them all.", "phew."})
         values = {"hi.": "안녕", "{skill_count} skills. i know them all.": "{skill_count}개", "phew.": "휴"}
         result = mod.bake_runtime(source, values, 149)
-        self.assertIn('149개', result)
-        self.assertIn("pick('idle')", result)
+        assert_contains(self, result, '149개', "pick('idle')")
         self.assertNotIn("let shown = 'hi.'", result)
         with self.assertRaises(mod.LocaleError):
             mod.bake_runtime(source, {"hi.": "안녕"}, 149)
@@ -927,8 +921,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
         import render_site_geo as geo
         source = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml"><url><loc>https://omher.app/</loc><xhtml:link rel="alternate" hreflang="ko" href="https://omher.app/ko/"/></url></urlset>'
         first = geo.add_lastmod(source, lambda _: '2026-01-01')
-        self.assertIn('<lastmod>2026-01-01</lastmod>', first)
-        self.assertIn('hreflang="ko"', first)
+        assert_contains(self, first, '<lastmod>2026-01-01</lastmod>', 'hreflang="ko"')
         self.assertEqual(first, geo.add_lastmod(first, lambda _: '2026-01-01'))
         updated = geo.add_lastmod(first, lambda _: '2026-02-01')
         self.assertEqual(updated.count('<lastmod>'), 1)
@@ -940,8 +933,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
         source = '.a{background:' + data + ';mask:url(../assets/a.png)}.b:after{content:"url(not-a-file)"}'
         result = mod.css_urls(source, '/guide/')
         self.assertIn(data, result)
-        self.assertIn('mask:url(/assets/a.png)', result)
-        self.assertIn('content:"url(not-a-file)"', result)
+        assert_contains(self, result, 'mask:url(/assets/a.png)', 'content:"url(not-a-file)"')
         self.assertEqual([value for _, _, value in mod.css_url_spans(source)], [data[5:-2], '../assets/a.png'])
 
     def test_assets_use_english_base_and_svg_fragments_are_not_rewritten(self):
@@ -953,9 +945,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
         self.assertIn('href="#rim"', result)
         self.assertIn('srcset="/assets/b.png 1x, /assets/c.png 2x"', result)
         self.assertIn('href="/ko/docs/memory/?x=1#start"', result)
-        self.assertIn('href="/docs/" lang="en" hreflang="en"', result)
-        self.assertIn('(영문)', result)
-        self.assertIn('href="/omher.ps1"', result)
+        assert_contains(self, result, 'href="/docs/" lang="en" hreflang="en"', '(영문)', 'href="/omher.ps1"')
 
 
 if __name__ == "__main__":

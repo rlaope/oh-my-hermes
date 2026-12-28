@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 
@@ -115,9 +116,7 @@ class EfficiencyContractTests(unittest.TestCase):
         expected_explicit = set(explicit_memory_context_skill_names())
 
         self.assertEqual(explicit_schema_skills, expected_explicit)
-        self.assertIn("loop", explicit_schema_skills)
-        self.assertIn("plan", explicit_schema_skills)
-        self.assertIn("code-review", explicit_schema_skills)
+        assert_contains(self, explicit_schema_skills, "loop", "plan", "code-review")
 
         retained_low_handoff_skills = {
             name
@@ -423,10 +422,9 @@ class EfficiencyContractTests(unittest.TestCase):
                 self.assertIn("prepared", content.lower())
 
                 # Fallback behavior stays inline, plus the pointer to the moved policy.
-                self.assertIn("`not_available` or `not_observed`", content)
-                self.assertIn(
+                assert_contains(self, content,
+                    "`not_available` or `not_observed`",
                     "native subagents -> Hermes delegation when available, otherwise sequential lanes",
-                    content,
                 )
                 self.assertIn(SHARED_RAIL_SKILL_VIEW, content)
 
@@ -472,9 +470,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIn("omh_status", primer_context)
         for gone in ("omh_context", "omh_capabilities", "omh_hud"):
             self.assertNotIn(gone, primer_context)
-        self.assertNotIn("Common cues:", primer_context)
-        self.assertNotIn("Pattern cards:", primer_context)
-        self.assertNotIn("Tools:", primer_context)
+        assert_excludes(self, primer_context, "Common cues:", "Pattern cards:", "Tools:")
         self.assertIn("Workflow context cards", awareness_primer_markdown())
         self.assertIn("Common cues before generic tools", awareness_primer_markdown())
         self.assertIn("check OMH prep/status/learning", awareness_primer_markdown())
@@ -632,8 +628,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertFalse(awareness_context_matches_message(""))
 
         doctor_hint = awareness_route_hint("update 했는데 잘 된거야?")
-        self.assertEqual(doctor_hint["primary_workflow"], "doctor")
-        self.assertEqual(doctor_hint["primary_next_action"], "run_local_operator_check")
+        assert_fields(self, doctor_hint, primary_workflow="doctor", primary_next_action="run_local_operator_check")
 
         source_finder_messages = (
             "논문 pdf 링크 찾아줘",
@@ -756,8 +751,7 @@ class EfficiencyContractTests(unittest.TestCase):
         second = awareness_route_hint("show token cost latency run history for this automation loop")
         cache_info = awareness_module._awareness_route_hint_cached.cache_info()
 
-        self.assertEqual(second["status"], "hinted")
-        self.assertEqual(second["primary_workflow"], "ops-observability-card")
+        assert_fields(self, second, status="hinted", primary_workflow="ops-observability-card")
         self.assertEqual(second["hints"][0]["workflow"], "ops-observability-card")
         self.assertNotEqual(
             second["hints"][0]["workflow_context_card"]["representative_workflows"][0],
@@ -1431,8 +1425,7 @@ class EfficiencyContractTests(unittest.TestCase):
         first_terms.add("mutated")
         second_terms = localization_module.routing_terms("Risky refactor with code-review")
 
-        self.assertIn("risky", second_terms)
-        self.assertIn("code-review", second_terms)
+        assert_contains(self, second_terms, "risky", "code-review")
         self.assertNotIn("mutated", second_terms)
         terms_cache = text_fold_module._routing_terms_cached.cache_info()
         self.assertEqual(terms_cache.misses, 1)
@@ -1443,8 +1436,7 @@ class EfficiencyContractTests(unittest.TestCase):
         second_tokens = localization_module.routing_tokens("Risky refactor with code-review", stopwords=set())
         tokens_cache = text_fold_module._routing_tokens_cached.cache_info()
 
-        self.assertIn("risky", second_tokens)
-        self.assertIn("code-review", second_tokens)
+        assert_contains(self, second_tokens, "risky", "code-review")
         self.assertNotIn("mutated", second_tokens)
         self.assertEqual(tokens_cache.misses, 1)
         self.assertGreaterEqual(tokens_cache.hits, 1)
@@ -1459,8 +1451,7 @@ class EfficiencyContractTests(unittest.TestCase):
         first_terms.add("mutated")
         second_terms = playbooks_module._terms("Risky refactor with code-review")
 
-        self.assertIn("risky", second_terms)
-        self.assertIn("code-review", second_terms)
+        assert_contains(self, second_terms, "risky", "code-review")
         self.assertNotIn("mutated", second_terms)
         terms_cache = playbooks_module._terms_cached.cache_info()
         self.assertEqual(terms_cache.misses, 1)
@@ -1471,8 +1462,7 @@ class EfficiencyContractTests(unittest.TestCase):
         second_tokens = playbooks_module._tokens("Risky refactor with code-review")
         tokens_cache = playbooks_module._tokens_cached.cache_info()
 
-        self.assertIn("risky", second_tokens)
-        self.assertIn("code-review", second_tokens)
+        assert_contains(self, second_tokens, "risky", "code-review")
         self.assertNotIn("mutated", second_tokens)
         self.assertEqual(tokens_cache.misses, 1)
         self.assertGreaterEqual(tokens_cache.hits, 1)
@@ -1613,8 +1603,7 @@ class EfficiencyContractTests(unittest.TestCase):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertTrue(
                         any(
                             str(marker).startswith("operator_surface_fast_path")
@@ -1831,8 +1820,7 @@ class EfficiencyContractTests(unittest.TestCase):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn(expected_marker, decision["recommendations"][0]["matched"])
                     self.assertTrue(
                         any(
@@ -1933,8 +1921,7 @@ class EfficiencyContractTests(unittest.TestCase):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn(expected_marker, decision["recommendations"][0]["matched"])
 
     def test_specific_capability_catalog_fast_paths_skip_full_recommendation_scan(self) -> None:
@@ -1960,8 +1947,7 @@ class EfficiencyContractTests(unittest.TestCase):
                     decision = chat_module.route_chat_message(message, source="discord")
 
                     self.assertEqual(decision["selected_skill"], expected_skill)
-                    self.assertEqual(decision["action"], "dispatch")
-                    self.assertEqual(decision["confidence"], "high")
+                    assert_fields(self, decision, action="dispatch", confidence="high")
                     self.assertIn("catalog_question", decision["recommendations"][0]["matched"])
                     self.assertTrue(
                         any(
@@ -2446,10 +2432,8 @@ class EfficiencyContractTests(unittest.TestCase):
         cache_info = contract_module._skill_picker_static_state_cached.cache_info()
 
         self.assertIsNot(first, second)
-        self.assertEqual(first["trigger"], "./omh")
-        self.assertEqual(first["source"], "discord")
-        self.assertEqual(second["trigger"], "/omh")
-        self.assertEqual(second["source"], "slack")
+        assert_fields(self, first, trigger="./omh", source="discord")
+        assert_fields(self, second, trigger="/omh", source="slack")
         self.assertNotEqual(second["options"][0]["id"], "mutated")
         self.assertEqual(cache_info.misses, 1)
         self.assertGreaterEqual(cache_info.hits, 1)

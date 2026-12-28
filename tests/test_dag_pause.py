@@ -24,6 +24,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -148,10 +149,8 @@ class PauseTests(PauseTestCase):
             for moment in (self.t0 + 12, self.t0 + 5000):  # now, and long past the stale and the stuck marks
                 ready = at(moment, action="ready", run=RUN)
                 self.assertEqual(ready["status"], "ok", ready)
-                self.assertEqual(ready["state"], "paused")
-                self.assertEqual(ready["calls"], [])
-                self.assertNotIn("for_parent", ready)
-                self.assertNotIn("stuck", ready)
+                assert_fields(self, ready, state="paused", calls=[])
+                assert_excludes(self, ready, "for_parent", "stuck")
                 self.assertEqual(states(ready), {"a": "accepted", "b": "interrupted", "c": "interrupted",
                                                  "verify": "waiting"})
                 self.assertIn("paused", ready["say"])
@@ -160,8 +159,7 @@ class PauseTests(PauseTestCase):
             text = open_run_line(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes),
                                  now=self.t0 + 13)
             self.assertIn("paused", text)
-            self.assertNotIn("action=ready", text)
-            self.assertNotIn("action=settle", text)
+            assert_excludes(self, text, "action=ready", "action=settle")
             self.assertIsNone(waiting_run(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes),
                                           now=self.t0 + 5000))
             self.assertEqual([len(attempts(home, key)) for key in ("b", "c")], [1, 1])
@@ -191,8 +189,7 @@ class PauseTests(PauseTestCase):
             stopped(home, "c", "interrupted", self.t0 + 11)
             settled = at(self.t0 + 12, action="settle", run=RUN, node="b", outcome="accepted")
             self.assertEqual(settled["status"], "ok", settled)
-            self.assertEqual(settled["calls"], [])
-            self.assertEqual(settled["state"], "paused")
+            assert_fields(self, settled, calls=[], state="paused")
             self.assertEqual(states(settled)["b"], "accepted")
 
     def test_export_and_the_parent_lane_are_gated_too(self) -> None:
@@ -390,8 +387,7 @@ class ResumeTests(PauseTestCase):
                 self.assertEqual(call["route"]["action"], "set")  # the first route, not the provider fallback
             brief = next(task["context"] for call in ready["calls"] for task in call["tasks"]
                          if task["goal"].endswith(f"[dag:{RUN}/b]"))
-            self.assertIn("The person stopped", brief)
-            self.assertIn("git status --short -- src/b.py", brief)
+            assert_contains(self, brief, "The person stopped", "git status --short -- src/b.py")
             # The brief names the set-aside report by its file; the directory is spelled as the store resolved it (on
             # Windows a temp path can come back as its 8.3 short name), so only the name and the sentence are pinned.
             self.assertIn("Its partial report is at ", brief)
@@ -687,8 +683,7 @@ class GraphTests(PauseTestCase):
             self.assertIs(graph["dag_open"], True)
             lanes = {item["dag_node"]: (item["state"], item["status"]) for item in graph["nodes"]
                      if item.get("dag_node")}
-            self.assertEqual(lanes["b"], ("interrupted", "stopped"))
-            self.assertEqual(lanes["a"], ("done", "accepted"))
+            assert_fields(self, lanes, b=("interrupted", "stopped"), a=("done", "accepted"))
             resume(home, self.t0 + 13)
             after = build_delegation_graph(home.omh, home.hermes, PARENT, now=self.t0 + 14)
             self.assertNotIn("dag_paused", after)

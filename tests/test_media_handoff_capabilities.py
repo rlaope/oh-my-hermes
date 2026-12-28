@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -227,10 +228,9 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
             input_representation="ocr_output",
             transformation={"kind": "ocr", "status": "observed", "evidence_ref": "operator:ocr-fixture"},
         )
-        self.assertEqual(transformed["verdict"], "dispatch")
-        self.assertEqual(
-            transformed["transformation"],
-            {"kind": "ocr", "status": "observed", "evidence_ref": "operator:ocr-fixture"},
+        assert_fields(self, transformed,
+            verdict="dispatch",
+            transformation={"kind": "ocr", "status": "observed", "evidence_ref": "operator:ocr-fixture"},
         )
 
     def test_document_input_is_gated_exactly_like_image(self) -> None:
@@ -250,8 +250,7 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
             supported["required_representations"],
             [{"capability": "input_modality_document", "representation": "raw_media", "modality": "document", **_ROUTE}],
         )
-        self.assertEqual(supported["remaining_user_action"], "")
-        self.assertEqual(supported["alternative_representations"], [])
+        assert_fields(self, supported, remaining_user_action="", alternative_representations=[])
 
         fail_closed = {
             "unknown": build_executor_modality_decision(
@@ -289,11 +288,10 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
                 self.assertEqual(decision["verdict"], expected)
                 self.assertEqual(decision["alternative_representations"], _DOCUMENT_ALTERNATIVES)
                 action = str(decision["remaining_user_action"])
-                self.assertIn("input_modality_document", action)
-                self.assertIn("hand the document over as extracted_text", action)
-                self.assertIn("read_file", action)
-                self.assertIn("ocr_output", action)
-                self.assertIn("observed OCR transformation", action)
+                assert_contains(self, action,
+                    "input_modality_document", "hand the document over as extracted_text", "read_file",
+                    "ocr_output", "observed OCR transformation",
+                )
         self.assertEqual(fail_closed["stale"]["freshness"], "stale_or_unknown")
 
         for route in (None, {}, {"provider": "openai"}, {"wire_model": "gpt-5"}):
@@ -306,11 +304,9 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
                 )
                 self.assertEqual(unresolved["verdict"], "route_unresolved")
                 self.assertEqual(unresolved["alternative_representations"], _DOCUMENT_ALTERNATIVES)
-                self.assertEqual(unresolved["evidence_ref"], "")
-                self.assertEqual(unresolved["freshness"], "not_required")
+                assert_fields(self, unresolved, evidence_ref="", freshness="not_required")
                 action = str(unresolved["remaining_user_action"])
-                self.assertIn("bind a confirmed-active model route", action)
-                self.assertIn("input_modality_document", action)
+                assert_contains(self, action, "bind a confirmed-active model route", "input_modality_document")
                 self.assertNotIn("record fresh", action)
                 self.assertIn("hand the document over as extracted_text", action)
         text_without_route = build_executor_modality_decision(input_representation="text_only", snapshot=None, route=None, now=now)
@@ -476,8 +472,7 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
         self.assertEqual(demo["document_unsupported"]["alternative_representations"], _DOCUMENT_ALTERNATIVES)
         self.assertEqual(demo["document_extracted_text"]["verdict"], "dispatch")
         serialized = json.dumps(demo, sort_keys=True)
-        self.assertNotIn("/Users/", serialized)
-        self.assertNotIn("bytes", serialized)
+        assert_excludes(self, serialized, "/Users/", "bytes")
 
     def test_transformation_evidence_is_schema_bound_private_and_kind_matched(self) -> None:
         unsafe_transformations = (
@@ -512,9 +507,7 @@ class MediaHandoffCapabilityContractTests(unittest.TestCase):
                 self.assertNotEqual(decision["transformation"]["status"], "observed")
                 self.assertEqual(decision["transformation"]["evidence_ref"], "")
                 serialized = json.dumps(decision, sort_keys=True)
-                self.assertNotIn("/Users/", serialized)
-                self.assertNotIn("sk-live-secret", serialized)
-                self.assertNotIn("api_key", serialized)
+                assert_excludes(self, serialized, "/Users/", "sk-live-secret", "api_key")
 
 
 if __name__ == "__main__":

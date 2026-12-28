@@ -8,6 +8,7 @@ observed), authority boundaries, and capability/awareness exposure.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 from dataclasses import replace
 import inspect
 import unittest
@@ -114,9 +115,7 @@ class CatalogDefinitionTests(unittest.TestCase):
         # Then: confirmation, scoped mutation, security redirect, and no-core-call rules exist
         self.assertIn("confirmation", rules)
         self.assertIn("create_issue", " ".join(definition.safety_rules))
-        self.assertIn("security", rules)
-        self.assertIn("never calls github", rules)
-        self.assertIn("read-back", rules)
+        assert_contains(self, rules, "security", "never calls github", "read-back")
 
     def test_expected_outputs_and_lane_boundaries(self) -> None:
         # Given/When: the catalog definition
@@ -124,8 +123,7 @@ class CatalogDefinitionTests(unittest.TestCase):
         # Then: the artifact schema and lane separators are declared
         self.assertIn("github_issue_intake/v1", definition.expected_outputs)
         boundaries = " ".join(definition.do_not_use_when)
-        self.assertIn("feedback-triage", boundaries)
-        self.assertIn("github-event-ops", boundaries)
+        assert_contains(self, boundaries, "feedback-triage", "github-event-ops")
 
     def test_harness_separates_prepared_from_observed(self) -> None:
         # Given/When: the harness registry
@@ -212,8 +210,7 @@ class WrapperCardTests(unittest.TestCase):
         response = payload["chat_response"]
         # Then: GitHub mutation and issue creation stay in the not-evidence list
         not_observed = response["state"]["workflow_explanation"]["not_evidence_yet"]
-        self.assertIn("GitHub mutation", not_observed)
-        self.assertIn("issue creation", not_observed)
+        assert_contains(self, not_observed, "GitHub mutation", "issue creation")
         self.assertIn("GitHub mutation", response["claim_boundary"])
 
     def test_card_omits_raw_message(self) -> None:
@@ -424,10 +421,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
         self.assertLessEqual(set(data), intake.ARTIFACT_FIELD_ALLOWLIST)
         for key in data:
             with self.subTest(key=key):
-                self.assertNotIn("transcript", key)
-                self.assertNotIn("prompt", key)
-                self.assertNotIn("credential", key)
-                self.assertNotIn("token", key)
+                assert_excludes(self, key, "transcript", "prompt", "credential", "token")
 
     def test_bounded_interview_skips_established_facts_and_caps_at_three(self) -> None:
         # Given: an interview where the desired outcome is already established
@@ -440,8 +434,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
         # Then: at most three questions remain and the established one is skipped
         self.assertLessEqual(len(questions), 3)
         self.assertNotIn("desired outcome", questions)
-        self.assertIn("scope boundary", questions)
-        self.assertIn("missing evidence", questions)
+        assert_contains(self, questions, "scope boundary", "missing evidence")
 
     def test_missing_evidence_stops_with_specific_request(self) -> None:
         # Given: an unclear report with no observed evidence
@@ -464,8 +457,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
         # When: the workflow asks for what is missing
         request = intake.missing_evidence_request(artifact)
         # Then: it names specific evidence instead of filing a vague issue
-        self.assertIn("desired outcome", request)
-        self.assertIn("evidence", request)
+        assert_contains(self, request, "desired outcome", "evidence")
 
     def test_duplicate_match_is_recorded_and_blocks_handoff(self) -> None:
         # Given: a prepared artifact
@@ -517,8 +509,7 @@ class ArtifactLifecycleTests(unittest.TestCase):
         self.assertIsNone(artifact.observed_result)
         self.assertFalse(intake.creation_verified(artifact))
         summary = intake.outcome_summary(artifact)
-        self.assertIn("connector_unavailable", summary)
-        self.assertIn("No issue was filed", summary)
+        assert_contains(self, summary, "connector_unavailable", "No issue was filed")
 
     def test_read_back_verifies_observed_result(self) -> None:
         # Given: a dispatched artifact and a connector-observed creation result

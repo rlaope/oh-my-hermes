@@ -30,6 +30,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
 from _local_package import load_local_package
 
@@ -243,8 +244,7 @@ class LadderRegistrationTests(unittest.TestCase):
                 self.assertIn(confirm_id, wrapper_contract._LADDER_ACTION_IDS)
                 self.assertIn(confirm_id, wrapper_contract.VISIBLE_ACTIONS)
         source = inspect.getsource(wrapper_contract)
-        self.assertIn("_LADDER_ACTION_IDS = tuple(", source)
-        self.assertIn("LADDER_ACTION_IDS.values()", source)
+        assert_contains(self, source, "_LADDER_ACTION_IDS = tuple(", "LADDER_ACTION_IDS.values()")
 
     def test_the_armed_action_is_renderable(self) -> None:
         self.assertIn("confirm_risky_action", wrapper_contract.VISIBLE_ACTIONS)
@@ -340,8 +340,7 @@ class OnePromptTests(unittest.TestCase):
         enabled = [action["id"] for action in response["actions"] if action["enabled"]]
         self.assertEqual(response["state"]["next_action"], "confirm_risky_action")
         self.assertIn("confirm_risky_action", enabled)
-        self.assertNotIn("send_to_executor", enabled)
-        self.assertNotIn("send_to_codex", enabled)
+        assert_excludes(self, enabled, "send_to_executor", "send_to_codex")
         primaries = [
             action["id"]
             for action in response["actions"]
@@ -414,9 +413,7 @@ class RiskDerivationTests(unittest.TestCase):
         self.assertIn("message.lower()", inspect.getsource(isolation_module.build_isolation_plan))
         classifier = inspect.getsource(classify_action_risk) + inspect.getsource(risk_classes_present)
         # It never reads the key and never calls the function that computes it.
-        self.assertNotIn('"risk_level"', classifier)
-        self.assertNotIn("_risk_level(", classifier)
-        self.assertNotIn(".lower()", classifier)
+        assert_excludes(self, classifier, '"risk_level"', "_risk_level(", ".lower()")
 
     def test_the_two_risk_levels_are_named_apart_and_their_relationship_is_written_down(self) -> None:
         payload = build_coding_delegation_payload("refactor the parallel worker pool", executor_target="codex")
@@ -507,8 +504,7 @@ class RiskDerivationTests(unittest.TestCase):
         vague_risk = build_coding_delegation_payload(vague, executor_target="codex")["action_gate"]["action_risk"]
         # One intent, two phrasings, two different classifications.
         self.assertEqual([entry["class"] for entry in listed_risk["classes"]], ["broad_write"])
-        self.assertEqual(vague_risk["classes"], [])
-        self.assertEqual(vague_risk["level"], "none")
+        assert_fields(self, vague_risk, classes=[], level="none")
         entry = listed_risk["classes"][0]
         self.assertEqual(entry["derivation"], "request_declared")
         policy = listed_risk["text_policy"]
@@ -734,8 +730,7 @@ class ApprovalBindingTests(unittest.TestCase):
     def test_a_refused_approval_is_not_asked_again(self) -> None:
         verdict = self._decision([_receipt(decision="denied")])
         confirmation = verdict["confirmation"]
-        self.assertEqual(confirmation["ladder"], "none")
-        self.assertEqual(confirmation["armed_ladders"], [])
+        assert_fields(self, confirmation, ladder="none", armed_ladders=[])
         self.assertIn("already refused or revoked", confirmation["reason"])
         for entry in confirmation["suppressed_ladders"]:
             self.assertEqual(entry["reason"], "suppressed_by:refused_approval")
@@ -747,8 +742,7 @@ class ApprovalBindingTests(unittest.TestCase):
         payload["dispatchable"] = payload["action_gate"]["dispatchable"]
         response = build_chat_response_from_delegation(payload)
         enabled = [action["id"] for action in response["actions"] if action["enabled"]]
-        self.assertNotIn("send_to_executor", enabled)
-        self.assertNotIn("send_to_codex", enabled)
+        assert_excludes(self, enabled, "send_to_executor", "send_to_codex")
         self.assertNotEqual(response["state"]["next_action"], "send_to_executor")
         self.assertTrue(enabled, "a refusal must still leave the user somewhere to go")
         refused_actions = [
@@ -777,11 +771,10 @@ class ApprovalBindingTests(unittest.TestCase):
         self.assertEqual(entry["class"], "broad_write")
         self.assertEqual(request["approved_action"], "repo_edit")
         self.assertIn(request["approved_action"], APPROVABLE_ACTIONS)
-        self.assertEqual(request["scope_class"], "permission_profile")
-        self.assertEqual(request["scope_ref"], "execute_with_gates")
-        self.assertEqual(request["owner"], "codex")
-        self.assertEqual(request["run_id"], "run-800")
-        self.assertEqual(request["safety_profile_revision"], "rev-frozen")
+        assert_fields(self, request,
+            scope_class="permission_profile", scope_ref="execute_with_gates", owner="codex", run_id="run-800",
+            safety_profile_revision="rev-frozen",
+        )
         self.assertEqual(entry["approval"]["expires_after_seconds"], APPROVAL_TTL_SECONDS)
 
     def test_a_receipt_for_one_class_never_releases_another(self) -> None:
@@ -816,8 +809,7 @@ class ApprovalBindingTests(unittest.TestCase):
         self.assertEqual(unanswered["withheld_actions"], ["external_posting", "merge", "repo_edit"])
 
         merge_only = classify([_receipt(approved_action="merge")])
-        self.assertEqual(merge_only["decision"], "ask")
-        self.assertEqual(merge_only["withheld_actions"], ["external_posting", "repo_edit"])
+        assert_fields(self, merge_only, decision="ask", withheld_actions=["external_posting", "repo_edit"])
 
         # And the receipt naming the action that performs the write is accepted.
         repo_only = classify([_receipt()])
@@ -829,8 +821,7 @@ class ApprovalBindingTests(unittest.TestCase):
         every = classify(
             [_receipt(), _receipt(approved_action="merge"), _receipt(approved_action="external_posting")]
         )
-        self.assertEqual(every["decision"], "allow")
-        self.assertEqual(every["withheld_actions"], [])
+        assert_fields(self, every, decision="allow", withheld_actions=[])
         self.assertEqual(validate_action_risk(every), [])
 
     def test_declaring_more_risk_never_withholds_less_authority(self) -> None:
@@ -1053,8 +1044,7 @@ class AccountAuthorizationTests(unittest.TestCase):
 
     def test_the_unimplementable_half_is_declared_rather_than_faked(self) -> None:
         block = _gate()["account_authorization"]
-        self.assertEqual(block["enforcement"], "declared_not_enforced")
-        self.assertEqual(block["enforced_by"], [])
+        assert_fields(self, block, enforcement="declared_not_enforced", enforced_by=[])
         self.assertEqual(block["blocked_by"], ACCOUNT_AUTHORIZATION_BLOCKER)
         self.assertEqual([entry["blocker"] for entry in block["blockers"]], list(ACCOUNT_BLOCKER_NAMES))
         consent = block["blockers"][0]
@@ -1112,8 +1102,7 @@ class ContractTests(unittest.TestCase):
         the blocker names why rather than pointing at an issue nobody filed.
         """
         entry = self._boundary("confirmation_answered")
-        self.assertEqual(entry["enforcement"], "declared_not_enforced")
-        self.assertEqual(entry["enforced_by"], [])
+        assert_fields(self, entry, enforcement="declared_not_enforced", enforced_by=[])
         self.assertEqual(entry["blocked_by"], RISK_CONSENT_BLOCKER)
         self.assertIn("Nothing is withheld on the shipped lane", entry["statement"])
 
@@ -1269,8 +1258,7 @@ class OrdinaryCodingWorkStillFlowsTests(unittest.TestCase):
         gate = payload["action_gate"]
         risk = gate["action_risk"]
         self.assertEqual([entry["class"] for entry in risk["classes"]], ["broad_write"])
-        self.assertEqual(risk["decision"], "ask")
-        self.assertEqual(risk["enforcement"], "declared_not_enforced")
+        assert_fields(self, risk, decision="ask", enforcement="declared_not_enforced")
         self.assertEqual(risk["blocked_by"], RISK_CONSENT_BLOCKER)
         self.assertNotEqual(gate["confirmation"]["ladder"], "risky_action")
         self.assertTrue(gate["dispatchable"])

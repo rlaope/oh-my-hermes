@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -118,8 +120,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_legacy_profile_and_review_partial_state_finalizes_pending_candidate(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
             with patch(
                 f"{LIFECYCLE}.write_candidate_resumable",
@@ -143,8 +144,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_legacy_reconciliation_rejects_coordinated_profile_review_tamper(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
             with patch(
                 f"{LIFECYCLE}.write_candidate_resumable",
@@ -158,7 +158,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             profile["workflow_hints"] = ["deep-interview"]
             profile["payload_digest"] = canonical_profile_digest(profile)
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            write_json_fixture(profile_path, profile)
             review_path = (
                 store
                 / "reviews"
@@ -166,7 +166,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             )
             review = json.loads(review_path.read_text(encoding="utf-8"))
             review["payload_digest"] = profile["payload_digest"]
-            review_path.write_text(json.dumps(review), encoding="utf-8")
+            write_json_fixture(review_path, review)
             before = _snapshot(root)
 
             with self.assertRaisesRegex(
@@ -195,8 +195,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     reject_domain_candidate(paths, str(candidate["candidate_id"]))
 
     def test_interrupted_rejection_fences_same_profile_approval_until_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidates = [
                 capture_domain_candidate(
@@ -235,8 +234,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             self.assertEqual(decided["decision"], "approved")
 
     def test_completed_approval_journal_fences_retirement_until_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
             with patch(
                 f"{LIFECYCLE}.delete_approval_operation",
@@ -268,8 +266,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             self.assertEqual(retired["profile"]["revision"], 3)
 
     def test_interrupted_retirement_fences_replacement_approval_until_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, _profile = self._active_profile(root)
             replacement = capture_domain_candidate(
                 paths,
@@ -351,8 +348,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(recovered["decision"], decision)
 
     def test_recovery_conflict_preserves_store_byte_for_byte(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
             with patch(
                 f"{LIFECYCLE}.write_review_idempotent",
@@ -368,7 +364,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             )
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             profile["payload_digest"] = "0" * 64
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            write_json_fixture(profile_path, profile)
             before = _snapshot(root)
             with self.assertRaisesRegex(ValueError, "approval_profile_state_conflict"):
                 approve_domain_candidate(paths, str(candidate["candidate_id"]))
@@ -435,7 +431,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     operation["unexpected"] = "metadata"
                 else:
                     operation["target_revision"] = int(operation["target_revision"]) + 1
-                operation_path.write_text(json.dumps(operation), encoding="utf-8")
+                write_json_fixture(operation_path, operation)
                 before = _snapshot(root)
                 with self.assertRaisesRegex(ValueError, expected):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
@@ -469,7 +465,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                     operation["target_candidate"]["updated_at"] = "2099-01-01T00:00:00Z"
                 operation["operation_digest"] = _operation_digest(operation)
-                operation_path.write_text(json.dumps(operation), encoding="utf-8")
+                write_json_fixture(operation_path, operation)
                 before = _snapshot(root)
                 with self.assertRaisesRegex(ValueError, expected):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
@@ -529,8 +525,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(list(operations.glob("reject_*.json")), [])
 
     def test_rejection_operation_profile_claim_is_validated_before_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -553,7 +548,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             operation = json.loads(operation_path.read_text(encoding="utf-8"))
             operation["profile_id"] = "diprofile_tampered"
             operation["operation_digest"] = _operation_digest(operation)
-            operation_path.write_text(json.dumps(operation), encoding="utf-8")
+            write_json_fixture(operation_path, operation)
             before = _snapshot(root)
             with self.assertRaisesRegex(
                 ValueError, "rejection_operation_profile_identity"
@@ -602,8 +597,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(_snapshot(root), before)
 
     def test_operation_capacity_fails_before_writes_and_keeps_retry_resumable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidates = [
                 capture_domain_candidate(
@@ -717,8 +711,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(list((store / "operations").glob("*.json")), [])
 
     def test_journaled_decision_rechecks_target_capacity_before_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -756,8 +749,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             self.assertEqual(recovered["decision"], "rejected")
 
     def test_journaled_approval_rechecks_profile_capacity_before_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -1020,8 +1012,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 self.assertEqual(list((store / "operations").glob("*.json")), [])
 
     def test_candidate_capacity_rejects_257th_without_hiding_first_256(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             for index in range(256):
                 capture_domain_candidate(
@@ -1045,8 +1036,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             )
 
     def test_external_overflow_does_not_hide_valid_pending_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source_paths = resolve_paths(
                 root / "source" / ".omh", root / "source" / ".hermes"
             )
@@ -1072,14 +1062,8 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 external_id = f"dicand_{index:016x}"
                 if external_id == candidate_id:
                     external_id = "dicand_ffffffffffffffff"
-                (candidate_dir / f"{external_id}.json").write_text(
-                    json.dumps({"candidate_id": external_id}),
-                    encoding="utf-8",
-                )
-            (candidate_dir / f"{candidate_id}.json").write_text(
-                json.dumps(candidate),
-                encoding="utf-8",
-            )
+                write_json_fixture(candidate_dir / f"{external_id}.json", {"candidate_id": external_id})
+            write_json_fixture(candidate_dir / f"{candidate_id}.json", candidate)
 
             review = build_domain_review(paths, limit=256)
             status = build_domain_status(paths)
@@ -1098,8 +1082,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_operation_symlink_is_rejected_without_mutating_domain_artifacts(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, candidate = self._replacement(root)
             operations = root / ".omh" / "memory" / "domain-intelligence" / "operations"
             operations.mkdir(mode=0o700, exist_ok=True)

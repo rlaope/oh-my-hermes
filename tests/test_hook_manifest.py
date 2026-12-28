@@ -5,6 +5,7 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -257,8 +258,7 @@ class HookManifestTests(unittest.TestCase):
             self.assertIsNotNone(different_route)
             self.assertIsNotNone(other_session)
             delivery = read_awareness_delivery(omh_home)
-            self.assertEqual(delivery["delivery_count"], 3)
-            self.assertEqual(delivery["suppressed_count"], 0)
+            assert_fields(self, delivery, delivery_count=3, suppressed_count=0)
             self.assertGreater(delivery["accumulated_context_chars"], 0)
             written = os.path.join(omh_home, "runtime", "awareness_delivery.json")
             with open(written, encoding="utf-8") as handle:
@@ -504,8 +504,7 @@ class HookManifestTests(unittest.TestCase):
         self.assertIn("not workflow execution", payload["claim_boundary"])
         self.assertNotIn(message, serialized)
         self.assertNotIn("secret-token-123", serialized)
-        self.assertEqual(suppressed["status"], "no_hint")
-        self.assertEqual(suppressed["hints"], [])
+        assert_fields(self, suppressed, status="no_hint", hints=[])
 
     def test_awareness_route_hint_prioritizes_explicit_failure_signal_audit(self) -> None:
         message = "failure-signal-audit check this frontend and agent trace for swallowed errors, false green status, and dangerous fallbacks."
@@ -627,8 +626,7 @@ class HookManifestTests(unittest.TestCase):
 
                 self.assertNotEqual(payload.get("intent_class"), "meta_discussion")
                 self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn("intent=meta_discussion", context)
-                self.assertNotIn("selected=workflow-learning", context)
+                assert_excludes(self, context, "intent=meta_discussion", "selected=workflow-learning")
 
     def test_omh_meta_test_beside_omh_vocabulary_keeps_workflow_learning_hint(self) -> None:
         # The other side of the case above: an everyday word next to OMH's own
@@ -794,8 +792,7 @@ class HookManifestTests(unittest.TestCase):
             with self.subTest(message=message):
                 payload = awareness_route_hint(message)
 
-                self.assertEqual(payload["selected_workflow"], "workflow-learning")
-                self.assertEqual(payload["intent_class"], "feedback_signal")
+                assert_fields(self, payload, selected_workflow="workflow-learning", intent_class="feedback_signal")
 
         not_reports = (
             # A why-question about something that is not OMH.
@@ -1045,8 +1042,7 @@ class HookManifestTests(unittest.TestCase):
             with self.subTest(message=message):
                 payload = awareness_route_hint(message)
 
-                self.assertEqual(payload["selected_workflow"], "workflow-learning")
-                self.assertEqual(payload["intent_class"], "feedback_signal")
+                assert_fields(self, payload, selected_workflow="workflow-learning", intent_class="feedback_signal")
 
         not_reports = (
             "This is a test message for OMH",
@@ -1111,8 +1107,7 @@ class HookManifestTests(unittest.TestCase):
         self.assertIn("[OMH Awareness]", context)
         self.assertNotIn("[OMH Route Hint]", context)
         self.assertNotIn("selected=", context)  # F7: the hint fields ride in the brief below
-        self.assertEqual(context_brief["schema_version"], "omh_context_brief/v1")
-        self.assertEqual(context_brief["source"], "pre_llm_call")
+        assert_fields(self, context_brief, schema_version="omh_context_brief/v1", source="pre_llm_call")
         self.assertEqual(
             context_brief["generic_tool_checkpoint"]["schema_version"],
             "omh_generic_tool_checkpoint/v1",
@@ -1141,9 +1136,7 @@ class HookManifestTests(unittest.TestCase):
         )
         context = result["context"] if result else ""
 
-        self.assertNotIn("[OMH Awareness]", context)
-        self.assertNotIn("[OMH Route Hint]", context)
-        self.assertNotIn("selected=img-summary", context)
+        assert_excludes(self, context, "[OMH Awareness]", "[OMH Route Hint]", "selected=img-summary")
 
     def test_pre_llm_call_includes_catalog_question_hint_without_raw_message(self) -> None:
         message = "what OMH workflows are available with secret-token-123?"
@@ -1152,12 +1145,11 @@ class HookManifestTests(unittest.TestCase):
         context_brief = result["omh_context_brief"] if result else {}
         catalog_question = context_brief["catalog_question"]
 
-        self.assertEqual(catalog_question["schema_version"], "omh_catalog_question_hint/v1")
-        self.assertEqual(catalog_question["status"], "matched")
-        self.assertEqual(catalog_question["next_action"], "show_workflow_picker")
-        self.assertEqual(catalog_question["recommended_tool"], "skill_view")
-        self.assertEqual(catalog_question["recommended_tool_args"],
-                         {"name": "omh-routing", "file_path": "references/catalog-index.md"})
+        assert_fields(self, catalog_question,
+            schema_version="omh_catalog_question_hint/v1", status="matched", next_action="show_workflow_picker",
+            recommended_tool="skill_view",
+            recommended_tool_args={"name": "omh-routing", "file_path": "references/catalog-index.md"},
+        )
         self.assertIn("omh_skill_picker/v1", catalog_question["wrapper_contracts"])
         self.assertIn("omh_capability_summary/v1", catalog_question["wrapper_contracts"])
         self.assertNotIn(message, str(context_brief))

@@ -20,7 +20,8 @@ import types
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli, turn_omh_on
+from _installed_home import InstalledHomeTests
+from _cli_harness import cli_homes, run_cli, turn_omh_on
 from _module_patch import patch_modules
 from omh.config_adapter import ensure_plugin_omh_home, plugin_omh_home_setting, remove_plugin_omh_home
 from omh.plugin_bundle.omh import runtime_paths
@@ -28,12 +29,11 @@ from omh.plugin_bundle.omh import runtime_paths
 
 class _IsolatedHome(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
-        environ = patch.dict(os.environ, {"HOME": str(self.root), "USERPROFILE": str(self.root)})
-        environ.start()
-        self.addCleanup(environ.stop)
+        self._use_home(Path(self.enterContext(TemporaryDirectory())).resolve())
+
+    def _use_home(self, root: Path) -> None:
+        self.root = root
+        self.enterContext(patch.dict(os.environ, {"HOME": str(root), "USERPROFILE": str(root)}))
         os.environ.pop("OMH_HOME", None)
         os.environ.pop("HERMES_HOME", None)
         self.hermes_home = self.root / "hermes"
@@ -41,7 +41,7 @@ class _IsolatedHome(unittest.TestCase):
 
     def setup_at(self, omh_home: Path, *extra: str) -> dict:
         """`omh setup`, then OMH turned on in the profiles the test made."""
-        base = ["--omh-home", str(omh_home), "--hermes-home", str(self.hermes_home)]
+        base = cli_homes(omh_home, self.hermes_home)
         status, stdout, stderr = run_cli([*base, "setup", "--json", *extra], output_json=False)
         self.assertEqual(status, 0, stderr)
         turn_omh_on(base)
@@ -86,7 +86,7 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.config_path.write_text(before.text, encoding="utf-8")
 
         status, _stdout, stderr = run_cli(
-            ["--omh-home", str(default), "--hermes-home", str(self.hermes_home), "update", "--json"],
+            [*cli_homes(default, self.hermes_home), "update", "--json"],
             output_json=False,
         )
 
@@ -115,7 +115,7 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.assertEqual(self.plugin_binds(), self.root / ".omh")
 
         status, _stdout, stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "update", "--json"],
+            [*cli_homes(store, self.hermes_home), "update", "--json"],
             output_json=False,
         )
 
@@ -130,7 +130,7 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.assertEqual(plugin_omh_home_setting(self.config()), store.as_posix())
 
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "uninstall"],
+            [*cli_homes(store, self.hermes_home), "uninstall"],
         )
 
         self.assertEqual(status, 0, stderr)
@@ -148,7 +148,7 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.setup_at(store, "--with-plugin", "--yes")
 
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "uninstall"],
+            [*cli_homes(store, self.hermes_home), "uninstall"],
         )
 
         self.assertEqual(status, 0, stderr)
@@ -255,7 +255,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         self.assertEqual(runtime_paths.resolve_homes(hermes_home=bare)[0], self.root / ".omh")
 
         status, _stdout, stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "update", "--json"],
+            [*cli_homes(store, self.hermes_home), "update", "--json"],
             output_json=False,
         )
 
@@ -274,7 +274,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         self.assertEqual(plugin_omh_home_setting(self.profile_config(bare)), store.as_posix())
 
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "uninstall"],
+            [*cli_homes(store, self.hermes_home), "uninstall"],
         )
 
         self.assertEqual(status, 0, stderr)
@@ -290,7 +290,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
 
     def update_at(self, store: Path) -> None:
         status, _stdout, stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "update", "--json"],
+            [*cli_homes(store, self.hermes_home), "update", "--json"],
             output_json=False,
         )
         self.assertEqual(status, 0, stderr)
@@ -384,26 +384,33 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         self.assertNotIn("omh_home", before)
 
 
-class DoctorBindingTests(_IsolatedHome):
+class DoctorBindingTests(_IsolatedHome, InstalledHomeTests):
+    def setUp(self) -> None:
+        self._use_home(self.enterContext(self.fresh_root()))
+        self.store = self.root / "isolated-omh"
+        self.restore_install(self._install)
+
+    def _install(self) -> None:
+        self.root.mkdir()
+        self.setup_at(self.store, "--with-plugin")
+
     def doctor_row(self, store: Path) -> dict:
         _status, stdout, _stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "doctor", "--json"],
+            [*cli_homes(store, self.hermes_home), "doctor", "--json"],
         )
         rows = [row for row in json.loads(stdout)["checks"] if row["name"] == "plugin_omh_home_binding"]
         self.assertEqual(len(rows), 1, rows)
         return rows[0]
 
     def test_a_bound_pair_passes(self) -> None:
-        store = self.root / "isolated-omh"
-        self.setup_at(store, "--with-plugin")
+        store = self.store
 
         row = self.doctor_row(store)
 
         self.assertEqual(row["severity"], "ok", row)
 
     def test_an_unbound_pair_warns_without_blocking(self) -> None:
-        store = self.root / "isolated-omh"
-        self.setup_at(store, "--with-plugin")
+        store = self.store
         unbound = remove_plugin_omh_home(self.config(), store.as_posix())
         self.config_path.write_text(unbound.text, encoding="utf-8")
 
@@ -415,8 +422,7 @@ class DoctorBindingTests(_IsolatedHome):
         self.assertIn(str(store), row["next_action"])
 
     def test_a_setting_naming_another_store_warns(self) -> None:
-        store = self.root / "isolated-omh"
-        self.setup_at(store, "--with-plugin")
+        store = self.store
         elsewhere = self.root / "elsewhere"
         self.config_path.write_text(
             self.config().replace(f"'{store.as_posix()}'", f"'{elsewhere.as_posix()}'"), encoding="utf-8"
@@ -431,7 +437,7 @@ class DoctorBindingTests(_IsolatedHome):
 class DoctorProfileBindingTests(_IsolatedHome):
     def doctor_rows(self, store: Path) -> dict[str, dict]:
         status, stdout, _stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "doctor", "--json"],
+            [*cli_homes(store, self.hermes_home), "doctor", "--json"],
         )
         payload = json.loads(stdout)
         self.doctor_status = status
@@ -543,7 +549,7 @@ class DoctorProfileBindingTests(_IsolatedHome):
 
         rows = self.doctor_rows(store)
         _status, stdout, _stderr = run_cli(
-            ["--omh-home", str(store), "--hermes-home", str(self.hermes_home), "doctor", "--json"],
+            [*cli_homes(store, self.hermes_home), "doctor", "--json"],
         )
         primary = next(row for row in json.loads(stdout)["checks"] if row["name"] == "plugin_omh_home_binding")
 

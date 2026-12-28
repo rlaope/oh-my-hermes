@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -162,8 +163,7 @@ class ExecutorPromptingTests(unittest.TestCase):
                 self.assertEqual(validator(handoff), [])
                 contract = handoff["executor_prompting_contract"]
                 self.assertEqual(contract["profile"], executor)
-                self.assertEqual(contract["status"], "prepared_not_observed")
-                self.assertEqual(contract["strategy"], "risk_aware_change")
+                assert_fields(self, contract, status="prepared_not_observed", strategy="risk_aware_change")
                 self.assertEqual(contract["required_sections"], list(expected_sections))
                 self.assertIn("{changed_constraint}", contract["steering_delta_template"])
                 self.assertIn("{verification_target_changed}", contract["steering_delta_template"])
@@ -269,8 +269,7 @@ class ExecutorPromptingTests(unittest.TestCase):
         )
         overlay = payload["executor_handoff"]["executor_prompting_contract"]["throughput_overlay"]
 
-        self.assertEqual(overlay["mode"], "gpt_sol_codex_handoff")
-        self.assertEqual(overlay["eval_strategy"], "single_cell_internal_parallel")
+        assert_fields(self, overlay, mode="gpt_sol_codex_handoff", eval_strategy="single_cell_internal_parallel")
 
     def test_gpt_sol_hermes_ulw_handoff_adds_parallel_execution_overlay(self) -> None:
         payload = build_coding_delegation_payload(
@@ -416,8 +415,7 @@ class ExecutorPromptingTests(unittest.TestCase):
             plan_artifact={"path": ".omh/plans/example.json", "status": "accepted"},
         )
         contract = payload["executor_handoff"]["executor_prompting_contract"]
-        self.assertEqual(contract["strategy"], "plan_backed_change")
-        self.assertEqual(contract["task_source"], "accepted_plan_artifact")
+        assert_fields(self, contract, strategy="plan_backed_change", task_source="accepted_plan_artifact")
 
         draft_payload = build_coding_delegation_payload(
             "Implement the draft plan in src/example.py.",
@@ -425,8 +423,7 @@ class ExecutorPromptingTests(unittest.TestCase):
             plan_artifact={"path": ".omh/plans/example.json", "status": "draft"},
         )
         draft_contract = draft_payload["executor_handoff"]["executor_prompting_contract"]
-        self.assertEqual(draft_contract["strategy"], "plan_backed_change")
-        self.assertEqual(draft_contract["task_source"], "draft_plan_artifact")
+        assert_fields(self, draft_contract, strategy="plan_backed_change", task_source="draft_plan_artifact")
 
     def test_docs_consulted_is_a_required_named_artifact_across_handoff_paths(self) -> None:
         # Given: every prepared-handoff lane that carries the prompting contract.
@@ -447,11 +444,10 @@ class ExecutorPromptingTests(unittest.TestCase):
 
                 # Then: the contract names the checkable report artifact, not an advisory phrase.
                 policy = contract["docs_consulted_policy"]
-                self.assertIn("Docs consulted:", policy)
-                self.assertIn("llms.txt", policy)
-                self.assertIn("version", policy)
-                self.assertIn("incomplete", policy)
-                self.assertIn("none (no SDK/framework surface touched)", policy)
+                assert_contains(self, policy,
+                    "Docs consulted:", "llms.txt", "version", "incomplete",
+                    "none (no SDK/framework surface touched)",
+                )
                 # And the rendered prompt carries both the rule and the named deliverable.
                 self.assertIn(policy, handoff["prompt_template"])
                 self.assertIn(
@@ -484,9 +480,7 @@ class ExecutorPromptingTests(unittest.TestCase):
                     "Key Decisions / Next Steps / Critical Context",
                     policy,
                 )
-                self.assertIn("read-files", policy)
-                self.assertIn("modified-files", policy)
-                self.assertIn("cumulatively", policy)
+                assert_contains(self, policy, "read-files", "modified-files", "cumulatively")
                 # A summary stays a report, never observed evidence.
                 self.assertIn("remains a report", policy)
                 # And the rendered prompt carries the shape on every lane.
@@ -519,8 +513,7 @@ class ExecutorPromptingTests(unittest.TestCase):
                 self.assertEqual(discipline["schema_version"], "structural_search_discipline/v1")
                 self.assertEqual(discipline["status"], "prepared_not_observed")
                 guidance = discipline["guidance"].lower()
-                self.assertIn("capped", guidance)
-                self.assertIn("stop", guidance)
+                assert_contains(self, guidance, "capped", "stop")
                 self.assertIn("not dispatch", discipline["claim_boundary"].lower())
                 # And the rendered prompt carries the same guidance on every lane.
                 self.assertIn(discipline["guidance"], handoff["prompt_template"])
@@ -568,14 +561,12 @@ class ExecutorPromptingTests(unittest.TestCase):
                 # edges verbatim, the middle degraded, oldest-middle dropped
                 # first with the drop stated, and no summary of a summary.
                 policy = contract["history_foveation_policy"]
-                self.assertIn("keep both temporal edges verbatim", policy)
-                self.assertIn("the oldest turns that set the goal", policy)
-                self.assertIn("the newest turns that hold current working state", policy)
-                self.assertIn("compress the middle", policy)
-                self.assertIn("drop the oldest part of the middle first", policy)
-                self.assertIn("state what was dropped", policy)
-                self.assertIn("never from an earlier summary", policy)
-                self.assertIn("An unstated drop is missing evidence", policy)
+                assert_contains(self, policy,
+                    "keep both temporal edges verbatim", "the oldest turns that set the goal",
+                    "the newest turns that hold current working state", "compress the middle",
+                    "drop the oldest part of the middle first", "state what was dropped",
+                    "never from an earlier summary", "An unstated drop is missing evidence",
+                )
                 # And the rendered prompt carries it on every lane.
                 self.assertIn(policy, handoff["prompt_template"])
 
@@ -717,8 +708,7 @@ class CodexSubagentPermissionTests(unittest.TestCase):
         for parts in (None, [{"id": "parser", "title": "Fix the parser"}], chained):
             with self.subTest(parts=parts):
                 prompt = _prompt("codex", parts)
-                self.assertNotIn("Use subagents", prompt)
-                self.assertNotIn("Parts that depend on no other part", prompt)
+                assert_excludes(self, prompt, "Use subagents", "Parts that depend on no other part")
 
     def test_claude_code_template_never_carries_the_line(self) -> None:
         self.assertNotIn("Use subagents", _prompt("claude-code", self.TWO_INDEPENDENT))

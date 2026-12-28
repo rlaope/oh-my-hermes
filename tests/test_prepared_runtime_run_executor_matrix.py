@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -110,8 +112,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
                     self.assertIn(supported, errors)
 
     def test_prepared_run_rejects_pending_executor_choice_with_matrix_reason(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _store_delegation_as_prepared_run(paths, "choose")
 
             result = validate_runtime(paths, run_id)
@@ -168,8 +169,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
                     self.assertEqual(run["artifact_kind"], "prepared_coding_delegation")
 
     def test_linked_session_rejects_a_non_run_backed_executor_target(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id, run_id = _prepare_linked_codex_session(paths)
             coding_path = paths.runtime_runs_dir / run_id / "coding_delegation.json"
             coding = json.loads(coding_path.read_text(encoding="utf-8"))
@@ -183,8 +183,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
             self.assertIn(session_id, report)
 
     def test_linked_session_rejects_a_missing_executor_handoff(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _, run_id = _prepare_linked_codex_session(paths)
             coding_path = paths.runtime_runs_dir / run_id / "coding_delegation.json"
             coding = json.loads(coding_path.read_text(encoding="utf-8"))
@@ -197,8 +196,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
             self.assertIn(PREPARED_RUNTIME_RUN_EXECUTOR_MATRIX, report)
 
     def test_accepted_run_backed_handoff_stays_prepared_not_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _, run_id = _prepare_linked_codex_session(paths)
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -231,16 +229,13 @@ class CodingDelegationGuidanceRulesTests(unittest.TestCase):
                 self.assertEqual(payload["readiness_evidence_rule"], READINESS_EVIDENCE_RULE)
 
     def test_approval_evidence_rule_names_compaction_as_never_approval(self) -> None:
-        self.assertIn("compaction", APPROVAL_EVIDENCE_RULE)
-        self.assertIn("is never approval", APPROVAL_EVIDENCE_RULE)
+        assert_contains(self, APPROVAL_EVIDENCE_RULE, "compaction", "is never approval")
 
     def test_model_naming_rule_forbids_naming_a_model_from_memory(self) -> None:
         self.assertIn("Never name a concrete model from memory", MODEL_NAMING_RULE)
 
     def test_readiness_evidence_rule_rejects_path_and_auth_file_as_run_evidence(self) -> None:
-        self.assertIn("PATH", READINESS_EVIDENCE_RULE)
-        self.assertIn("auth file", READINESS_EVIDENCE_RULE)
-        self.assertIn("are not run evidence", READINESS_EVIDENCE_RULE)
+        assert_contains(self, READINESS_EVIDENCE_RULE, "PATH", "auth file", "are not run evidence")
 
     def test_approval_rule_in_session_observation_contracts_names_compaction(self) -> None:
         codex_handoff = build_coding_delegation_payload(MESSAGE, source="discord", executor_target="codex")["executor_handoff"]

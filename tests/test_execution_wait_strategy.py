@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -84,8 +85,7 @@ class WaitMechanismSelectionTests(unittest.TestCase):
             host_capabilities=FULL_CAPABILITIES,
         )
 
-        self.assertEqual(selection["mechanism"], "delegated_result_delivery")
-        self.assertEqual(selection["observation_mode"], "delivered_result")
+        assert_fields(self, selection, mechanism="delegated_result_delivery", observation_mode="delivered_result")
 
     def test_external_conditions_prefer_a_host_monitor(self) -> None:
         for work_kind in ("ci_pr_deploy", "file_port_log", "external_session"):
@@ -137,8 +137,7 @@ class HostCapabilityFallbackTests(unittest.TestCase):
             host_capabilities=(),
         )
 
-        self.assertEqual(strategy["mechanism"], "adaptive_backoff_fallback")
-        self.assertEqual(strategy["observation_mode"], "adaptive_backoff")
+        assert_fields(self, strategy, mechanism="adaptive_backoff_fallback", observation_mode="adaptive_backoff")
         # Nothing below the last rung, so the deadline is what ends the wait.
         self.assertEqual(strategy["fallback_mechanism"], "")
         self.assertEqual(
@@ -277,8 +276,7 @@ class TerminalStateTests(unittest.TestCase):
     def test_an_unknown_outcome_fails_closed_and_records_the_refused_word(self) -> None:
         closed = consume_wait_completion(arm_wait_binding(_strategy()), outcome="probably_fine")
 
-        self.assertEqual(closed["binding_state"], "failed")
-        self.assertEqual(closed["unmapped_source_outcome"], "probably_fine")
+        assert_fields(self, closed, binding_state="failed", unmapped_source_outcome="probably_fine")
 
     def test_terminal_evidence_never_carries_raw_process_output(self) -> None:
         closed = consume_wait_completion(
@@ -296,9 +294,7 @@ class NoPollTraceTests(unittest.TestCase):
 
         self.assertEqual(trace["schema_version"], EXECUTION_WAIT_TRACE_SCHEMA_VERSION)
         self.assertTrue(trace["no_poll"])
-        self.assertEqual(trace["violations"], [])
-        self.assertEqual(trace["agent_status_read_count"], 0)
-        self.assertEqual(trace["terminal_call"], "completion_event")
+        assert_fields(self, trace, violations=[], agent_status_read_count=0, terminal_call="completion_event")
 
     def test_repeated_status_reads_before_completion_are_flagged(self) -> None:
         trace = evaluate_wait_trace(
@@ -347,8 +343,7 @@ class NoPollTraceTests(unittest.TestCase):
         )
 
         self.assertTrue(trace["no_poll"])
-        self.assertEqual(trace["user_requested_status_read_count"], 3)
-        self.assertEqual(trace["agent_status_read_count"], 0)
+        assert_fields(self, trace, user_requested_status_read_count=3, agent_status_read_count=0)
 
     def test_cancellation_and_deadline_expiry_terminate_a_trace(self) -> None:
         for terminal in ("cancellation", "deadline_expiry"):
@@ -448,11 +443,10 @@ class HermesHarnessWaitBindingTests(unittest.TestCase):
         binding = harness["wait_binding"]
 
         self.assertEqual(validate_hermes_coding_harness(harness), [])
-        self.assertEqual(
-            binding["precondition"],
-            "select_and_arm_the_wait_strategy_before_dispatching_a_background_lane",
+        assert_fields(self, binding,
+            precondition="select_and_arm_the_wait_strategy_before_dispatching_a_background_lane",
+            records=["executor_handle", "observation_mode"],
         )
-        self.assertEqual(binding["records"], ["executor_handle", "observation_mode"])
         self.assertEqual(binding["terminal_states"], list(WAIT_TERMINAL_STATES))
         self.assertIn("not dispatch", binding["claim_boundary"])
 
@@ -484,8 +478,7 @@ class GeneratedSurfaceTests(unittest.TestCase):
 
         self.assertIn("## Waiting On Long-Running Work", rail)
         self.assertIn(EXECUTION_WAIT_STRATEGY_SCHEMA_VERSION, rail)
-        self.assertIn("the host's monitor or subscription", rail)
-        self.assertIn("adaptive backoff outside model turns", rail)
+        assert_contains(self, rail, "the host's monitor or subscription", "adaptive backoff outside model turns")
         for state in WAIT_TERMINAL_STATES:
             self.assertIn(f"`{state}`", rail)
 

@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Protocol, TypeGuard, runtime_checkable
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -129,8 +130,7 @@ class LifecycleGrowthUpstreamTests(unittest.TestCase):
         before = deepcopy(source)
         result = build(**source)
         self.assertEqual([r["reachable"] for r in audience_rules(result)], [True, False])
-        self.assertEqual(result["verdict"], "HOLD")
-        self.assertEqual(result["unreachable_rule_refs"], ["rule_second"])
+        assert_fields(self, result, verdict="HOLD", unreachable_rule_refs=["rule_second"])
         self.assertEqual(source, before)
         for subject in ("person", "group", "device"):
             with self.subTest(subject=subject):
@@ -225,8 +225,7 @@ class LifecycleGrowthUpstreamTests(unittest.TestCase):
                 self.assertEqual(result["verdict"], "HOLD")
                 self.assertEqual(record(result["promotion_gate"])["verdict"], "HOLD")
         result = build(**promotion(dependency_refs_to_create=[]))
-        self.assertEqual(result["verdict"], "READY")
-        self.assertEqual(result["warnings"], [])
+        assert_fields(self, result, verdict="READY", warnings=[])
 
     def test_l3_malformed_approvals_and_dependencies_rejected(self):
         build = self.api("build_launch_promotion_preflight")
@@ -280,11 +279,9 @@ class LifecycleGrowthUpstreamTests(unittest.TestCase):
                 self.assertEqual(result["evidence_reason_codes"], expected)
                 self.assertEqual(result["blocked"], reference == "deleted")
                 if expected:
-                    self.assertEqual(result["disposition"], "insufficient_data")
-                    self.assertEqual(result["interpretation_state"], "HOLD")
+                    assert_fields(self, result, disposition="insufficient_data", interpretation_state="HOLD")
                 else:
-                    self.assertNotIn("disposition", result)
-                    self.assertNotIn("interpretation_state", result)
+                    assert_excludes(self, result, "disposition", "interpretation_state")
         self.assertEqual(overlay(None, displayed_count=0), {})
 
     def test_l5_invalid_context_is_value_error_not_outage(self):
@@ -307,8 +304,7 @@ class LifecycleGrowthUpstreamTests(unittest.TestCase):
         for changes in cases:
             with self.subTest(changes=changes):
                 result = contracts.evaluate_lifecycle_growth(fixture.experiment(), fixture.readout(**changes))
-                self.assertEqual(result["disposition"], "insufficient_data")
-                self.assertEqual(result["interpretation_state"], "HOLD")
+                assert_fields(self, result, disposition="insufficient_data", interpretation_state="HOLD")
 
     def test_l6_existing_closed_artifacts_and_evaluation_characterization(self):
         fixture = readiness_fixture()
@@ -384,8 +380,7 @@ class LifecycleGrowthPublicTests(unittest.TestCase):
             self.assertFalse((home / "hermes").exists())
             if expected_exit:
                 self.assertEqual(stdout, "")
-                self.assertNotIn("Traceback", stderr)
-                self.assertNotIn("PRIVATE_INPUT_SENTINEL", stderr)
+                assert_excludes(self, stderr, "Traceback", "PRIVATE_INPUT_SENTINEL")
                 return {}
             self.assertEqual(stderr, "")
             envelope = record(decode_json(stdout))
@@ -419,9 +414,7 @@ class LifecycleGrowthPublicTests(unittest.TestCase):
         result = self.cli("evaluate", {"experiment": fixture.experiment(), "readout": fixture.readout(
             displayed_count=0, acted_count=0, outcome_count=0, actual_exposure_evidence_refs=[]),
             "evaluation_context": {"experiment_reference_state": "resolved", "baseline_exposure_state": "observed"}})
-        self.assertEqual(result["actual_exposure_count"], 0)
-        self.assertEqual(result["delivery_count"], 7)
-        self.assertEqual(result["disposition"], "insufficient_data")
+        assert_fields(self, result, actual_exposure_count=0, delivery_count=7, disposition="insufficient_data")
         self.assertIn("evidence_reason_codes", result)
         self.assertEqual(result["evidence_reason_codes"], ["exposure_evidence_missing", "exposure_absent", "configuration_identity_missing", "metric_coverage_legacy"])
 

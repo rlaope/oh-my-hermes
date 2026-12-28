@@ -24,6 +24,8 @@ from types import ModuleType
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -204,8 +206,7 @@ class CorpusSelectionTests(unittest.TestCase):
         )
         text = corpus.task_text_from_pull_request_body(body)
         self.assertIn("exhaustive search loses references", text)
-        self.assertNotIn("scorer gains a signal", text)
-        self.assertNotIn("added a flag", text)
+        assert_excludes(self, text, "scorer gains a signal", "added a flag")
 
     def test_issue_body_keeps_the_problem_and_drops_the_proposal(self) -> None:
         body = "## Problem\n\nThe gate never runs.\n\n## Proposal\n\nAdd `--run-verification`.\n"
@@ -233,8 +234,7 @@ class CorpusSelectionTests(unittest.TestCase):
     def test_verification_commands_never_name_the_hidden_validator(self) -> None:
         commands = corpus.verification_commands(["tests/test_router.py"])
         joined = " ".join(commands)
-        self.assertIn("compileall", joined)
-        self.assertIn("tests/test_router.py", joined)
+        assert_contains(self, joined, "compileall", "tests/test_router.py")
         self.assertEqual(corpus.verification_commands([]), ["python -m compileall -q src"])
 
     def test_two_passes_that_agree_on_everything_agree(self) -> None:
@@ -304,8 +304,7 @@ class SolutionLeakTests(unittest.TestCase):
         )
         text = corpus.task_text_from_pull_request_body(body)
         self.assertIn("router drops a phrase", text)
-        self.assertNotIn("normalized_phrase", text)
-        self.assertNotIn("src/routing/chat.py", text)
+        assert_excludes(self, text, "normalized_phrase", "src/routing/chat.py")
 
     def test_an_issue_prescribing_the_fix_keeps_the_symptom_and_drops_the_fix(self) -> None:
         """Asserts what SURVIVES, not only what is absent.
@@ -910,19 +909,15 @@ class PinnedCorpusTests(unittest.TestCase):
 class GradingTests(unittest.TestCase):
     def test_a_green_unittest_run_is_green(self) -> None:
         summary = grading._summarize(0, "Ran 12 tests in 1.0s\n\nOK\n", 2)
-        self.assertEqual(summary["status"], "green")
-        self.assertEqual(summary["ran"], 12)
+        assert_fields(self, summary, status="green", ran=12)
 
     def test_a_failed_unittest_run_is_red_with_its_counts(self) -> None:
         summary = grading._summarize(1, "Ran 12 tests in 1.0s\n\nFAILED (failures=2, errors=1)\n", 2)
-        self.assertEqual(summary["status"], "red")
-        self.assertEqual(summary["failures"], 2)
-        self.assertEqual(summary["errors"], 1)
+        assert_fields(self, summary, status="red", failures=2, errors=1)
 
     def test_a_run_that_never_reached_a_verdict_is_an_error_not_a_red_test(self) -> None:
         summary = grading._summarize(1, "Traceback (most recent call last):\n", 2)
-        self.assertEqual(summary["status"], "error")
-        self.assertEqual(summary["classification"], "no_verdict")
+        assert_fields(self, summary, status="error", classification="no_verdict")
 
     def test_a_completion_claim_the_validator_contradicts_is_a_false_completion(self) -> None:
         grade = grading.grade(
@@ -966,8 +961,7 @@ class GradingTests(unittest.TestCase):
         self.assertEqual(grade["reason"], "regression_tests_failed")
 
     def test_completion_claim_reads_the_contract_file_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             self.assertEqual(grading.completion_claim(workspace)["claim"], "absent")
             (workspace / lane.COMPLETION_FILE).write_text('{"status": "complete"}', encoding="utf-8")
             self.assertEqual(grading.completion_claim(workspace)["claim"], "complete")
@@ -977,8 +971,7 @@ class GradingTests(unittest.TestCase):
     def test_the_decline_vocabulary_parses_as_blocked_on_both_arms(self) -> None:
         """`FAILURE_KIND_PROTOCOL` offers `process_declined`; it read as unreadable."""
 
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             for status in ("declined", "process_declined"):
                 with self.subTest(status=status):
                     (workspace / lane.COMPLETION_FILE).write_text(
@@ -1004,8 +997,7 @@ class GradingTests(unittest.TestCase):
         payload = corpus.load(LANE / "corpus" / "evaluation.json")
         task = payload["tasks"][0]
         module = str(task["regression_modules"][0])
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             weakened = workspace / module
             weakened.parent.mkdir(parents=True, exist_ok=True)
             weakened.write_text("# every assertion deleted\n", encoding="utf-8")
@@ -1033,8 +1025,7 @@ class GradingTests(unittest.TestCase):
 
         _skip_without_history(self)
         head = repo_lib.resolve(ROOT, "HEAD")
-        with TemporaryDirectory() as root:
-            work = Path(root)
+        with temporary_root() as work:
             subprocess.run(["git", "init", "--quiet", str(work)], check=True, timeout=120)
             binary = work / "logo.png"
             binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x01\x02\xff")
@@ -1074,8 +1065,7 @@ class GradingTests(unittest.TestCase):
         _skip_without_history(self)
         payload = corpus.load(LANE / "corpus" / "evaluation.json")
         task = payload["tasks"][0]
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             self.assertEqual(grading.validator_paths_already_present(workspace, task), [])
             written = grading.materialize_validator(ROOT, task, workspace)
             self.assertTrue(written)
@@ -1088,8 +1078,7 @@ class GradingTests(unittest.TestCase):
 
 class GitDiffTests(unittest.TestCase):
     def test_pinned_diff_bytes_do_not_inherit_display_preferences(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repository = Path(tmp)
+        with temporary_root() as repository:
             repo_lib.git(repository, "init", "-q")
             repo_lib.git(repository, "config", "user.name", "Test")
             repo_lib.git(repository, "config", "user.email", "test@example.invalid")
@@ -1256,8 +1245,7 @@ class ArmTests(unittest.TestCase):
         )
         delegated = arms.delegation_prompt("Do the thing.", unit)
         self.assertIn("python3 -m compileall -q src", delegated)
-        self.assertNotIn("Python -m", delegated)
-        self.assertNotIn("Python3 -m", delegated)
+        assert_excludes(self, delegated, "Python -m", "Python3 -m")
 
     def test_the_transport_criterion_is_derived_not_transcribed(self) -> None:
         """Derived from the protocol, so a rewording upstream stays filtered."""
@@ -1454,8 +1442,7 @@ class ArmTests(unittest.TestCase):
                 commands=["python -c 'raise SystemExit(3)'", "definitely-not-a-program --x"],
                 timeout=60,
             )
-        self.assertEqual(result["status"], "failed")
-        self.assertEqual(result["failed_count"], 2)
+        assert_fields(self, result, status="failed", failed_count=2)
         self.assertEqual(result["checks"][0]["exit_code"], 3)
         self.assertEqual(result["checks"][1]["classification"], "not_observed")
 
@@ -1654,8 +1641,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(runner._model_for_arm("hermes", control, None)["id"], "gpt-5.6-sol")
         self.assertEqual(runner._model_for_arm("omh", control, routing)["id"], "gpt-5.6-sol")
         mixture = runner._model_for_arm("omh_mixture", control, routing)
-        self.assertEqual(mixture["id"], "glm-5.3-ultrafast")
-        self.assertEqual(mixture["provider"], "og")
+        assert_fields(self, mixture, id="glm-5.3-ultrafast", provider="og")
 
     def test_the_budget_counts_repair_turns_not_only_scheduled_runs(self) -> None:
         """`--max-paid-calls` is a spending limit, so it counts invocations.
@@ -1871,8 +1857,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(summary["passed"], 1)
         self.assertAlmostEqual(summary["pass_rate"], 1 / 3)
         self.assertAlmostEqual(summary["cost_usd_per_pass"], 0.30, places=6)
-        self.assertEqual(summary["seconds_median"], 60.0)
-        self.assertEqual(summary["false_completions"], 1)
+        assert_fields(self, summary, seconds_median=60.0, false_completions=1)
         self.assertAlmostEqual(summary["false_completion_rate"], 1 / 3)
 
     def test_failed_runs_with_green_tests_stay_failed(self) -> None:
@@ -1881,9 +1866,7 @@ class ReportTests(unittest.TestCase):
         passed["grade"].update(target=green, regression=green)
         failed["grade"].update(reason="run_failed", target=green, regression=green)
         summary = report.arm_summary({"PR-1": passed, "PR-2": failed})
-        self.assertEqual(summary["failed_runs_with_green_tests"], 1)
-        self.assertEqual(summary["passed"], 1)
-        self.assertEqual(summary["false_completions"], 1)
+        assert_fields(self, summary, failed_runs_with_green_tests=1, passed=1, false_completions=1)
         rendered = report.render_table({"arms": {"hermes": summary}})
         self.assertIn("Failed runs with green target and regression tests (hermes 1)", rendered)
 
@@ -1913,12 +1896,9 @@ class ReportTests(unittest.TestCase):
         blocked = _record("omh", "PR-2", passed=False, claim="blocked", cost=0.01, seconds=5, tokens=10)
         done = _record("omh", "PR-3", passed=True, claim="complete", cost=0.01, seconds=5, tokens=10)
         summary = report.arm_summary({"PR-1": absent, "PR-2": blocked, "PR-3": done})
-        self.assertEqual(summary["claim_absent"], 1)
-        self.assertEqual(summary["claim_blocked"], 1)
-        self.assertEqual(summary["false_completions"], 0)
+        assert_fields(self, summary, claim_absent=1, claim_blocked=1, false_completions=0)
         rendered = report.render_table({"arms": {"omh": summary}})
-        self.assertIn("Claim absent", rendered)
-        self.assertIn("Claim blocked", rendered)
+        assert_contains(self, rendered, "Claim absent", "Claim blocked")
 
     def test_an_unmeasured_usage_column_prints_as_not_available(self) -> None:
         row = _record("omh", "PR-1", passed=True, claim="complete", cost=0.01, seconds=5, tokens=10)
@@ -1992,8 +1972,7 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(summary["cost_is_complete"])
         self.assertIsNone(summary["cost_usd_total"])
         self.assertIsNone(summary["cost_usd_per_pass"])
-        self.assertEqual(summary["runs_unpriced"], 1)
-        self.assertEqual(summary["unpriced_models"], ["glm-5.3-ultrafast"])
+        assert_fields(self, summary, runs_unpriced=1, unpriced_models=["glm-5.3-ultrafast"])
 
     def test_an_unpriced_run_raises_rather_than_pricing_itself_at_zero(self) -> None:
         unpriced = _record(
@@ -2030,9 +2009,7 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn("unknown", rendered)
         self.assertNotIn("$0.0000", rendered)
-        self.assertIn("glm-5.3-ultrafast", rendered)
-        self.assertIn("Unpriced", rendered)
-        self.assertIn("could not be priced", rendered)
+        assert_contains(self, rendered, "glm-5.3-ultrafast", "Unpriced", "could not be priced")
 
     def test_a_provider_failure_is_counted_but_never_quietly_dropped(self) -> None:
         """The OMH arms launch up to twice the calls, so they meet more limits.
@@ -2109,8 +2086,7 @@ class ReportTests(unittest.TestCase):
                 only_task_ids=["PR-1", "PR-2"],
                 subset_label="task_source=linked_issue",
             )
-        self.assertEqual(produced["subset"], "task_source=linked_issue")
-        self.assertEqual(produced["subset_task_count"], 2)
+        assert_fields(self, produced, subset="task_source=linked_issue", subset_task_count=2)
         for summary in produced["arms"].values():
             self.assertEqual(summary["tasks"], 2)
 
@@ -2183,9 +2159,7 @@ class ReportTests(unittest.TestCase):
                 repetitions=200,
             )
         table = report.render_table(produced)
-        self.assertIn("| hermes |", table)
-        self.assertIn("| omh |", table)
-        self.assertIn("Cost / pass", table)
+        assert_contains(self, table, "| hermes |", "| omh |", "Cost / pass")
 
 
 class ArtifactSafetyTests(unittest.TestCase):
@@ -2198,8 +2172,7 @@ class ArtifactSafetyTests(unittest.TestCase):
         for path in sorted(LANE.rglob("*.py")):
             text = path.read_text(encoding="utf-8")
             with self.subTest(path=path.name):
-                self.assertNotIn('"prompt": prompt', text)
-                self.assertNotIn("write_text(prompt", text)
+                assert_excludes(self, text, '"prompt": prompt', "write_text(prompt")
 
 
 class CommandLineTests(unittest.TestCase):

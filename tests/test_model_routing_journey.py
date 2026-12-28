@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fixture_files import write_json_fixture
 from _local_package import load_local_package
 
 load_local_package()
@@ -21,18 +21,13 @@ class ModelRoutingJourneyTests(unittest.TestCase):
             home = Path(temp_dir)
             models = home / RUNTIME_HOME / "models.json"
             models.parent.mkdir(parents=True)
-            models.write_text(
-                json.dumps(
-                    {
-                        "models": [
-                            {"provider": "xai", "model_id": "grok-build-0.1"},
-                            {"provider": "apitopia", "model_id": "kimi-k3.1-pro"},
-                            {"provider": "google", "model_id": "gemini-4-argon"},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(models, {
+                "models": [
+                    {"provider": "xai", "model_id": "grok-build-0.1"},
+                    {"provider": "apitopia", "model_id": "kimi-k3.1-pro"},
+                    {"provider": "google", "model_id": "gemini-4-argon"},
+                ]
+            })
 
             discovery = discover_local_models(home=home)
             active = [

@@ -36,6 +36,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _module_patch import patch_modules
 from _standalone_bundle import run_in_no_package_host
@@ -1024,8 +1025,7 @@ class ErrorDetailTests(_LoopHome):
         detail = payload["error_detail"]
         self.assertIn("action=status", detail)
         self.assertNotIn(str(self.omh_home), detail)
-        self.assertNotIn("cycle.json", detail)
-        self.assertNotIn("/", detail)
+        assert_excludes(self, detail, "cycle.json", "/")
 
     def test_a_malformed_record_reports_the_fault_without_the_store_path(self) -> None:
         from omh.system.paths import resolve_paths
@@ -1051,8 +1051,7 @@ class ErrorDetailTests(_LoopHome):
             "loop_rule_violation", ValueError(f"{home}/loops/x/cycle.json: broken"), home
         )
         self.assertNotIn(home, detail)
-        self.assertIn("<omh_home>", detail)
-        self.assertIn("broken", detail)
+        assert_contains(self, detail, "<omh_home>", "broken")
 
     def test_the_cli_still_reports_the_path_it_could_not_read(self) -> None:
         # The redaction is the model-facing envelope's, not the operator's: an
@@ -1233,8 +1232,7 @@ class StandaloneBundleTests(unittest.TestCase):
         module, blocked = self._standalone_tool()
         with mock.patch("builtins.__import__", side_effect=blocked):
             payload = json.loads(module.omh_loop_handler({"action": "status"}, session_id=SESSION))
-        self.assertEqual(payload["status"], "error")
-        self.assertEqual(payload["error"], "service_unavailable")
+        assert_fields(self, payload, status="error", error="service_unavailable")
         self.assertFalse(payload["mutation_applied"])
         self.assertEqual(payload["package_backend"]["status"], "broken")
         self.assertIn("omh --omh-home", payload["error_detail"])
@@ -1262,8 +1260,7 @@ class PackageBackendClassificationTests(_LoopHome):
     """Every failed core import refuses; only a host with no `omh` reads absent."""
 
     def assert_refused_without_writing(self, payload: dict, status: str) -> dict:
-        self.assertEqual(payload["status"], "error")
-        self.assertEqual(payload["error"], "service_unavailable")
+        assert_fields(self, payload, status="error", error="service_unavailable")
         self.assertFalse(payload["mutation_applied"])
         self.assertEqual(payload["record_revision"], 0)
         backend = payload["package_backend"]
@@ -1290,14 +1287,12 @@ class PackageBackendClassificationTests(_LoopHome):
         for name in ("status", "start"):
             with self.subTest(action=name):
                 backend = self.assert_refused_without_writing(observed[name], "absent")
-                self.assertEqual(backend["failed_import"], "omh")
-                self.assertEqual(backend["package_version"], "")
+                assert_fields(self, backend, failed_import="omh", package_version="")
                 detail = observed[name]["error_detail"]
                 self.assertIn("The OMH plugin is registered", detail)
                 # The one repair: the `omh` command records its own package
                 # beside the bundle, which the bundle then imports (#2166).
-                self.assertIn("Run `omh update` (or `omh setup`)", detail)
-                self.assertIn("then restart Hermes", detail)
+                assert_contains(self, detail, "Run `omh update` (or `omh setup`)", "then restart Hermes")
                 # The remedy a package-manager-owned environment forbids.
                 for forbidden in ("pip", "uv ", "manage yourself"):
                     self.assertNotIn(forbidden, detail)
@@ -1340,8 +1335,7 @@ class PackageBackendClassificationTests(_LoopHome):
             payload = tool(action="status")
             row_backend = loop_bridge.loop_backend_status()
         backend = self.assert_refused_without_writing(payload, "broken")
-        self.assertEqual(backend["error_type"], "RuntimeError")
-        self.assertEqual(backend["failed_import"], "")
+        assert_fields(self, backend, error_type="RuntimeError", failed_import="")
         self.assertIn("failed with RuntimeError", payload["error_detail"])
         self.assertNotIn("failed at import time", json.dumps(payload))
         self.assertEqual(row_backend["status"], "broken")
@@ -1572,9 +1566,7 @@ class RaisingImportHookTests(unittest.TestCase):
                 observed = run_in_no_package_host(_RAISING_OMH_HOOK_CALLS, cwd=root)
         backend = observed["loop"]["package_backend"]
         self.assertEqual(observed["loop"]["error"], "service_unavailable")
-        self.assertEqual(backend["status"], "broken")
-        self.assertEqual(backend["error_type"], "RuntimeError")
-        self.assertEqual(backend["found_omh"], "other")
+        assert_fields(self, backend, status="broken", error_type="RuntimeError", found_omh="other")
         self.assertNotIn("finder broke", json.dumps(observed))
         self.assertEqual(observed["gate"]["status"], "unavailable")
         self.assertEqual(observed["gate"]["package_backend"]["status"], "broken")
@@ -1675,8 +1667,7 @@ class InterpreterSiteOffPathTests(unittest.TestCase):
         for forbidden in ("install oh-my-hermes", "manage yourself", "pip", "uv "):
             self.assertNotIn(forbidden, detail)
         gate = observed["gate"]
-        self.assertEqual(gate["status"], "unavailable")
-        self.assertEqual(gate["reason_code"], "package_backend_absent")
+        assert_fields(self, gate, status="unavailable", reason_code="package_backend_absent")
         self.assertEqual(gate["package_backend"].get("off_path_install"), backend.get("off_path_install"))
         self.assertIn("own site directory, which is not on its import path", gate["detail"])
 

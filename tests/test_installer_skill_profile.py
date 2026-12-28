@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -55,8 +57,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
         keeps a "general" group in the Hermes banner, which is what the
         categorized layout exists to remove.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             categorized = _installed_names(paths)
 
@@ -93,8 +94,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
         stale flat copy as a tree would delete the eight skills just written into
         the category beside it.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             category = paths.skills_dir / skill_install_relative_dir("ultrawork").parts[0]
             members = sorted(child.name for child in category.iterdir())
@@ -124,8 +124,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
         pre-label SKILL.md forever - the observed `Reading skill ultragoal` long
         after the catalog moved to `ulw-goal`.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="core")
             victim = next(
                 name
@@ -159,8 +158,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
         resolve it rather than being quietly cleaned up. `--force` is the explicit
         way through, and it does remove the directory.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             victim = next(
                 name for name in sorted(installable_skill_names()) if skill_directory_name(name) != name
@@ -193,8 +191,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
         `name: ultrawork` long after the catalog had moved to `ulw-ultrawork`,
         while `omh update` still reported success.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             full_only = sorted(set(name for name in _installed_names(paths)) - set(CORE_PROFILE_SKILLS))
             self.assertTrue(full_only, "fixture needs at least one full-only skill")
@@ -215,8 +212,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
     def test_core_profile_is_a_strict_subset_of_full_and_covers_doctor_core_skills(self) -> None:
         full_names = {template.name for template in builtin_skill_templates()}
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             # profile passed explicitly: the API default is now "full", and this
             # test exercises the core profile mechanics, not the default.
             result = install_skill_pack(paths, dry_run=True, profile="core")
@@ -227,30 +223,26 @@ class InstallerSkillProfileTests(unittest.TestCase):
         self.assertTrue(installed_names.issubset(full_names))
         self.assertTrue(set(CORE_SKILLS).issubset(installed_names))
         self.assertEqual(installed_names, set(CORE_PROFILE_SKILLS))
-        self.assertIn("code-review", installed_names)
-        self.assertIn("spend-gate", installed_names)
+        assert_contains(self, installed_names, "code-review", "spend-gate")
         self.assertNotIn("context_cost_warning", result)
 
     def test_full_profile_installs_everything_and_emits_context_cost_warning(self) -> None:
         full_names = {template.name for template in builtin_skill_templates()}
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             result = install_skill_pack(paths, profile="full", dry_run=True)
 
         self.assertEqual(result["skill_profile"], "full")
         self.assertEqual(set(result["skills"]), full_names)
         warning = result["context_cost_warning"]
-        self.assertEqual(warning["schema_version"], "omh_skill_profile_context_cost_warning/v1")
-        self.assertEqual(warning["profile"], "full")
+        assert_fields(self, warning, schema_version="omh_skill_profile_context_cost_warning/v1", profile="full")
         self.assertEqual(warning["installed_skill_count"], len(full_names))
         self.assertEqual(warning["core_profile_skill_count"], len(CORE_PROFILE_SKILLS))
         self.assertEqual(warning["extra_skill_count"], len(full_names) - len(CORE_PROFILE_SKILLS))
         self.assertIn("context weight", warning["message"])
 
     def test_manifest_records_the_installed_profile(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             core_manifest = install_skill_pack(paths, profile="core")
             self.assertEqual(core_manifest["skill_profile"], "core")
@@ -266,8 +258,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
             self.assertIn("context_cost_warning", on_disk)
 
     def test_unknown_profile_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             with self.assertRaises(Exception):
                 install_skill_pack(paths, profile="everything", dry_run=True)
 
@@ -275,8 +266,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
         # Mirrors the CLI setup/doctor harness pattern used in test_cli.py: run a
         # real `omh setup` (now defaulting to the core profile) and confirm
         # `omh doctor` still reports every managed skill check as healthy.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
 
@@ -298,8 +288,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
             self.assertTrue(payload["ok"])
 
     def test_installer_prunes_orphaned_managed_skill(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
 
             # Simulate a managed skill that the catalog no longer ships: write a
@@ -330,8 +319,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
             self.assertFalse(orphan_dir.exists())
 
     def test_installer_preserves_modified_orphan_without_force(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
 
             orphan_dir = paths.skills_dir / "legacy-orphan-skill"
@@ -358,8 +346,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
             self.assertTrue(orphan_dir.exists())
 
     def test_installer_full_to_core_reinstall_stays_non_destructive_and_reports_the_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             full_names = {template.name for template in builtin_skill_templates()}
             install_skill_pack(paths, profile="full")
@@ -379,8 +366,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
 
             # ...but the recorded profile must no longer imply the core footprint.
             state = result["skill_profile_state"]
-            self.assertEqual(state["requested_profile"], "core")
-            self.assertEqual(state["effective_profile"], "full")
+            assert_fields(self, state, requested_profile="core", effective_profile="full")
             self.assertFalse(state["matches_requested_profile"])
             self.assertTrue(state["retained_exception"])
             self.assertEqual(set(state["full_only_installed_skills"]), full_only_names)
@@ -422,16 +408,14 @@ class SkillFreshnessCheckTests(unittest.TestCase):
         return record["name"]
 
     def test_fresh_install_passes_skill_freshness(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
             check = self._check(paths, "skill_freshness")
             self.assertIsNotNone(check)
             self.assertTrue(check.ok, check)
 
     def test_outdated_install_fails_skill_freshness_and_points_at_update(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
             aged = self._age_one_skill(paths, version="0.0.1")
 
@@ -470,8 +454,7 @@ class SkillFreshnessCheckTests(unittest.TestCase):
         in revision clothing: one digest quoted against itself reads exactly as
         badly. The digest is counted, not matched.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
             aged = self._age_one_skill(paths)
             manifest = read_manifest(paths.manifest_path)
@@ -502,8 +485,7 @@ class SkillFreshnessCheckTests(unittest.TestCase):
         Without this case the message could name no revision at all and the
         equal-revision guard above would still pass.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
             aged = self._age_one_skill(paths)
             manifest = read_manifest(paths.manifest_path)
@@ -520,8 +502,7 @@ class SkillFreshnessCheckTests(unittest.TestCase):
             self._assert_carries_no_version_pair(freshness.message)
 
     def test_a_current_install_reports_the_revision_it_matches(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
 
             check = self._check(paths, "skill_freshness")
@@ -532,8 +513,7 @@ class SkillFreshnessCheckTests(unittest.TestCase):
             self.assertIn(f"catalog_revision={catalog_revision()[:12]}", check.message)
 
     def test_locally_edited_skill_is_not_reported_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths)
             manifest = read_manifest(paths.manifest_path)
             path = paths.skills_dir / manifest["skills"][0]["path"]
@@ -560,8 +540,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
         return {template.name for template in builtin_skill_templates()} - set(CORE_PROFILE_SKILLS)
 
     def test_fresh_core_install_records_a_matching_core_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             manifest = install_skill_pack(paths, profile="core")
 
@@ -573,23 +552,19 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertFalse(state["retained_exception"])
             self.assertEqual(state["full_only_installed_skills"], [])
             self.assertEqual(state["installed_catalog_skill_count"], len(CORE_PROFILE_SKILLS))
-            self.assertEqual(state["unmanaged_skill_count"], 0)
-            self.assertEqual(state["next_action"], "")
+            assert_fields(self, state, unmanaged_skill_count=0, next_action="")
 
             report = skill_profile_report(paths)
             self.assertTrue(report["installed"])
-            self.assertEqual(report["reconcilable_skills"], [])
-            self.assertEqual(report["retained_skills"], [])
+            assert_fields(self, report, reconcilable_skills=[], retained_skills=[])
 
     def test_fresh_full_install_records_a_matching_full_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             manifest = install_skill_pack(paths, profile="full")
 
             state = manifest["skill_profile_state"]
-            self.assertEqual(state["requested_profile"], "full")
-            self.assertEqual(state["effective_profile"], "full")
+            assert_fields(self, state, requested_profile="full", effective_profile="full")
             self.assertTrue(state["matches_requested_profile"])
             self.assertFalse(state["retained_exception"])
             self.assertEqual(state["installed_catalog_skill_count"], len(builtin_skill_templates()))
@@ -601,8 +576,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
                 self.assertTrue((paths.skills_dir / skill_install_relative_dir(name) / "SKILL.md").exists(), name)
 
     def test_reconcile_full_to_core_removes_only_unmodified_managed_full_only_skills(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             full_only_names = self._full_only_names()
 
@@ -635,8 +609,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertTrue(all(check.ok for check in skill_checks), skill_checks)
 
     def test_reconcile_dry_run_reports_the_plan_without_deleting_anything(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             full_only_names = self._full_only_names()
             before = paths.manifest_path.read_text(encoding="utf-8")
@@ -653,8 +626,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertEqual(paths.manifest_path.read_text(encoding="utf-8"), before)
 
     def test_reconcile_retains_modified_and_unmanaged_skill_directories(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             modified_name = sorted(self._full_only_names())[0]
             modified_file = paths.skills_dir / skill_install_relative_dir(modified_name) / "SKILL.md"
@@ -682,8 +654,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
         # The unmodified check compares the whole skill directory against the rendered
         # catalog templates, so an added local file protects the directory even when
         # SKILL.md itself is untouched and matches the install manifest sha.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             skill_name = sorted(self._full_only_names())[0]
             extra = paths.skills_dir / skill_install_relative_dir(skill_name) / "references" / "team-note.md"
@@ -698,8 +669,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertTrue(extra.exists())
 
     def test_reconcile_requires_an_existing_manifest_and_only_targets_core(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             with self.assertRaises(OmhError):
                 reconcile_skill_profile(paths)
@@ -709,8 +679,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
                 reconcile_skill_profile(paths, target_profile="full")
 
     def test_reconcile_cli_supports_dry_run_then_apply(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             install_skill_pack(paths, profile="full")
@@ -732,8 +701,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             )
             self.assertGreater(prompt_cost["installed_skill_body_bytes"], 0)
             self.assertIn("hermes prompt-size --json", prompt_cost["observation_command"])
-            self.assertNotIn("visibility", prompt_cost)
-            self.assertNotIn("progressive_skill_body_bytes", prompt_cost)
+            assert_excludes(self, prompt_cost, "visibility", "progressive_skill_body_bytes")
 
             status, stdout, stderr = run_cli(
                 base + ["skill-profile", "reconcile", "--to", "core", "--dry-run", "--json"],
@@ -765,8 +733,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertTrue(all(check.ok for check in tracked), [check for check in tracked if not check.ok])
 
     def test_skill_profile_status_reports_not_installed_without_a_manifest(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             report = skill_profile_report(paths)
 
@@ -775,8 +742,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertEqual(report["profile_state"]["requested_profile"], "")
 
     def test_skill_profile_commands_refuse_silently_shadowed_omh_home_env(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             default_omh = root / ".omh"
             default_hermes = root / ".hermes"
             work_omh = root / ".omh-work"
@@ -804,8 +770,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             with patch.dict(os.environ, shadowed_env, clear=False):
                 status, _stdout, stderr = run_cli(["skill-profile", "reconcile", "--to", "core"], output_json=False)
                 self.assertNotEqual(status, 0)
-                self.assertIn("OMH_HOME", stderr)
-                self.assertIn("--omh-home", stderr)
+                assert_contains(self, stderr, "OMH_HOME", "--omh-home")
                 self.assertEqual(_installed_names(default_paths), default_before)
                 self.assertEqual(_installed_names(work_paths), work_before)
 

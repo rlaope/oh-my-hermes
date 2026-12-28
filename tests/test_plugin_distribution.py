@@ -20,7 +20,10 @@ from unittest import mock
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli, turn_omh_on
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+from _installed_home import InstalledHomeTests
+from _cli_harness import cli_homes, run_cli, turn_omh_on
 from _local_package import load_local_package
 from _platform_support import requires_hermes_host, requires_posix, requires_symlinks
 from _small_release import small_catalog, small_release
@@ -144,7 +147,7 @@ class PluginHermesCompatRangeTests(SmallReleaseTests):
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
         self.paths = resolve_paths(root / ".omh", root / ".hermes")
-        self.base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        self.base = cli_homes(root / ".omh", root / ".hermes")
         status, stdout, stderr = run_cli(self.base + ["setup", "--with-plugin", "--no-interactive"])
         self.assertEqual((status, stderr), (0, ""))
         self.setup_payload = json.loads(stdout)
@@ -259,7 +262,7 @@ class PluginHermesCompatMatrixTests(unittest.TestCase):
                     self.assertIn("0.20.0", " ".join(findings))
                 root = Path(tmp)
                 status, stdout, stderr = run_cli([
-                    "--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "release", "product-readiness", "--json",
                 ])
                 self.assertEqual((status, stderr), (1, ""))
@@ -363,8 +366,7 @@ class PluginHermesAdmissionTests(unittest.TestCase):
                 plugin.register(FakeHermesContext())
         error = str(raised.exception)
         self.assertRegex(error, r'^omh plugin requires Hermes "[^"\n]+"; running Hermes \d+\.\d+\.\d+$')
-        self.assertIn('">=0.21.1"', error)
-        self.assertIn("running Hermes 0.21.0", error)
+        assert_contains(self, error, '">=0.21.1"', "running Hermes 0.21.0")
         self.assertLessEqual(len(error), 300)
         for canary in canaries:
             self.assertNotIn(canary, error)
@@ -405,8 +407,7 @@ class PluginHermesAdmissionTests(unittest.TestCase):
         self.assertTrue(observation["observed"], observation)
         self.assertFalse(observation["ok"])
         self.assertFalse(observation["enabled"])
-        self.assertEqual(observation["registered_tools"], [])
-        self.assertEqual(observation["registered_hooks"], [])
+        assert_fields(self, observation, registered_tools=[], registered_hooks=[])
         self.assertIn(">=999.0.0", observation["error"])
         self.assertIn(running, observation["error"])
         self.assertNotIn("REGISTER_REACHED", observation["error"])
@@ -426,8 +427,7 @@ class PluginDistributionTests(unittest.TestCase):
         # The record is compared as a string against the packaged tree and
         # read back through `plugin_dir / path`; a WindowsPath would spell the
         # nested Desktop-half files with a backslash and fail both.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "desktop").mkdir()
             (root / "desktop" / "plugin.js").write_text("export default {}\n", encoding="utf-8")
             (root / "plugin.yaml").write_text("name: omh\n", encoding="utf-8")
@@ -437,17 +437,13 @@ class PluginDistributionTests(unittest.TestCase):
 
     @small_release()
     def test_plugin_manifest_conformance_catches_missing_kind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "setup",
                         "--with-plugin",
                     ]
@@ -473,10 +469,7 @@ class PluginDistributionTests(unittest.TestCase):
             self.assertIn("kind", conformance["invalid_fields"])
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "doctor",
                 ]
             )
@@ -491,17 +484,13 @@ class PluginDistributionTests(unittest.TestCase):
 
     @small_release()
     def test_plugin_manifest_conformance_matches_registered_surface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "setup",
                         "--with-plugin",
                     ]
@@ -661,8 +650,7 @@ class PluginDistributionTests(unittest.TestCase):
     def test_real_loader_observation_agrees_with_host_loader_verdict(self) -> None:
         # The interpreter carries an installed hermes_cli with no checkout beside it,
         # as a PM-managed venv does; only the code tree resolves the version (#2050).
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             plugin_dir = hermes_home / "plugins" / "omh"
             plugin_dir.mkdir(parents=True)
@@ -722,23 +710,17 @@ class PluginDistributionTests(unittest.TestCase):
 
             self.assertTrue(observation["observed"])
             self.assertFalse(observation["ok"])
-            self.assertEqual(observation["registered_tools"], [])
-            self.assertEqual(observation["registered_hooks"], [])
-            self.assertEqual(observation["error"], "exclusive plugin")
+            assert_fields(self, observation, registered_tools=[], registered_hooks=[], error="exclusive plugin")
 
     @small_release()
     def test_doctor_names_fake_context_and_unobserved_real_loader(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "setup",
                         "--with-plugin",
                     ]
@@ -758,10 +740,7 @@ class PluginDistributionTests(unittest.TestCase):
             ) as observe:
                 status, stdout, stderr = run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "doctor",
                     ]
                 )
@@ -803,17 +782,13 @@ class PluginDistributionTests(unittest.TestCase):
 
     @small_release()
     def test_doctor_fails_when_real_loader_registers_zero_tools(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "setup",
                         "--with-plugin",
                     ]
@@ -834,10 +809,7 @@ class PluginDistributionTests(unittest.TestCase):
             ):
                 status, stdout, stderr = run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "doctor",
                     ]
                 )
@@ -961,8 +933,7 @@ print(json.dumps(observed, ensure_ascii=False))
         # delegated there answered "package_absent" on the only host it exists
         # for. Blocking the package must now change nothing: the reader is in
         # the bundle, which is what makes the tool work at all.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             memories = root / ".hermes" / "memories"
             memories.mkdir(parents=True)
             (memories / "MEMORY.md").write_text("a remembered fact", encoding="utf-8")
@@ -972,8 +943,7 @@ print(json.dumps(observed, ensure_ascii=False))
                 with mock.patch.dict(os.environ, env):
                     payload = json.loads(memory_tool.omh_memory_handler({}))
 
-        self.assertEqual(payload["source_backend"], "bundle_memory")
-        self.assertEqual(payload["schema_version"], "hermes_memory_bridge/v1")
+        assert_fields(self, payload, source_backend="bundle_memory", schema_version="hermes_memory_bridge/v1")
         self.assertNotIn("status", payload)  # not the unavailable shape
         self.assertEqual([f["label"] for f in payload["files"]], ["MEMORY.md", "USER.md"])
         self.assertEqual(payload["files"][0]["chars"], len("a remembered fact"))
@@ -1036,17 +1006,15 @@ print(json.dumps(observed, ensure_ascii=False))
         self.assertNotIn("runs", error_payload)
         self.assertNotIn("[OMH] Native bridge status context.", error_payload["context"])
         serialized = json.dumps(error_payload, sort_keys=True)
-        self.assertNotIn("status-boom", serialized)
-        self.assertNotIn("secret-token-123", serialized)
+        assert_excludes(self, serialized, "status-boom", "secret-token-123")
 
     @small_release()
     def test_setup_default_installs_plugin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])
+            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "setup"])
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -1054,15 +1022,14 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertIn("plugin", payload["steps"])
             self.assertEqual(payload["operator_summary"]["plugin_mode"], "installed")
             self.assertTrue((hermes_home / "plugins" / "omh").exists())
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "doctor"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "doctor"])[0], 0)
 
     def test_setup_with_plugin_installs_and_registers_smoke(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
+            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -1112,7 +1079,7 @@ print(json.dumps(observed, ensure_ascii=False))
             inspection = inspect_plugin_bundle(resolve_paths(omh_home, hermes_home))
             self.assertTrue(inspection["plugin_distribution_ready"])
 
-            doctor_status, doctor_stdout, doctor_stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "doctor"])
+            doctor_status, doctor_stdout, doctor_stderr = run_cli([*cli_homes(omh_home, hermes_home), "doctor"])
             self.assertEqual(doctor_stderr, "")
             self.assertEqual(doctor_status, 0)
             checks = {check["name"]: check for check in json.loads(doctor_stdout)["checks"]}
@@ -1121,8 +1088,7 @@ print(json.dumps(observed, ensure_ascii=False))
 
     @small_catalog()
     def test_setup_smoke_accepts_host_without_optional_pre_verify_hook(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             hermes_cli = ModuleType("hermes_cli")
@@ -1139,10 +1105,7 @@ print(json.dumps(observed, ensure_ascii=False))
             ):
                 status, stdout, stderr = run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "setup",
                         "--with-plugin",
                     ]
@@ -1163,13 +1126,12 @@ print(json.dumps(observed, ensure_ascii=False))
 
     @small_release()
     def test_setup_with_plugin_dry_run_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin", "--dry-run"]
+                [*cli_homes(omh_home, hermes_home), "setup", "--with-plugin", "--dry-run"]
             )
 
             self.assertEqual(stderr, "")
@@ -1180,30 +1142,28 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertFalse((hermes_home / "plugins" / "omh").exists())
 
     def test_setup_with_plugin_refuses_dirty_managed_files_without_force(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])[0], 0)
             for name in ("plugin.yaml", "workflow_intent.py"):  # The second sorts last.
                 with self.subTest(name=name):
                     edited = hermes_home / "plugins" / "omh" / name
                     edited.write_text(edited.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
 
-                    status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
+                    status, _, stderr = run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])
 
                     self.assertEqual(status, 2)
                     self.assertIn("OMH status helper files were changed outside OMH", stderr)
                     self.assertIn("omh setup --force", stderr)
-                    self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin", "--force"])[0], 0)
+                    self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin", "--force"])[0], 0)
 
     @small_catalog()
     def test_doctor_reports_stale_plugin_bundle_as_plain_setup_refresh(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            base = cli_homes(omh_home, hermes_home)
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
             plugin_dir = hermes_home / "plugins" / "omh"
@@ -1253,14 +1213,13 @@ print(json.dumps(observed, ensure_ascii=False))
 
     @small_release()
     def test_doctor_fails_for_malformed_installed_plugin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])[0], 0)
             (hermes_home / "plugins" / "omh" / "__init__.py").unlink()
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "doctor"])
+            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "doctor"])
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 1)
@@ -1270,17 +1229,13 @@ print(json.dumps(observed, ensure_ascii=False))
 
     @small_catalog()
     def test_installed_plugin_status_tool_and_hook_keep_evidence_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])[0], 0)
             status, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "coding",
                     "delegate",
                     "--record",
@@ -1328,10 +1283,7 @@ print(json.dumps(observed, ensure_ascii=False))
 
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "runtime",
                     "observe",
                     "--run",
@@ -1350,10 +1302,7 @@ print(json.dumps(observed, ensure_ascii=False))
 
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "runtime",
                     "observe",
                     "--run",
@@ -1450,11 +1399,10 @@ print(json.dumps(observed, ensure_ascii=False))
             )
             self.assertEqual(child_env["OMH_HOME"], str(omh_home.resolve()))
             self.assertEqual(child_env["HERMES_HOME"], str(hermes_home.resolve()))
-            self.assertNotIn("OPENAI_API_KEY", child_env)
-            self.assertNotIn("AWS_SECRET_ACCESS_KEY", child_env)
-            self.assertNotIn("BUZZ_PRIVATE_KEY", child_env)
-            self.assertNotIn("PYTHONPATH", child_env)
-            self.assertNotIn("DYLD_INSERT_LIBRARIES", child_env)
+            assert_excludes(self, child_env,
+                "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "BUZZ_PRIVATE_KEY", "PYTHONPATH",
+                "DYLD_INSERT_LIBRARIES",
+            )
 
             rejected = json.loads(
                 evidence_handler(
@@ -1490,22 +1438,19 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertEqual(roles["aliases"]["retained-router"], "guide")
             self.assertNotIn("retained-cognition", roles["aliases"])
             role_payload = json.loads(role_handler({"action": "read", "role": "planner"}))
-            self.assertEqual(role_payload["schema_version"], "omh_role_context/v1")
-            self.assertEqual(role_payload["status"], "available")
-            self.assertEqual(role_payload["role"], "planner")
-            self.assertEqual(role_payload["resolved_role"], "planner")
+            assert_fields(self, role_payload,
+                schema_version="omh_role_context/v1", status="available", role="planner", resolved_role="planner",
+            )
             self.assertIn("Planner", role_payload["context"])
             self.assertIn("OMH Role Context", role_payload["context"])
             self.assertIn("OMH workflow-layer responsibility context", role_payload["context"])
             self.assertIn("not runtime delegation", role_payload["claim_boundary"])
             legacy_role_payload = json.loads(role_handler({"action": "read", "role": "planning-lead"}))
-            self.assertEqual(legacy_role_payload["status"], "available")
-            self.assertEqual(legacy_role_payload["role"], "planner")
-            self.assertEqual(legacy_role_payload["requested_role"], "planning-lead")
-            self.assertEqual(legacy_role_payload["resolved_role"], "planner")
+            assert_fields(self, legacy_role_payload,
+                status="available", role="planner", requested_role="planning-lead", resolved_role="planner",
+            )
             guide_role_payload = json.loads(role_handler({"action": "read", "role": "retained-router"}))
-            self.assertEqual(guide_role_payload["status"], "available")
-            self.assertEqual(guide_role_payload["resolved_role"], "guide")
+            assert_fields(self, guide_role_payload, status="available", resolved_role="guide")
             category_seed_payload = json.loads(role_handler({"action": "read", "role": "retained-cognition"}))
             self.assertEqual(category_seed_payload["status"], "unknown_role")
 
@@ -1516,8 +1461,7 @@ print(json.dumps(observed, ensure_ascii=False))
             )
             self.assertIsNotNone(role_hook_payload)
             role_context = role_hook_payload["context"]
-            self.assertIn("[OMH Role: planner]", role_context)
-            self.assertIn("Planner", role_context)
+            assert_contains(self, role_context, "[OMH Role: planner]", "Planner")
             self.assertNotIn("do not leak this exact sentence", role_context)
 
             self.assertIsNone(
@@ -1552,8 +1496,7 @@ print(json.dumps(observed, ensure_ascii=False))
             session_checkpoint = ctx.hooks["on_session_end"](omh_home=str(omh_home))
             self.assertEqual(session_checkpoint["status"], "checkpoint_written")
             checkpoint = json.loads((omh_home / "runtime" / "plugin-session-end.json").read_text(encoding="utf-8"))
-            self.assertEqual(checkpoint["schema_version"], "omh_plugin_session_end/v1")
-            self.assertEqual(checkpoint["privacy"], "metadata_only")
+            assert_fields(self, checkpoint, schema_version="omh_plugin_session_end/v1", privacy="metadata_only")
             payload_after_checkpoint = json.loads(handler({"omh_home": str(omh_home), "limit": 1}))
             self.assertEqual(
                 payload_after_checkpoint["plugin_session_end"]["schema_version"],
@@ -1576,13 +1519,10 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertIn("The first skill the per-message skill line names", context)
             self.assertIn("not observed execution", context)
             self.assertIn("the omh-routing skill, omh_status", context)
-            self.assertNotIn("omh_capabilities", context)
-            self.assertNotIn("Native bridge status context", context)
-            self.assertNotIn("Pattern cards:", context)
-            self.assertNotIn("Common cues:", context)
-            self.assertNotIn("Tools:", context)
-            self.assertEqual(context_brief["schema_version"], "omh_context_brief/v1")
-            self.assertEqual(context_brief["source"], "pre_llm_call")
+            assert_excludes(self, context,
+                "omh_capabilities", "Native bridge status context", "Pattern cards:", "Common cues:", "Tools:",
+            )
+            assert_fields(self, context_brief, schema_version="omh_context_brief/v1", source="pre_llm_call")
             self.assertEqual(context_brief["message"]["raw_prompt_stored"], False)
             self.assertEqual(context_brief["message"]["raw_prompt_echoed"], False)
             self.assertNotIn("this raw prompt should not leak", context)
@@ -1750,11 +1690,10 @@ class PluginToolSchemaValidationTests(SmallReleaseTests):
         )
 
     def test_setup_and_doctor_surface_tool_schema_failure_and_withhold_distribution_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            base = cli_homes(omh_home, hermes_home)
             schema_failure = [{"tool": "omh_status", "rule": "tool_parameters_missing"}]
 
             with mock.patch("omh.install.plugin_pack.validate_tool_definitions", return_value=schema_failure):
@@ -1770,8 +1709,7 @@ class PluginToolSchemaValidationTests(SmallReleaseTests):
                 self.assertFalse(inspection["plugin_distribution_ready"])
                 self.assertEqual(inspection["tool_schema_failures"], schema_failure)
                 joined_errors = "; ".join(inspection["errors"])
-                self.assertIn("omh_status", joined_errors)
-                self.assertIn("tool_parameters_missing", joined_errors)
+                assert_contains(self, joined_errors, "omh_status", "tool_parameters_missing")
 
                 doctor_status, doctor_stdout, doctor_stderr = run_cli(base + ["doctor"])
                 self.assertEqual(doctor_stderr, "")
@@ -1785,12 +1723,11 @@ class PluginToolSchemaValidationTests(SmallReleaseTests):
         # Local schema/registration smoke must never be read as observed
         # Hermes load or tool-use evidence -- it only proves the shape is
         # locally coherent.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"]
+                [*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"]
             )
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -1798,13 +1735,11 @@ class PluginToolSchemaValidationTests(SmallReleaseTests):
             self.assertIn("does not prove Hermes loaded or used the plugin", plugin["observed_scope"])
 
 
-class PluginReinstallSafetyTests(unittest.TestCase):
+class PluginReinstallSafetyTests(InstalledHomeTests):
     def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = self.enterContext(self.fresh_root())
         self.paths = resolve_paths(self.root / ".omh", self.root / ".hermes")
-        install_plugin_bundle(self.paths)
+        self.restore_install(lambda: install_plugin_bundle(self.paths))
         self.target = self.paths.hermes_plugin_dir
 
     def test_unknown_entries_are_not_owned_by_location_or_extension(self) -> None:
@@ -2201,7 +2136,7 @@ class PluginReinstallSafetyTests(unittest.TestCase):
         self.assertEqual({entry.name for entry in self.target.parent.iterdir()}, {"omh"})
 
     def test_existing_transaction_siblings_survive_setup_and_update(self) -> None:
-        base = ["--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.paths.hermes_home)]
+        base = cli_homes(self.paths.omh_home, self.paths.hermes_home)
         sentinels = []
         for name in (".omh.previous", ".omh.installing"):
             sibling = self.target.parent / name
@@ -2289,9 +2224,8 @@ class UpdateRefreshesTheBundleTests(unittest.TestCase):
         return hermes_home / "plugins" / "omh"
 
     def test_update_preserves_unknown_files_and_reports_refusal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
 
@@ -2309,15 +2243,12 @@ class UpdateRefreshesTheBundleTests(unittest.TestCase):
             self.assertTrue(stray.is_file())
             self.assertEqual(stray.read_bytes(), b"user-owned notes\n")
             self.assertEqual(manifest.read_bytes(), before)
-            self.assertIn("unmanaged plugin entries", stderr)
-            self.assertIn("private.txt", stderr)
-            self.assertIn("--force", stderr)
+            assert_contains(self, stderr, "unmanaged plugin entries", "private.txt", "--force")
             self.assertTrue((self._bundle_dir(root / ".hermes") / "memory_provider.py").is_file())
 
     def test_setup_refuses_unknown_files_until_force_is_given(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
             stray = self._bundle_dir(root / ".hermes") / "private.txt"
@@ -2345,9 +2276,8 @@ class UpdateRefreshesTheBundleTests(unittest.TestCase):
         # plugin bundle, the registration, and the seeded chain overrides —
         # the full pair, not the half that is worse than neither. Neither
         # installs anything into Hermes' terminal any more.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + ["update"])
             self.assertEqual(status, 0, stderr)
             self.assertTrue((self._bundle_dir(root / ".hermes") / "memory_provider.py").is_file())
@@ -2358,9 +2288,8 @@ class UpdateRefreshesTheBundleTests(unittest.TestCase):
             self.assertNotIn("display:", config_text)
 
     def test_a_dry_run_update_leaves_the_installed_bundle_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             run_cli(base + ["setup"])
             stray = self._bundle_dir(root / ".hermes") / "stray_from_an_older_version.py"
             stray.write_text("# left behind by an older bundle\n", encoding="utf-8")
@@ -2378,9 +2307,8 @@ class UpdateRefreshesTheBundleTests(unittest.TestCase):
         # A managed file edited outside OMH makes the reinstall refuse. Update
         # still refreshes other surfaces, but reports partial/nonzero for this
         # required refusal; the historical test ID is retained for CI mapping.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             run_cli(base + ["setup"])
             marker = self._bundle_dir(root / ".hermes") / "__init__.py"
             marker.write_bytes(b"# edited outside OMH\r\n")
@@ -2428,9 +2356,8 @@ class SymlinkedPluginDirectoryTests(SmallReleaseTests):
         # SECOND update, after the first one left an unremovable `.omh.previous`
         # link behind. Both updates have to succeed and the leftover has to be
         # gone before the machine is actually repaired.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
             bundle, _ = self._link_bundle_to_shared(root)
@@ -2452,9 +2379,8 @@ class SymlinkedPluginDirectoryTests(SmallReleaseTests):
     def test_a_stale_previous_link_does_not_block_an_update(self) -> None:
         # The leftover from the old code path, reproduced directly: a machine
         # that already carries `.omh.previous` as a symlink must still update.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
             bundle = self._bundle_dir(root / ".hermes")
@@ -2473,9 +2399,8 @@ class SymlinkedPluginDirectoryTests(SmallReleaseTests):
         # anyone owns, so update replaces it without --force (2026-11-04: four
         # such links refused every update and rolled it back). The pointer is
         # not dropped silently: the result names where it pointed.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
             bundle, shared = self._link_bundle_to_shared(root)
@@ -2510,10 +2435,9 @@ class SymlinkedPluginDirectoryTests(SmallReleaseTests):
     def test_a_link_to_a_live_unmanaged_tree_is_still_kept_without_force(self) -> None:
         # Only a dangling link is repaired; a link to files OMH did not write
         # may hold someone's plugin and still needs --force.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home, hermes_home = root / ".omh", root / ".hermes"
-            status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])
+            status, _, stderr = run_cli([*cli_homes(omh_home, hermes_home), "setup"])
             self.assertEqual(status, 0, stderr)
             bundle, shared = self._link_bundle_to_shared(root)
             (shared / PLUGIN_MANAGED_MANIFEST).unlink()
@@ -2528,9 +2452,8 @@ class SymlinkedPluginDirectoryTests(SmallReleaseTests):
         # operator that --force is the remedy; when --force then died on
         # `rename(dir, symlink)` with ENOTDIR, the guard was naming a remedy
         # that did not exist.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
             bundle, shared = self._link_bundle_to_shared(root)
@@ -2563,10 +2486,9 @@ class SymlinkedPluginDirectoryTests(SmallReleaseTests):
         # The rollback is the whole reason the replacement renames aside rather
         # than deleting. If the install of the new tree fails after the link has
         # been moved to `.omh.previous`, the operator gets their link back.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home, hermes_home = root / ".omh", root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            base = cli_homes(omh_home, hermes_home)
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
             _, shared = self._link_bundle_to_shared(root)
@@ -2591,10 +2513,9 @@ class SymlinkedPluginDirectoryTests(SmallReleaseTests):
         # absent leaves the target gone and the operator's link stranded under
         # the backup name -- the one outcome the error message cannot help them
         # undo, because it never names where the link went.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home, hermes_home = root / ".omh", root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            base = cli_homes(omh_home, hermes_home)
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
             _, shared = self._link_bundle_to_shared(root)
@@ -2621,7 +2542,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
     """
 
     def _base(self, root: Path) -> list[str]:
-        return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        return cli_homes(root / ".omh", root / ".hermes")
 
     def _config(self, root: Path) -> Path:
         return root / ".hermes" / "config.yaml"
@@ -2632,8 +2553,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
         config.write_text(config.read_text(encoding="utf-8").replace("  provider: omh", "  provider: ''"), encoding="utf-8")
 
     def test_update_leaves_an_emptied_memory_slot_empty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             self._downgrade(root)
             self.assertIn("provider: ''", self._config(root).read_text(encoding="utf-8"))
@@ -2643,8 +2563,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
             self.assertIn("provider: ''", self._config(root).read_text(encoding="utf-8"))
 
     def test_update_and_setup_keep_an_explicit_memory_opt_out_until_changed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             for command in (["setup", "--memory-mode", "off"], ["update"], ["setup"]):
                 status, _, stderr = run_cli(self._base(root) + command)
                 self.assertEqual(status, 0, stderr)
@@ -2657,8 +2576,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
         # Update bootstraps the full TUI surface on a never-set-up machine
         # (owner decision, 2026-08-20): registration included, because plugin
         # files without Hermes enablement render nothing.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["update"])
             self.assertEqual(status, 0, stderr)
             self.assertIn("provider: omh", self._config(root).read_text(encoding="utf-8"))
@@ -2667,8 +2585,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
         # Same carry-forward rule as registration: a document only setup seeds
         # never lands on machines that update forever. Create-only — a user's
         # edited document survives the next update untouched.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             chains = root / ".omh" / "routing" / "model-chains.json"
             chains.unlink()
@@ -2687,8 +2604,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
         # `omh uninstall --registration-only` keeps the plugin directory, so
         # update never reaches the bootstrap path and must not re-register a
         # machine whose owner removed the registration on purpose.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             status, _, stderr = run_cli(self._base(root) + ["uninstall", "--registration-only"])
             self.assertEqual(status, 0, stderr)
@@ -2699,8 +2615,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
             self.assertEqual(self._config(root).read_text(encoding="utf-8"), unregistered)
 
     def test_update_never_takes_a_slot_another_product_holds(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             config = self._config(root)
             config.write_text(config.read_text(encoding="utf-8").replace("  provider: omh", "  provider: honcho"), encoding="utf-8")
@@ -2710,8 +2625,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
             self.assertIn("provider: honcho", config.read_text(encoding="utf-8"))
 
     def test_a_dry_run_update_rewrites_no_config(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             self._downgrade(root)
             before = self._config(root).read_text(encoding="utf-8")
@@ -2721,8 +2635,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
             self.assertEqual(self._config(root).read_text(encoding="utf-8"), before)
 
     def test_update_is_idempotent_once_registration_is_current(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             run_cli(self._base(root) + ["update"])
             before = self._config(root).read_text(encoding="utf-8")
@@ -2731,8 +2644,7 @@ class UpdateCarriesRegistrationTests(SmallReleaseTests):
 
     def test_setup_is_not_needed_a_second_time_for_a_new_registration(self) -> None:
         # The whole point: one setup, then update forever.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             config = self._config(root)
             text = config.read_text(encoding="utf-8")
@@ -2790,7 +2702,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
     """
 
     def _base(self, root: Path) -> list[str]:
-        return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        return cli_homes(root / ".omh", root / ".hermes")
 
     def _profile(self, root: Path, name: str) -> Path:
         profile = root / ".hermes" / "profiles" / name
@@ -2798,6 +2710,11 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # A real named profile has host identity; an empty shell is ignored.
         (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
         return profile
+
+    def _setup_profiles(self, root: Path) -> None:
+        status, _, stderr = run_cli(self._base(root) + ["setup"])
+        self.assertEqual(status, 0, stderr)
+        turn_omh_on(self._base(root))
 
     @contextmanager
     def _managed_install(self, current: Path, *, pack: Path | None = None):
@@ -2843,8 +2760,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             yield
 
     def test_setup_registers_the_bot_profiles_that_asked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "politehelper")
             self._profile(root, "insiderscout")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
@@ -2865,8 +2781,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                 self.assertIn(skills_dir, (profile / "config.yaml").read_text(encoding="utf-8"), name)
 
     def test_update_leaves_a_bot_created_after_setup_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             profile = self._profile(root, "bluntcritic")
             status, _, stderr = run_cli(self._base(root) + ["update"])
@@ -2874,8 +2789,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual([entry.name for entry in profile.iterdir()], ["SOUL.md"])
 
     def test_update_with_active_primary_preserves_profile_display_choice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "bluntcritic")
             config = profile / "config.yaml"
             config.write_text("display:\n  interface: cli\n  skin: default\n", encoding="utf-8")
@@ -2889,12 +2803,10 @@ class HermesProfileSyncTests(SmallReleaseTests):
 
             self.assertEqual(status, 0, stderr)
             config_text = config.read_text(encoding="utf-8")
-            self.assertIn("  interface: cli\n", config_text)
-            self.assertIn("  skin: default\n", config_text)
+            assert_contains(self, config_text, "  interface: cli\n", "  skin: default\n")
 
     def test_a_deliberately_unregistered_profile_stays_unregistered(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "politehelper")
             run_cli(self._base(root) + ["setup"])
             turn_omh_on(self._base(root))
@@ -2902,7 +2814,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             # The documented per-profile opt-out: registration removed, plugin
             # directory kept. Neither setup nor update may put it back.
             status, _, stderr = run_cli(
-                ["--omh-home", str(root / ".omh"), "--hermes-home", str(profile), "uninstall", "--registration-only"]
+                [*cli_homes(root / ".omh", profile), "uninstall", "--registration-only"]
             )
             self.assertEqual(status, 0, stderr)
             config_before = (profile / "config.yaml").read_text(encoding="utf-8")
@@ -2921,12 +2833,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # the two is registered — reading it as the deliberate opt-out is
         # what froze one real profile's plugin bundle at the generation it
         # was installed at, update after update.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             # The profile stays registered at ~/.omh/skills while the
             # command install moves on to a generation pointer.
             self.assertIn(
@@ -2960,12 +2869,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # directories failed to load by name in that profile (#1857). The
         # registration is migrated in the same config write: exactly one
         # managed path afterwards, and the update says the move happened.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             self.assertIn(old_path, (profile / "config.yaml").read_text(encoding="utf-8"))
             generation = root / "generation" / "skills"
@@ -2993,12 +2899,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # The JSON shape of the same move: the primary's apply step and each
         # profile row carry `registration` and the entries retired, so a
         # wrapper can tell a migration from a plain refresh.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             generation = root / "generation" / "skills"
             generation.mkdir(parents=True)
@@ -3013,9 +2916,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual(apply["retired_external_dirs"], [old_path])
             self.assertEqual(apply["registered_dir"], generation.as_posix())
             row = payload["hermes_profiles"][0]
-            self.assertEqual(row["profile"], "politehelper")
-            self.assertEqual(row["status"], "refreshed")
-            self.assertEqual(row["registration"], "migrated")
+            assert_fields(self, row, profile="politehelper", status="refreshed", registration="migrated")
             self.assertEqual(row["retired_external_dirs"], [old_path])
             self.assertEqual(row["registered_dir"], generation.as_posix())
 
@@ -3030,8 +2931,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # The primary home takes the same path through `_apply_result`, so a
         # primary registered before the pointer existed ends on the pointer
         # alone, and the update prints the move for it too.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
             hermes_config = root / ".hermes" / "config.yaml"
@@ -3056,14 +2956,11 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # The opt-out rule survives the migration: a profile naming NO
         # managed directory is left as it is, so the move never re-registers
         # a home that chose to be unregistered.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             status, _, stderr = run_cli(
-                ["--omh-home", str(root / ".omh"), "--hermes-home", str(profile), "uninstall", "--registration-only"]
+                [*cli_homes(root / ".omh", profile), "uninstall", "--registration-only"]
             )
             self.assertEqual(status, 0, stderr)
             config_before = (profile / "config.yaml").read_text(encoding="utf-8")
@@ -3086,12 +2983,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # Only OMH-managed candidates are retired. A foreign external dir the
         # person added stays where it is, in its place, whichever side of the
         # managed entries it was written on.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             own_dir = (root / "my-skills").resolve().as_posix()
             config = profile / "config.yaml"
@@ -3131,8 +3025,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # generation's own pack. Beside the pointer that is the same files
         # only until the next update moves the pointer; from then on every
         # OMH skill resolves to two files and Hermes lists none of them.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "kami")
             pointer, first, _second, _gone = self._generation_layout(root)
 
@@ -3151,8 +3044,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # disk), and one already garbage-collected. The next update from a
         # newer generation leaves the pointer alone, in the primary home and
         # in every bot profile, and keeps the directory the person added.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "kami")
             pointer, first, second, gone = self._generation_layout(root)
             with self._managed_install(pointer, pack=first):
@@ -3185,8 +3077,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # The second writer of the same registration: `omh chat ...
         # --auto-apply-target-change` registers the skills directory in the
         # Hermes home the event names, and used `paths.skills_dir` as well.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer, first, _second, _gone = self._generation_layout(root)
             other_home = root / ".hermes-b"
             event = root / "event.json"
@@ -3218,8 +3109,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # to the pointer instead of being read as the deliberate opt-out --
         # which kept the pack until it was garbage-collected and Hermes then
         # listed no OMH skill at all.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer, first, second, _gone = self._generation_layout(root)
             with self._managed_install(pointer, pack=first):
                 status, _, stderr = run_cli(self._base(root) + ["setup"], output_json=False)
@@ -3243,12 +3133,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # Only the command that retires a generation's pack counts it as a
         # registration. An unmanaged command would add its own path beside
         # the pack, so the profile keeps its one loadable directory instead.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "kami")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             pointer, first, _second, _gone = self._generation_layout(root)
             own_path = (root / ".omh" / "skills").resolve().as_posix()
             config = profile / "config.yaml"
@@ -3272,8 +3159,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # A generation's pack is an OMH-managed directory like the other
         # two: a profile left on one is moved to the pointer, not frozen as
         # the deliberate opt-out. Unregistering takes it out as well.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "kami")
             pointer, first, second, _gone = self._generation_layout(root)
             with self._managed_install(pointer, pack=first):
@@ -3303,7 +3189,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             )
             with self._managed_install(pointer, pack=second):
                 status, _, stderr = run_cli(
-                    ["--omh-home", str(root / ".omh"), "--hermes-home", str(profile), "uninstall", "--registration-only"]
+                    [*cli_homes(root / ".omh", profile), "uninstall", "--registration-only"]
                 )
             self.assertEqual(status, 0, stderr)
             self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [])
@@ -3314,8 +3200,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # Read from the primary's home or the cwd they name nothing, so the
         # registered predicate, the migration and the post-check must all
         # read them from the profile; both end on the pointer alone.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             kami = self._profile(root, "kami")
             nori = self._profile(root, "nori")
             pointer, first, second, _gone = self._generation_layout(root)
@@ -3340,8 +3225,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                 status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("kami (refreshed)", stdout)
-            self.assertIn("nori (refreshed)", stdout)
+            assert_contains(self, stdout, "kami (refreshed)", "nori (refreshed)")
             for profile in (kami, nori):
                 self.assertEqual(
                     external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [pointer.as_posix()], profile
@@ -3355,12 +3239,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # spelled through a symlink is the same directory, so it is retired
         # and the post-check has nothing to name -- otherwise doctor would
         # send the person to an `omh update` that could never clear it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             link = root / "store-link"
             link.symlink_to((root / ".omh").resolve(), target_is_directory=True)
@@ -3386,8 +3267,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertNotIn("OMH-managed skills directories", stdout)
 
     def test_unmanaged_setup_keeps_the_primary_pointer_through_target_registration(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer = root / "current" / "skills"
             pointer.mkdir(parents=True)
             config = root / ".hermes" / "config.yaml"
@@ -3409,12 +3289,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # "retire every other candidate" would unregister the pointer and
         # move the machine backwards. Keep the pointer without adding a
         # second pack beside it or reporting a migration.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             own_path = (root / ".omh" / "skills").resolve().as_posix()
             pointer = root / "current" / "skills"
             pointer.mkdir(parents=True)
@@ -3443,12 +3320,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # its plugin directory AND a live registration, and the next update
         # refreshed it again. This is the mbot shape — the one install this
         # whole change targets — so the opt-out has to be reachable on it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             self.assertIn(old_path, (profile / "config.yaml").read_text(encoding="utf-8"))
             current = root / "generation" / "skills"
@@ -3457,10 +3331,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             with self._managed_install(current):
                 status, _, stderr = run_cli(
                     [
-                        "--omh-home",
-                        str(root / ".omh"),
-                        "--hermes-home",
-                        str(profile),
+                        *cli_homes(root / ".omh", profile),
                         "uninstall",
                         "--registration-only",
                     ]
@@ -3491,8 +3362,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         return profile, store
 
     def test_update_reads_memory_mode_from_the_profiles_own_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile, store = self._profile_naming_its_own_store(root, "work")
             store.mkdir()
             (store / "setup-profile.json").write_text(
@@ -3504,12 +3374,11 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertIn("provider: omh", (root / ".hermes" / "config.yaml").read_text(encoding="utf-8"))
 
     def test_unmanaged_update_keeps_a_profile_registered_at_its_own_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
             profile, store = self._profile_naming_its_own_store(root, "work")
-            status, _, stderr = run_cli(["--omh-home", str(store), "--hermes-home", str(profile), "setup"])
+            status, _, stderr = run_cli([*cli_homes(store, profile), "setup"])
             self.assertEqual(status, 0, stderr)
             self.assertTrue((profile / "plugins" / "omh").is_dir())
             config = profile / "config.yaml"
@@ -3531,14 +3400,11 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # Updating the primary home must recognize its sibling-manifest skills dir
         # instead of cross-registering the primary skills dir beside it (duplicate collisions)
         # or misclassifying it as opted out.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             profile = self._profile(root, "work")
             work_store = root / ".omh-work"
-            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(profile), "setup"])
+            status, _, stderr = run_cli([*cli_homes(work_store, profile), "setup"])
             self.assertEqual(status, 0, stderr)
             own = (work_store / "skills").resolve().as_posix()
             # Simulate a `.env` OMH_HOME profile with no `settings.omh_home` in config.yaml.
@@ -3619,7 +3485,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                 self.assertEqual(status, 0, stderr)
                 profile = self._profile(root, "work")
                 work_store = root / ".omh-work"
-                status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(profile), "setup"])
+                status, _, stderr = run_cli([*cli_homes(work_store, profile), "setup"])
                 self.assertEqual(status, 0, stderr)
                 own = (work_store / "skills").resolve().as_posix()
                 shared = (root / ".omh" / "skills").resolve().as_posix()
@@ -3665,11 +3531,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         for output_json in (True, False):
             with self.subTest(output_json=output_json), TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                status, _, stderr = run_cli(self._base(root) + ["setup"])
-                self.assertEqual(status, 0, stderr)
-                turn_omh_on(self._base(root))
+                self._setup_profiles(root)
                 work, work_store = self._profile_naming_its_own_store(root, "work")
-                status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+                status, _, stderr = run_cli([*cli_homes(work_store, work), "setup"])
                 self.assertEqual(status, 0, stderr)
                 self._profile(root, "bot2")
                 status, _, stderr = run_cli(self._base(root) + ["apply", "--profile", "bot2"])
@@ -3677,7 +3541,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                 self._age_isolated_store(work_store)
 
                 # Confirm doctor detects stale skills in work's store before update.
-                _, doc_before, _ = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "doctor", "--json"])
+                _, doc_before, _ = run_cli([*cli_homes(work_store, work), "doctor", "--json"])
                 before_checks = {c["name"]: c for c in json.loads(doc_before)["checks"]}
                 self.assertFalse(before_checks["skill_freshness"]["ok"])
 
@@ -3691,7 +3555,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                 self.assertEqual(work_manifest["catalog_revision"], catalog_revision())
 
                 _, doc_after, doc_stderr = run_cli(
-                    ["--omh-home", str(work_store), "--hermes-home", str(work), "doctor", "--json"]
+                    [*cli_homes(work_store, work), "doctor", "--json"]
                 )
                 after_payload = json.loads(doc_after)
                 after_checks = {c["name"]: c for c in after_payload["checks"]}
@@ -3704,8 +3568,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                     self.assertEqual(rows["bot2"]["status"], "refreshed")
                     self.assertEqual(rows["work"]["own_store_skills"][0]["status"], "refreshed")
                 else:
-                    self.assertIn("work (refreshed)", stdout)
-                    self.assertIn("bot2 (refreshed)", stdout)
+                    assert_contains(self, stdout, "work (refreshed)", "bot2 (refreshed)")
 
     def test_managed_update_refreshes_isolated_profile_own_store_without_redirecting(self) -> None:
         from omh.install.guidance_projection import catalog_revision
@@ -3713,15 +3576,13 @@ class HermesProfileSyncTests(SmallReleaseTests):
         for env_store in (False, True):
             with self.subTest(env_store=env_store), TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                status, _, stderr = run_cli(self._base(root) + ["setup"])
-                self.assertEqual(status, 0, stderr)
-                turn_omh_on(self._base(root))
+                self._setup_profiles(root)
                 if env_store:
                     work = self._profile(root, "work")
                     work_store = root / ".omh-work"
                 else:
                     work, work_store = self._profile_naming_its_own_store(root, "work")
-                status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+                status, _, stderr = run_cli([*cli_homes(work_store, work), "setup"])
                 self.assertEqual(status, 0, stderr)
                 own = (work_store / "skills").resolve().as_posix()
                 if env_store:
@@ -3749,13 +3610,12 @@ class HermesProfileSyncTests(SmallReleaseTests):
                 self.assertEqual(row["own_store_skills"][0]["status"], "refreshed")
 
     def test_update_preserves_isolated_store_skill_profile_when_primary_uses_full(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["setup", "--full"])
             self.assertEqual(status, 0, stderr)
             turn_omh_on(self._base(root))
             work, work_store = self._profile_naming_its_own_store(root, "work")
-            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup", "--core"])
+            status, _, stderr = run_cli([*cli_homes(work_store, work), "setup", "--core"])
             self.assertEqual(status, 0, stderr)
             self._age_isolated_store(work_store)
 
@@ -3769,13 +3629,10 @@ class HermesProfileSyncTests(SmallReleaseTests):
     def test_update_refuses_locally_modified_isolated_store_without_claiming_refreshed(self) -> None:
         from omh.install.self_update import PROFILE_REPAIR_EXIT_CODE
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             work, work_store = self._profile_naming_its_own_store(root, "work")
-            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+            status, _, stderr = run_cli([*cli_homes(work_store, work), "setup"])
             self.assertEqual(status, 0, stderr)
             self._profile(root, "bot2")
             status, _, stderr = run_cli(self._base(root) + ["apply", "--profile", "bot2"])
@@ -3801,10 +3658,8 @@ class HermesProfileSyncTests(SmallReleaseTests):
 
             status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
             self.assertEqual(status, PROFILE_REPAIR_EXIT_CODE, stderr)
-            self.assertNotIn("work (refreshed)", stdout)
-            self.assertNotIn("every skill load use the new OMH skills", stdout)
-            self.assertIn("work (failed)", stdout)
-            self.assertIn("bot2 (refreshed)", stdout)
+            assert_excludes(self, stdout, "work (refreshed)", "every skill load use the new OMH skills")
+            assert_contains(self, stdout, "work (failed)", "bot2 (refreshed)")
             self.assertEqual(sentinel.read_bytes(), sentinel_bytes)
 
             status, stdout, stderr = run_cli(self._base(root) + ["update", "--force", "--json"])
@@ -3815,13 +3670,10 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertNotEqual(sentinel.read_bytes(), sentinel_bytes)
 
     def test_update_dry_run_leaves_stale_isolated_store_untouched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             work, work_store = self._profile_naming_its_own_store(root, "work")
-            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+            status, _, stderr = run_cli([*cli_homes(work_store, work), "setup"])
             self.assertEqual(status, 0, stderr)
             skill_path = self._age_isolated_store(work_store)
             manifest_before = (work_store / "manifest.json").read_bytes()
@@ -3835,11 +3687,8 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual(row["own_store_skills"][0]["status"], "would_refresh")
 
     def test_update_keeps_local_source_isolated_store_and_reports_honestly(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             local_source = root / "custom-skills"
             custom_skill = local_source / "my-local-skill"
             custom_skill.mkdir(parents=True)
@@ -3847,7 +3696,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             (custom_skill / "SKILL.md").write_text(custom_text, encoding="utf-8")
             work, work_store = self._profile_naming_its_own_store(root, "work")
             status, _, stderr = run_cli(
-                ["--omh-home", str(work_store), "--hermes-home", str(work), "setup", "--from-skills-dir", str(local_source)]
+                [*cli_homes(work_store, work), "setup", "--from-skills-dir", str(local_source)]
             )
             self.assertEqual(status, 0, stderr)
             work_manifest_before = json.loads((work_store / "manifest.json").read_text(encoding="utf-8"))
@@ -3858,8 +3707,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
             self.assertEqual(status, 0, stderr)
             self.assertEqual(installed_local.read_bytes(), installed_before)
-            self.assertNotIn("work (refreshed)", stdout)
-            self.assertNotIn("every skill load use the new OMH skills", stdout)
+            assert_excludes(self, stdout, "work (refreshed)", "every skill load use the new OMH skills")
             self.assertIn("work (plugin refreshed; skills stay on local source)", stdout)
             self.assertIn("update --from-skills-dir", stdout)
 
@@ -3870,11 +3718,8 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual(row["own_store_skills"][0]["status"], "local_source")
 
     def test_update_deduplicates_shared_secondary_store_across_multiple_profiles(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             shared_store = root / "shared-secondary-omh"
             for name in ("work1", "work2"):
                 prof = self._profile(root, name)
@@ -3882,7 +3727,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                     f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {shared_store.as_posix()}\n",
                     encoding="utf-8",
                 )
-                status, _, stderr = run_cli(["--omh-home", str(shared_store), "--hermes-home", str(prof), "setup"])
+                status, _, stderr = run_cli([*cli_homes(shared_store, prof), "setup"])
                 self.assertEqual(status, 0, stderr)
             self._age_isolated_store(shared_store)
 
@@ -3903,11 +3748,8 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual(rows["work2"]["status"], "refreshed")
 
     def test_update_shared_local_source_store_reports_each_profiles_own_hermes_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             local_source = root / "custom-skills"
             custom_skill = local_source / "my-local-skill"
             custom_skill.mkdir(parents=True)
@@ -3926,7 +3768,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                     encoding="utf-8",
                 )
                 status, _, stderr = run_cli(
-                    ["--omh-home", str(shared_store), "--hermes-home", str(prof), "setup", "--from-skills-dir", str(local_source)]
+                    [*cli_homes(shared_store, prof), "setup", "--from-skills-dir", str(local_source)]
                 )
                 self.assertEqual(status, 0, stderr)
 
@@ -3945,11 +3787,8 @@ class HermesProfileSyncTests(SmallReleaseTests):
     def test_update_host_managed_profile_with_local_source_keeps_host_managed_status(self) -> None:
         from omh.install.plugin_pack import HERMES_CATALOG_SIDECAR
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             local_source = root / "custom-skills"
             custom_skill = local_source / "my-local-skill"
             custom_skill.mkdir(parents=True)
@@ -3960,7 +3799,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             )
             work, work_store = self._profile_naming_its_own_store(root, "work")
             status, _, stderr = run_cli(
-                ["--omh-home", str(work_store), "--hermes-home", str(work), "setup", "--from-skills-dir", str(local_source)]
+                [*cli_homes(work_store, work), "setup", "--from-skills-dir", str(local_source)]
             )
             self.assertEqual(status, 0, stderr)
             # Mark work's plugin as Hermes-managed (remove OMH's managed marker and add Hermes' catalog sidecar).
@@ -3985,13 +3824,10 @@ class HermesProfileSyncTests(SmallReleaseTests):
     def test_update_refuses_unwritable_isolated_store_before_touching_plugin_or_silently_ignoring_state_error(self) -> None:
         from omh.install.self_update import PROFILE_REPAIR_EXIT_CODE
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             work, work_store = self._profile_naming_its_own_store(root, "work")
-            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+            status, _, stderr = run_cli([*cli_homes(work_store, work), "setup"])
             self.assertEqual(status, 0, stderr)
             self._age_isolated_store(work_store)
 
@@ -4031,14 +3867,11 @@ class HermesProfileSyncTests(SmallReleaseTests):
     def test_update_refuses_symlinked_isolated_store(self) -> None:
         from omh.install.self_update import PROFILE_REPAIR_EXIT_CODE
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+        with temporary_root() as root:
+            self._setup_profiles(root)
             work = self._profile(root, "work")
             real_store = root / "real-store"
-            status, _, stderr = run_cli(["--omh-home", str(real_store), "--hermes-home", str(work), "setup"])
+            status, _, stderr = run_cli([*cli_homes(real_store, work), "setup"])
             self.assertEqual(status, 0, stderr)
             self._age_isolated_store(real_store)
             linked_store = root / "linked-store"
@@ -4059,8 +3892,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
     def test_apply_registers_primary_beside_a_user_authored_skills_dir(self) -> None:
         # Negative case: a secondary profile registering a personal (non-OMH) skills
         # directory must still receive the primary OMH skills registration beside it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
             profile = self._profile(root, "work")
@@ -4081,12 +3913,11 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual((row["status"], row["registration"]), ("bootstrapped", "added"))
 
     def test_unmanaged_update_adds_the_primary_pack_when_the_profile_pack_is_missing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
             profile, store = self._profile_naming_its_own_store(root, "work")
-            status, _, stderr = run_cli(["--omh-home", str(store), "--hermes-home", str(profile), "setup"])
+            status, _, stderr = run_cli([*cli_homes(store, profile), "setup"])
             self.assertEqual(status, 0, stderr)
             pack = store / "skills"
             own = pack.resolve().as_posix()
@@ -4113,8 +3944,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # come from the primary's store, so the registration it writes and
         # the candidates it scores stay the primary's, and nothing is
         # created under the profile's own store.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile, store = self._profile_naming_its_own_store(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
@@ -4136,8 +3966,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # nothing, so this is the shape that exercises `_profile_clone`:
         # without it, the profile's own setting would resolve and the sync
         # would register `<profile>/omh/skills`, a directory it never creates.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile, store = self._profile_naming_its_own_store(root, "politehelper")
             with mock.patch.dict(os.environ, {"HOME": str(root), "USERPROFILE": str(root)}):
                 os.environ.pop("OMH_HOME", None)
@@ -4154,12 +3983,9 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # profile's own store now resolved from its setting, the registration
         # the sync wrote at the primary's store is still the one to remove;
         # the candidate list names the standalone default for exactly this.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile, _store = self._profile_naming_its_own_store(root, "politehelper")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             self.assertIn(old_path, (profile / "config.yaml").read_text(encoding="utf-8"))
             with mock.patch.dict(os.environ, {"HOME": str(root), "USERPROFILE": str(root)}):
@@ -4176,26 +4002,20 @@ class HermesProfileSyncTests(SmallReleaseTests):
     def test_opting_out_removes_a_registration_at_the_current_managed_dir(self) -> None:
         # The mirror case: a home registered only at the generation pointer,
         # with the older path absent, opts out identically.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
             current = root / "generation" / "skills"
             current.mkdir(parents=True)
 
             with self._managed_install(current):
-                status, _, stderr = run_cli(self._base(root) + ["setup"])
-                self.assertEqual(status, 0, stderr)
-                turn_omh_on(self._base(root))
+                self._setup_profiles(root)
                 config = (profile / "config.yaml").read_text(encoding="utf-8")
                 self.assertIn(current.as_posix(), config)
                 self.assertNotIn((root / ".omh" / "skills").resolve().as_posix(), config)
 
                 status, _, stderr = run_cli(
                     [
-                        "--omh-home",
-                        str(root / ".omh"),
-                        "--hermes-home",
-                        str(profile),
+                        *cli_homes(root / ".omh", profile),
                         "uninstall",
                         "--registration-only",
                     ]
@@ -4216,8 +4036,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # `cmd_uninstall` removes the primary home's own registration on the
         # same path set, so an old-path primary home is not left registered
         # and silently re-refreshed by the next update.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
             hermes_config = root / ".hermes" / "config.yaml"
@@ -4235,8 +4054,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertNotIn(old_path, hermes_config.read_text(encoding="utf-8"))
 
     def test_a_dry_run_setup_writes_nothing_into_profiles(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup", "--dry-run"])
             self.assertEqual(status, 0, stderr)
@@ -4244,8 +4062,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertFalse((profile / "config.yaml").exists())
 
     def test_update_prints_the_profiles_line_and_no_hermes_tui_verdict(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "politehelper")
             run_cli(self._base(root) + ["setup"])
             turn_omh_on(self._base(root))
@@ -4261,8 +4078,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
         # into a worktree that was later deleted. Each refused the update, the
         # profile failures rolled the staged update back, and the restore
         # failed on the same links on every later run.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             worktrees = root / "oh-my-hermes-worktrees"
             gone = {
                 "dapbench": worktrees / "dap-nav" / "src" / "plugin_bundle" / "omh",
@@ -4272,9 +4088,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             }
             for name in (*gone, "kami"):
                 self._profile(root, name)
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
-            turn_omh_on(self._base(root))
+            self._setup_profiles(root)
             for name, target in gone.items():
                 plugin = root / ".hermes" / "profiles" / name / "plugins" / "omh"
                 shutil.rmtree(plugin)
@@ -4298,8 +4112,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
                     )
 
     def test_a_profile_dangling_link_repair_is_recorded_in_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "dapbench")
             run_cli(self._base(root) + ["setup"])
             turn_omh_on(self._base(root))
@@ -4314,8 +4127,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual(rows["dapbench"]["status"], "refreshed")  # only `omh apply --profile` turns one on
 
     def test_a_primary_home_dangling_link_repair_is_recorded_and_printed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             plugin = root / ".hermes" / "plugins" / "omh"
             shutil.rmtree(plugin)
@@ -4351,8 +4163,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
     def test_multi_profile_setup_and_update_run_identical_plugin_smoke_once(self) -> None:
         from omh.install import plugin_pack
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._profile(root, "alpha")
             self._profile(root, "beta")
             with mock.patch.object(
@@ -4381,8 +4192,7 @@ class HermesProfileSyncTests(SmallReleaseTests):
             self.assertEqual(update_rows, {"alpha": "refreshed", "beta": "refreshed"})
 
     def test_a_home_without_profiles_reports_no_profile_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
@@ -4398,7 +4208,7 @@ class HermesProfileUninstallTests(SmallReleaseTests):
     """
 
     def _base(self, root: Path) -> list[str]:
-        return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        return cli_homes(root / ".omh", root / ".hermes")
 
     def _profile(self, root: Path, name: str) -> Path:
         profile = root / ".hermes" / "profiles" / name
@@ -4413,8 +4223,7 @@ class HermesProfileUninstallTests(SmallReleaseTests):
         return (root / ".omh" / "skills").resolve().as_posix()
 
     def test_full_uninstall_clears_every_profile(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             polite = self._profile(root, "politehelper")
             blunt = self._profile(root, "bluntcritic")
             unrelated = polite / "tui-widgets" / "personal.mjs"
@@ -4441,8 +4250,7 @@ class HermesProfileUninstallTests(SmallReleaseTests):
             self.assertTrue(unrelated.exists())
 
     def test_dry_run_uninstall_leaves_profiles_untouched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             polite = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
@@ -4459,8 +4267,7 @@ class HermesProfileUninstallTests(SmallReleaseTests):
 
 
     def test_registration_only_leaves_plugin_dirs_as_deliberate_opt_out(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             polite = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
@@ -4481,8 +4288,7 @@ class HermesProfileUninstallTests(SmallReleaseTests):
             self.assertEqual(rows, {"politehelper": "off"})
 
     def test_uninstall_keeps_an_unmanaged_profile_plugin_dir_without_force(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             polite = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
@@ -4509,8 +4315,7 @@ class HermesProfileUninstallTests(SmallReleaseTests):
             self.assertFalse(plugin_dir.exists())
 
     def test_uninstall_without_profiles_reports_no_profile_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
 

@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -178,11 +179,10 @@ class IdentityCatalogTest(IdentityHookTest):
         self.assertIn("[OMH Identity Catalog]", section)
         # Both origins appear in the same qualified directory; built-ins come
         # from the shipped role files, customs from routing/identities.json.
-        self.assertIn("- builtin:reviewer", section)
-        self.assertIn("- custom:script-coding", section)
-        self.assertIn("Implement small scripts directly.", section)
-        self.assertIn("- custom:review", section)
-        self.assertIn("omh_role(action=list)", section)
+        assert_contains(self, section,
+            "- builtin:reviewer", "- custom:script-coding", "Implement small scripts directly.", "- custom:review",
+            "omh_role(action=list)",
+        )
         self.assertLessEqual(len(section), 4000)
 
     def test_disabled_custom_identity_is_not_advertised(self):
@@ -211,10 +211,9 @@ class IdentityInjectionTest(IdentityHookTest):
             user_message="[omh-identity:script-coding] fix the thing",
         )
         self.assertEqual(context.count("[OMH Identity: script-coding]"), 1)
-        self.assertIn(
-            "Implement small scripts directly. Prefer a short working path.", context
+        assert_contains(self, context,
+            "Implement small scripts directly. Prefer a short working path.", "not runtime delegation",
         )
-        self.assertIn("not runtime delegation", context)
         # Inside the shared fence, not beside it.
         body = context[
             context.index(OMH_CONTEXT_FENCE_OPEN) : context.index(OMH_CONTEXT_FENCE_CLOSE)
@@ -240,17 +239,15 @@ class IdentityInjectionTest(IdentityHookTest):
     def test_unknown_marker_warns_and_names_the_available_set(self):
         self.write_identities()
         context = self.context(user_message="[omh-identity:nope] do it")
-        self.assertIn("[OMH Identity Warning]", context)
-        self.assertIn("Unknown identity 'nope'", context)
-        self.assertIn("script-coding", context)
-        self.assertIn("review", context)
+        assert_contains(self, context,
+            "[OMH Identity Warning]", "Unknown identity 'nope'", "script-coding", "review",
+        )
         # A warning is not a silent fallback onto some other identity.
         self.assertNotIn("[OMH Identity:", context)
 
     def test_unknown_marker_with_no_configured_identities_names_none(self):
         context = self.context(user_message="[omh-identity:nope] do it")
-        self.assertIn("Unknown identity 'nope'", context)
-        self.assertIn("(none)", context)
+        assert_contains(self, context, "Unknown identity 'nope'", "(none)")
 
     def test_no_marker_means_no_identity_block_at_all(self):
         self.write_identities()
@@ -312,8 +309,7 @@ class IdentityInjectionTest(IdentityHookTest):
         )
         # First marker wins; the second is ordinary text inside the request.
         self.assertEqual(context.count("[OMH Identity: review]"), 1)
-        self.assertNotIn("[OMH Identity: script-coding]", context)
-        self.assertNotIn("[OMH Identity Warning]", context)
+        assert_excludes(self, context, "[OMH Identity: script-coding]", "[OMH Identity Warning]")
 
     def test_a_prompt_carrying_fence_tags_cannot_close_the_fence(self):
         self.write_identities(
@@ -361,8 +357,7 @@ class IdentityPayloadShapeTest(IdentityHookTest):
         self.assertEqual(available["identity"], "review")
         self.assertIn("Find concrete defects", str(available["context"]))
         unknown = identity_context_payload("ghost", omh_home=self.home)
-        self.assertEqual(unknown["status"], "unknown_identity")
-        self.assertEqual(unknown["context"], "")
+        assert_fields(self, unknown, status="unknown_identity", context="")
         self.assertEqual(
             sorted(unknown["available_identities"]), ["review", "script-coding"]
         )
@@ -381,10 +376,7 @@ class IdentityCatalogRegressionTests(IdentityHookTest):
         }})
         catalog = identity_catalog_context(self.home)
         self.assertIn("- custom:safe", catalog)
-        self.assertNotIn("[omh-identity:ghost]", catalog)
-        self.assertNotIn("</system>", catalog)
-        self.assertNotIn("[OMH Awareness]", catalog)
-        self.assertNotIn("bad]name", catalog)
+        assert_excludes(self, catalog, "[omh-identity:ghost]", "</system>", "[OMH Awareness]", "bad]name")
         self.assertIn("quoted directory data", catalog)
         self.assertLessEqual(len(catalog), 2400)
 
@@ -399,8 +391,7 @@ class IdentityCatalogRegressionTests(IdentityHookTest):
         for name in names:
             self.assertIn(f"- {name}", catalog)
         # The read/route instructions name the common surfaces, not a file.
-        self.assertIn("omh_role(action=read, identity=REFERENCE)", catalog)
-        self.assertIn("omh_role(action=list)", catalog)
+        assert_contains(self, catalog, "omh_role(action=read, identity=REFERENCE)", "omh_role(action=list)")
         # A budget too small for even the boundary text yields no catalog at
         # all rather than a partial one; a modest one discloses omissions and
         # still never slices a qualified name.
@@ -439,12 +430,10 @@ class IdentityCatalogRegressionTests(IdentityHookTest):
         self.assertNotIn("custom:", section)
         # With no enabled custom identity the snapshot is not paid at all; omh_role(action=list) still lists
         # the built-in roles.
-        self.assertNotIn("Identity Catalog", section)
-        self.assertNotIn("- builtin:", section)
+        assert_excludes(self, section, "Identity Catalog", "- builtin:")
         self.write_identities({"schema_version": "omh_identity_profiles/v1", "identities": {"on": {"prompt": "enabled", "model_chain": [{"model_id": "deepseek-flash"}]}}})
         section = awareness_system_prompt_section({"session_id": "main-2", "omh_home": str(self.home)})
-        self.assertIn("- custom:on", section)
-        self.assertIn("- builtin:", section)
+        assert_contains(self, section, "- custom:on", "- builtin:")
 
     def test_encoded_scope_budget_keeps_unicode_and_later_identity_names(self):
         from omh.plugin_bundle.omh.omh_identities import identity_catalog_context, IDENTITY_CATALOG_MAX_CHARS
@@ -457,8 +446,7 @@ class IdentityCatalogRegressionTests(IdentityHookTest):
                 }})
                 catalog = identity_catalog_context(self.home)
                 self.assertLessEqual(len(catalog), IDENTITY_CATALOG_MAX_CHARS)
-                self.assertIn("- custom:a-review", catalog)
-                self.assertIn("- custom:z-short", catalog)
+                assert_contains(self, catalog, "- custom:a-review", "- custom:z-short")
                 self.assertNotIn("identities omitted", catalog)
                 for line in catalog.splitlines():
                     if " Scope: " in line:
@@ -480,8 +468,7 @@ class UnifiedIdentityResolutionTest(IdentityHookTest):
 
         self.write_identities()
         definitions = identity_definitions(self.home)
-        self.assertIn("builtin:reviewer", definitions)
-        self.assertIn("custom:review", definitions)
+        assert_contains(self, definitions, "builtin:reviewer", "custom:review")
         for reference, definition in definitions.items():
             with self.subTest(reference=reference):
                 self.assertEqual(definition["reference"], reference)
@@ -526,8 +513,7 @@ class UnifiedIdentityResolutionTest(IdentityHookTest):
         homes = {"omh_home": str(self.home)}
         listed = json.loads(omh_role_handler({"action": "list"}, **homes))
         references = {entry["reference"] for entry in listed["identities"]}
-        self.assertIn("builtin:reviewer", references)
-        self.assertIn("custom:review", references)
+        assert_contains(self, references, "builtin:reviewer", "custom:review")
         # Prompts stay out of the directory; `read` is where they live.
         for entry in listed["identities"]:
             with self.subTest(reference=entry["reference"]):
@@ -538,11 +524,9 @@ class UnifiedIdentityResolutionTest(IdentityHookTest):
         builtin = json.loads(omh_role_handler({"action": "read", "identity": "builtin:reviewer"}, **homes))
         self.assertEqual(custom["status"], "available")
         self.assertIn("Find concrete defects", custom["context"])
-        self.assertEqual(builtin["status"], "available")
-        self.assertEqual(builtin["resolved_identity"], "builtin:reviewer")
+        assert_fields(self, builtin, status="available", resolved_identity="builtin:reviewer")
         legacy = json.loads(omh_role_handler({"action": "read", "role": "planner"}, **homes))
-        self.assertEqual(legacy["schema_version"], "omh_role_context/v1")
-        self.assertEqual(legacy["role"], "planner")
+        assert_fields(self, legacy, schema_version="omh_role_context/v1", role="planner")
 
 
 class BoundIdentityHookTest(IdentityHookTest):
@@ -593,8 +577,7 @@ class BoundIdentityHookTest(IdentityHookTest):
         self.assertIsNone((payload or {}).get("block"))
         self.assertIn("SELECTED QA PROMPT BODY", context)
         # The earlier text marker neither injects the other prompt nor warns.
-        self.assertNotIn("OTHER PROMPT BODY", context)
-        self.assertNotIn("[OMH Identity Warning]", context)
+        assert_excludes(self, context, "OTHER PROMPT BODY", "[OMH Identity Warning]")
 
     def test_disabled_selection_blocks_delivery(self):
         import json as _json
@@ -670,5 +653,4 @@ class BoundIdentityHookTest(IdentityHookTest):
             )
             payload = self._hook(home, "plain-child", "[omh-identity:qa] do it")
             context = str((payload or {}).get("context", ""))
-        self.assertIn("LEGACY MARKER PROMPT", context)
-        self.assertIn("[OMH Identity: qa]", context)
+        assert_contains(self, context, "LEGACY MARKER PROMPT", "[OMH Identity: qa]")

@@ -10,6 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -39,9 +42,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
     def test_an_empty_ledger_reads_as_zero(self) -> None:
         with TemporaryDirectory() as tmp:
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["delivery_count"], 0)
-            self.assertEqual(record["route_hint_count"], 0)
-            self.assertEqual(record["last_delivered_at"], "")
+            assert_fields(self, record, delivery_count=0, route_hint_count=0, last_delivered_at="")
             self.assertFalse(record["unreadable"])
 
     def test_busy_lock_drops_best_effort_counter_without_waiting(self) -> None:
@@ -101,8 +102,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                     observed_at="2026-07-26T04:30:00Z", omh_home=tmp,
                 )
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["delivery_count"], 3)
-            self.assertEqual(record["route_hint_count"], 1)
+            assert_fields(self, record, delivery_count=3, route_hint_count=1)
 
     def test_first_delivered_at_is_kept_and_last_moves(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -162,8 +162,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                 self.assertNotIn(key, stored, f"{key} would put model-facing text in a ledger")
 
     def test_zero_delivery_warns_only_after_seven_days(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record_awareness_delivery(
                 delivered=False,
                 route_hint=False,
@@ -192,8 +191,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
             self.assertNotIn("reached a model", aged.message)
 
     def test_a_delivery_or_legacy_record_never_false_ages(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record_awareness_delivery(
                 delivered=True,
                 route_hint=True,
@@ -252,23 +250,17 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
             self.assertEqual(record["delivery_count"], 0)
 
     def test_semantically_corrupt_ledger_is_unreadable_and_repaired(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             path = awareness_delivery_path(str(paths.omh_home))
             path.parent.mkdir(parents=True)
-            path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": AWARENESS_DELIVERY_SCHEMA_VERSION,
-                        "delivery_count": "many",
-                        "route_hint_count": 0,
-                        "suppressed_count": 0,
-                        "first_attempted_at": [],
-                        "last_context_chars": -1,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(path, {
+                "schema_version": AWARENESS_DELIVERY_SCHEMA_VERSION,
+                "delivery_count": "many",
+                "route_hint_count": 0,
+                "suppressed_count": 0,
+                "first_attempted_at": [],
+                "last_context_chars": -1,
+            })
 
             self.assertTrue(read_awareness_delivery(str(paths.omh_home))["unreadable"])
             self.assertEqual(_awareness_delivery_check(paths).severity, "warning")
@@ -328,8 +320,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
             written = awareness_delivery_path(tmp).read_text(encoding="utf-8")
             fingerprints = read_awareness_delivery(tmp)["session_route_fingerprints"]
             self.assertNotIn(session_id, written)
-            self.assertNotIn("other-session-secret", written)
-            self.assertNotIn("recorded-session-secret", written)
+            assert_excludes(self, written, "other-session-secret", "recorded-session-secret")
             self.assertEqual(len(fingerprints), 3)
             self.assertTrue(all(key.startswith("sha256:") and len(key) == 71 for key in fingerprints))
 

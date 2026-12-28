@@ -32,6 +32,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -421,9 +422,7 @@ class EveryBoundHandoffNamesItsBindingOwnerAndBaseRevision(unittest.TestCase):
             record = _record(Path(tmp) / "work")
 
             self.assertTrue(record["binding_id"].startswith("binding-"))
-            self.assertEqual(record["owner"], "codex")
-            self.assertEqual(record["base_revision"], "c7f9218b")
-            self.assertEqual(record["state"], "held")
+            assert_fields(self, record, owner="codex", base_revision="c7f9218b", state="held")
             self.assertEqual(validate_workspace_binding(record), [])
 
     def test_the_acquisition_verdict_carries_all_three(self) -> None:
@@ -433,8 +432,7 @@ class EveryBoundHandoffNamesItsBindingOwnerAndBaseRevision(unittest.TestCase):
             decision = acquire_workspace_binding(paths, workspace_path=Path(tmp) / "work", **_claim())
 
             self.assertTrue(decision["binding_id"].startswith("binding-"))
-            self.assertEqual(decision["holder_owner"], "codex")
-            self.assertEqual(decision["holder_base_revision"], "c7f9218b")
+            assert_fields(self, decision, holder_owner="codex", holder_base_revision="c7f9218b")
 
     def test_every_dimension_the_issue_names_is_a_stored_field(self) -> None:
         """Repository, path, branch, base revision, handoff, owner, revision, condition."""
@@ -628,10 +626,7 @@ class StaleBindingsBlockReuseAndSayHowToRecover(unittest.TestCase):
             record = _record(Path(tmp) / "work")
             for key in record:
                 with self.subTest(key=key):
-                    self.assertNotIn("expire", key)
-                    self.assertNotIn("deadline", key)
-                    self.assertNotIn("valid_until", key)
-                    self.assertNotIn("ttl", key)
+                    assert_excludes(self, key, "expire", "deadline", "valid_until", "ttl")
 
 
 class EveryRefusalCarriesAWayOut(unittest.TestCase):
@@ -654,8 +649,7 @@ class EveryRefusalCarriesAWayOut(unittest.TestCase):
         """A refusal is rendered to a person; a formatted line is a path for text."""
         for text in (*REFUSAL_REASONS.values(), *RECOVERY_GUIDANCE.values()):
             with self.subTest(text=text[:40]):
-                self.assertNotIn("{", text)
-                self.assertNotIn("%s", text)
+                assert_excludes(self, text, "{", "%s")
 
 
 class ReleaseFreesTheWorkspace(unittest.TestCase):
@@ -1005,8 +999,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
             report = validate_workspace_binding_store(paths.runtime_workspace_bindings_path)
 
             self.assertTrue(report["ok"], report["errors"])
-            self.assertEqual(report["binding_count"], 1)
-            self.assertEqual(report["mint_failure_count"], 0)
+            assert_fields(self, report, binding_count=1, mint_failure_count=0)
 
     def test_the_schema_version_is_pinned(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -1044,8 +1037,7 @@ class TheWorkspaceBoundaryStaysHonestAboutWhatIsStillOpen(unittest.TestCase):
         """Nothing on this side of the wall can constrain a process already running."""
         boundary = self._workspace_boundary()
 
-        self.assertEqual(boundary["enforcement"], "declared_not_enforced")
-        self.assertEqual(boundary["enforced_by"], [])
+        assert_fields(self, boundary, enforcement="declared_not_enforced", enforced_by=[])
 
     def test_the_blocker_is_a_reason_and_not_a_closed_issue(self) -> None:
         boundary = self._workspace_boundary()
@@ -1059,5 +1051,4 @@ class TheWorkspaceBoundaryStaysHonestAboutWhatIsStillOpen(unittest.TestCase):
     def test_the_statement_names_the_half_that_now_exists_and_the_half_that_does_not(self) -> None:
         statement = str(self._workspace_boundary()["statement"])
 
-        self.assertIn("workspace_binding_guard/v1", statement)
-        self.assertIn("nothing binds a running executor", statement)
+        assert_contains(self, statement, "workspace_binding_guard/v1", "nothing binds a running executor")

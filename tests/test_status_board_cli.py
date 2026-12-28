@@ -12,6 +12,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -34,30 +37,25 @@ def _write_dispatched_unit(root: Path) -> None:
     paths = resolve_paths(root / ".omh", root / ".hermes")
     fanout_dir = paths.fanout_contracts_dir / _FANOUT_ID
     fanout_dir.mkdir(parents=True, exist_ok=True)
-    (fanout_dir / "fanout_contract.json").write_text(
-        json.dumps({"fanout_id": _FANOUT_ID, "units": [{"unit_id": "core", "title": "Core work"}]}),
-        encoding="utf-8",
+    write_json_fixture(
+        fanout_dir / "fanout_contract.json",
+        {"fanout_id": _FANOUT_ID, "units": [{"unit_id": "core", "title": "Core work"}]},
     )
-    (fanout_dir / "dispatch_summary.json").write_text(
-        json.dumps(
+    write_json_fixture(fanout_dir / "dispatch_summary.json", {
+        "fanout_id": _FANOUT_ID,
+        "units": [
             {
-                "fanout_id": _FANOUT_ID,
-                "units": [
-                    {
-                        "unit_id": "core",
-                        "run_ref": "run-core",
-                        "owner": "codex",
-                        "model": "gpt-5.6-sol",
-                        "reasoning_effort": "xhigh",
-                        "status": "completed",
-                        "duration_seconds": 92,
-                        "tokens_total": 12345,
-                    }
-                ],
+                "unit_id": "core",
+                "run_ref": "run-core",
+                "owner": "codex",
+                "model": "gpt-5.6-sol",
+                "reasoning_effort": "xhigh",
+                "status": "completed",
+                "duration_seconds": 92,
+                "tokens_total": 12345,
             }
-        ),
-        encoding="utf-8",
-    )
+        ],
+    })
 
 
 class StatusBoardCliTests(unittest.TestCase):
@@ -68,13 +66,11 @@ class StatusBoardCliTests(unittest.TestCase):
             )
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
-        self.assertIn("Coding status board", stdout)
-        self.assertIn("No coding work observed.", stdout)
+        assert_contains(self, stdout, "Coding status board", "No coding work observed.")
 
     def test_plain_text_is_the_default(self) -> None:
         """Without `--json` the raw payload must not reach stdout at all."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_dispatched_unit(root)
             status, stdout, stderr = run_cli(_base(root) + ["coding", "status-board"], output_json=False)
         self.assertEqual(stderr, "")
@@ -84,13 +80,10 @@ class StatusBoardCliTests(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
         # The board still shows the row, just as a column instead of JSON.
-        self.assertIn("Core work", stdout)
-        self.assertIn("gpt-5.6-sol xhigh", stdout)
-        self.assertIn("12,345", stdout)
+        assert_contains(self, stdout, "Core work", "gpt-5.6-sol xhigh", "12,345")
 
     def test_json_opt_in_emits_the_schema_versioned_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_dispatched_unit(root)
             status, stdout, stderr = run_cli(
                 _base(root) + ["coding", "status-board", "--json"], output_json=False
@@ -104,8 +97,7 @@ class StatusBoardCliTests(unittest.TestCase):
         self.assertIn("not result", payload["claim_boundary"])
 
     def test_limit_caps_the_rendered_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_dispatched_unit(root)
             status, stdout, stderr = run_cli(
                 _base(root) + ["coding", "status-board", "--limit", "1", "--json"], output_json=False
@@ -170,15 +162,13 @@ class ProgressStatusPlainTextTests(unittest.TestCase):
         self.assertEqual(status, 0)
 
     def test_progress_status_renders_text_by_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             self._bound_and_observed(base)
             status, stdout, stderr = run_cli(base + ["runtime", "progress-status"], output_json=False)
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
-        self.assertIn("Executor progress status (1 active, 0 stale)", stdout)
-        self.assertIn("claude_code", stdout)
+        assert_contains(self, stdout, "Executor progress status (1 active, 0 stale)", "claude_code")
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
 
@@ -192,8 +182,7 @@ class ProgressStatusPlainTextTests(unittest.TestCase):
         self.assertIn("No executor progress observed.", stdout)
 
     def test_progress_status_json_opt_in_still_emits_the_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             self._bound_and_observed(base)
             status, stdout, stderr = run_cli(base + ["runtime", "progress-status", "--json"], output_json=False)
@@ -205,16 +194,14 @@ class ProgressStatusPlainTextTests(unittest.TestCase):
 
     def test_a_repeated_text_call_reports_the_suppressed_shape(self) -> None:
         """The compact replacement carries counts, not rows; it must still render."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             self._bound_and_observed(base)
             run_cli(base + ["runtime", "progress-status"], output_json=False)
             status, stdout, stderr = run_cli(base + ["runtime", "progress-status"], output_json=False)
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
-        self.assertIn("unchanged since the last emission", stdout)
-        self.assertIn("Active executors: 1", stdout)
+        assert_contains(self, stdout, "unchanged since the last emission", "Active executors: 1")
 
 
 if __name__ == "__main__":

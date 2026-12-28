@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions, requires_secure_dir_io, requires_symlinks
@@ -155,8 +156,7 @@ class DirectoryFingerprintTests(unittest.TestCase):
 
     @requires_symlinks
     def test_links_and_missing_directories_cannot_validate_reuse(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             directory = root / "memory" / "records"
             fingerprint = memory_sqlite_index.directory_fingerprint
             self.assertIsNone(fingerprint(directory))
@@ -173,8 +173,7 @@ class DirectoryFingerprintTests(unittest.TestCase):
             self.assertIsNone(fingerprint(directory))
 
     def test_unsupported_scan_or_unreadable_directory_means_no_reuse(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp).resolve()
+        with temporary_root(resolve=True) as directory:
             with patch.object(os, "supports_fd", set()):
                 self.assertIsNone(memory_sqlite_index.directory_fingerprint(directory))
             (directory / "nested.json").mkdir()
@@ -183,8 +182,7 @@ class DirectoryFingerprintTests(unittest.TestCase):
 
 class IncrementalSyncTests(unittest.TestCase):
     def test_add_edit_same_second_size_and_mtime_and_delete_match_direct_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
 
@@ -270,8 +268,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertNotIn("mem-2", fts_scores)
 
     def test_sync_counts_objects_without_rebuilding_them_in_memory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             for i in range(6):
                 _write_pair(root, *reviewed(f"row-{i}"))
@@ -332,8 +329,7 @@ class IncrementalSyncTests(unittest.TestCase):
                     raise sqlite3.OperationalError("no such function: json_valid")
                 return super().execute(sql, parameters)
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             _write_pair(root, *reviewed("article"))
             (memory / "records" / "array.json").write_text("[1]", encoding="utf-8")
@@ -347,8 +343,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual(refreshed.unreadable, ())
 
     def test_sync_repairs_cached_corruption_and_prunes_removed_embeddings(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             _write_pair(root, *reviewed("kept"))
             removed, _ = _write_pair(root, *reviewed("deleted"))
@@ -367,8 +362,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual([row["record_id"] for row in snapshot.records], ["kept"])
 
     def test_readonly_merges_changes_with_cache_in_canonical_filename_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             _write_pair(root, *reviewed("mid"))
             gone, _ = _write_pair(root, *reviewed("gone"))
@@ -385,8 +379,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual(updated.reviews, current.reviews)
 
     def test_bulk_sync_drops_stale_fts_rows_across_batches_in_disk_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             memory = home / "memory"
             names = [f"mem-{i:04d}" for i in reversed(range(280))]
@@ -426,8 +419,7 @@ class IncrementalSyncTests(unittest.TestCase):
             conn.close()
 
     def test_structured_schema_or_over_nested_file_cannot_hide_healthy_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             good = reviewed("healthy")
             _write_pair(root, *good)
@@ -456,8 +448,7 @@ class IncrementalSyncTests(unittest.TestCase):
                 self.assertEqual(unreadable, ["deep.json"])
 
     def test_unusable_index_metadata_is_a_cache_miss(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             memory = home / "memory"
             record, review = reviewed("mem-int")
@@ -473,8 +464,7 @@ class IncrementalSyncTests(unittest.TestCase):
 
     def test_atomic_replace_same_size_and_same_mtime_invalidates_via_inode(self) -> None:
         """atomic_write_json creates a new inode: even identical size + identical mtime_ns must invalidate."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             r1, v1 = reviewed("mem-ino", scope=PROJECT, summary="Deploy target alpha cluster")
             p1, vpath = _write_pair(root, r1, v1)
@@ -501,8 +491,7 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertEqual(snap2.records[0]["summary"], "Deploy target gamma cluster")
 
     def test_empty_or_nonexistent_store_does_not_create_sqlite(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             snap = memory_records.read_record_store_snapshot((omh_home,))
             self.assertEqual(snap.records, ())
@@ -511,8 +500,7 @@ class IncrementalSyncTests(unittest.TestCase):
 
 class RecoveryAndSafetyTests(unittest.TestCase):
     def test_corrupt_sqlite_file_auto_recovers_cleanly(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-recover", scope=PROJECT, summary="SQLite cache can always be rebuilt from JSON")
@@ -534,8 +522,7 @@ class RecoveryAndSafetyTests(unittest.TestCase):
             self.assertEqual(count, 1)
 
     def test_readonly_cache_defers_to_canonical_files_with_active_sidecars(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             memory = root / ".omh" / "memory"
             record, review = reviewed("row")
             _write_pair(root, record, review)
@@ -552,8 +539,7 @@ class RecoveryAndSafetyTests(unittest.TestCase):
                     sidecar.unlink()
 
     def test_operational_error_lock_contention_never_unlinks_active_sqlite_db(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-lock", scope=PROJECT, summary="Lock contention must never unlink DB")
@@ -583,8 +569,7 @@ class RecoveryAndSafetyTests(unittest.TestCase):
 
     @requires_posix_permissions
     def test_readonly_directory_falls_back_gracefully_without_chmod(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-ro", scope=PROJECT, summary="Read-only store fallback preserves all records")
@@ -668,8 +653,7 @@ class RecoveryAndSafetyTests(unittest.TestCase):
 
 class Fts5MultilingualTests(unittest.TestCase):
     def test_fts5_searches_cjk_and_ascii_and_handles_punctuation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
 
@@ -725,8 +709,7 @@ class Fts5MultilingualTests(unittest.TestCase):
             self.assertTrue(set(punct_scores) & {"mem-ko", "mem-en"})
 
     def test_graceful_non_fts5_fallback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-nofts", scope=PROJECT, summary="Works without FTS5 extension")
@@ -769,8 +752,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             pack_vector([float("nan"), 1.0])
 
     def test_pure_offline_zero_network_modules_and_non_fatal_embed_fn_errors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             r1, v1 = reviewed("mem-net", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline")
             _write_pair(root, r1, v1)
@@ -800,8 +782,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
 
     def test_hybrid_cross_lingual_korean_query_rescues_english_record_and_preserves_all_gates(self) -> None:
         """Korean query '배포 방식' rescues English OCI deploy record while respecting scope, expiry, archive, and subject collapse."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
 
@@ -925,8 +906,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             self.assertGreater(hybrid_scores.fused_scores.get("mem-deploy-current", 0.0), 0.0)
 
     def test_scoped_recall_does_not_wipe_other_scope_embeddings_and_reindex_prunes_deleted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             scope_a = {"kind": "project", "ref": "project:alpha"}
@@ -964,8 +944,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             self.assertEqual(res2.embedding_count, 1)
 
     def test_write_cache_false_creates_zero_files_even_with_embeddings(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             r1, v1 = reviewed("mem-ro-embed", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline")
@@ -1028,8 +1007,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             self.assertEqual(after_warm, before_warm)
 
     def test_multi_home_embeddings_write_only_to_each_records_owning_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home_a = root / "home_a"
             home_b = root / "home_b"
 
@@ -1133,8 +1111,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
 class ScaleCacheHitAndCliTests(unittest.TestCase):
     def test_warm_sqlite_snapshot_avoids_all_disk_json_reads_on_550_records(self) -> None:
         count = 550
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             memory_dir = omh_home / "memory"
             records_dir = memory_dir / "records"
@@ -1191,8 +1168,7 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             self.assertEqual(len(delta_snap.records), count)
 
     def test_cli_memory_reindex_rebuilds_and_reports_metrics(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             r1, v1 = reviewed("mem-cli-1", scope=PROJECT, summary="CLI reindex test record one")

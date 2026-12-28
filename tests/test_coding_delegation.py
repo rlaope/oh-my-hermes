@@ -4,6 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -87,14 +88,12 @@ class NamedCodingAgentDelegationTests(unittest.TestCase):
         # Claude Code alone always has.
         payload = build_coding_delegation_payload("Codex로 바로 열어줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
+        assert_fields(self, delegation, action="delegate", intent="coding")
 
     def test_naming_codex_with_a_coding_verb_now_delegates(self) -> None:
         payload = build_coding_delegation_payload("codex로 구현해줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
+        assert_fields(self, delegation, action="delegate", intent="coding")
 
     def test_naming_two_owners_still_clarifies(self) -> None:
         payload = build_coding_delegation_payload("claude code랑 codex 중에 골라서 열어줘")
@@ -127,22 +126,17 @@ class NamedCodingAgentDelegationTests(unittest.TestCase):
     def test_naming_claude_code_without_a_code_reference_still_delegates(self) -> None:
         payload = build_coding_delegation_payload("Claude Code로 바로 열어줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
-        self.assertEqual(delegation["recommended_workflow"], "plan")
+        assert_fields(self, delegation, action="delegate", intent="coding", recommended_workflow="plan")
 
     def test_naming_claude_code_with_a_coding_verb_still_delegates(self) -> None:
         payload = build_coding_delegation_payload("claude code로 구현해줘")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "coding")
-        self.assertEqual(delegation["recommended_workflow"], "plan")
+        assert_fields(self, delegation, action="delegate", intent="coding", recommended_workflow="plan")
 
     def test_advisor_phrase_triggers_still_reach_ask(self) -> None:
         payload = build_coding_delegation_payload("ask claude about this design")
         delegation = payload["delegation"]
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["recommended_workflow"], "ask")
+        assert_fields(self, delegation, action="delegate", recommended_workflow="ask")
 
     def test_claude_code_hyphenated_folder_name_never_delegates(self) -> None:
         # #1163 review P3-6: plain containment on "claude-code"/"claudecode"
@@ -205,8 +199,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
         # Confirms the fixture actually exercises the genre-mismatch branch:
         # a coding-term collision would silently intent="coding" this and
         # route through a different (unrelated) branch instead.
-        self.assertEqual(delegation["intent"], "planning")
-        self.assertEqual(delegation["action"], "delegate")
+        assert_fields(self, delegation, intent="planning", action="delegate")
         self.assertEqual(payload["work_owner_mode"], "prompt_only_handoff")
         # The prepared RECORD stays exactly as honest as before: still
         # non-dispatchable. The override changes classification, never the
@@ -260,8 +253,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
             explicit_owner_choice=True,
         )
         delegation = payload["delegation"]
-        self.assertEqual(delegation["intent"], "coding")
-        self.assertEqual(delegation["action"], "clarify")
+        assert_fields(self, delegation, intent="coding", action="clarify")
 
 
 class VerificationPathEscalationTests(unittest.TestCase):
@@ -407,12 +399,10 @@ class HermesNativeModelBindingTests(unittest.TestCase):
 
         handoff = payload["runtime_handoff"]
         binding = handoff["hermes_native_model_binding"]
-        self.assertEqual(binding["status"], "prepared_not_observed")
-        self.assertEqual(binding["alias"], "deep")
-        self.assertEqual(binding["provider"], "qwen-oauth")
-        self.assertEqual(binding["model_id"], "qwen3-coder")
-        self.assertEqual(binding["binding"], "qwen-oauth/qwen3-coder")
-        self.assertEqual(binding["provenance"], "shipped_catalog")
+        assert_fields(self, binding,
+            status="prepared_not_observed", alias="deep", provider="qwen-oauth", model_id="qwen3-coder",
+            binding="qwen-oauth/qwen3-coder", provenance="shipped_catalog",
+        )
         self.assertEqual(binding["kanban_task_override"]["command"], "set-model qwen-oauth/qwen3-coder")
         self.assertEqual(
             binding["delegate_task_override"],
@@ -475,8 +465,7 @@ class HermesNativeModelBindingTests(unittest.TestCase):
         self.assertEqual(binding["status"], "owner_default")
         self.assertEqual(binding["next_action"], "use_hermes_default_model")
         self.assertEqual(binding["inactive_candidates"], ["gemini-3.1-pro"])
-        self.assertNotIn("kanban_task_override", binding)
-        self.assertNotIn("delegate_task_override", binding)
+        assert_excludes(self, binding, "kanban_task_override", "delegate_task_override")
 
     def test_explicit_unavailable_recommendation_still_requires_native_setup(self) -> None:
         recommendation = {
@@ -496,8 +485,7 @@ class HermesNativeModelBindingTests(unittest.TestCase):
         )
 
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
-        self.assertEqual(binding["status"], "choice_required")
-        self.assertEqual(binding["next_action"], "configure_hermes_native_alias")
+        assert_fields(self, binding, status="choice_required", next_action="configure_hermes_native_alias")
 
 
 class DelegationContinuityBlockTests(unittest.TestCase):

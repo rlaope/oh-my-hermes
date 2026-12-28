@@ -32,6 +32,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
 from _fanout_fixtures import _git, _make_repo
 from _local_package import load_local_package
 
@@ -262,8 +264,7 @@ class UserExecutorArgvTests(unittest.TestCase):
     def test_fake_agy_receives_the_prompt_as_one_literal_argument(self) -> None:
         from omh.coding.user_executors import add_executor_preset
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "agy", "", "#!{python}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
             spec = add_executor_preset(root / ".omh", "agy")
             prompt = "line one\n$(id); `pwd` 'quote' {brace} --flag"
@@ -398,14 +399,12 @@ class ReadinessTests(unittest.TestCase):
             empty.mkdir()
             with mock.patch.dict(os.environ, {"PATH": str(empty)}):
                 result = probe_executor_readiness(paths, "my-agent")
-        self.assertEqual(result["status"], "missing")
-        self.assertEqual(result["reason"], "not_installed")
+        assert_fields(self, result, status="missing", reason="not_installed")
         self.assertFalse(result["available"])
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_the_declared_version_argv_is_probed_through_the_shim_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             binaries = _bin_dir(root, "my-agent", "commit")
             with mock.patch.dict(os.environ, {"PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}"}):
@@ -421,8 +420,7 @@ class ReadinessTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_a_failing_version_probe_is_blocked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             binaries = root / "bin-broken"
             binaries.mkdir()
@@ -478,8 +476,7 @@ class PlatformGateTests(unittest.TestCase):
         from omh.coding.fanout_dispatch import fanout_dispatch_preflight
 
         reason = "user_executor_platform_unsupported"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             user_executors.add_executor_preset(paths.omh_home, "devin")
             registry = load_user_executors(paths.omh_home)
@@ -848,8 +845,7 @@ class ExternalDispatchTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_a_prompt_file_declaration_receives_the_exact_prompt_privately(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent", "file", template=_FAKE_PROMPT_FILE_CLI)
             paths = _home_with_argv(
                 root, "my-agent", '["my-agent", "read", "{prompt_file}"]'
@@ -876,16 +872,14 @@ class ExternalDispatchTests(unittest.TestCase):
             leftovers = list(worktree.glob(".omh-executor-tmp-*"))
         self.assertEqual(unit["status"], "completed", unit)
         # The file transport carried the assembled prompt verbatim ...
-        self.assertIn("Work unit: Core work", copied)
-        self.assertIn("Stay strictly inside these paths: src/", copied)
+        assert_contains(self, copied, "Work unit: Core work", "Stay strictly inside these paths: src/")
         # ... its scratch was private and is gone, and only the executor's own
         # file was committed -- never the prompt.
         self.assertEqual(committed, ["src/prompt_copy.txt"])
         self.assertEqual(leftovers, [])
 
     def test_a_changed_definition_is_refused_before_any_spawn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent", "commit")
             paths = _home(root, {"my-agent": ("my-agent", "")})
             repo, sha = _make_repo(root)
@@ -918,8 +912,7 @@ class ExternalDispatchTests(unittest.TestCase):
         self.assertFalse(worktree.exists(), "a refused unit never allocates a worktree")
 
     def test_an_unknown_owner_keeps_the_prepared_prompt_fallback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, {"my-agent": ("my-agent", "")})
             repo, sha = _make_repo(root)
             # A contract frozen for a built-in handoff-only owner still says
@@ -946,9 +939,7 @@ class ShellFreeLaunchTests(unittest.TestCase):
         assert argv is not None
         self.assertEqual(argv[0], "my-agent")
         # No shell launcher and no `-c` anywhere the worker could read as one.
-        self.assertNotIn("sh", argv)
-        self.assertNotIn("bash", argv)
-        self.assertNotIn("-c", argv)
+        assert_excludes(self, argv, "sh", "bash", "-c")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ of its own ("last time").
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import unittest
 
 from omh.routing.candidate_handoff import WEAK_DISPATCH_EVIDENCE
@@ -98,8 +99,7 @@ class WeakEvidenceRouteTests(unittest.TestCase):
 
     def _assert_weak_clarify(self, message: str) -> dict:
         route = route_chat_message(message, source="discord")
-        self.assertEqual(route["action"], "clarify")
-        self.assertEqual(route["selected_skill"], "oh-my-hermes")
+        assert_fields(self, route, action="clarify", selected_skill="oh-my-hermes")
         self.assertEqual(route.get("ambiguity_kind"), WEAK_DISPATCH_EVIDENCE)
         handoff = route["candidate_handoff"]
         self.assertIn(WEAK_DISPATCH_EVIDENCE, handoff["reasons"])
@@ -143,8 +143,7 @@ class StrongEvidenceRouteTests(unittest.TestCase):
 
     def test_an_explicit_invocation_dispatches(self) -> None:
         route = route_chat_message("$code-review this change", source="discord")
-        self.assertEqual(route["action"], "dispatch")
-        self.assertEqual(route["selected_skill"], "code-review")
+        assert_fields(self, route, action="dispatch", selected_skill="code-review")
 
     def test_a_non_ascii_request_is_not_gated(self) -> None:
         route = route_chat_message("기억이 잘못 저장된 것 같아 확인해줘", source="slack")
@@ -158,8 +157,7 @@ class NarrowedGuardTests(unittest.TestCase):
         for message in ("fix the login bug", "implement dark mode toggle", "rename this variable"):
             with self.subTest(message=message):
                 route = route_chat_message(message, source="discord")
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], "ultrawork")
+                assert_fields(self, route, action="dispatch", selected_skill="ultrawork")
 
     def test_writing_a_prompt_for_a_named_agent_is_not_a_delivery(self) -> None:
         route = route_chat_message("draft instructions for codex about the parser fix", source="discord")
@@ -235,8 +233,7 @@ class RecurringIssueDigestTests(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 route = route_chat_message(message, source="discord")
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], "github-issue-intake")
+                assert_fields(self, route, action="dispatch", selected_skill="github-issue-intake")
 
 
 class CadencePhraseNeedsARequestTests(unittest.TestCase):
@@ -323,15 +320,13 @@ class CadencePhraseNeedsARequestTests(unittest.TestCase):
 
     def test_the_issue_sentence_asks_with_automation_first(self) -> None:
         route = route_chat_message("every morning I drink coffee before checking email", source="discord")
-        self.assertEqual(route["action"], "clarify")
-        self.assertEqual(route["candidate_skill"], "automation-blueprint")
+        assert_fields(self, route, action="clarify", candidate_skill="automation-blueprint")
 
     def test_the_recurring_request_still_dispatches(self) -> None:
         route = route_chat_message(
             "every morning check release risk and tell me on Slack only if something changed", source="discord"
         )
-        self.assertEqual(route["action"], "dispatch")
-        self.assertEqual(route["selected_skill"], "automation-blueprint")
+        assert_fields(self, route, action="dispatch", selected_skill="automation-blueprint")
 
 
 class CommandedEditIsNotAFeedbackReportTests(unittest.TestCase):

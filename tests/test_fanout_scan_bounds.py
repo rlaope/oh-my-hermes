@@ -15,7 +15,7 @@ disagreement between name order and disk order is written into the fixtures
 on purpose, so a name sort cannot pass these tests.
 """
 
-import json
+from _fixture_files import write_json_fixture
 import os
 import tempfile
 import unittest
@@ -117,14 +117,14 @@ class RunningWorkBoardScanBoundTest(unittest.TestCase):
         inflight = directory / "inflight"
         inflight.mkdir(parents=True)
         for unit_id in running_units:
-            (inflight / f"{unit_id}.json").write_text(
-                json.dumps({"schema_version": "omh_inflight_marker/v1", "owner": "codex"}),
-                encoding="utf-8",
+            write_json_fixture(
+                inflight / f"{unit_id}.json",
+                {"schema_version": "omh_inflight_marker/v1", "owner": "codex"},
             )
         if summary_units:
-            (directory / "dispatch_summary.json").write_text(
-                json.dumps({"units": [{"unit_id": u, "status": "completed"} for u in summary_units]}),
-                encoding="utf-8",
+            write_json_fixture(
+                directory / "dispatch_summary.json",
+                {"units": [{"unit_id": u, "status": "completed"} for u in summary_units]},
             )
         os.utime(inflight, (marker_mtime, marker_mtime))
         # Deliberately NOT the marker stamp: the fanout directory above the
@@ -205,23 +205,18 @@ class DispatchOutcomeScanBoundTest(unittest.TestCase):
         # same second as the last plan touch is not yet unacknowledged.
         finished = (self.plan_updated_at + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
         path = directory / "dispatch_summary.json"
-        path.write_text(
-            json.dumps(
+        write_json_fixture(path, {
+            "schema_version": "fanout_dispatch_summary/v1",
+            "fanout_id": directory.name,
+            "units": [
                 {
-                    "schema_version": "fanout_dispatch_summary/v1",
-                    "fanout_id": directory.name,
-                    "units": [
-                        {
-                            "unit_id": f"unit-{index}",
-                            "status": "completed",
-                            "process_succeeded": True,
-                            "finished_at": finished,
-                        }
-                    ],
+                    "unit_id": f"unit-{index}",
+                    "status": "completed",
+                    "process_succeeded": True,
+                    "finished_at": finished,
                 }
-            ),
-            encoding="utf-8",
-        )
+            ],
+        })
         os.utime(path, (mtime, mtime))
         return directory
 

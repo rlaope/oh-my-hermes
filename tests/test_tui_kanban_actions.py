@@ -1,4 +1,5 @@
 """Direct Kanban actions, prompt focus, and rendered operator states."""
+from _assertions import assert_contains
 from dataclasses import replace
 import json
 import os
@@ -88,8 +89,7 @@ class KanbanActionsTests(unittest.TestCase):
         self.assertEqual(view.page, "actions")
         self.assertEqual(view.selected.ref, BLOCKED.ref)
         screen = "\n".join(drawn(app))
-        self.assertIn("Reply & unblock", screen)
-        self.assertIn("Which date can we publish?", screen)
+        assert_contains(self, screen, "Reply & unblock", "Which date can we publish?")
         key(app, ENTER)
         key(app, ENTER)  # empty is not a submit
         self.assertFalse(client.writes)
@@ -261,13 +261,11 @@ class KanbanActionsTests(unittest.TestCase):
             key(app, ENTER, shift=True)
         type_text(app, "End of the reply")
         frame = "\n".join(drawn(app))
-        self.assertIn("Confirm the rollout date", frame)
-        self.assertIn("End of the reply", frame)
+        assert_contains(self, frame, "Confirm the rollout date", "End of the reply")
         key(app, ENTER)
         settled(view, wake)
         frame = "\n".join(drawn(app))
-        self.assertIn("Ticket changed", frame)
-        self.assertIn("Esc", frame)
+        assert_contains(self, frame, "Ticket changed", "Esc")
         self.assertFalse(client.writes)
 
     def test_unblocking_last_needs_you_ticket_keeps_the_receipt_visible(self):
@@ -281,8 +279,7 @@ class KanbanActionsTests(unittest.TestCase):
         key(app, ENTER)
         settled(view, wake)
         screen = "\n".join(drawn(app))
-        self.assertIn("Reply posted & unblocked", screen)
-        self.assertIn("No blocked tickets need your input.", screen)
+        assert_contains(self, screen, "Reply posted & unblocked", "No blocked tickets need your input.")
 
     def test_escape_cancels_a_read_not_the_board_and_ignores_late_result(self):
         app, _ = make_app()
@@ -379,8 +376,7 @@ class KanbanActionsTests(unittest.TestCase):
                 key(app, ENTER)
                 type_text(app, "December 12")
                 form = "\n".join(drawn(app))
-                self.assertIn("Confirm the rollout date", form)
-                self.assertIn("December 12", form)
+                assert_contains(self, form, "Confirm the rollout date", "December 12")
                 self.assertTrue("Enter submit" in form or "↵ submit" in form)
 
     def test_down_focuses_the_rendered_row_and_a_opens_inline_actions(self):
@@ -558,8 +554,7 @@ class KanbanActionsTests(unittest.TestCase):
         self.assertIsNotNone(view)
         settled(view, wake)
         frame = "\n".join(drawn(app))
-        self.assertIn("Needs You", frame)
-        self.assertIn("Ask Hermes anything", frame)
+        assert_contains(self, frame, "Needs You", "Ask Hermes anything")
         self.assertIsNone(app.pager)
 
 

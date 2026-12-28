@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -98,9 +99,7 @@ class BackendModeReaderTest(unittest.TestCase):
 
     def test_profile_routes_names(self):
         mode = self._read(PROFILE_ROUTES_CONFIG)
-        self.assertEqual(mode["backend"], "profile_routes")
-        self.assertEqual(mode["profiles"], ["coder", "researcher"])
-        self.assertEqual(mode["default"], "coder")
+        assert_fields(self, mode, backend="profile_routes", profiles=["coder", "researcher"], default="coder")
 
     def test_backend_name_is_normalized(self):
         self.assertEqual(self._read("delegation:\n  backend: ' Model_Map '\n")["backend"], "model_map")
@@ -297,9 +296,7 @@ class RouteToolPerBackendTest(unittest.TestCase):
     def test_model_map_set_names_option_and_writes_nothing(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
         result = self._call(action="set", category="deep")
-        self.assertEqual(result["status"], "option_selected")
-        self.assertEqual(result["delegation_backend"], "model_map")
-        self.assertEqual(result["option"], "deep-opus")
+        assert_fields(self, result, status="option_selected", delegation_backend="model_map", option="deep-opus")
         self.assertEqual([entry["option"] for entry in result["option_chain"]][:2], ["deep-opus", "sol"])
         self.assertEqual(self.config.read_text(encoding="utf-8"), MODEL_MAP_CONFIG)
         self.assertEqual(load_delegation_route_provenance(self.omh_home), [])
@@ -314,8 +311,7 @@ class RouteToolPerBackendTest(unittest.TestCase):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
         chain = self._call(action="set", category="deep")["option_chain"]
         result = self._call(action="fallback", category="deep", option=chain[-1]["option"])
-        self.assertEqual(result["status"], "options_exhausted")
-        self.assertEqual(result["default"], "everyday")
+        assert_fields(self, result, status="options_exhausted", default="everyday")
 
     def test_model_map_fallback_needs_the_failed_option(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
@@ -389,8 +385,7 @@ delegation:
     def test_status_reports_the_backend(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
         backend = self._call(action="status")["delegation_backend"]
-        self.assertEqual(backend["backend"], "model_map")
-        self.assertEqual(backend["options"], ["deep-opus", "sol", "everyday"])
+        assert_fields(self, backend, backend="model_map", options=["deep-opus", "sol", "everyday"])
 
     def test_default_backend_still_writes_the_route(self):
         self.config.write_text("delegation:\n  backend: default\n  max_concurrent_children: 3\n", encoding="utf-8")
@@ -684,8 +679,7 @@ class ObservedRouteTest(unittest.TestCase):
             agent_row(1, category="inherit", model="claude-opus-5-5", effort="high", route_label="big"),
         ])
         body = "\n".join(lines_text(panel_lines(payload, 160, 20, THEME, 0.0)))
-        self.assertIn("category:@haiku(claude-haiku-5-5)", body)
-        self.assertIn("category:@big(claude-opus-5-5:high)", body)
+        assert_contains(self, body, "category:@haiku(claude-haiku-5-5)", "category:@big(claude-opus-5-5:high)")
         self.assertNotIn("inherit(", body)
 
 

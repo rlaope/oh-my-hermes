@@ -19,12 +19,14 @@ homes; nothing here may read or write the developer's own `~/.hermes` or
 from __future__ import annotations
 
 import ast
+from functools import cache
 import os
 import threading
 import time
 import unittest
 from unittest import mock
 from pathlib import Path
+from typing import NamedTuple
 from tempfile import TemporaryDirectory
 
 from _local_package import load_local_package
@@ -750,6 +752,54 @@ class LineEndingPreservationTests(unittest.TestCase):
         self.assertEqual(_detect_line_ending("single line"), "\n")
 
 
+class _WriterSites(NamedTuple):
+    direct: list[str]
+    aliases: list[str]
+    lower: list[str]
+    unnamed: list[str]
+    mutations: list[tuple[str, ast.AST]]
+
+
+@cache
+def _writer_sites() -> _WriterSites:
+    """Read each module once. Only update_config callers need lexical scope resolution."""
+    unittest.addModuleCleanup(_writer_sites.cache_clear)
+    sites = _WriterSites([], [], [], [], [])
+    lower = {"atomic_write_text", "write_text", "write_bytes", "open"}
+    for path in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        relative = path.relative_to(REPO_ROOT)
+        has_update = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == "write_config" and alias.asname:
+                        sites.aliases.append(f"{relative}:{node.lineno} as {alias.asname}")
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if target == "write_config":
+                sites.direct.append(f"{relative}:{node.lineno}")
+            elif target == "update_config":
+                has_update = True
+                if not any(keyword.arg == "omh_home" for keyword in node.keywords):
+                    sites.unnamed.append(f"{relative}:{node.lineno}")
+            elif target in lower and node.args:
+                destination = func.value if isinstance(func, ast.Attribute) else node.args[0]
+                if "hermes_config_path" in ast.unparse(destination):
+                    sites.lower.append(f"{relative}:{node.lineno} -> {target}")
+        if has_update:
+            for where, node, scopes in _update_config_calls(tree, path):
+                # Keyword and positional mutations must both reach the two shape gates.
+                mutation = node.args[1] if len(node.args) >= 2 else next(
+                    (keyword.value for keyword in node.keywords if keyword.arg == "mutate"), ast.Pass()
+                )
+                resolved = resolve_in_scope(mutation.id, scopes) if isinstance(mutation, ast.Name) else None
+                sites.mutations.append((where, resolved if resolved is not None else mutation))
+    return sites
+
+
 class CallSiteGateTests(unittest.TestCase):
     """Re-derive every `config.yaml` writer in `src/` from source.
 
@@ -758,21 +808,8 @@ class CallSiteGateTests(unittest.TestCase):
     the source tree.
     """
 
-    def _calls(self, name: str) -> list[str]:
-        found: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if target == name:
-                    found.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
-        return found
-
     def test_no_module_writes_the_config_outside_update_config(self) -> None:
-        writers = [site for site in self._calls("write_config") if "install/config_adapter.py" not in site]
+        writers = [site for site in _writer_sites().direct if "install/config_adapter.py" not in site]
 
         self.assertEqual(
             writers,
@@ -784,16 +821,7 @@ class CallSiteGateTests(unittest.TestCase):
 
     def test_write_config_is_not_imported_under_another_name(self) -> None:
         """The gate above matches a call by name, so a rename would hide one."""
-        aliased: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.ImportFrom):
-                    continue
-                for alias in node.names:
-                    if alias.name == "write_config" and alias.asname:
-                        aliased.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} as {alias.asname}")
-
+        aliased = _writer_sites().aliases
         self.assertEqual(aliased, [], f"a renamed import hides the call from the gate above: {aliased}")
 
     def test_nothing_writes_a_hermes_config_path_expression_a_level_lower(self) -> None:
@@ -816,22 +844,7 @@ class CallSiteGateTests(unittest.TestCase):
         answering that needs dataflow, not a name. A reviewer still owns
         that spelling.
         """
-        lower = {"atomic_write_text", "write_text", "write_bytes", "open"}
-        sites: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            source = path.read_text(encoding="utf-8")
-            tree = ast.parse(source, filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or not node.args:
-                    continue
-                func = node.func
-                target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if target not in lower:
-                    continue
-                destination = ast.unparse(func.value) if isinstance(func, ast.Attribute) else ast.unparse(node.args[0])
-                if "hermes_config_path" in destination:
-                    sites.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} -> {target}")
-
+        sites = _writer_sites().lower
         self.assertEqual(
             sites,
             [],
@@ -846,19 +859,7 @@ class CallSiteGateTests(unittest.TestCase):
         on a branch: the config it writes can belong to a Hermes home this
         invocation is not bound to, whose OMH home it cannot name.
         """
-        unnamed: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if target != "update_config":
-                    continue
-                if not any(keyword.arg == "omh_home" for keyword in node.keywords):
-                    unnamed.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
-
+        unnamed = _writer_sites().unnamed
         self.assertEqual(unnamed, [], f"these take the compare but not the shared lock: {unnamed}")
 
 
@@ -882,31 +883,6 @@ class MutationShapeGateTests(unittest.TestCase):
     update and is syntactically indistinguishable from a correct one. That
     half is a review question, not a gate one.
     """
-
-    def _mutations(self) -> list[tuple[str, ast.AST]]:
-        found: list[tuple[str, ast.AST]] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for where, node, scopes in _update_config_calls(tree, path):
-                # The mutation reaches `update_config` positionally or as
-                # `mutate=`. Collecting only the positional form let a
-                # keyword call skip both gates below without either of them
-                # saying so.
-                mutation = node.args[1] if len(node.args) >= 2 else next(
-                    (keyword.value for keyword in node.keywords if keyword.arg == "mutate"),
-                    None,
-                )
-                if mutation is None:
-                    found.append((where, ast.Pass()))
-                    continue
-                if isinstance(mutation, ast.Lambda):
-                    found.append((where, mutation))
-                    continue
-                resolved = (
-                    resolve_in_scope(mutation.id, scopes) if isinstance(mutation, ast.Name) else None
-                )
-                found.append((where, resolved if resolved is not None else mutation))
-        return found
 
     def test_a_name_resolves_to_the_definition_in_its_own_scope(self) -> None:
         """Two functions can share a name; the gate must read the right one.
@@ -943,7 +919,7 @@ def outer_b():
     def test_every_call_site_passes_a_mutation_this_gate_can_read(self) -> None:
         unreadable = [
             where
-            for where, node in self._mutations()
+            for where, node in _writer_sites().mutations
             if not isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef))
         ]
 
@@ -957,7 +933,7 @@ def outer_b():
 
     def test_no_mutation_discards_the_text_it_was_handed(self) -> None:
         discarding: list[str] = []
-        for where, node in self._mutations():
+        for where, node in _writer_sites().mutations:
             if not isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             positional = node.args.posonlyargs + node.args.args

@@ -29,6 +29,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_root
 from _fanout_fixtures import _git, _make_repo
 from _local_package import load_local_package
 
@@ -493,8 +494,7 @@ class DispatchRefusalTests(unittest.TestCase):
                     self.assertNotIn("planned_argv", unit)
 
     def test_a_declared_remote_pr_unit_is_refused_before_any_child(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _DEVIN_REMOTE_TOML)
             contract, repo, sha = self._prepare(paths, "devin")
             with _no_process():
@@ -509,8 +509,7 @@ class DispatchRefusalTests(unittest.TestCase):
         self.assertFalse(worktree.exists(), "a refused unit never allocates a worktree")
 
     def test_the_flag_alone_is_refused_with_no_eligible_unit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _LOCAL_TOML)
             contract, repo, sha = self._prepare(paths, "my-agent")
             with _no_process():
@@ -523,8 +522,7 @@ class DispatchRefusalTests(unittest.TestCase):
         self.assertFalse(worktree.exists())
 
     def test_both_opt_ins_are_refused_and_the_lane_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _DEVIN_REMOTE_TOML)
             contract, repo, sha = self._prepare(paths, "devin")
             with _no_process():
@@ -539,8 +537,7 @@ class DispatchRefusalTests(unittest.TestCase):
         self.assertNotIn("session_url", summary["remote_pr"])
 
     def test_a_dry_run_is_refused_rather_than_planned_as_a_submit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _DEVIN_REMOTE_TOML)
             contract, repo, sha = self._prepare(paths, "devin")
             with _no_process():
@@ -553,8 +550,7 @@ class DispatchRefusalTests(unittest.TestCase):
     def test_an_unselected_remote_unit_does_not_refuse_the_batch(self) -> None:
         # The selection is the invocation's own scope: a unit that asked for
         # the lane but is not selected keeps the ordinary local path.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent")
             paths = _home(
                 root,
@@ -597,8 +593,7 @@ class DispatchRefusalTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_a_local_batch_with_both_opt_ins_off_runs_as_before(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent")
             paths = _home(root, _LOCAL_TOML)
             registry = load_user_executors(paths.omh_home)

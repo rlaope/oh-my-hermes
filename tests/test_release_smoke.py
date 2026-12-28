@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
 from _platform_support import requires_posix
 
 import omh.maintenance.release as release_module
@@ -32,33 +33,18 @@ class ReleaseSmokeTests(unittest.TestCase):
     def test_release_readiness_checklist_is_plan_only_and_names_required_gates(self) -> None:
         payload = release_readiness_checklist(version="v1.0.0", omh_command="/tmp/omh")
 
-        self.assertEqual(payload["schema_version"], "release_readiness_checklist/v1")
-        self.assertEqual(payload["mode"], "plan")
+        assert_fields(self, payload, schema_version="release_readiness_checklist/v1", mode="plan")
         self.assertFalse(payload["observed"])
-        self.assertEqual(payload["version"], "1.0.0")
-        self.assertEqual(payload["tag"], "v1.0.0")
+        assert_fields(self, payload, version="1.0.0", tag="v1.0.0")
         self.assertIn("does not run commands", payload["proof_boundary"])
         items = {item["id"]: item for item in payload["items"]}
-        self.assertIn("unit_tests", items)
-        self.assertIn("plugin_compat_matrix", items)
-        self.assertIn("skill_content_smoke", items)
-        self.assertIn("installed_command_smoke", items)
-        self.assertIn("installed_command_path", items)
-        self.assertIn("use_case_demo_cards", items)
-        self.assertIn("use_case_artifact_bundle", items)
-        self.assertIn("use_case_replay", items)
-        self.assertIn("use_case_readiness", items)
-        self.assertIn("grounded_score", items)
-        self.assertIn("chat_card_coverage", items)
-        self.assertIn("route_hint_alignment", items)
-        self.assertIn("context_brief_coverage", items)
-        self.assertIn("routing_precision", items)
-        self.assertIn("localized_chat_copy", items)
-        self.assertIn("common_request_coverage", items)
-        self.assertIn("product_readiness", items)
-        self.assertIn("release_evidence_bundle", items)
-        self.assertIn("live_tap_smoke", items)
-        self.assertIn("tag_and_publish", items)
+        assert_contains(self, items,
+            "unit_tests", "plugin_compat_matrix", "skill_content_smoke", "installed_command_smoke",
+            "installed_command_path", "use_case_demo_cards", "use_case_artifact_bundle", "use_case_replay",
+            "use_case_readiness", "grounded_score", "chat_card_coverage", "route_hint_alignment",
+            "context_brief_coverage", "routing_precision", "localized_chat_copy", "common_request_coverage",
+            "product_readiness", "release_evidence_bundle", "live_tap_smoke", "tag_and_publish",
+        )
         self.assertEqual(items["installed_command_path"]["command"], "command -v /tmp/omh")
         self.assertEqual(items["installed_command_help"]["command"], "/tmp/omh --help")
         self.assertEqual(items["skill_content_smoke"]["command"], "/tmp/omh release skill-content-smoke --json")
@@ -210,18 +196,16 @@ class ReleaseSmokeTests(unittest.TestCase):
         self.assertIn("request-to-handoff", payload["allowed_conceptual_awareness_surfaces"])
         self.assertGreaterEqual(payload["awareness_lane_skill_count"], payload["workflow_skill_count"])
         self.assertGreaterEqual(payload["full_capability_skill_count"], payload["workflow_skill_count"])
-        self.assertEqual(payload["missing_full_capability_skills"], [])
-        self.assertEqual(payload["missing_full_capability_context_skills"], [])
+        assert_fields(self, payload, missing_full_capability_skills=[], missing_full_capability_context_skills=[])
         self.assertGreaterEqual(payload["playbook_capability_count"], 20)
         self.assertGreaterEqual(payload["standalone_playbook_capability_count"], 8)
         self.assertIn("request-to-handoff", payload["required_playbook_capability_ids"])
-        self.assertEqual(payload["missing_required_playbook_capabilities"], [])
-        self.assertEqual(payload["missing_required_standalone_playbook_capabilities"], [])
-        self.assertEqual(payload["missing_playbook_context_playbooks"], [])
-        self.assertEqual(payload["missing_standalone_playbook_context_playbooks"], [])
-        self.assertEqual(payload["missing_standalone_capability_skills"], [])
-        self.assertEqual(payload["unexpected_standalone_capability_skills"], [])
-        self.assertEqual(payload["missing_standalone_capability_context_skills"], [])
+        assert_fields(self, payload,
+            missing_required_playbook_capabilities=[], missing_required_standalone_playbook_capabilities=[],
+            missing_playbook_context_playbooks=[], missing_standalone_playbook_context_playbooks=[],
+            missing_standalone_capability_skills=[], unexpected_standalone_capability_skills=[],
+            missing_standalone_capability_context_skills=[],
+        )
         self.assertGreaterEqual(payload["role_context_count"], 8)
         self.assertEqual(payload["missing_role_context_roles"], [])
         self.assertEqual(payload["bundled_role_context_count"], payload["role_context_count"])
@@ -257,25 +241,16 @@ class ReleaseSmokeTests(unittest.TestCase):
             payload["max_standalone_capability_skill_chars"],
             payload["capability_context_char_limits"]["standalone_skill_item"],
         )
-        self.assertEqual(payload["capability_budget_failures"], [])
-        self.assertEqual(payload["use_case_demo_collection_schema"], "omh_use_case_demo_collection/v1")
-        self.assertEqual(payload["use_case_demo_card_count"], 10)
-        self.assertEqual(payload["expected_use_case_demo_card_count"], 10)
-        self.assertEqual(payload["use_case_demo_failures"], [])
-        self.assertEqual(payload["use_case_artifact_collection_schema"], "omh_use_case_artifact_collection/v1")
-        self.assertEqual(payload["use_case_artifact_count"], 10)
-        self.assertEqual(payload["expected_use_case_artifact_count"], 10)
-        self.assertEqual(payload["use_case_artifact_failures"], [])
-        self.assertEqual(payload["use_case_replay_schema"], "omh_use_case_replay/v1")
-        self.assertEqual(payload["use_case_replay_status"], "passed")
-        self.assertEqual(payload["use_case_replay_total"], 20)
-        self.assertEqual(payload["use_case_replay_passed"], 20)
-        self.assertEqual(payload["expected_use_case_replay_total"], 20)
-        self.assertEqual(payload["use_case_replay_failures"], [])
-        self.assertEqual(payload["use_case_readiness_schema"], "omh_use_case_readiness/v1")
-        self.assertEqual(payload["use_case_readiness_status"], "ready")
-        self.assertEqual(payload["use_case_readiness_score"], 100)
-        self.assertEqual(payload["use_case_readiness_blocking_failures"], 0)
+        assert_fields(self, payload,
+            capability_budget_failures=[], use_case_demo_collection_schema="omh_use_case_demo_collection/v1",
+            use_case_demo_card_count=10, expected_use_case_demo_card_count=10, use_case_demo_failures=[],
+            use_case_artifact_collection_schema="omh_use_case_artifact_collection/v1", use_case_artifact_count=10,
+            expected_use_case_artifact_count=10, use_case_artifact_failures=[],
+            use_case_replay_schema="omh_use_case_replay/v1", use_case_replay_status="passed",
+            use_case_replay_total=20, use_case_replay_passed=20, expected_use_case_replay_total=20,
+            use_case_replay_failures=[], use_case_readiness_schema="omh_use_case_readiness/v1",
+            use_case_readiness_status="ready", use_case_readiness_score=100, use_case_readiness_blocking_failures=0,
+        )
         self.assertGreaterEqual(payload["use_case_readiness_warning_count"], 0)
         self.assertEqual(payload["use_case_readiness_failures"], [])
         self.assertLessEqual(
@@ -290,15 +265,12 @@ class ReleaseSmokeTests(unittest.TestCase):
             payload["max_workflow_context_chars"],
             payload["awareness_context_char_limits"]["workflow_context"],
         )
-        self.assertEqual(payload["oversized_awareness_contexts"], [])
-        self.assertEqual(payload["awareness_budget_failures"], [])
+        assert_fields(self, payload, oversized_awareness_contexts=[], awareness_budget_failures=[])
         self.assertLessEqual(
             payload["max_role_context_chars"],
             payload["awareness_context_char_limits"]["role_context"],
         )
-        self.assertEqual(payload["oversized_role_contexts"], [])
-        self.assertEqual(payload["role_context_budget_failures"], [])
-        self.assertEqual(payload["failed_checks"], [])
+        assert_fields(self, payload, oversized_role_contexts=[], role_context_budget_failures=[], failed_checks=[])
         self.assertGreaterEqual(payload["skill_count"], 40)
         self.assertGreaterEqual(payload["checked_marker_count"], 100)
         self.assertIn("does not prove the target Hermes profile", payload["proof_boundary"])
@@ -308,13 +280,9 @@ class ReleaseSmokeTests(unittest.TestCase):
             paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
             payload = product_readiness_report(version="v1.0.1", omh_command="/tmp/omh command", paths=paths)
 
-            self.assertEqual(payload["schema_version"], "omh_product_readiness/v1")
-            self.assertEqual(payload["status"], "ready")
-            self.assertEqual(payload["score"], 100)
+            assert_fields(self, payload, schema_version="omh_product_readiness/v1", status="ready", score=100)
             self.assertTrue(payload["observed"])
-            self.assertEqual(payload["version"], "1.0.1")
-            self.assertEqual(payload["blocking_failures"], 0)
-            self.assertEqual(payload["local_artifact_store"], "not_written")
+            assert_fields(self, payload, version="1.0.1", blocking_failures=0, local_artifact_store="not_written")
             self.assertIn("local_artifact_store: not_written", payload["warnings"])
             self.assertIn("cases artifact --all --write", " ".join(payload["next_actions"]))
             gates = {gate["id"]: gate for gate in payload["gates"]}
@@ -440,8 +408,7 @@ class ReleaseSmokeTests(unittest.TestCase):
 
             payload = release_evidence_bundle(version="v1.0.1", omh_command="/tmp/omh command", paths=paths)
 
-            self.assertEqual(payload["schema_version"], "omh_release_evidence_bundle/v2")
-            self.assertEqual(payload["status"], "ready")
+            assert_fields(self, payload, schema_version="omh_release_evidence_bundle/v2", status="ready")
             self.assertFalse(payload["publication_ready"])
             self.assertEqual(payload["source_identity"]["schema_version"], "omh_release_source_identity/v1")
             self.assertEqual(payload["source_identity"]["origin"], "unknown")
@@ -537,8 +504,7 @@ class ReleaseSmokeTests(unittest.TestCase):
             self.assertEqual(stored["schema_version"], "omh_release_evidence_bundle/v2")
             self.assertEqual(stored["artifact_path"], artifact_path.name)
             self.assertIn("source_identity", stored)
-            self.assertEqual(index["schema_version"], "omh_release_evidence_index/v1")
-            self.assertEqual(index["latest_version"], "1.0.1")
+            assert_fields(self, index, schema_version="omh_release_evidence_index/v1", latest_version="1.0.1")
             self.assertEqual(index["latest_artifact_path"], artifact_path.name)
 
     def test_release_evidence_bundle_reuses_product_readiness_quality_evidence(self) -> None:
@@ -589,8 +555,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         hermes_home = str(Path("/tmp/hermes-smoke").resolve())
         payload = hermes_release_smoke_plan(omh_home="/tmp/omh-smoke", hermes_home="/tmp/hermes-smoke")
 
-        self.assertEqual(payload["schema_version"], "hermes_release_smoke/v1")
-        self.assertEqual(payload["mode"], "plan")
+        assert_fields(self, payload, schema_version="hermes_release_smoke/v1", mode="plan")
         self.assertFalse(payload["observed"])
         self.assertIn("--live", payload["live_command"])
         commands = [step["command"] for step in payload["steps"]]
@@ -686,8 +651,7 @@ class ReleaseSmokeTests(unittest.TestCase):
     def test_install_script_smoke_plan_is_isolated_and_non_observed(self) -> None:
         payload = install_script_smoke_plan(repo_root="/tmp/omh-repo", install_script="/tmp/omh-repo/install.sh")
 
-        self.assertEqual(payload["schema_version"], "install_script_smoke/v1")
-        self.assertEqual(payload["mode"], "plan")
+        assert_fields(self, payload, schema_version="install_script_smoke/v1", mode="plan")
         self.assertFalse(payload["observed"])
         self.assertEqual(payload["repo_root"], str(Path("/tmp/omh-repo").resolve()))
         self.assertEqual(payload["package_url"], str(Path("/tmp/omh-repo").resolve()))
@@ -824,8 +788,7 @@ class ReleaseSmokeTests(unittest.TestCase):
             self.assertTrue(blocked_keys.isdisjoint(run_env))
             self.assertEqual(run_env["OMH_HOME"], str((root / "work" / "home" / ".omh").resolve()))
             self.assertEqual(run_env["HERMES_HOME"], str((root / "work" / "home" / ".hermes").resolve()))
-            self.assertEqual(run_env["OMH_RUN_SETUP"], "0")
-            self.assertEqual(run_env["OMH_SETUP_ARGS"], "")
+            assert_fields(self, run_env, OMH_RUN_SETUP="0", OMH_SETUP_ARGS="")
 
     def test_exact_subprocess_runner_uses_only_explicit_env(self) -> None:
         with patch.dict("os.environ", {"OMH_SCOPE": "project", "OMH_PROFILE_PACKS": "cto-loop"}, clear=False):
@@ -899,8 +862,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         self.assertTrue(payload["installed_command_smoke"]["observed"])
         self.assertTrue(payload["installed_command_smoke"]["path_check"]["ok"])
         self.assertEqual(payload["installed_command_smoke"]["path_check"]["mode"], "live")
-        self.assertIn(["omh-dev", "--help"], seen)
-        self.assertIn(["omh-dev", "release", "skill-content-smoke", "--json"], seen)
+        assert_contains(self, seen, ["omh-dev", "--help"], ["omh-dev", "release", "skill-content-smoke", "--json"])
         self.assertIn(
             [
                 "omh-dev",
@@ -985,8 +947,7 @@ class ReleaseSmokeTests(unittest.TestCase):
 
         self.assertFalse(payload["ok"])
         self.assertFalse(payload["observed"])
-        self.assertEqual(payload["failed_step"], "hermes_cli")
-        self.assertEqual(payload["results"], [])
+        assert_fields(self, payload, failed_step="hermes_cli", results=[])
 
     def test_missing_hermes_cli_can_still_observe_installed_command_smoke(self) -> None:
         seen: list[list[str]] = []

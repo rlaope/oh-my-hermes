@@ -8,6 +8,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -118,8 +119,7 @@ class DagHistoryStorageTests(unittest.TestCase):
         with homes() as home:
             home.session(SEG_1, "claude-opus-5-5")
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW + 10.0)
-        self.assertEqual(listed["status"], "ok")
-        self.assertEqual(listed["runs"], [])
+        assert_fields(self, listed, status="ok", runs=[])
         self.assertFalse(listed["runs_truncated"])
         self.assertTrue(listed["canonical_root"])
 
@@ -148,8 +148,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             )
         self.assertEqual(graph["status"], "active")
         self.assertEqual(graph["owner_session_id"], SEG_1)
-        self.assertEqual(graph["dag_run"], "run-old")
-        self.assertEqual(graph["dag_state"], "done")
+        assert_fields(self, graph, dag_run="run-old", dag_state="done")
 
     def test_duplicate_run_ids_across_segments_keep_distinct_entries_and_provenance(self) -> None:
         with homes() as home:
@@ -274,8 +273,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             graph = build_dag_history_graph(
                 home.omh, home.hermes, SEG_1, owner_session_id=OTHER_CHAT, run_id="other-run", now=NOW + 10.0
             )
-        self.assertEqual(listed["status"], "ok")
-        self.assertEqual(listed["runs"], [])
+        assert_fields(self, listed, status="ok", runs=[])
         self.assertEqual(graph["status"], "inactive")
         self.assertTrue(graph.get("missing"))
         self.assertEqual(graph.get("unavailable_reason"), "session_not_in_conversation")
@@ -317,8 +315,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             graph = build_dag_history_graph(
                 home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="wrong-sess", now=NOW + 10.0
             )
-        self.assertEqual(listed["status"], "unavailable")
-        self.assertEqual(listed["runs"], [])
+        assert_fields(self, listed, status="unavailable", runs=[])
         self.assertTrue(graph.get("unavailable"))
         self.assertEqual(graph.get("unavailable_reason"), "unreadable_record")
 
@@ -406,8 +403,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             graph = build_dag_history_graph(
                 home.omh, home.hermes, SEG_1, owner_session_id=SEG_1, run_id="run-1", now=NOW + 10.0
             )
-        self.assertEqual(listed["status"], "unavailable")
-        self.assertEqual(listed["error"], "unreadable:symlink")
+        assert_fields(self, listed, status="unavailable", error="unreadable:symlink")
         self.assertTrue(graph.get("unavailable"))
         self.assertEqual(graph.get("unavailable_reason"), "unreadable:symlink")
 
@@ -431,8 +427,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             home.session(SEG_1, "claude-opus-5-5")
             _write_dag_record(home.omh, SEG_1, "run-live", updated_at=NOW)
             graph = build_delegation_graph(home.omh, home.hermes, SEG_1, now=NOW + 10.0)
-            self.assertEqual(graph["status"], "active")
-            self.assertEqual(graph["dag_run"], "run-live")
+            assert_fields(self, graph, status="active", dag_run="run-live")
             self.assertEqual(graph["owner_session_id"], SEG_1)
 
             tuple_graph = {

@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -96,9 +98,7 @@ class ProjectionStatusTests(unittest.TestCase):
             )
 
             self.assertEqual(validate_guidance_projection_status(status), [])
-            self.assertEqual(status["projection"], "fresh")
-            self.assertEqual(status["drift"], "clean")
-            self.assertEqual(status["locally_modified"], [])
+            assert_fields(self, status, projection="fresh", drift="clean", locally_modified=[])
             self.assertEqual(status["catalog_revision"], status["installed_revision"])
 
     def test_a_projection_rendered_from_an_older_catalog_is_stale(self) -> None:
@@ -182,8 +182,7 @@ class GuidanceProjectionProfileTests(unittest.TestCase):
 
     def test_the_default_profile_is_read_from_the_installer_not_from_prose(self) -> None:
         args = argparse.Namespace(full=False, core=False)
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             resolved = setup_commands._resolved_skill_profile(args, paths)
 
         # Whatever the default is, it is the installer's value; nothing here
@@ -192,8 +191,7 @@ class GuidanceProjectionProfileTests(unittest.TestCase):
         self.assertIn(resolved, SKILL_PROFILES)
 
     def test_a_core_profile_install_reads_fresh_while_holding_a_subset(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             manifest = install_skill_pack(paths, profile="core")
 
             # The premise of the rule: a correct install that is not the whole
@@ -261,8 +259,7 @@ class LocalModificationTests(unittest.TestCase):
                 skills_dir, manifest, registered=True, host_observed=False
             )
 
-            self.assertEqual(status["projection"], "fresh")
-            self.assertEqual(status["drift"], "locally_modified")
+            assert_fields(self, status, projection="fresh", drift="locally_modified")
 
 
 class RegistrationAndObservationTests(unittest.TestCase):
@@ -277,8 +274,7 @@ class RegistrationAndObservationTests(unittest.TestCase):
                 skills_dir, manifest, registered=True, host_observed=False
             )
             # Registered is where Hermes would look, not proof that it did.
-            self.assertEqual(registered["registration"], "registered")
-            self.assertEqual(registered["host_observation"], "not_observed")
+            assert_fields(self, registered, registration="registered", host_observation="not_observed")
 
             observed = build_guidance_projection_status(
                 skills_dir, manifest, registered=True, host_observed=True
@@ -320,9 +316,7 @@ class RegistrationAndObservationTests(unittest.TestCase):
             )
 
             self.assertEqual(validate_guidance_projection_status(status), [])
-            self.assertEqual(status["projection"], "missing")
-            self.assertEqual(status["drift"], "unknown")
-            self.assertEqual(status["registration"], "not_registered")
+            assert_fields(self, status, projection="missing", drift="unknown", registration="not_registered")
 
 
 class ValidatorTests(unittest.TestCase):
@@ -395,8 +389,7 @@ class DoctorSurfaceTests(unittest.TestCase):
     """AC3, at the surface a user actually reaches: `omh doctor`."""
 
     def test_doctor_reports_the_projection_as_one_grouped_check(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             checks = run_doctor(paths)
 
             by_name = {check.name: check for check in checks}
@@ -412,8 +405,7 @@ class DoctorSurfaceTests(unittest.TestCase):
             self.assertIn("guidance_projection", managed["failed"])
 
     def test_a_failing_projection_names_the_repair(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             check = next(item for item in run_doctor(paths) if item.name == "guidance_projection")
             # Nothing is installed in a bare home, so the projection is missing
             # and the check has to say what fixes it rather than only that it

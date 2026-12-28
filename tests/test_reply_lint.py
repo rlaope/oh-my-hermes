@@ -16,6 +16,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from omh.quality import reply_lint
 from omh.quality.reply_lint import (
@@ -202,9 +203,7 @@ class RecordTermTests(unittest.TestCase):
         vocabulary = record_term_vocabulary()
         for term in ("prepared_not_observed", "not_observed", "evidence boundary", "handoff", "표면", "레인"):
             self.assertIn(term, vocabulary)
-        self.assertNotIn("surface", vocabulary)
-        self.assertNotIn("lane", vocabulary)
-        self.assertNotIn("wrapper", vocabulary)
+        assert_excludes(self, vocabulary, "surface", "lane", "wrapper")
 
 
 class AwarenessLineTests(unittest.TestCase):
@@ -524,8 +523,7 @@ class AiWritingTellTests(unittest.TestCase):
 
     def test_the_rail_points_at_the_human_voice_reference(self) -> None:
         rail = _rail_text()
-        self.assertIn("references/human-voice.md", rail)
-        self.assertIn("never a new voice", rail)
+        assert_contains(self, rail, "references/human-voice.md", "never a new voice")
 
 
 def _rail_text() -> str:
@@ -575,8 +573,7 @@ class RailVocabularySyncTests(unittest.TestCase):
     def test_the_rail_names_a_schema_id_the_lint_checks_and_the_say_relay(self) -> None:
         self.assertTrue(any(word in reply_lint._SCHEMA_ID_TERMS for word in _rail_vocabulary()))
         rail = _rail_text()
-        self.assertIn("`say` field", rail)
-        self.assertIn("in their language and your own words", rail)
+        assert_contains(self, rail, "`say` field", "in their language and your own words")
 
 
 class PayloadTests(unittest.TestCase):
@@ -597,16 +594,14 @@ class PayloadTests(unittest.TestCase):
             source={"kind": "text_file"},
         )
 
-        self.assertEqual(payload["reply_count"], 2)
-        self.assertEqual(payload["finding_count"], 1)
+        assert_fields(self, payload, reply_count=2, finding_count=1)
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["counts"]["refusal_closer"], 1)
         self.assertEqual(payload["source"], {"kind": "text_file"})
         text = format_reply_lint_summary(payload)
-        self.assertIn("1 finding across 2 replies", text)
-        self.assertIn("refusal_closer `하지 않을게`", text)
-        self.assertIn("Reply 2: clean", text)
-        self.assertIn("Boundary", text)
+        assert_contains(self, text,
+            "1 finding across 2 replies", "refusal_closer `하지 않을게`", "Reply 2: clean", "Boundary",
+        )
 
     def test_an_empty_batch_is_clean_and_says_so(self) -> None:
         payload = summarize_reply_lints([])

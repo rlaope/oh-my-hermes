@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli, turn_omh_on
 
 from omh.maintenance.hermes_gateway import gateway_restart_hint, gateway_restart_hints, recorded_gateway_starts
@@ -177,8 +178,7 @@ class GatewayRestartHintTests(unittest.TestCase):
                 self.assertIsNone(hint)
 
     def test_hints_cover_the_primary_home_and_every_profile_with_their_commands(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             _write_home(hermes_home, starts=[_INSTALLED_EPOCH - 3600], pid_record=_record(hermes_home))
             mbot = hermes_home / "profiles" / "mbot"
@@ -207,8 +207,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             )
 
     def test_a_home_whose_skill_refresh_failed_is_told_the_restart_also_reloads_skills(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             _write_home(hermes_home, starts=[_INSTALLED_EPOCH - 3600], pid_record=_record(hermes_home))
             mbot = hermes_home / "profiles" / "mbot"
@@ -249,8 +248,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
         return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
     def test_update_prints_the_hint_for_a_stale_gateway_and_stays_quiet_for_a_fresh_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             mbot = hermes_home / "profiles" / "mbot"
             mbot.mkdir(parents=True)
@@ -280,8 +278,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
             self.assertLess(stdout.index("Bot profiles:"), stdout.index("Hermes gateway for"))
 
     def test_update_json_carries_the_same_hints(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
@@ -297,8 +294,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
 
     def test_update_json_says_none_when_it_did_not_compute_hints_and_a_list_when_it_did(self) -> None:
         # A dry run installs no bundle to compare, so it says "not computed" (null), never "no restart needed" ([]).
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
@@ -319,8 +315,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
     def test_an_update_that_changes_no_bundle_file_asks_for_no_restart(self) -> None:
         # Every update used to restamp `installed_at`, so a gateway started
         # after the last real bundle change was told to restart anyway.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)

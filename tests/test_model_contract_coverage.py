@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -105,8 +106,7 @@ class CoverageMatrixTests(unittest.TestCase):
         }
         self.assertEqual(rows["deepseek/deepseek-v4.1-flash"]["status"], "exact")
         pointer = rows["deepseek/deepseek-flash"]
-        self.assertEqual(pointer["status"], "declared_inheritance")
-        self.assertEqual(pointer["contract_model_id"], "deepseek-v4.1-flash")
+        assert_fields(self, pointer, status="declared_inheritance", contract_model_id="deepseek-v4.1-flash")
         self.assertEqual(pointer["dimensions"]["effort"]["floor"], "low")
         self.assertEqual(pointer["dimensions"]["effort"]["unsupported_efforts"], {})
         self.assertEqual(pointer["dimensions"]["calibration"]["high_effort"], "model_specific")
@@ -212,14 +212,12 @@ class CoverageMatrixTests(unittest.TestCase):
         rows = {row["requested_model"]: row for row in comparison["models"]}
         self.assertEqual(rows[_ASTRA_FORMS[0]]["status"], "exact")
         snapshot = rows["openai/gpt-6-astra-2026-08-01"]
-        self.assertEqual(snapshot["status"], "dated_snapshot")
-        self.assertEqual(snapshot["contract_model_id"], "gpt-6-astra")
+        assert_fields(self, snapshot, status="dated_snapshot", contract_model_id="gpt-6-astra")
         self.assertEqual(snapshot["dimensions"]["calibration"]["high_effort"], "model_specific")
         for model_id in _ASTRA_FORMS[1:]:
             row = rows[model_id]
             with self.subTest(model_id=model_id):
-                self.assertEqual(row["status"], "declared_inheritance")
-                self.assertEqual(row["contract_model_id"], "gpt-6-astra")
+                assert_fields(self, row, status="declared_inheritance", contract_model_id="gpt-6-astra")
                 self.assertEqual(row["dimensions"]["effort"]["status"], "covered")
                 self.assertEqual(
                     row["dimensions"]["calibration"]["high_effort"],
@@ -288,9 +286,7 @@ class CoverageMatrixTests(unittest.TestCase):
         self.assertEqual(rows["vendor/recommended-new"]["actionability"], "recommended_missing")
         self.assertEqual(rows["vendor/optional-new"]["actionability"], "optional_discovery")
         summary = report["comparison"]["summary"]
-        self.assertEqual(summary["required_missing"], 1)
-        self.assertEqual(summary["recommended_missing"], 1)
-        self.assertEqual(summary["optional_discovery"], 1)
+        assert_fields(self, summary, required_missing=1, recommended_missing=1, optional_discovery=1)
         self.assertTrue(report["blocking"])
         self.assertEqual(coverage_exit_code(report), 1)
 
@@ -443,8 +439,7 @@ class CoverageMatrixTests(unittest.TestCase):
         self.assertEqual(first["comparison_digest"], second["comparison_digest"])
         self.assertNotIn("observed_at", str(first["comparison"]))
         inventory = first["comparison"]["inventory"]
-        self.assertEqual(inventory["source"], "host_catalog_fixture")
-        self.assertEqual(inventory["supplied_digest"], "host-supplied-digest-01")
+        assert_fields(self, inventory, source="host_catalog_fixture", supplied_digest="host-supplied-digest-01")
         self.assertEqual(len(inventory["digest"]), 64)
         for row in first["comparison"]["models"]:
             self.assertEqual(row["inventory_evidence"]["digest"], inventory["digest"])
@@ -576,8 +571,7 @@ class CoverageCliTests(unittest.TestCase):
         rows = {row["requested_model"]: row for row in report["comparison"]["models"]}
 
         astra63 = rows["openai/gpt-6.3-astra"]
-        self.assertEqual(astra63["status"], "exact")
-        self.assertEqual(astra63["contract_model_id"], "gpt-6.3-astra")
+        assert_fields(self, astra63, status="exact", contract_model_id="gpt-6.3-astra")
         self.assertEqual(astra63["dimensions"]["calibration"]["high_effort"], "model_specific")
         self.assertEqual(astra63["dimensions"]["calibration"]["composition"], "model_specific")
         self.assertEqual(astra63["dimensions"]["provider_eligibility"]["status"], "covered")
@@ -589,8 +583,7 @@ class CoverageCliTests(unittest.TestCase):
         self.assertEqual(astra63["dimensions"]["docs"]["status"], "covered")
 
         astra62 = rows["openai/gpt-6.2-astra"]
-        self.assertEqual(astra62["status"], "exact")
-        self.assertEqual(astra62["contract_model_id"], "gpt-6.2-astra")
+        assert_fields(self, astra62, status="exact", contract_model_id="gpt-6.2-astra")
         self.assertEqual(astra62["dimensions"]["calibration"]["high_effort"], "model_specific")
         self.assertEqual(astra62["dimensions"]["calibration"]["composition"], "model_specific")
         self.assertEqual(astra62["dimensions"]["provider_eligibility"]["families"], [])

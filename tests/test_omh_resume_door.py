@@ -45,6 +45,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.commands.main import _launch_hermes_tui, build_parser
 from omh.tui.launch import omh_tui_blocker
@@ -591,8 +592,7 @@ class OmhTuiDoorTests(unittest.TestCase):
         # The theme, the HUD and `/omh-model` read OMH_HOME; for a split-store
         # profile that has to be the store its config names, where setup
         # saved its theme, not the primary's.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             split = root / "split-store"
             (root / "profiles" / "split").mkdir(parents=True)
             (root / "profiles" / "split" / "config.yaml").write_text(
@@ -950,8 +950,7 @@ class ExitCardTests(unittest.TestCase):
     def test_the_closed_code_is_returned_as_0_with_the_card_and_no_other_code_moves(self) -> None:
         from omh.tui.launch import CLOSED_EXIT, FALLBACK_EXIT
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             record = {"session_id": "sess-alpha", "hermes_home": str(home)}
             with launched(home, [], omh_tui=True, session_record=record, returncode=CLOSED_EXIT) as (recorded, out, status):
@@ -975,8 +974,7 @@ class ExitCardTests(unittest.TestCase):
         self.assertEqual((status, out), (CLOSED_EXIT, ""))
 
     def test_the_recorded_session_gets_the_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, CARD_ALPHA)
@@ -984,8 +982,7 @@ class ExitCardTests(unittest.TestCase):
     def test_a_resumed_session_nothing_was_sent_in_is_named_by_the_record_alone(self) -> None:
         # Hermes mounts a resumed session read-only: its `ended_at` stays the one
         # it had before this launch, so the end-stamp selection cannot see it.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha", started_at=CHILD_STARTED_AT - 86_400,
                                ended_at=CHILD_STARTED_AT - 80_000)
             recorded = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)}, ["-r", "sess-alpha"])
@@ -995,8 +992,7 @@ class ExitCardTests(unittest.TestCase):
 
     def test_a_session_still_open_elsewhere_is_named_by_the_record(self) -> None:
         # A shared gateway keeps the session after the TUI detaches: nothing ends it.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha", ended_at=None)
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, CARD_ALPHA)
@@ -1005,8 +1001,7 @@ class ExitCardTests(unittest.TestCase):
         # Hermes stores a session's row with its first prompt.
         from omh.maintenance.hermes_resume import NOTHING_SAID_LINE
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-other")
             out = self._launch(home, {"session_id": "sess-empty", "hermes_home": str(home)})
         self.assertEqual(out, NOTHING_SAID_LINE + "\n")
@@ -1014,16 +1009,14 @@ class ExitCardTests(unittest.TestCase):
     def test_a_row_with_no_messages_gets_the_one_line(self) -> None:
         from omh.maintenance.hermes_resume import NOTHING_SAID_LINE
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-empty", turns=0, title=None)
             out = self._launch(home, {"session_id": "sess-empty", "hermes_home": str(home)})
         self.assertEqual(out, NOTHING_SAID_LINE + "\n")
 
     def test_the_recorded_home_is_read_rather_than_the_one_omh_named(self) -> None:
         # Hermes' launcher can pick a sticky active profile `omh` was not told about.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             sticky = home / "profiles" / "sticky"
             sticky.mkdir(parents=True)
             write_card_session(home / "state.db", "sess-other")
@@ -1032,8 +1025,7 @@ class ExitCardTests(unittest.TestCase):
         self.assertEqual(out, CARD_ALPHA)
 
     def test_an_untitled_session_says_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha", title=None)
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, "\nomh · untitled session\n\n  omh --resume sess-alpha\n\n")
@@ -1069,8 +1061,7 @@ class ExitCardTests(unittest.TestCase):
         # `/new` just before quitting: the open session is empty, the one before it is what this launch said.
         from omh.maintenance.hermes_resume import NOTHING_SAID_LINE
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             write_card_session(home / "state.db", "sess-blank", turns=0, title=None)
             fallen_back = self._launch(home, {"session_id": "sess-new", "hermes_home": str(home),
@@ -1081,22 +1072,19 @@ class ExitCardTests(unittest.TestCase):
         self.assertEqual(all_empty, NOTHING_SAID_LINE + "\n")
 
     def test_an_unreadable_database_prints_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             (home / "state.db").write_bytes(b"not a database\n" * 64)
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)})
         self.assertEqual(out, "")
 
     def test_an_id_a_shell_would_split_prints_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess alpha")
             out = self._launch(home, {"session_id": "sess alpha", "hermes_home": str(home)})
         self.assertEqual(out, "")
 
     def test_a_record_that_cannot_be_read_falls_back_to_the_end_stamps(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             for record in ("not json", {"session_id": "sess-alpha", "hermes_home": "relative/home"},
                            {"session_id": "sess-alpha"}, ["sess-alpha"]):
@@ -1104,8 +1092,7 @@ class ExitCardTests(unittest.TestCase):
                     self.assertEqual(self._launch(home, record), CARD_ALPHA)
 
     def test_a_failed_exit_prints_no_card_even_with_a_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             write_card_session(home / "state.db", "sess-alpha")
             out = self._launch(home, {"session_id": "sess-alpha", "hermes_home": str(home)}, returncode=2)
         self.assertEqual(out, "")

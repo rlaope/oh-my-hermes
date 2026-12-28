@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
 
@@ -110,8 +111,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
         )
 
     def test_rejected_decision_is_never_returned_as_approved_memory(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            paths = _paths(Path(temporary_directory))
+        with temporary_project(_paths) as paths:
             _write_v2_rejection(paths, review_id="review-rejected", record_id="decision-rejected")
             atomic_write_json(
                 paths.memory_dir / "candidates" / "decision-rejected.json",
@@ -145,8 +145,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
             self.assertIn("never auto-attached to a coding prompt", boundary)
 
     def test_v1_rejection_is_legacy_labeled_and_non_authoritative(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            paths = _paths(Path(temporary_directory))
+        with temporary_project(_paths) as paths:
             _write_v1_rejection(paths, candidate_id="cand-legacy")
 
             payload = self._recall(paths)
@@ -160,8 +159,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
             self.assertEqual(match["eligibility_reason"], "eligible_legacy_read_only")
 
     def test_superseded_or_corrected_decisions_are_excluded_before_ranking(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            paths = _paths(Path(temporary_directory))
+        with temporary_project(_paths) as paths:
             _write_v2_rejection(
                 paths,
                 review_id="review-superseded",
@@ -193,8 +191,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
             self.assertNotIn("match_score", exclusions["decision-corrected"])
 
     def test_expired_and_stale_decisions_are_excluded_with_exact_reason_codes(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            paths = _paths(Path(temporary_directory))
+        with temporary_project(_paths) as paths:
             _write_v2_rejection(
                 paths,
                 review_id="review-expired",
@@ -218,8 +215,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
             self.assertEqual(exclusions["decision-stale"]["evaluation_timestamp"], _iso(NOW))
 
     def test_scope_isolation_holds_across_two_scopes(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            paths = _paths(Path(temporary_directory))
+        with temporary_project(_paths) as paths:
             _write_v2_rejection(paths, review_id="review-alpha", record_id="decision-alpha", scope_ref="alpha")
             _write_v2_rejection(paths, review_id="review-beta", record_id="decision-beta", scope_ref="beta")
 
@@ -230,8 +226,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
             self.assertEqual(payload["excluded_matches"], [])
 
     def test_items_never_expose_raw_content_absolute_paths_or_content_hashes(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            paths = _paths(Path(temporary_directory))
+        with temporary_project(_paths) as paths:
             raw_content = "RAW_CONTENT_MUST_NOT_APPEAR"
             content_hash = "a" * 64
             absolute_path = "/Users/operator/private/transcript.txt"
@@ -256,8 +251,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
             self.assertEqual(payload["matches"][0]["rejection_reason"], "[redacted]")
 
     def test_prompt_injection_shaped_review_evidence_is_not_renderable(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            paths = _paths(Path(temporary_directory))
+        with temporary_project(_paths) as paths:
             _write_v2_rejection(
                 paths,
                 review_id="review-injection",

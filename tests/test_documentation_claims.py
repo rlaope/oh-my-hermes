@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _test_temp_root import temporary_root
 import importlib
 import importlib.util
 import json
@@ -72,8 +73,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         from omh.catalogs.documentation_claims import documentation_claims
 
         claims = documentation_claims()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             for claim in claims:
                 for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
                     target = root / relative
@@ -139,8 +139,7 @@ class DocumentationClaimsTests(unittest.TestCase):
 
         audit = self.evaluator()
         claim = next(claim for claim in documentation_claims() if claim.claim_id == "reporting.rate-schema")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
                 target = root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -164,8 +163,7 @@ class DocumentationClaimsTests(unittest.TestCase):
     def test_crlf_checkout_supports_all_deterministic_claims(self):
         from omh.catalogs.documentation_claims import documentation_claims
 
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             for claim in documentation_claims():
                 for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
                     target = root / relative
@@ -192,8 +190,7 @@ class DocumentationClaimsTests(unittest.TestCase):
             ("missing-final-newline", canonical.removesuffix("\n"), "stale"),
             ("extra-final-newline", canonical + "\n", "stale"),
         )
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             for relative in (*claim.pages, *(anchor.path for anchor in claim.anchors)):
                 target = root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -225,8 +222,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         from omh.maintenance.documentation_claims_worker import SOURCE_BYTE_CAP, bounded_read
 
         claim = next(claim for claim in documentation_claims() if claim.claim_id == "generated.roles-equality")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             page = root / "docs/ROLES.md"
             page.parent.mkdir(parents=True)
             data = b"\r\n" * (SOURCE_BYTE_CAP // 2)
@@ -288,8 +284,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         from omh.maintenance.release import product_readiness_report
         from omh.system.paths import OmhPaths
 
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             report = product_readiness_report(paths=OmhPaths(omh_home=root / "omh", hermes_home=root / "hermes"))
         self.assertIn("documentation_claims", report)
         self.assertTrue(report["documentation_claims"]["observed"])

@@ -18,6 +18,7 @@ from _distribution_helpers import (
     NPM_PACKAGE_SOURCE,
     PROJECT_ROOT,
     PROJECT_VERSION,
+    WheelTestCase,
     build_wheel,
     command_for,
     locate_global_omh,
@@ -317,16 +318,13 @@ class PythonBridgeTests(unittest.TestCase):
             self.assertFalse((root / "escape.py").exists())
 
 
-class NpmBunDistributionTests(unittest.TestCase):
+class NpmBunDistributionTests(WheelTestCase):
     def setUp(self) -> None:
-        self.stack = TemporaryDirectory()
-        self.addCleanup(self.stack.cleanup)
-        self.root = Path(self.stack.name)
+        super().setUp()
         (self.root / "package.json").write_text(
             json.dumps({"name": "omh-test-isolation-barrier", "type": "commonjs"}),
             encoding="utf-8",
         )
-        self.wheel = build_wheel(self.root / "wheel")
         self.package = stage_npm_package(self.wheel, self.root / "package")
 
     def _tarball(self) -> Path:

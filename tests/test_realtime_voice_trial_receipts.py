@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
@@ -128,8 +129,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(validate_realtime_voice_trial_receipt(receipt), [])
 
         answer = answer_realtime_voice_readiness(receipt)
-        self.assertEqual(answer["schema_version"], "realtime_voice_readiness/v1")
-        self.assertEqual(answer["verdict"], "ready")
+        assert_fields(self, answer, schema_version="realtime_voice_readiness/v1", verdict="ready")
         self.assertEqual(sorted(answer["dimensions"]), sorted(READINESS_DIMENSIONS))
         self.assertEqual(realtime_voice_readiness_errors(answer), [])
 
@@ -197,9 +197,7 @@ class LatencyEligibilityTests(unittest.TestCase):
     def test_an_eligible_turn_reports_measured_offsets(self) -> None:
         reading = turn_latency(_turn())
         self.assertTrue(reading["eligible"])
-        self.assertEqual(reading["basis"], "measured")
-        self.assertEqual(reading["first_audible_output_ms"], 360)
-        self.assertEqual(reading["final_transcript_ms"], 120)
+        assert_fields(self, reading, basis="measured", first_audible_output_ms=360, final_transcript_ms=120)
 
     def test_a_non_monotonic_sequence_is_refused(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as reversed_order:
@@ -259,8 +257,7 @@ class RejectedFixtureTests(unittest.TestCase):
             )
         )
         reasons = truncated["dimensions"]["turn_integrity"]["reasons"]
-        self.assertIn("turn-1: input_truncated", reasons)
-        self.assertIn("turn-1: max_duration_truncated_silently", reasons)
+        assert_contains(self, reasons, "turn-1: input_truncated", "turn-1: max_duration_truncated_silently")
         overflow = answer_realtime_voice_readiness(
             _receipt(turns=(_turn(streaming={**_CLEAN_STREAMING, "backpressure": "overflowed"}),))
         )
@@ -671,8 +668,7 @@ class SeparatedStateTests(unittest.TestCase):
         self.assertEqual(block["readiness_schema"], REALTIME_VOICE_READINESS_SCHEMA_VERSION)
         self.assertEqual(block["readiness_dimensions"], list(READINESS_DIMENSIONS))
         self.assertEqual(block["states"], dict.fromkeys(READINESS_STATE_KEYS, False))
-        self.assertEqual(block["network_action"], "none")
-        self.assertEqual(block["trial_execution"], "authorized_host_or_connector")
+        assert_fields(self, block, network_action="none", trial_execution="authorized_host_or_connector")
         self.assertEqual(state["evidence_not_observed"][0], "realtime voice trial execution")
         self.assertEqual(build_prepared_realtime_voice_chat_state(), block)
 
@@ -812,8 +808,7 @@ class CommandTests(unittest.TestCase):
 
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "realtime_voice_readiness/v1")
-        self.assertEqual(payload["verdict"], "ready")
+        assert_fields(self, payload, schema_version="realtime_voice_readiness/v1", verdict="ready")
         self.assertEqual(realtime_voice_readiness_errors(payload), [])
 
     def test_a_pinned_revision_and_clock_block_a_stale_or_foreign_trial(self) -> None:

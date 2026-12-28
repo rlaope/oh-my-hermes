@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _module_patch import patch_modules
 from test_dag_tool import node
 
@@ -200,20 +201,15 @@ class KanbanDagVerdictTests(unittest.TestCase):
 
         # Without --dag-run, two active runs for the same dispatch are rejected as ambiguous.
         ambiguous = self._lookup()
-        self.assertEqual(ambiguous["status"], "rejected")
-        self.assertEqual(ambiguous["error_code"], "ambiguous")
-        self.assertEqual(ambiguous["reason_codes"], ["multiple_dag_runs"])
-        self.assertEqual(ambiguous["match_count"], 2)
-        self.assertEqual(ambiguous["runs"], ["first", "second"])
+        assert_fields(self, ambiguous,
+            status="rejected", error_code="ambiguous", reason_codes=["multiple_dag_runs"], match_count=2,
+            runs=["first", "second"],
+        )
 
         # Coordinator checks the first completion by dispatch binding and run name.
         verdict = self._lookup(dag_run_id="first")
         self.assertEqual(verdict["schema_version"], KANBAN_DAG_VERDICT_SCHEMA)
-        self.assertEqual(verdict["status"], "ok")
-        self.assertEqual(verdict["run"], "first")
-        self.assertEqual(verdict["state"], "done")
-        self.assertEqual(verdict["verdict"], "verified")
-        self.assertEqual(verdict["reason_codes"], [])
+        assert_fields(self, verdict, status="ok", run="first", state="done", verdict="verified", reason_codes=[])
         self.assertEqual(verdict["binding"]["board"], "dev")
         self.assertEqual(verdict["binding"]["task_id"], self.task_id)
         self.assertEqual(verdict["binding"]["kanban_run_id"], self.kanban_run)
@@ -222,11 +218,9 @@ class KanbanDagVerdictTests(unittest.TestCase):
 
         # Second run is `done` but `unverified` under goal_verdict (no verify node).
         second_verdict = self._lookup(dag_run_id="second")
-        self.assertEqual(second_verdict["status"], "ok")
-        self.assertEqual(second_verdict["run"], "second")
-        self.assertEqual(second_verdict["state"], "done")
-        self.assertEqual(second_verdict["verdict"], "unverified")
-        self.assertEqual(second_verdict["reason_codes"], ["no_verification_node"])
+        assert_fields(self, second_verdict,
+            status="ok", run="second", state="done", verdict="unverified", reason_codes=["no_verification_node"],
+        )
 
         # Privacy: no prompts, handoffs, session ids, or raw filesystem paths leak.
         for payload in (ambiguous, verdict, second_verdict):
@@ -249,9 +243,7 @@ class KanbanDagVerdictTests(unittest.TestCase):
     def test_rejects_missing_stale_and_unauthorized_matches(self) -> None:
         # Missing: authorized dispatch exists on board, but no DAG run is bound yet.
         missing = self._lookup()
-        self.assertEqual(missing["status"], "rejected")
-        self.assertEqual(missing["error_code"], "missing")
-        self.assertEqual(missing["reason_codes"], ["dag_run_not_found"])
+        assert_fields(self, missing, status="rejected", error_code="missing", reason_codes=["dag_run_not_found"])
 
         # Define and cancel a DAG run -> stale.
         defined = self._call_dag(action="define", run="cancelled-run", nodes=[node("api", scope=("api.py",))])
@@ -300,9 +292,7 @@ class KanbanDagVerdictTests(unittest.TestCase):
         sym_dir.mkdir(parents=True, exist_ok=True)
         (sym_dir / "kanban.db").symlink_to(self.fx.db)
         sym = self._lookup(board="linked")
-        self.assertEqual(sym["status"], "rejected")
-        self.assertEqual(sym["error_code"], "unauthorized")
-        self.assertEqual(sym["reason_codes"], ["board_unavailable"])
+        assert_fields(self, sym, status="rejected", error_code="unauthorized", reason_codes=["board_unavailable"])
 
     def test_cli_help_exit_codes_and_evidence_allowlist(self) -> None:
         defined = self._call_dag(
@@ -337,8 +327,7 @@ class KanbanDagVerdictTests(unittest.TestCase):
             ])
         self.assertEqual(rc, 0)
         parsed_ok = json.loads(ok_buf.getvalue())
-        self.assertEqual(parsed_ok["status"], "ok")
-        self.assertEqual(parsed_ok["verdict"], "verified")
+        assert_fields(self, parsed_ok, status="ok", verdict="verified")
 
         miss_buf = io.StringIO()
         with redirect_stdout(miss_buf):
@@ -353,8 +342,7 @@ class KanbanDagVerdictTests(unittest.TestCase):
             ])
         self.assertEqual(rc_miss, 1)
         parsed_miss = json.loads(miss_buf.getvalue())
-        self.assertEqual(parsed_miss["status"], "rejected")
-        self.assertEqual(parsed_miss["error_code"], "missing")
+        assert_fields(self, parsed_miss, status="rejected", error_code="missing")
 
         # Evidence tool allowlist accepts the read-only lookup and rejects path overrides.
         allowlist = evidence_tool._allowlist()

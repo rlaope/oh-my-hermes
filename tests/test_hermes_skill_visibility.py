@@ -33,6 +33,8 @@ from tempfile import TemporaryDirectory, mkdtemp
 import types
 import unittest
 
+from _assertions import assert_contains, assert_excludes
+from _test_temp_root import temporary_project
 from _module_patch import patch_modules
 
 from omh.installer import install_skill_pack
@@ -445,9 +447,7 @@ class LaunchCardTests(unittest.TestCase):
                     self.assertLessEqual(len(card), 30)
                     self.assertTrue(all(line_width(line) <= width for line in card))
                     shown = "\n".join(texts(card))
-                    self.assertIn("Hermes sees only 7 of 153", shown)
-                    self.assertIn("restart the gateway", shown)
-                    self.assertIn("/new", shown)
+                    assert_contains(self, shown, "Hermes sees only 7 of 153", "restart the gateway", "/new")
                     self.assertNotIn("omh doctor", shown)
 
     def test_the_warning_fits_short_rooms_too(self) -> None:
@@ -462,10 +462,8 @@ class LaunchCardTests(unittest.TestCase):
     def test_the_warning_names_the_cause_and_the_remedy_and_never_omh_update(self) -> None:
         empty = Skills((), 0, ("devops",), 89, omh_installed=147)
         counts, remedy = texts(visibility_warning(empty, paint()))
-        self.assertIn("Hermes sees only 0 of 147 OMH skills", counts)
-        self.assertIn("stale", counts)
-        self.assertIn("restart the gateway", remedy)
-        self.assertIn("/new", remedy)
+        assert_contains(self, counts, "Hermes sees only 0 of 147 OMH skills", "stale")
+        assert_contains(self, remedy, "restart the gateway", "/new")
         self.assertLessEqual(line_width(visibility_warning(empty, paint())[1]), 50)
         self.assertNotIn("omh update", counts + remedy)
         self.assertNotIn("omh doctor", counts + remedy)
@@ -517,8 +515,7 @@ class HermesDisabledSkillsTests(unittest.TestCase):
         return module
 
     def test_runtime_disabled_skill_is_excluded_from_route_hint_and_candidate_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="full")
             hermes = self._hermes_with_disabled(
                 paths.skills_dir,
@@ -527,11 +524,9 @@ class HermesDisabledSkillsTests(unittest.TestCase):
             with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
                 loadable = hermes_loadable_skill_names(paths.omh_home)
                 assert loadable is not None
-                self.assertNotIn("workflow-learning", loadable)
-                self.assertNotIn("omh-workflow-learning", loadable)
+                assert_excludes(self, loadable, "workflow-learning", "omh-workflow-learning")
                 self.assertNotIn(FIRST_CANDIDATE, loadable)
-                self.assertIn("doctor", loadable)
-                self.assertIn("omh-doctor", loadable)
+                assert_contains(self, loadable, "doctor", "omh-doctor")
 
                 route = str(
                     (
@@ -556,8 +551,7 @@ class HermesDisabledSkillsTests(unittest.TestCase):
             self.assertTrue(_candidates(candidates))
 
     def test_the_turns_platform_reaches_hermes_and_a_changed_list_is_seen_next_turn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="full")
             hermes = _hermes(paths.skills_dir)
             off = {"cli": {"omh-workflow-learning"}}
@@ -581,23 +575,20 @@ class HermesDisabledSkillsTests(unittest.TestCase):
                 self.assertIn("workflow-learning", route("cli", "s-on"))
 
     def test_disabled_skill_is_filtered_even_without_a_manifest(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.omh_home.mkdir(parents=True, exist_ok=True)
             hermes = self._hermes_with_disabled(disabled={"ulw-context"})
             with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
                 loadable = hermes_loadable_skill_names(paths.omh_home)
             assert loadable is not None
-            self.assertNotIn("context", loadable)
-            self.assertNotIn("ulw-context", loadable)
+            assert_excludes(self, loadable, "context", "ulw-context")
             self.assertIn("doctor", loadable)
 
     def test_a_raising_disabled_reader_turns_nothing_off(self) -> None:
         class _HostYamlError(Exception):
             pass
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="full")
             hermes = _hermes(paths.skills_dir)
 

@@ -15,9 +15,8 @@ from __future__ import annotations
 
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -222,8 +221,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
     def test_two_questions_in_one_session_are_two_records(self) -> None:
         """A per-session filename would have the second answer overwrite the
         first, and a session that hits two undecidable routes is ordinary."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(home, self._record(question_digest="ab12"))
             write_route_answer(home, self._record(question_digest="cd34"))
             written = sorted(path.name for path in route_answer_dir(home).glob("*.json"))
@@ -231,8 +229,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
         self.assertEqual(len(written), 2)
 
     def test_the_same_question_answered_twice_replaces_its_own_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(home, self._record(route_choice="plan"))
             write_route_answer(home, self._record(route_choice="deep-interview"))
             written = sorted(route_answer_dir(home).glob("*.json"))
@@ -242,8 +239,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
         self.assertEqual(latest["route_choice"], "deep-interview")
 
     def test_two_sessions_answering_one_question_keep_their_own_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(home, self._record(session_ref="session-a"))
             write_route_answer(home, self._record(session_ref="session-b"))
             written = sorted(path.name for path in route_answer_dir(home).glob("*.json"))
@@ -255,8 +251,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
         inside the seven-day window: the digest is a caller-chosen field, so a
         caller can add a file per call. Evicting for room would discard the
         measurement the record exists for, so the write is refused instead."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             directory = route_answer_dir(home)
             directory.mkdir(parents=True)
             for index in range(MAX_ROUTE_ANSWER_RECORDS):
@@ -272,8 +267,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
     def test_a_full_directory_still_lets_an_answerer_revise_its_own_record(self) -> None:
         """Replacing a record changes no count, and an answerer correcting
         itself is ordinary; only a NEW file is refused."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             first = write_route_answer(home, self._record(route_choice="plan"))
             directory = route_answer_dir(home)
             for index in range(MAX_ROUTE_ANSWER_RECORDS):
@@ -298,16 +292,14 @@ class RouteAnswerWriteTests(unittest.TestCase):
         )
 
     def test_the_file_is_written_with_sorted_keys(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             destination = write_route_answer(home, self._record())
             text = destination.read_text(encoding="utf-8")
 
         self.assertEqual(text, json.dumps(json.loads(text), sort_keys=True) + "\n")
 
     def test_a_symlinked_destination_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             (home / "runtime").mkdir(parents=True)
             try:
@@ -329,8 +321,7 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             for entry in corpus["items"]
             if entry["corpus"] == "intervention" and entry["expected"]["choice"] != "none"
         )
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(
                 home,
                 build_route_answer_record(
@@ -371,8 +362,7 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             self.fail("no corpus item whose live route reproduces its question digest")
 
         choice = item["expected"]["choice"]
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(
                 home,
                 build_route_answer_record(

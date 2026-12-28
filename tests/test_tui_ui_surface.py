@@ -2,6 +2,7 @@
 import json
 import unittest
 
+from _assertions import assert_contains, assert_excludes
 from _local_package import load_local_package
 from _tui_lines import lines_text
 from test_tui_modes import drawn, make_app, type_text
@@ -116,8 +117,7 @@ class UiSurfaceTests(unittest.TestCase):
                 text = f"see [docs]{control}(https://evil.example) and\nline [two]{control}(http://x.example/y)"
                 rendered = "\n".join(lines_text(surface_rows([{"id": "root", "component": "Text", "text": text}],
                                                             80, THEME)))
-                self.assertNotIn("evil.example", rendered)
-                self.assertNotIn("x.example", rendered)
+                assert_excludes(self, rendered, "evil.example", "x.example")
                 self.assertEqual(rendered, "see docs and\nline two")
 
     def test_a_refusal_returned_as_a_json_string_marks_the_call_failed(self):
@@ -202,9 +202,7 @@ class ResumeSurfaceTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 text = self.replay(components, [self.receipt()])
                 self.assertIn(marker, text)
-                self.assertNotIn("components", text)
-                self.assertNotIn("^O zoom", text)
-                self.assertNotIn("http", text)
+                assert_excludes(self, text, "components", "^O zoom", "http")
                 if marker == "Day 12":
                     self.assertIn("Deploy latency", text)
                     self.assertNotIn("Day 11", text)
@@ -220,16 +218,14 @@ class ResumeSurfaceTests(unittest.TestCase):
             with self.subTest(receipts=receipts):
                 text = self.replay(PANEL, receipts)
                 self.assertIn("omh_ui", text)
-                self.assertNotIn("Left cell", text)
-                self.assertNotIn("components", text)
+                assert_excludes(self, text, "Left cell", "components")
 
     def test_resume_ignores_ambiguous_or_unmatched_projected_results(self):
         ambiguous = self.replay(PANEL, [self.receipt()], duplicate_display=True)
         unmatched = self.replay(PANEL, [], display_overrides={"content": '{"shown": true}'})
         for text in (ambiguous, unmatched):
             self.assertIn("omh_ui", text)
-            self.assertNotIn("Left cell", text)
-            self.assertNotIn("components", text)
+            assert_excludes(self, text, "Left cell", "components")
 
 
 class ChartTests(unittest.TestCase):
@@ -249,8 +245,7 @@ class ChartTests(unittest.TestCase):
             {"label": "界界\x1b[31m界", "value": 0}, {"label": "[Zero](https://hidden)", "value": 0.0}])
         rows = surface_rows(components, 20, THEME)
         text = "\n".join(lines_text(rows))
-        self.assertIn("Latency", text)
-        self.assertIn("Zero", text)
+        assert_contains(self, text, "Latency", "Zero")
         for forbidden in ("https://", "\x1b", "█"):
             self.assertNotIn(forbidden, text)
         self.assertTrue(all(line_width(row) <= 20 for row in rows))
@@ -301,8 +296,7 @@ class ChartTests(unittest.TestCase):
                 deliver_chart(app, chart())
                 screen = "\n".join(drawn(app))
                 self.assertIn("Deploy latency", screen)
-                self.assertNotIn("[All]", screen)
-                self.assertNotIn("← → range", screen)
+                assert_excludes(self, screen, "[All]", "← → range")
                 self.assertIsNone(app.chart_clickable)
                 if with_notice:
                     self.assertIn("A competing notification", screen)

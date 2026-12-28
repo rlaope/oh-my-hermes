@@ -11,6 +11,7 @@ when the names the hint can emit are not on disk.
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_project, temporary_root
 import json
 import os
 from pathlib import Path
@@ -91,8 +92,7 @@ class _Reset(unittest.TestCase):
 
 class PreLlmCallTests(_Reset):
     def test_a_core_install_names_only_installed_skills(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="core")
 
             route = _context(paths, WORKFLOW_LEARNING_MESSAGE, "s-route")
@@ -122,8 +122,7 @@ class PreLlmCallTests(_Reset):
                 self.assertEqual(installed, unfiltered)
 
     def test_an_unreadable_manifest_falls_back_to_the_whole_catalog(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="core")
             paths.manifest_path.write_text("{not json", encoding="utf-8")
 
@@ -134,15 +133,13 @@ class PreLlmCallTests(_Reset):
 
 class InstalledSetTests(_Reset):
     def test_the_manifest_yields_canonical_names_and_labels(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="core")
 
             self.assertEqual(installed_skill_names(paths.omh_home), _core_names())
 
     def test_an_unknown_set_is_none(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             self.assertIsNone(installed_skill_names(home))
             for text in ("{not json", "[]", '{"skills": {}}', '{"skills": []}'):
                 (home / "manifest.json").write_text(text, encoding="utf-8")
@@ -150,8 +147,7 @@ class InstalledSetTests(_Reset):
                 self.assertIsNone(installed_skill_names(home), text)
 
     def test_a_rewritten_manifest_is_read_again(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             manifest = home / "manifest.json"
             manifest.write_text(json.dumps({"skills": [{"name": "plan", "path": "omh/omh-plan/SKILL.md"}]}))
             self.assertEqual(installed_skill_names(home), frozenset({"plan", "omh-plan"}))
@@ -214,15 +210,13 @@ class DoctorTests(_Reset):
 
     def test_a_consistent_install_passes(self) -> None:
         for profile in ("core", "full"):
-            with TemporaryDirectory() as tmp:
-                paths = _paths(Path(tmp))
+            with temporary_project(_paths) as paths:
                 install_skill_pack(paths, profile=profile)
                 check = self._check(paths)
                 self.assertEqual((check.ok, check.severity), (True, "ok"), check.message)
 
     def test_a_missing_manifest_beside_a_core_install_warns_with_the_names(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="core")
             paths.manifest_path.unlink()
 
@@ -237,8 +231,7 @@ class DoctorTests(_Reset):
             self.assertIn("omh update", check.next_action)
 
     def test_a_manifest_naming_a_deleted_skill_warns_with_its_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             install_skill_pack(paths, profile="full")
             gone = paths.skills_dir / next(
                 (entry for entry in paths.skills_dir.rglob("omh-localization-review") if entry.is_dir())

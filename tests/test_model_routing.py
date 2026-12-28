@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -46,17 +47,14 @@ class ResearchRoleTests(unittest.TestCase):
         # unspecified-low row names `medium` rather than leaving it to the CLI,
         # because GPT-6.1 Sol's Codex default is `low` where GPT-6 Sol's was
         # `medium` (GPT-6.2 Sol's is `low` too). Depth is the dial that escalates.
-        self.assertEqual(codex["selected_reasoning_effort"], "medium")
-        self.assertEqual(codex["provenance"], "role_chain_head")
+        assert_fields(self, codex, selected_reasoning_effort="medium", provenance="role_chain_head")
         self.assertNotIn("depth", codex)
         claude = resolve_model_route("claude-code", role="research")
-        self.assertEqual(claude["selected_model"], "sonnet")
-        self.assertEqual(claude["selected_reasoning_effort"], "")
+        assert_fields(self, claude, selected_model="sonnet", selected_reasoning_effort="")
 
     def test_declared_depth_swaps_the_chain(self) -> None:
         shallow = resolve_model_route("claude-code", role="research", requested_depth="shallow")
-        self.assertEqual(shallow["selected_model"], "haiku")
-        self.assertEqual(shallow["depth"], "shallow")
+        assert_fields(self, shallow, selected_model="haiku", depth="shallow")
         deep = resolve_model_route("claude-code", role="research", requested_depth="deep")
         # The pinned Opus id heads the Claude chain and the alias remains its tail.
         self.assertEqual(deep["selected_model"], "claude-opus-5-6")
@@ -69,15 +67,13 @@ class ResearchRoleTests(unittest.TestCase):
         # nothing until someone asks for it.
         self.assertEqual(deep["selected_reasoning_effort"], "xhigh")
         deep_codex = resolve_model_route("codex", role="research", requested_depth="deep")
-        self.assertEqual(deep_codex["selected_model"], "gpt-6.3-astra")
-        self.assertEqual(deep_codex["selected_reasoning_effort"], "xhigh")
+        assert_fields(self, deep_codex, selected_model="gpt-6.3-astra", selected_reasoning_effort="xhigh")
         outcomes = {entry["stage"]: entry["outcome"] for entry in deep["attempted"]}
         self.assertEqual(outcomes["research_depth"], "applied")
 
     def test_standard_and_unknown_depths_keep_the_role_chain(self) -> None:
         standard = resolve_model_route("codex", role="research", requested_depth="standard")
-        self.assertEqual(standard["selected_model"], "gpt-6.2-sol")
-        self.assertEqual(standard["depth"], "standard")
+        assert_fields(self, standard, selected_model="gpt-6.2-sol", depth="standard")
         unknown = resolve_model_route("codex", role="research", requested_depth="bottomless")
         self.assertEqual(unknown["selected_model"], "gpt-6.2-sol")
         outcomes = {entry["stage"]: entry["outcome"] for entry in unknown["attempted"]}
@@ -393,9 +389,7 @@ class NonGenerativeModelTests(unittest.TestCase):
                     # Nothing was prepared, so nothing is reported: no model,
                     # no effort, no chain, and no effort_change for a
                     # requested effort to have changed into.
-                    self.assertEqual(route["selected_model"], "")
-                    self.assertEqual(route["selected_reasoning_effort"], "")
-                    self.assertEqual(route["chain"], [])
+                    assert_fields(self, route, selected_model="", selected_reasoning_effort="", chain=[])
                     self.assertNotIn("effort_change", route)
                     refusal = route["refusal"]
                     self.assertEqual(refusal["kind"], "non_generative_model")
@@ -506,8 +500,7 @@ class NonGenerativeModelTests(unittest.TestCase):
             ],
             recommendation_overrides=overrides,
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "apitopia/kimi-k3")
+        assert_fields(self, route, status="routed", selected_model="apitopia/kimi-k3")
         self.assertEqual([entry["model_id"] for entry in route["chain"]], ["apitopia/kimi-k3"])
         skipped = [entry for entry in route["attempted"] if entry["stage"] == "chain_entry"]
         self.assertEqual(len(skipped), 1)
@@ -558,12 +551,9 @@ class NonGenerativeModelTests(unittest.TestCase):
             ],
             recommendation_overrides=overrides,
         )
-        self.assertEqual(route["status"], "model_unrouted")
-        self.assertEqual(route["selected_model"], "")
-        self.assertEqual(route["chain"], [])
+        assert_fields(self, route, status="model_unrouted", selected_model="", chain=[])
         stages = [entry["stage"] for entry in route["attempted"]]
-        self.assertIn("chain_entry", stages)
-        self.assertIn("executor_default", stages)
+        assert_contains(self, stages, "chain_entry", "executor_default")
         # The reason must name the condition that actually emptied the chain.
         # A candidate WAS confirmed active here and was dropped for its class,
         # so the pre-existing "none is confirmed active" wording would send a
@@ -596,8 +586,7 @@ class NonGenerativeModelTests(unittest.TestCase):
         # The invariant the refusal narrows and must not replace: an
         # explicitly requested generative model is still never adjudicated.
         route = resolve_model_route("codex", requested_model="custom-model-1", requested_effort="high")
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "custom-model-1")
+        assert_fields(self, route, status="routed", selected_model="custom-model-1")
 
     def test_a_non_generative_chain_entry_is_skipped_on_record(self) -> None:
         # Defensive: no shipped chain names one, `omh model-chains set`
@@ -614,8 +603,7 @@ class NonGenerativeModelTests(unittest.TestCase):
             }
         }
         route = resolve_model_route("codex", role="brain", chains=chains)
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "gpt-5.6-sol")
+        assert_fields(self, route, status="routed", selected_model="gpt-5.6-sol")
         self.assertEqual([entry["model_id"] for entry in route["chain"]], ["gpt-5.6-sol"])
         skipped = [entry for entry in route["attempted"] if entry["stage"] == "chain_entry"]
         self.assertEqual(len(skipped), 1)
@@ -668,12 +656,10 @@ _LOCAL_CATALOG = {
 class LocalCatalogRouteTests(unittest.TestCase):
     def test_catalogless_profile_routes_from_local_catalog_with_fingerprint(self) -> None:
         route = resolve_model_route("pi-family-runtime", role="brain", local_catalog=_LOCAL_CATALOG)
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "role_chain_head")
-        self.assertEqual(route["selected_model"], "opencode/kimi-k3")
-        self.assertEqual(route["selected_reasoning_effort"], "high")
-        self.assertEqual(route["model_family"], "kimi")
-        self.assertEqual(route["catalog_kind"], "local_inventory")
+        assert_fields(self, route,
+            status="routed", provenance="role_chain_head", selected_model="opencode/kimi-k3",
+            selected_reasoning_effort="high", model_family="kimi", catalog_kind="local_inventory",
+        )
         self.assertEqual(route["catalog_fingerprint"]["digest"], "cafe1234beef5678")
         self.assertEqual(len(route["chain"]), 3)
 
@@ -688,8 +674,7 @@ class LocalCatalogRouteTests(unittest.TestCase):
 
     def test_local_catalog_for_other_profile_is_ignored(self) -> None:
         route = resolve_model_route("hermes", role="brain", local_catalog=_LOCAL_CATALOG)
-        self.assertEqual(route["status"], "no_model_catalog")
-        self.assertEqual(route["catalog_kind"], "built_in_defaults")
+        assert_fields(self, route, status="no_model_catalog", catalog_kind="built_in_defaults")
         self.assertNotIn("catalog_fingerprint", route)
 
     def test_local_catalog_never_gains_effort_authority(self) -> None:
@@ -726,8 +711,7 @@ class LocalCatalogRouteTests(unittest.TestCase):
         route = resolve_model_route(
             "pi-family-runtime", role="brain", requested_domain="x_platform_data", local_catalog=_LOCAL_CATALOG
         )
-        self.assertEqual(route["selected_model"], "opencode/grok-code-fast")
-        self.assertEqual(route["domain"], "x_platform_data")
+        assert_fields(self, route, selected_model="opencode/grok-code-fast", domain="x_platform_data")
         self.assertEqual(
             [entry["model_id"] for entry in route["chain"]],
             ["opencode/grok-code-fast", "opencode/kimi-k3", "opencode/gemini-3.1-pro"],
@@ -739,8 +723,7 @@ class LocalCatalogRouteTests(unittest.TestCase):
         route = resolve_model_route(
             "pi-family-runtime", role="brain", requested_domain="nonsense", local_catalog=_LOCAL_CATALOG
         )
-        self.assertEqual(route["selected_model"], "opencode/kimi-k3")
-        self.assertEqual(route["domain"], "nonsense")
+        assert_fields(self, route, selected_model="opencode/kimi-k3", domain="nonsense")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
         self.assertEqual(outcomes["domain_affinity"], "unknown_domain")
 
@@ -768,8 +751,7 @@ class LocalCatalogRouteTests(unittest.TestCase):
             requested_domain="x_platform_data",
             local_catalog=_LOCAL_CATALOG,
         )
-        self.assertEqual(route["provenance"], "request_named_model")
-        self.assertEqual(route["selected_model"], "opencode/glm-5")
+        assert_fields(self, route, provenance="request_named_model", selected_model="opencode/glm-5")
 
     def test_empty_or_corrupt_local_catalog_claims_no_basis(self) -> None:
         """A frozen record must never name a basis that adjudicated nothing:
@@ -779,8 +761,7 @@ class LocalCatalogRouteTests(unittest.TestCase):
             hostile = dict(_LOCAL_CATALOG)
             hostile["options"] = hostile_options
             route = resolve_model_route("pi-family-runtime", role="brain", local_catalog=hostile)
-            self.assertEqual(route["status"], "no_model_catalog")
-            self.assertEqual(route["catalog_kind"], "built_in_defaults")
+            assert_fields(self, route, status="no_model_catalog", catalog_kind="built_in_defaults")
             self.assertNotIn("catalog_fingerprint", route)
             self.assertTrue(
                 any("no usable options" in reason for reason in route["reasons"]),
@@ -792,16 +773,14 @@ class ModelRouteResolverTests(unittest.TestCase):
     def test_requested_model_always_wins_and_passes_through_unvalidated(self) -> None:
         route = resolve_model_route("codex", requested_model="gpt-6-terra", requested_effort="xhigh", role="brain")
         self.assertEqual(route["schema_version"], CODING_MODEL_ROUTE_SCHEMA_VERSION)
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "request_named_model")
-        self.assertEqual(route["selected_model"], "gpt-6-terra")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["model_family"], "gpt")
+        assert_fields(self, route,
+            status="routed", provenance="request_named_model", selected_model="gpt-6-terra",
+            selected_reasoning_effort="xhigh", model_family="gpt",
+        )
 
     def test_unknown_family_is_named_not_rejected(self) -> None:
         route = resolve_model_route("claude-code", requested_model="luna-5.5")
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["model_family"], "unknown")
+        assert_fields(self, route, status="routed", model_family="unknown")
 
     def test_claude_tier_aliases_fold_into_claude_family(self) -> None:
         self.assertEqual(model_family("opus"), "claude")
@@ -819,8 +798,7 @@ class ModelRouteResolverTests(unittest.TestCase):
             for role in MODEL_ROLES:
                 with self.subTest(profile=profile, role=role):
                     route = resolve_model_route(profile, role=role)
-                    self.assertEqual(route["status"], "routed")
-                    self.assertEqual(route["provenance"], "role_chain_head")
+                    assert_fields(self, route, status="routed", provenance="role_chain_head")
                     self.assertEqual(route["selected_model"], chains[role][0]["model_id"])
 
     def test_review_role_on_codex_routes_to_chain_head_with_named_alternative(self) -> None:
@@ -829,9 +807,7 @@ class ModelRouteResolverTests(unittest.TestCase):
         # head. Both review categories now head on the same served model, so
         # the chain de-duplicates to the one entry the CLI can actually run.
         route = resolve_model_route("codex", role="review")
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "role_chain_head")
-        self.assertEqual(route["selected_model"], "gpt-6.2-sol")
+        assert_fields(self, route, status="routed", provenance="role_chain_head", selected_model="gpt-6.2-sol")
         chain_models = [entry["model_id"] for entry in route["chain"]]
         self.assertEqual(chain_models, ["gpt-6.2-sol"])
         selected_flags = [entry["selected"] for entry in route["chain"]]
@@ -842,8 +818,7 @@ class ModelRouteResolverTests(unittest.TestCase):
         # Codex entry is Astra at xhigh. effort_change stays absent because the
         # user requested nothing (chain efforts never appear in effort_change).
         route = resolve_model_route("codex", role="brain")
-        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
+        assert_fields(self, route, selected_model="gpt-6.3-astra", selected_reasoning_effort="xhigh")
         self.assertNotIn("effort_change", route)
 
     def test_requested_effort_outranks_chain_entry_effort(self) -> None:
@@ -854,14 +829,11 @@ class ModelRouteResolverTests(unittest.TestCase):
 
     def test_no_request_is_an_explicit_executor_default_outcome(self) -> None:
         route = resolve_model_route("codex")
-        self.assertEqual(route["status"], "model_unrouted")
-        self.assertEqual(route["provenance"], "executor_default")
-        self.assertEqual(route["selected_model"], "")
+        assert_fields(self, route, status="model_unrouted", provenance="executor_default", selected_model="")
 
     def test_profile_without_catalog_is_named(self) -> None:
         route = resolve_model_route("hermes")
-        self.assertEqual(route["status"], "no_model_catalog")
-        self.assertEqual(route["provenance"], "no_catalog")
+        assert_fields(self, route, status="no_model_catalog", provenance="no_catalog")
 
     def test_unknown_role_is_named_in_reasons_not_erased(self) -> None:
         route = resolve_model_route("codex", role="tester")
@@ -882,9 +854,7 @@ class ModelRouteResolverTests(unittest.TestCase):
                 attempted = route["attempted"]
                 self.assertTrue(attempted)
                 for record in attempted:
-                    self.assertIn("stage", record)
-                    self.assertIn("outcome", record)
-                    self.assertIn("reason", record)
+                    assert_contains(self, record, "stage", "outcome", "reason")
                 expected_last = "unavailable" if route["status"] == "choice_required" else "selected"
                 self.assertEqual(attempted[-1]["outcome"], expected_last)
 
@@ -893,9 +863,7 @@ class ModelRouteResolverTests(unittest.TestCase):
         # catalog under the bidirectional parity gate; the branch is exercised
         # with a constructed chain-gap dict, never production data.
         route = resolve_model_route("codex", role="review", chains={"codex": {}})
-        self.assertEqual(route["status"], "choice_required")
-        self.assertEqual(route["provenance"], "role_unchained")
-        self.assertEqual(route["selected_model"], "")
+        assert_fields(self, route, status="choice_required", provenance="role_unchained", selected_model="")
         self.assertTrue(any("no declared chain" in reason for reason in route["reasons"]))
 
     def test_claim_boundary_disclaims_provider_truth_and_retries(self) -> None:
@@ -1021,9 +989,7 @@ class EffortLadderTests(unittest.TestCase):
         route = resolve_model_route("codex", requested_model="gpt-5.6-sol", requested_effort="max")
         self.assertEqual(route["selected_reasoning_effort"], "xhigh")
         change = route["effort_change"]
-        self.assertEqual(change["kind"], "ladder_downgrade")
-        self.assertEqual(change["requested"], "max")
-        self.assertEqual(change["selected"], "xhigh")
+        assert_fields(self, change, kind="ladder_downgrade", requested="max", selected="xhigh")
         self.assertIn("max", change["reason"])
         self.assertIn("xhigh", change["reason"])
 
@@ -1051,8 +1017,7 @@ class EffortLadderTests(unittest.TestCase):
 
     def test_absent_model_keeps_requested_ladder_effort(self) -> None:
         route = resolve_model_route("codex", requested_effort="max")
-        self.assertEqual(route["status"], "model_unrouted")
-        self.assertEqual(route["selected_reasoning_effort"], "max")
+        assert_fields(self, route, status="model_unrouted", selected_reasoning_effort="max")
         self.assertEqual(route["effort_change"]["kind"], "catalog_no_authority_passthrough")
 
     def test_max_on_claude_catalog_model_is_unchanged(self) -> None:
@@ -1135,8 +1100,7 @@ class EffortLadderTests(unittest.TestCase):
 
     def test_effort_survives_profiles_without_catalog(self) -> None:
         route = resolve_model_route("gemini-runtime", requested_effort="high")
-        self.assertEqual(route["status"], "no_model_catalog")
-        self.assertEqual(route["selected_reasoning_effort"], "high")
+        assert_fields(self, route, status="no_model_catalog", selected_reasoning_effort="high")
         self.assertEqual(route["effort_change"]["kind"], "catalog_no_authority_passthrough")
 
     def test_effort_change_absent_when_no_effort_requested(self) -> None:
@@ -1424,13 +1388,11 @@ class IdentityRoutingTests(unittest.TestCase):
         route = resolve_model_route(
             "codex", requested_identity="script-coding", identity_config=self._IDENTITY_CONFIG
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "identity_chain_head")
-        self.assertEqual(route["selected_model"], "deepseek-flash")
-        self.assertEqual(route["selected_reasoning_effort"], "low")
-        self.assertEqual(route["model_family"], "deepseek")
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
-        self.assertEqual(route["identity_id"], "script-coding")
+        assert_fields(self, route,
+            status="routed", provenance="identity_chain_head", selected_model="deepseek-flash",
+            selected_reasoning_effort="low", model_family="deepseek", catalog_kind="user_identity_config",
+            identity_id="script-coding",
+        )
         self.assertEqual(route["identity_fingerprint"]["digest"], "deadbeef12345678")
         self.assertEqual(route["catalog_fingerprint"]["digest"], "deadbeef12345678")
         self.assertEqual(
@@ -1464,13 +1426,10 @@ class IdentityRoutingTests(unittest.TestCase):
             requested_identity="script-coding",
             identity_config=self._IDENTITY_CONFIG,
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "request_named_model")
-        self.assertEqual(route["selected_model"], "gpt-6-terra")
+        assert_fields(self, route, status="routed", provenance="request_named_model", selected_model="gpt-6-terra")
         # The identity was still the consulted basis, so its metadata stays
         # on the record.
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
-        self.assertEqual(route["identity_id"], "script-coding")
+        assert_fields(self, route, catalog_kind="user_identity_config", identity_id="script-coding")
         self.assertEqual(route["identity_fingerprint"]["digest"], "deadbeef12345678")
 
     def test_explicit_effort_wins_over_identity_chain_effort(self) -> None:
@@ -1502,9 +1461,7 @@ class IdentityRoutingTests(unittest.TestCase):
         self.assertEqual(route["selected_reasoning_effort"], "xhigh")
         # Declared dials stay on the record as metadata even though the
         # identity chain won.
-        self.assertEqual(route["role"], "brain")
-        self.assertEqual(route["category"], "quick")
-        self.assertEqual(route["depth"], "deep")
+        assert_fields(self, route, role="brain", category="quick", depth="deep")
 
     def test_identity_and_category_collision(self) -> None:
         # An identity named `review` does not become the `review` category:
@@ -1516,11 +1473,10 @@ class IdentityRoutingTests(unittest.TestCase):
             requested_identity="review",
             identity_config=self._IDENTITY_CONFIG,
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "identity_chain_head")
-        self.assertEqual(route["selected_model"], "gpt-6-astra")
-        self.assertEqual(route["category"], "review-deep")
-        self.assertEqual(route["catalog_kind"], "user_identity_config")
+        assert_fields(self, route,
+            status="routed", provenance="identity_chain_head", selected_model="gpt-6-astra", category="review-deep",
+            catalog_kind="user_identity_config",
+        )
 
     def test_unknown_identity_falls_through_to_existing_chain(self) -> None:
         route = resolve_model_route(
@@ -1529,19 +1485,14 @@ class IdentityRoutingTests(unittest.TestCase):
             requested_identity="ghost",
             identity_config=self._IDENTITY_CONFIG,
         )
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "role_chain_head")
-        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
-        self.assertNotIn("identity_id", route)
-        self.assertNotIn("identity_fingerprint", route)
+        assert_fields(self, route, status="routed", provenance="role_chain_head", selected_model="gpt-6.3-astra")
+        assert_excludes(self, route, "identity_id", "identity_fingerprint")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
         self.assertEqual(outcomes["requested_identity"], "unknown")
 
     def test_identity_config_absent_falls_through(self) -> None:
         route = resolve_model_route("codex", role="brain", requested_identity="script-coding")
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "role_chain_head")
-        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
+        assert_fields(self, route, status="routed", provenance="role_chain_head", selected_model="gpt-6.3-astra")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
         self.assertEqual(outcomes["requested_identity"], "unknown")
 
@@ -1587,8 +1538,7 @@ class IdentityRoutingTests(unittest.TestCase):
         )
         self.assertIsNotNone(route)
         assert route is not None
-        self.assertEqual(route["provenance"], "identity_chain_head")
-        self.assertEqual(route["identity_id"], "script-coding")
+        assert_fields(self, route, provenance="identity_chain_head", identity_id="script-coding")
 
     def test_unit_without_identity_stays_compatible(self) -> None:
         self.assertIsNone(model_route_for_unit({"unit_id": "u"}, "codex"))
@@ -1615,8 +1565,7 @@ class UnitModelRouteTests(unittest.TestCase):
         units = {unit["unit_id"]: unit for unit in contract["units"]}
         brain_route = units["brain"]["handoff"]["model_route"]
         self.assertEqual(brain_route["schema_version"], CODING_MODEL_ROUTE_SCHEMA_VERSION)
-        self.assertEqual(brain_route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(brain_route["provenance"], "role_chain_head")
+        assert_fields(self, brain_route, selected_reasoning_effort="xhigh", provenance="role_chain_head")
         ui_route = units["ui"]["handoff"]["model_route"]
         self.assertEqual(ui_route["selected_model"], "opus")
         self.assertNotIn("model_route", units["plain"]["handoff"])
@@ -1635,8 +1584,7 @@ class ModelRouteCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             route = json.loads(stdout)
             self.assertEqual(route["schema_version"], CODING_MODEL_ROUTE_SCHEMA_VERSION)
-            self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-            self.assertEqual(route["provenance"], "role_chain_head")
+            assert_fields(self, route, selected_reasoning_effort="xhigh", provenance="role_chain_head")
 
     def test_cli_plain_text_is_default_and_names_provenance(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -1645,8 +1593,7 @@ class ModelRouteCliTests(unittest.TestCase):
                 output_json=False,
             )
             self.assertEqual(status, 0, stderr)
-            self.assertIn("role_chain_head", stdout)
-            self.assertIn("chain:", stdout)
+            assert_contains(self, stdout, "role_chain_head", "chain:")
             self.assertNotIn('{"', stdout)
 
     def test_explain_matrix_covers_every_profile_role_cell(self) -> None:
@@ -1674,8 +1621,7 @@ class ModelRouteCliTests(unittest.TestCase):
             lines = [line for line in stdout.splitlines() if line.startswith("- ")]
             self.assertEqual(len(lines), len(MODEL_ROLES))
             self.assertIn("gpt-6.3-astra xhigh* > gpt-6.2-sol high", stdout)
-            self.assertNotIn("gpt-5.6", stdout)
-            self.assertNotIn("claude-code", stdout)
+            assert_excludes(self, stdout, "gpt-5.6", "claude-code")
 
     def test_cli_refuses_an_identity_the_document_does_not_hold(self) -> None:
         # A typo in --identity used to answer `model_unrouted` on the
@@ -1694,8 +1640,7 @@ class ModelRouteCliTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["provenance"], "identity_chain_head")
             status, stdout, stderr = run_cli(base + ["scirpt-coding"])
             self.assertNotEqual(status, 0, stdout)
-            self.assertIn("scirpt-coding", stderr)
-            self.assertIn("available: script-coding", stderr)
+            assert_contains(self, stderr, "scirpt-coding", "available: script-coding")
 
     def test_model_route_without_executor_or_explain_errors(self) -> None:
         with TemporaryDirectory() as tmp:

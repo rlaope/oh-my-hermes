@@ -20,6 +20,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.commands.main import main
 
@@ -37,8 +38,7 @@ def _chains_path(root: Path) -> Path:
 
 class ModelChainsShowTests(unittest.TestCase):
     def test_show_lists_every_category_with_default_origin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(_base(root) + ["model-chains", "show"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             for category in HERMES_MIXTURE_CATEGORY_CHAINS:
@@ -47,8 +47,7 @@ class ModelChainsShowTests(unittest.TestCase):
             self.assertNotIn("(override)", stdout)
 
     def test_show_json_reports_state_schema_and_origins(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(
                 _base(root) + ["model-chains", "show", "--json"], output_json=False
             )
@@ -64,8 +63,7 @@ class ModelChainsShowTests(unittest.TestCase):
 
 class ModelChainsSetTests(unittest.TestCase):
     def test_set_writes_one_category_and_show_marks_the_override(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(
                 _base(root)
                 + ["model-chains", "set", "quick", "kimi-k3-ultrafast:low, glm-5.2-ultrafast:low"],
@@ -87,8 +85,7 @@ class ModelChainsSetTests(unittest.TestCase):
             self.assertNotIn("architect: claude-fable-5-2:xhigh, gpt-6.2-astra:xhigh, kimi-k3.1-pro:xhigh (override)", stdout)
 
     def test_clear_returns_the_category_to_the_shipped_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(_base(root) + ["model-chains", "set", "deep", "gpt-5.6-terra:xhigh"], output_json=False)
             status, stdout, stderr = run_cli(
                 _base(root) + ["model-chains", "set", "deep", "--clear"], output_json=False
@@ -99,8 +96,7 @@ class ModelChainsSetTests(unittest.TestCase):
             self.assertNotIn("deep", document["categories"])
 
     def test_set_refuses_unknown_categories_and_non_token_models(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(
                 _base(root) + ["model-chains", "set", "warp-drive", "kimi-k3"], output_json=False
             )
@@ -117,8 +113,7 @@ class ModelChainsSetTests(unittest.TestCase):
         # Shape validation cannot catch this one: `jev` is a well-formed
         # token naming a real model, and it answers typed questions instead
         # of writing the unit a chain entry is handed.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             for chain in ("jev:low", "kimi-k3:low, jev-1.13.0:high", "typesafe/jev"):
                 status, _stdout, stderr = run_cli(
                     _base(root) + ["model-chains", "set", "quick", chain], output_json=False
@@ -137,8 +132,7 @@ class ModelChainsSetTests(unittest.TestCase):
             self.assertTrue(_chains_path(root).exists())
 
     def test_set_preserves_other_override_categories(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(_base(root) + ["model-chains", "set", "quick", "kimi-k3-ultrafast:low"], output_json=False)
             run_cli(_base(root) + ["model-chains", "set", "deep", "gpt-5.6-terra:xhigh"], output_json=False)
             document = json.loads(_chains_path(root).read_text(encoding="utf-8"))
@@ -147,16 +141,14 @@ class ModelChainsSetTests(unittest.TestCase):
 
 class ModelChainsInterviewTests(unittest.TestCase):
     def test_interview_refuses_without_a_terminal_and_names_the_scriptable_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(_base(root) + ["model-chains", "interview"], output_json=False)
             self.assertEqual(status, 2)
             self.assertIn("model-chains set", stderr)
 
     def test_interview_with_closed_stdin_refuses_instead_of_crashing(self) -> None:
         # `<&-` leaves sys.stdin as None; `run_cli` always supplies a StringIO.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             stdout, stderr = io.StringIO(), io.StringIO()
             with patch.dict(os.environ), patch.object(sys, "stdin", None), redirect_stdout(stdout), redirect_stderr(stderr):
                 os.environ.pop("OMH_OUTPUT", None)
@@ -181,8 +173,7 @@ class ModelChainsInterviewTests(unittest.TestCase):
                 answers.extend(["3" if has_ultrafast else "2", "qwen3-coder:high, kimi-k3:high"])
             else:
                 answers.append("")
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             responses = iter(answers)
             with (
                 patch("omh.commands.model_chains._stdin_is_tty", return_value=True),
@@ -248,8 +239,7 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
     def test_wizard_does_not_prompt_chain_walk_and_seeds_empty_document(self) -> None:
         from omh.commands import setup as setup_module
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             with (
                 patch.object(setup_module, "_stdin_is_tty", return_value=True),
                 patch.object(setup_module, "_ask_yes_no") as yes_no,
@@ -280,8 +270,7 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
                 answers.extend(["3" if has_ultrafast else "2", "qwen3-coder:high"])
             else:
                 answers.append("")
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             responses = iter(answers)
             with (
@@ -443,8 +432,7 @@ class ModelChainsSetupTerminalTests(unittest.TestCase):
         return transcript
 
     def test_terminal_setup_skips_upfront_chain_prompt_and_seeds_empty_document(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             transcript = self._run_setup_under_pty(root, [])
 
             self.assertNotIn("Model chain interview", transcript)
@@ -479,8 +467,7 @@ class PickerPaletteTests(unittest.TestCase):
         from omh.paths import OmhPaths
         from omh.skin_pack import default_theme, theme_for_name, write_theme_choice
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir()
             paths = OmhPaths(root / ".omh", root / ".hermes")
             self.assertEqual(_picker_theme(paths)[0].name, default_theme().short_name)

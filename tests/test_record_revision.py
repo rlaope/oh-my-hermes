@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _test_temp_root import temporary_omh_paths, temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock
 
@@ -644,8 +645,7 @@ class MutationHistoryFloorTests(unittest.TestCase):
 
 class BoundedMutationIdTests(unittest.TestCase):
     def test_an_over_long_mutation_id_is_refused_before_any_file_is_touched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = root / "record.json"
 
             with self.assertRaises(ValueError) as caught:
@@ -694,8 +694,7 @@ class BoundedMutationIdTests(unittest.TestCase):
                 self.assertLess(len(mutation_id) * 2, MAX_MUTATION_ID_CHARS)
 
     def test_an_over_long_operation_is_refused_the_same_way(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = root / "record.json"
 
             with self.assertRaises(ValueError) as caught:
@@ -727,8 +726,7 @@ class BoundedMutationIdTests(unittest.TestCase):
 
     def test_an_over_long_mutation_id_is_refused_identically_on_every_surface(self) -> None:
         oversized = "x" * (MAX_MUTATION_ID_CHARS + 1)
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             create_goal_ledger(
                 paths,
                 "Bound the retry token",
@@ -1041,8 +1039,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
         self.assertIn(APPLIED_MUTATIONS_KEY, WRAPPER_SESSION_RECORD_KEYS)
 
     def test_created_session_echoes_the_persisted_revision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
@@ -1054,8 +1051,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
             self.assertEqual(record_revision_of(stored), 1)
 
     def test_plan_decision_bumps_the_revision_and_accepts_the_echoed_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
 
@@ -1071,8 +1067,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
             self.assertFalse(accepted["replayed"])
 
     def test_stale_plan_decision_is_rejected_without_a_partial_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             rendered_revision = int(started["session"][RECORD_REVISION_KEY])
@@ -1093,8 +1088,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
             self.assertEqual(stored["status"], "revision_requested")
 
     def test_replayed_plan_decision_writes_no_duplicate_event_or_revision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             events_path = paths.runtime_wrapper_sessions_dir / session_id / "events.jsonl"
@@ -1110,8 +1104,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
             self.assertEqual(events_path.read_text(encoding="utf-8"), events_after_first)
 
     def test_cancelled_session_refuses_executor_selection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "cancel")
@@ -1123,8 +1116,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
             self.assertIn("terminal", str(caught.exception))
 
     def test_cancelled_session_refuses_handoff_preparation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "cancel")
@@ -1135,8 +1127,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
             self.assertIn("cancelled", str(caught.exception))
 
     def test_cancelled_session_refuses_every_executor_session_entrypoint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             # A handoff_prepared session refuses plan decisions outright, so a
@@ -1156,8 +1147,7 @@ class WrapperSessionRevisionGuardTests(unittest.TestCase):
                 self.assertIn("terminal", str(caught.exception))
 
     def test_stale_handoff_preparation_starts_no_child_work(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             accepted = record_plan_decision(paths, session_id, "accept")
@@ -1193,8 +1183,7 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
         self.assertIn("cancelled", GOAL_STATUSES)
 
     def test_goal_revision_starts_at_one_and_survives_validation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             goal = self._goal(paths)
 
@@ -1202,8 +1191,7 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
             self.assertEqual(validate_goal_ledger(goal), {"ok": True, "errors": []})
 
     def test_stale_checkpoint_is_rejected_without_a_partial_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             goal = self._goal(paths)
             stale_revision = int(goal[RECORD_REVISION_KEY])
             record_goal_checkpoint(paths, "goal-guard", "First checkpoint", status="in_progress")
@@ -1224,8 +1212,7 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
             self.assertEqual(len(read_goal_ledger(paths, "goal-guard")["checkpoints"]), 1)
 
     def test_retried_checkpoint_mutation_id_creates_exactly_one_checkpoint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
 
             first = record_goal_checkpoint(
@@ -1245,8 +1232,7 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
             self.assertEqual(third[RECORD_REVISION_KEY], 2)
 
     def test_retried_blocker_and_quality_gate_mutation_ids_do_not_duplicate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
 
             record_goal_blocker(paths, "goal-guard", "Needs approval", mutation_id="blocker-retry")
@@ -1259,8 +1245,7 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
             self.assertEqual(len(stored["quality_gates"]), 1)
 
     def test_cancelled_goal_refuses_further_child_work(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
 
             cancelled = cancel_goal_ledger(paths, "goal-guard", reason="Superseded by another goal")
@@ -1279,8 +1264,7 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
                 self.assertIn("terminal", str(caught.exception))
 
     def test_completed_goal_refuses_further_child_work(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             record_goal_checkpoint(
                 paths,
@@ -1303,8 +1287,7 @@ class GoalLedgerRevisionGuardTests(unittest.TestCase):
             self.assertIn("terminal", str(caught.exception))
 
     def test_cancelled_goal_completion_gate_reports_the_terminal_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._goal(paths)
             cancel_goal_ledger(paths, "goal-guard")
 
@@ -1329,8 +1312,7 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
         )
 
     def test_loop_cycle_revision_starts_at_one_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             cycle = self._cycle(paths)
 
@@ -1338,8 +1320,7 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             self.assertEqual(validate_loop_cycle(cycle), {"ok": True, "errors": []})
 
     def test_stale_queue_observation_is_rejected_without_a_partial_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = self._cycle(paths)
             loop_id = str(cycle["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)
@@ -1363,8 +1344,7 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             self.assertEqual(stored["runtime"]["queue"][0]["status"], "prepared_not_observed")
 
     def test_retried_queue_observation_records_exactly_one_observation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = self._cycle(paths)
             loop_id = str(cycle["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)
@@ -1392,8 +1372,7 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             self.assertEqual(item["observed_evidence_refs"], ["wrapper:queue-observation:1"])
 
     def test_a_queue_observation_retry_with_different_evidence_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = self._cycle(paths)
             loop_id = str(cycle["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)
@@ -1424,8 +1403,7 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
             self.assertIn("observe_loop_queue_item", str(caught.exception))
 
     def test_second_observation_without_mutation_id_still_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             cycle = self._cycle(paths)
             loop_id = str(cycle["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)
@@ -1445,8 +1423,7 @@ class LoopCycleRevisionGuardTests(unittest.TestCase):
         # id dedupe does not apply here. The claim that the queue mutators are
         # protected anyway is pinned rather than assumed: with the applied
         # entry gone, the status precondition refuses the retry.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             loop_id = str(self._cycle(paths)["loop_id"])
             ticked = tick_loop_runtime(paths, loop_id)
             queue_id = str(ticked["runtime"]["queue"][0]["queue_id"])
@@ -1480,8 +1457,7 @@ class WorkflowStateRevisionTests(unittest.TestCase):
     def test_started_state_carries_a_record_revision(self) -> None:
         from omh.workflow_state import finish_workflow_state, start_workflow_state
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             started = start_workflow_state(paths, "plan", note="clarify")
             finished = finish_workflow_state(paths, "plan")
@@ -1495,8 +1471,7 @@ class WorkflowStateRevisionTests(unittest.TestCase):
         from omh.workflow_state import WorkflowStateError, active_workflow_states, start_workflow_state
 
         worker_count = 8
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             barrier = threading.Barrier(worker_count)
             unexpected: list[BaseException] = []
 

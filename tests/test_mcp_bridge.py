@@ -4,10 +4,11 @@ import json
 import sqlite3
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
 from project_identity_fixture import seed_project_identity
@@ -48,17 +49,15 @@ EXPECTED_MCP_TOOLS = {
 
 class McpBridgeTests(unittest.TestCase):
     def test_mcp_manifest_exposes_stdio_server_and_allowlisted_tools(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(base + ["mcp", "manifest", "--command", "/tmp/omh"], output_json=False)
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
-            self.assertEqual(payload["schema_version"], "omh_mcp_bridge/v1")
-            self.assertEqual(payload["transport"], "stdio")
+            assert_fields(self, payload, schema_version="omh_mcp_bridge/v1", transport="stdio")
             self.assertEqual(payload["server"]["command"], "/tmp/omh")
             self.assertEqual(payload["server"]["args"][-2:], ["mcp", "serve"])
             tools = {tool["name"] for tool in payload["tools"]}
@@ -69,9 +68,8 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("allowlisted local status", payload["claim_boundary"])
 
     def test_mcp_config_recipe_outputs_host_specific_snippets(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(
                 base + ["mcp", "config-recipe", "--host", "claude_code", "--command", "/tmp/omh"]
@@ -128,9 +126,8 @@ class McpBridgeTests(unittest.TestCase):
             self.assertTrue(cursor["target_notes"])
 
     def test_mcp_config_recipe_rejects_unknown_host(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(base + ["mcp", "config-recipe", "--host", "not-a-host"])
 
@@ -139,9 +136,8 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("mcp config recipe host must be one of", stderr)
 
     def test_mcp_stdio_server_lists_and_calls_tools_without_stdout_noise(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             requests = [
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -183,12 +179,10 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("capability roadmap", probe_tool["description"])
             self.assertIn("include_roadmap", probe_tool["inputSchema"]["properties"])
             recommend = lines[2]["result"]["structuredContent"]
-            self.assertEqual(recommend["schema_version"], "omh_mcp_tool_result/v1")
-            self.assertEqual(recommend["tool"], "omh_recommend")
+            assert_fields(self, recommend, schema_version="omh_mcp_tool_result/v1", tool="omh_recommend")
             self.assertIn("recommendations", recommend["payload"])
             probe = lines[3]["result"]["structuredContent"]["payload"]["probe"]
-            self.assertIn("parity_matrix", probe)
-            self.assertIn("capability_gap_roadmap", probe)
+            assert_contains(self, probe, "parity_matrix", "capability_gap_roadmap")
             self.assertEqual(probe["parity_matrix"]["probe_alignment"]["mcp_bridge_server"], "available")
             roadmap_probe = lines[4]["result"]["structuredContent"]["payload"]["probe"]
             self.assertIn("capability_gap_roadmap", roadmap_probe)
@@ -203,9 +197,8 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("tool call", caps["mcp_bridge_runtime"]["message"])
 
     def test_mcp_unknown_tool_returns_tool_error_result(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             request = {
                 "jsonrpc": "2.0",
                 "id": 10,
@@ -231,9 +224,8 @@ class McpBridgeTests(unittest.TestCase):
             self.assertNotIn("whoami", json.dumps(structured["failure_decision"]))
 
     def test_mcp_host_observation_records_host_session_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(
                 base
@@ -278,8 +270,7 @@ class McpBridgeTests(unittest.TestCase):
             observation = json.loads(stdout)["observation"]
             self.assertEqual(observation["schema_version"], "omh_mcp_host_session/v1")
             self.assertTrue(observation["observed"])
-            self.assertEqual(observation["host"], "hermes-agent")
-            self.assertEqual(observation["evidence_refs"], ["host-log:abc123"])
+            assert_fields(self, observation, host="hermes-agent", evidence_refs=["host-log:abc123"])
             self.assertIn("host-load/session evidence only", observation["claim_boundary"])
 
             status, stdout, stderr = run_cli(base + ["mcp", "sessions", "--limit", "1"])
@@ -300,9 +291,8 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(payload["parity_matrix"]["probe_alignment"]["mcp_host_session"], "available")
 
     def test_mcp_host_tool_call_observation_requires_tool_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(
                 base
@@ -348,8 +338,7 @@ class McpMemoryToolsTests(unittest.TestCase):
         return paths, root
 
     def test_memory_capture_respects_auto_safe_review_first_duplicates_and_credentials(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths, repo_root = self._setup_store(root, mode="auto-safe")
 
             # Safe capture under auto-safe is approved immediately.
@@ -370,8 +359,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertEqual(payload["capture_status"], "remembered")
             self.assertTrue(payload["captured"])
             self.assertTrue(payload["auto_approved"])
-            self.assertEqual(payload["admission_mode"], "auto-safe")
-            self.assertEqual(payload["safety_status"], "safe")
+            assert_fields(self, payload, admission_mode="auto-safe", safety_status="safe")
             self.assertTrue(payload["record_id"])
             self.assertEqual(payload["claim_boundary"], MEMORY_CAPTURE_CLAIM_BOUNDARY)
             first_id = payload["record_id"]
@@ -427,8 +415,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             )
             self.assertFalse(instr["result"]["isError"])
             instr_payload = instr["result"]["structuredContent"]["payload"]
-            self.assertEqual(instr_payload["capture_status"], "refused")
-            self.assertEqual(instr_payload["reason"], "instruction_shaped_summary")
+            assert_fields(self, instr_payload, capture_status="refused", reason="instruction_shaped_summary")
             self.assertFalse(instr_payload["auto_approved"])
             self.assertIsNone(instr_payload["record_id"])
 
@@ -468,8 +455,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertTrue(pending_payload["candidate_id"])
 
     def test_memory_capture_replaces_moves_old_revision_to_history_and_read_surfaces_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths, repo_root = self._setup_store(root, mode="auto-safe")
 
             first = _call_mcp_tool(
@@ -529,8 +515,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertEqual(read_old["history_count"], 1)
 
     def test_memory_recall_supports_query_scope_intent_archived_origin_and_is_read_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths, repo_root = self._setup_store(root, mode="auto-safe")
 
             # Seed Hermes state.db for origin resolution on a session-captured record.
@@ -617,8 +602,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertFalse((paths.memory_dir / "usage.json").exists())
 
     def test_memory_tools_fail_closed_across_repos_principals_tampering_and_credentials(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             repo_a = root / "repo-a"
             repo_b = root / "repo-b"
             repo_a.mkdir()
@@ -706,8 +690,7 @@ class McpMemoryToolsTests(unittest.TestCase):
                 paths, "omh_memory_recall", {"query": "", "repo_root": str(repo_a)}
             )["result"]["structuredContent"]["payload"]
             self.assertFalse(recall_off["enabled"])
-            self.assertEqual(recall_off["reason"], "recall_disabled")
-            self.assertEqual(recall_off["items"], [])
+            assert_fields(self, recall_off, reason="recall_disabled", items=[])
             (paths.hermes_home / "config.yaml").unlink()
 
             # 5. omh_memory_read enforces repo_root scope and principal_recall_decision.
@@ -829,8 +812,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertNotIn("/private/host/dir", json.dumps(bad_root))
 
     def test_memory_read_lists_and_reads_blocks_and_status_reports_counts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths, repo_root = self._setup_store(root, mode="auto-safe")
 
             approved_block = approve_memory_block(
@@ -844,8 +826,7 @@ class McpMemoryToolsTests(unittest.TestCase):
 
             # No record_id / block_label lists blocks without raw values.
             listed = _call_mcp_tool(paths, "omh_memory_read", {})["result"]["structuredContent"]["payload"]
-            self.assertEqual(listed["mode"], "blocks")
-            self.assertEqual(listed["block_count"], 2)
+            assert_fields(self, listed, mode="blocks", block_count=2)
             self.assertNotIn("Secret draft value", json.dumps(listed))
             self.assertNotIn("Always run pytest", json.dumps(listed))
 
@@ -877,8 +858,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             status_resp = _call_mcp_tool(paths, "omh_memory_status", {"repo_root": str(repo_root)})
             self.assertFalse(status_resp["result"]["isError"])
             status_payload = status_resp["result"]["structuredContent"]["payload"]
-            self.assertEqual(status_payload["health"], "healthy")
-            self.assertEqual(status_payload["admission_mode"], "review-first")
+            assert_fields(self, status_payload, health="healthy", admission_mode="review-first")
             self.assertEqual(status_payload["counts"]["approved_records"], 2)
             self.assertEqual(status_payload["counts"]["pending_review"], 1)
             self.assertEqual(status_payload["counts"]["blocks"], 2)
@@ -891,10 +871,9 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertEqual(status_payload["claim_boundary"], MEMORY_STATUS_CLAIM_BOUNDARY)
 
     def test_memory_tools_work_end_to_end_over_stdio_server(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths, repo_root = self._setup_store(root, mode="auto-safe")
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             requests = [
                 {
                     "jsonrpc": "2.0",

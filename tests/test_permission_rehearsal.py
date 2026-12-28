@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _cli_harness import run_cli
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -298,10 +298,7 @@ class RehearsalCliTest(RehearsalTestCase):
     def _run(self, plan: Path) -> tuple[int, dict]:
         status, stdout, stderr = run_cli(
             [
-                "--omh-home",
-                str(self.omh_home),
-                "--hermes-home",
-                str(self.hermes_home),
+                *cli_homes(self.omh_home, self.hermes_home),
                 "ops",
                 "permission-rehearse",
                 "--plan",

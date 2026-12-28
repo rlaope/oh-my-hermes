@@ -28,6 +28,7 @@ exists on the second one and a test that called the module helpers
 directly would be checking a path the host never takes.
 """
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 import json
 import os
 import tempfile
@@ -215,9 +216,7 @@ class RepeatCallBreakerTest(unittest.TestCase):
         # Back to allowing, not back to stage one: both counters cleared.
         self.assertIsNone(self._call())
         streak = repeat_call_streak(str(self.home), session_id="session-a", escalation_allowed=True)
-        self.assertEqual(streak["stage"], "watching")
-        self.assertEqual(streak["intercepted"], 0)
-        self.assertEqual(streak["consecutive"], 1)
+        assert_fields(self, streak, stage="watching", intercepted=0, consecutive=1)
 
     def test_the_staleness_window_clears_both_counters(self):
         digest = tool_args_digest(BURN_ARGS)
@@ -285,14 +284,12 @@ class RepeatCallBreakerTest(unittest.TestCase):
 
         streak = repeat_call_streak(str(self.home), session_id="session-a", escalation_allowed=True)
 
-        self.assertEqual(streak["status"], "observed")
-        self.assertEqual(streak["tool"], "search_files")
+        assert_fields(self, streak, status="observed", tool="search_files")
         self.assertEqual(streak["args_digest"], tool_args_digest(BURN_ARGS))
         self.assertEqual(streak["ran"], REPEAT_CALL_BLOCK_THRESHOLD)
         self.assertEqual(streak["intercepted"], 1)
         self.assertEqual(streak["consecutive"], REPEAT_CALL_BLOCK_THRESHOLD + 1)
-        self.assertEqual(streak["stage"], "blocking")
-        self.assertEqual(streak["period"], 1)
+        assert_fields(self, streak, stage="blocking", period=1)
         self.assertEqual(streak["laps"], REPEAT_CALL_BLOCK_THRESHOLD)
         # No post_tool_call fired for these calls, so no result was
         # compared and the reader says so. A surface must read this field
@@ -629,8 +626,7 @@ class CycleAwareRepeatGuardTest(CycleAndResultHarness):
 
         self.assertEqual(blocked["action"], "block")
         message = str(blocked["message"])
-        self.assertIn("the same cycle of 2 tool calls", message)
-        self.assertIn("`terminal_a`, `terminal_b`", message)
+        assert_contains(self, message, "the same cycle of 2 tool calls", "`terminal_a`, `terminal_b`")
         self.assertIn(f"{_required_laps(2)} times in a row", message)
         for _ in range(REPEAT_CALL_ESCALATION_ATTEMPTS - 1):
             self.assertEqual(self.call("terminal_a")["action"], "block")
@@ -685,8 +681,7 @@ class CycleAwareRepeatGuardTest(CycleAndResultHarness):
         self.assertNotIn("`terminal`, `terminal`", message)
         # The arguments are what differ between the two, and they are
         # exactly what this message may not print.
-        self.assertNotIn("git status", message)
-        self.assertNotIn("git diff", message)
+        assert_excludes(self, message, "git status", "git diff")
 
     def test_period_three_and_four_cycles_reach_stage_one_too(self):
         for period in (3, REPEAT_CYCLE_MAX_PERIOD):
@@ -1530,8 +1525,7 @@ class LedgerPrivacyTest(unittest.TestCase):
         written = tool_bursts_path(str(self.home)).read_bytes()
         self.assertNotIn(argument_marker.encode(), written)
         self.assertNotIn(result_marker.encode(), written)
-        self.assertNotIn(b"secret-looking line", written)
-        self.assertNotIn(b"/private/", written)
+        assert_excludes(self, written, b"secret-looking line", b"/private/")
         # Both fingerprints are there, so this is a file that recorded the
         # call in digest form rather than a file that recorded nothing.
         self.assertIn(tool_args_digest(args).encode(), written)
@@ -1599,10 +1593,7 @@ class RepeatRowProjectionTest(CycleAndResultHarness):
 
         row = self.projection()
 
-        self.assertEqual(row["status"], "observed")
-        self.assertEqual(row["consecutive"], 6)
-        self.assertEqual(row["ran"], 6)
-        self.assertEqual(row["period"], 1)
+        assert_fields(self, row, status="observed", consecutive=6, ran=6, period=1)
         self.assertFalse(row["cycle"])
 
     def test_n_different_calls_report_nothing(self):
@@ -1638,8 +1629,7 @@ class RepeatRowProjectionTest(CycleAndResultHarness):
 
         row = self.projection()
 
-        self.assertEqual(row["period"], 2)
-        self.assertEqual(row["laps"], 4)
+        assert_fields(self, row, period=2, laps=4)
         self.assertTrue(row["cycle"])
         self.assertEqual(row["consecutive"], 8)
 
@@ -1759,8 +1749,7 @@ class RepeatRowProjectionTest(CycleAndResultHarness):
 
         row = self.projection()
 
-        self.assertNotIn("tool", row)
-        self.assertNotIn("args_digest", row)
+        assert_excludes(self, row, "tool", "args_digest")
         self.assertNotIn("search_files", json.dumps(row))
         self.assertIn("tool", self._gate_streak())
 

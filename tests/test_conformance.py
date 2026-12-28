@@ -5,7 +5,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_root
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -27,8 +29,7 @@ from omh.runtime_artifacts import (
 
 class ConformanceTests(unittest.TestCase):
     def test_runtime_prepared_handoff_is_not_execution(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_delegation_run(paths)
 
             report = check_runtime_run(paths, run_id)
@@ -44,8 +45,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertIn("Prepared", report["claim_boundary"])
 
     def test_runtime_execution_without_verification_blocks_verified_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_delegation_run(paths)
             _observe(paths, run_id, "executor_dispatch", "wrapper dispatched the handoff")
             _observe(paths, run_id, "executor_result", "executor reported completion")
@@ -59,8 +59,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertNotIn("review_observed", report["allowed_claims"])
 
     def test_runtime_merge_ready_uses_existing_status_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_wrapper_contract(
@@ -86,8 +85,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertIn("summarize_delegated_coding_status", _evidence_sources(report))
 
     def test_validation_failure_caps_safe_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
@@ -109,26 +107,23 @@ class ConformanceTests(unittest.TestCase):
             report = check_runtime_run(paths, run_id)
 
             self.assertFalse(report["ok"])
-            self.assertEqual(report["claim_state"], "metadata_available")
-            self.assertEqual(report["allowed_claims"], ["metadata_available"])
+            assert_fields(self, report, claim_state="metadata_available", allowed_claims=["metadata_available"])
             self.assertIn("handoff_prepared", _blocked_claims(report))
             self.assertIn("runtime validation failed", _blocked_reasons(report))
             self.assertNotIn("merge_ready", report["allowed_claims"])
             self.assertTrue(any("ci passed status requires at least one check" in violation for violation in report["violations"]))
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "conformance", "check", "--run", run_id],
+                [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
             )
             self.assertEqual(stderr, "")
             self.assertEqual(status, 1)
-            self.assertIn("Conformance result: invalid", stdout)
-            self.assertIn("Allowed claim: metadata available", stdout)
+            assert_contains(self, stdout, "Conformance result: invalid", "Allowed claim: metadata available")
             self.assertNotIn("Allowed claim: merge ready", stdout)
 
     def test_wrapper_session_validation_errors_are_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_wrapper_contract(
@@ -149,14 +144,13 @@ class ConformanceTests(unittest.TestCase):
             report = check_runtime_run(paths, run_id)
 
             self.assertFalse(report["ok"])
-            self.assertEqual(report["claim_state"], "metadata_available")
-            self.assertEqual(report["next_action"], "fix_validation_violations")
+            assert_fields(self, report, claim_state="metadata_available", next_action="fix_validation_violations")
             self.assertIn("validation failed", report["safe_summary"])
             self.assertNotIn("ready to merge", report["safe_summary"])
             self.assertTrue(any("wrapper_session" in violation for violation in report["violations"]))
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "conformance", "check", "--run", run_id],
+                [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
             )
             self.assertEqual(stderr, "")
@@ -165,8 +159,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertNotIn("ready to merge", stdout)
 
     def test_malformed_wrapper_session_is_reported_as_validation_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_wrapper_contract(
@@ -187,25 +180,22 @@ class ConformanceTests(unittest.TestCase):
             report = check_runtime_run(paths, run_id)
 
             self.assertFalse(report["ok"])
-            self.assertEqual(report["claim_state"], "metadata_available")
-            self.assertEqual(report["next_action"], "fix_validation_violations")
+            assert_fields(self, report, claim_state="metadata_available", next_action="fix_validation_violations")
             self.assertIn("validation failed", report["safe_summary"])
             self.assertNotIn("ready to merge", report["safe_summary"])
             self.assertTrue(any("session.json" in violation for violation in report["violations"]))
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "conformance", "check", "--run", run_id],
+                [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
             )
             self.assertEqual(stderr, "")
             self.assertEqual(status, 1)
-            self.assertIn("Conformance result: invalid", stdout)
-            self.assertIn("Next action: fix_validation_violations", stdout)
+            assert_contains(self, stdout, "Conformance result: invalid", "Next action: fix_validation_violations")
             self.assertNotIn("ready to merge", stdout)
 
     def test_malformed_run_json_is_reported_as_validation_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             _write_malformed_json(run_dir / "run.json")
@@ -219,7 +209,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertTrue(any("run.json" in violation for violation in report["violations"]))
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "conformance", "check", "--run", run_id],
+                [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
             )
             self.assertEqual(stderr, "")
@@ -246,8 +236,7 @@ class ConformanceTests(unittest.TestCase):
                 self.assertTrue(any(record_name in violation for violation in report["violations"]))
 
     def test_conformance_checker_is_read_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_id = _prepared_delegation_run(paths)
             before = _runtime_snapshot(paths.runtime_runs_dir)
 
@@ -256,11 +245,10 @@ class ConformanceTests(unittest.TestCase):
             self.assertEqual(_runtime_snapshot(paths.runtime_runs_dir), before)
 
     def test_conformance_cli_json_and_human_outputs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            base = cli_homes(omh_home, hermes_home)
             status, stdout, stderr = run_cli(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -270,8 +258,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             report = json.loads(stdout)
-            self.assertEqual(report["schema_version"], "omh_conformance_report/v1")
-            self.assertEqual(report["claim_state"], "handoff_prepared")
+            assert_fields(self, report, schema_version="omh_conformance_report/v1", claim_state="handoff_prepared")
 
             status, stdout, stderr = run_cli(
                 base + ["conformance", "check", "--run", run_id],
@@ -280,8 +267,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             self.assertIn(f"Conformance: runtime run {run_id}", stdout)
-            self.assertIn("Allowed claim: handoff prepared", stdout)
-            self.assertIn("Blocked claim: execution observed", stdout)
+            assert_contains(self, stdout, "Allowed claim: handoff prepared", "Blocked claim: execution observed")
 
 
 def _prepared_delegation_run(paths: OmhPaths) -> str:

@@ -27,6 +27,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -161,11 +162,10 @@ class ContractShapeTests(unittest.TestCase):
         self.assertEqual(validate_identity_conflict_report(report), [])
         self.assertEqual(sorted(report), sorted(IDENTITY_CONFLICT_REPORT_KEYS))
         self.assertEqual(report["schema_version"], IDENTITY_CONFLICT_REPORT_SCHEMA_VERSION)
-        self.assertEqual(report["precedence"], "uncontested")
-        self.assertEqual(report["severity"], "ok")
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["unreadable"], [])
-        self.assertEqual(report["scanned"], {"plugin_dirs": 1, "skill_dirs": 0})
+        assert_fields(self, report,
+            precedence="uncontested", severity="ok", conflicts=[], unreadable=[],
+            scanned={"plugin_dirs": 1, "skill_dirs": 0},
+        )
         self.assertIn("Hermes runtime precedence is not observed", str(report["claim_boundary"]))
 
     def test_the_validator_rejects_an_unknown_key_and_an_unknown_vocabulary_value(self) -> None:
@@ -342,8 +342,7 @@ class TierResolutionTests(unittest.TestCase):
 
         self.assertEqual(validate_identity_conflict_report(report), [])
         self.assertEqual(conflict["resolution"], "shadowed")
-        self.assertEqual(report["precedence"], "resolved")
-        self.assertEqual(report["severity"], "warning")
+        assert_fields(self, report, precedence="resolved", severity="warning")
         self.assertEqual(
             skill_conflict_outcome(conflict),
             f"OMH copy at {managed} shadowed by local copy at {local.resolve()}",
@@ -437,16 +436,14 @@ class TierResolutionTests(unittest.TestCase):
             (fixture.paths.hermes_home / "skills" / self.LABEL / "references").mkdir(parents=True)
             report = fixture.report()
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["precedence"], "uncontested")
+        assert_fields(self, report, conflicts=[], precedence="uncontested")
 
     def test_a_missing_home_skills_directory_is_an_ordinary_home(self) -> None:
         with TemporaryDirectory() as tmp:
             fixture = _Fixture(Path(tmp))
             report = fixture.report(create_dir=Path(tmp) / "never-created")
 
-        self.assertEqual(report["unreadable"], [])
-        self.assertEqual(report["precedence"], "uncontested")
+        assert_fields(self, report, unreadable=[], precedence="uncontested")
 
     def test_a_tool_contest_beside_a_skill_one_keeps_the_report_unknown(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -492,8 +489,7 @@ class PrecedenceSeverityTests(unittest.TestCase):
 
             report = fixture.report()
 
-        self.assertEqual(report["precedence"], "unknown")
-        self.assertEqual(report["severity"], "blocking")
+        assert_fields(self, report, precedence="unknown", severity="blocking")
         self.assertEqual(_conflict(report, "command", CONTESTED_COMMAND)["severity"], "blocking")
         self.assertIn("OMH will not edit or remove a plugin it does not own", str(report["next_action"]))
 
@@ -506,8 +502,7 @@ class PrecedenceSeverityTests(unittest.TestCase):
 
         # Same precedence verdict as the blocking case above; only the
         # reachability of the OMH side differs.
-        self.assertEqual(report["precedence"], "unknown")
-        self.assertEqual(report["severity"], "warning")
+        assert_fields(self, report, precedence="unknown", severity="warning")
         self.assertEqual(_conflict(report, "hook", CONTESTED_OPTIONAL_HOOK)["severity"], "warning")
         # The warning names no repair: a shared hook is a second subscriber.
         self.assertIn("nothing needs to change", str(report["next_action"]))
@@ -558,8 +553,7 @@ class NextActionByKindTests(unittest.TestCase):
         report, action = self._report(hooks=(CONTESTED_REQUIRED_HOOK, CONTESTED_OPTIONAL_HOOK))
 
         self.assertEqual({item["kind"] for item in report["conflicts"]}, {"hook"})  # type: ignore[index]
-        self.assertEqual(report["severity"], "warning")
-        self.assertEqual(report["precedence"], "unknown")
+        assert_fields(self, report, severity="warning", precedence="unknown")
         self.assertIn("subscribe to the same lifecycle event", action)
         self.assertIn("both rewrite the same tool call or both inject context", action)
         for word in ("rename", "unregister", "uninstall", "delete"):
@@ -577,8 +571,7 @@ class NextActionByKindTests(unittest.TestCase):
 
         self.assertEqual(report["severity"], "warning")
         self.assertTrue(action.startswith("Rename or unregister whichever competing skill directory you own"))
-        self.assertNotIn("lifecycle event", action)
-        self.assertNotIn("tool name", action)
+        assert_excludes(self, action, "lifecycle event", "tool name")
 
     def test_a_command_and_hook_mix_leads_with_the_blocker_and_keeps_the_hook_wording(self) -> None:
         report, action = self._report(tools=(CONTESTED_COMMAND,), hooks=(CONTESTED_OPTIONAL_HOOK,))
@@ -600,8 +593,7 @@ class AttributionGuardTests(unittest.TestCase):
 
         # The managed bridge declares every name in PROVIDED_TOOLS; on its own
         # that is an install, not a contest.
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["severity"], "ok")
+        assert_fields(self, report, conflicts=[], severity="ok")
 
     def test_omhs_own_managed_skill_directory_is_not_a_conflict_with_itself(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -615,8 +607,7 @@ class AttributionGuardTests(unittest.TestCase):
                 ]
             )
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["scanned"], {"plugin_dirs": 1, "skill_dirs": 0})
+        assert_fields(self, report, conflicts=[], scanned={"plugin_dirs": 1, "skill_dirs": 0})
 
     def test_ownership_comes_from_the_manifest_and_not_from_the_directory_name(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -630,8 +621,7 @@ class AttributionGuardTests(unittest.TestCase):
 
             report = fixture.report()
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["severity"], "ok")
+        assert_fields(self, report, conflicts=[], severity="ok")
         # With no manifest-backed OMH source left, there is no OMH side to
         # contest -- reporting a conflict here would invent a competitor for a
         # bridge that is not installed.
@@ -656,8 +646,7 @@ class AttributionGuardTests(unittest.TestCase):
 
             report = fixture.report()
 
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(report["scanned"], {"plugin_dirs": 2, "skill_dirs": 0})
+        assert_fields(self, report, conflicts=[], scanned={"plugin_dirs": 2, "skill_dirs": 0})
 
 
 class IncompleteScanTests(unittest.TestCase):
@@ -667,20 +656,16 @@ class IncompleteScanTests(unittest.TestCase):
             report = fixture.report(configured_skill_dirs=None)
 
         self.assertEqual(validate_identity_conflict_report(report), [])
-        self.assertEqual(report["precedence"], "unknown")
-        self.assertEqual(report["severity"], "warning")
-        self.assertEqual(report["conflicts"], [])
-        self.assertEqual(
-            report["unreadable"],
-            ["Hermes config was not read, so configured skill directories could not be enumerated"],
+        assert_fields(self, report,
+            precedence="unknown", severity="warning", conflicts=[],
+            unreadable=["Hermes config was not read, so configured skill directories could not be enumerated"],
         )
 
     def test_an_empty_configured_list_is_an_answer_and_may_reach_uncontested(self) -> None:
         with TemporaryDirectory() as tmp:
             report = _Fixture(Path(tmp)).report(configured_skill_dirs=[])
 
-        self.assertEqual(report["precedence"], "uncontested")
-        self.assertEqual(report["unreadable"], [])
+        assert_fields(self, report, precedence="uncontested", unreadable=[])
 
     def test_an_unreadable_configured_directory_keeps_precedence_unknown(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -702,8 +687,7 @@ class IncompleteScanTests(unittest.TestCase):
             )
 
         self.assertEqual(report["precedence"], "uncontested")
-        self.assertEqual(after_removal["precedence"], "unknown")
-        self.assertEqual(after_removal["severity"], "warning")
+        assert_fields(self, after_removal, precedence="unknown", severity="warning")
         # The report records the resolved directory, so the assertion has to
         # resolve too. Matching the raw path passed on macOS only because
         # `/private/var/...` happens to contain `/var/...` as a substring; on

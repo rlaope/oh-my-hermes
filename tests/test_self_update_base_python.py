@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_root
 from argparse import Namespace
 import json
 import os
@@ -102,8 +103,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertEqual(chosen, str(brew.stable))
 
     def test_an_interpreter_on_another_minor_release_is_never_picked(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             moved = _file(root / "usr" / "local" / "bin" / "python3")
             home = root / "usr" / "local" / "bin"
             _file(home / "python3.15")
@@ -125,8 +125,7 @@ class StableBasePythonTests(unittest.TestCase):
                     self.assertEqual(chosen, str(brew.bootstrap_python))
 
     def test_a_missing_or_unreadable_pyvenv_cfg_keeps_todays_interpreter(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             bare = _file(root / "plain" / "bin" / "python")
             runner = FakeRunner()
             self.assertEqual(stable_base_python(str(bare), runner=runner, platform=POSIX, version=(3, 15), abiflags=""), str(bare))
@@ -144,8 +143,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertNotIn(str(brew.stable), base_python_candidates(str(brew.bootstrap_python), version=(3, 15), is_windows=False))
 
     def test_the_windows_layout_reads_scripts_python_exe_and_its_home(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             installed = root / "Programs" / "Python" / "Python315"
             base = _file(installed / "python.exe")
             seed = _venv(root / "omh" / "venv", home=installed, creator=base, windows=True)
@@ -215,8 +213,7 @@ class StableBasePythonTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "POSIX folder permissions, not root")
     def test_a_folder_the_user_cannot_enter_falls_back_instead_of_raising(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             locked = root / "locked"
             hidden_base = _file(locked / "bin" / "python3.15")
             seed = _venv(root / "venv", home=locked / "bin", creator=locked / "inner" / "bin" / "python")
@@ -248,8 +245,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertEqual(candidates, [str(venv / "base" / "python3.15")])
 
     def test_a_free_threaded_build_keeps_its_own_build(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             home = root / "usr" / "bin"
             threaded = _file(home / "python3.14t")
             default = _file(home / "python3.14")
@@ -267,8 +263,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertEqual(stable_base_python(str(brew.bootstrap_python), runner=runner, platform=POSIX, version=(3, 15), abiflags=""), str(brew.stable))
 
     def test_probing_stops_at_the_overall_budget(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             home = root / "usr" / "bin"
             names = [_file(home / name) for name in ("python3.15", "python3", "python")]
             seed = _venv(root / "venv", home=home, creator=root / "gone" / "python3.15")
@@ -332,8 +327,7 @@ class GenerationBasePythonDoctorTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX symlinks")
     def test_doctor_warns_on_the_active_generation(self) -> None:
         version = f"{sys.version_info.major}.{sys.version_info.minor}"
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             stable_bin = root / "opt" / "python" / "bin"
             keg_bin = root / "Cellar" / "python" / "9.9.9" / "bin"
             keg = _file(keg_bin / f"python{version}")
@@ -357,8 +351,7 @@ class GenerationBasePythonDoctorTests(unittest.TestCase):
     def test_a_home_folder_that_is_itself_a_link_is_not_pinned(self) -> None:
         # uv's minor-version folder (`cpython-3.13-...`) links to the patch
         # folder and moves on `uv python upgrade`; a venv bound to it survives.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             patch_bin = root / "uv" / "cpython-3.15.2" / "bin"
             real = _file(patch_bin / "python3.15")
             minor = root / "uv" / "cpython-3.15"
@@ -378,8 +371,7 @@ class GenerationBasePythonDoctorTests(unittest.TestCase):
             self.assertEqual((finding["state"], finding["stable"]), ("pinned", str(user_bin / "python3.15")), "a fully resolved patch folder still warns")
 
     def test_a_gone_base_prefers_a_candidate_named_for_the_same_minor(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             stable_bin = root / "usr" / "local" / "bin"
             _file(stable_bin / "python3")
             versioned = _file(stable_bin / "python3.15")
@@ -393,8 +385,7 @@ class GenerationBasePythonDoctorTests(unittest.TestCase):
     def test_a_state_file_that_vanishes_before_the_read_is_not_a_crash(self) -> None:
         from omh.maintenance import doctor
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             state = root / "self-update.json"
             state.write_text("{}", encoding="utf-8")
             with (

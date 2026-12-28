@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import json
 import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fixture_files import write_json_fixture
 from _local_package import load_local_package
 
 load_local_package()
@@ -170,23 +170,18 @@ class FanoutFinalReviewCallerTests(unittest.TestCase):
                 sidecar = Path(match[1])
                 self.assertNotEqual(sidecar, legacy_sidecar)
                 sidecar.parent.mkdir(parents=True, exist_ok=True)
-                sidecar.write_text(
-                    json.dumps(
-                        {
-                            "schema_version": "fanout_unit_result/v1",
-                            "unit_id": "core",
-                            "run_id": contract["units"][0]["run_ref"],
-                            "fanout_id": contract["fanout_id"],
-                            "base_sha": sha,
-                            "head_sha": sha,
-                            "process_status": "process_succeeded",
-                            "changed_paths": [],
-                            "checks": [],
-                            "findings": [],
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                write_json_fixture(sidecar, {
+                    "schema_version": "fanout_unit_result/v1",
+                    "unit_id": "core",
+                    "run_id": contract["units"][0]["run_ref"],
+                    "fanout_id": contract["fanout_id"],
+                    "base_sha": sha,
+                    "head_sha": sha,
+                    "process_status": "process_succeeded",
+                    "changed_paths": [],
+                    "checks": [],
+                    "findings": [],
+                })
                 return Completed()
 
             engine = _Engine(_wave(revision=revision))

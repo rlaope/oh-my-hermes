@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -63,8 +65,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             self.assertIsNone(read_identity_profiles_config(Path(tmp)))
 
     def test_valid_document_reads_with_fingerprint_and_no_rejections(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(home, _document(_VALID))
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
@@ -84,8 +85,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             self.assertEqual(config["rejected"], [])
 
     def test_malformed_and_wrong_schema_documents_read_as_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = identity_profiles_path(home)
             path.parent.mkdir(parents=True)
             path.write_text("{not json", encoding="utf-8")
@@ -102,8 +102,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             self.assertIsNone(read_identity_profiles_config(home))
 
     def test_invalid_names_are_dropped_and_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(
                 home,
                 _document(
@@ -121,12 +120,10 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             assert config is not None
             self.assertEqual(sorted(config["identities"]), ["review", "script-coding"])
             rejected = "\n".join(config["rejected"])
-            self.assertIn("Has Upper", rejected)
-            self.assertIn("bad space", rejected)
+            assert_contains(self, rejected, "Has Upper", "bad space")
 
     def test_empty_and_oversized_prompts_are_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(
                 home,
                 _document(
@@ -148,13 +145,10 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             assert config is not None
             self.assertEqual(sorted(config["identities"]), ["review", "script-coding"])
             rejected = "\n".join(config["rejected"])
-            self.assertIn("empty-prompt", rejected)
-            self.assertIn("huge-prompt", rejected)
-            self.assertIn("4000", rejected)
+            assert_contains(self, rejected, "empty-prompt", "huge-prompt", "4000")
 
     def test_empty_and_invalid_chains_are_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(
                 home,
                 _document(
@@ -203,8 +197,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             self.assertIn("non_generative", rejected)
 
     def test_unknown_profile_fields_are_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(
                 home,
                 _document(
@@ -227,8 +220,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_partially_invalid_document_keeps_valid_profiles(self) -> None:
         # One bad sibling must not poison the others.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(
                 home,
                 _document(
@@ -245,8 +237,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             self.assertIn("bad", "\n".join(config["rejected"]))
 
     def test_document_that_validates_to_nothing_reads_as_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(home, _document({"bad": {"prompt": "", "model_chain": []}}))
             rejected: list[str] = []
             self.assertIsNone(read_identity_profiles_config(home, rejected_out=rejected))
@@ -254,16 +245,14 @@ class IdentityProfileLoaderTests(unittest.TestCase):
             self.assertIn("bad", "\n".join(rejected))
 
     def test_pathologically_nested_json_reads_as_absent_not_a_crash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = identity_profiles_path(home)
             path.parent.mkdir(parents=True)
             path.write_text("[" * 60000 + "]" * 60000, encoding="utf-8")
             self.assertIsNone(read_identity_profiles_config(home))
 
     def test_fingerprint_changes_with_content(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_config(home, _document(_VALID))
             first = read_identity_profiles_config(home)["fingerprint"]["digest"]
             changed = {**_VALID, "review": {**_VALID["review"], "prompt": "Different."}}
@@ -274,8 +263,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
 class IdentityProfileWriterTests(unittest.TestCase):
     def test_set_then_read_round_trips_and_clear_removes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             set_identity_profile(
                 home,
                 "script-coding",
@@ -296,8 +284,7 @@ class IdentityProfileWriterTests(unittest.TestCase):
             self.assertFalse(again["removed"])
 
     def test_set_rejects_bad_name_prompt_and_chain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             good_chain = [{"model_id": "m"}]
             with self.assertRaises(ValueError):
                 set_identity_profile(home, "Bad Name", prompt="x", model_chain=good_chain)
@@ -327,8 +314,7 @@ class IdentityProfileWriterTests(unittest.TestCase):
     def test_writers_refuse_an_unrecognized_existing_file(self) -> None:
         # A future-version or hand-edited document is never overwritten by a
         # write path that does not recognize it.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = identity_profiles_path(home)
             path.parent.mkdir(parents=True)
             original = json.dumps(
@@ -348,8 +334,7 @@ class IdentityProfileWriterTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), original)
 
     def test_clear_noop_creates_no_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             result = clear_identity_profile(home, "ghost")
             self.assertFalse(result["removed"])
             self.assertFalse(identity_profiles_path(home).exists())

@@ -7,6 +7,7 @@ from typing import Any
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
 from _local_package import load_local_package
 
 load_local_package()
@@ -18,10 +19,7 @@ def _write_runs(home: Path, run_ids: list[str]) -> None:
     for run_id in run_ids:
         run_dir = home / "runtime" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "run.json").write_text(
-            json.dumps({"run_id": run_id, "phase": "planned"}),
-            encoding="utf-8",
-        )
+        write_json_fixture(run_dir / "run.json", {"run_id": run_id, "phase": "planned"})
 
 
 def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
@@ -149,10 +147,7 @@ class RuntimeReaderHistoryScalingTests(unittest.TestCase):
             home = Path(tmp) / ".omh"
             _write_runs(home, selected)
             for run_id in selected:
-                (home / "runtime" / "runs" / run_id / "ci.json").write_text(
-                    json.dumps({"observed": True, "status": "passed"}),
-                    encoding="utf-8",
-                )
+                write_json_fixture(home / "runtime" / "runs" / run_id / "ci.json", {"observed": True, "status": "passed"})
             receipt_path = (
                 home / "runtime" / "journal" / runtime_reader.EXTERNAL_EFFECT_RECEIPT_STORE_NAME
             ).resolve()

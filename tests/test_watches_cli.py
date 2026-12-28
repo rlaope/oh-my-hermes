@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _assertions import assert_contains
 from _local_package import load_local_package
 from _watch_fixtures import _create_executions_db, _write_jobs
 
@@ -212,14 +213,11 @@ class WatchHealthAndFormattingTests(unittest.TestCase):
             self.assertEqual(view["counts"]["silent_green"], 1)
 
             text = format_watches_text(view, detail=True)
-            self.assertIn("Needs your action (1):", text)
-            self.assertIn("Retrying transiently (1):", text)
-            self.assertIn("Healthy & quiet (2):", text)
-            self.assertIn("Paused (1):", text)
-            self.assertIn("Silent-green (error: not_in_channel):", text)
-            self.assertIn("No recorded runs yet", text)
-            self.assertIn("Recent runs: ex-1:ok", text)
-            self.assertIn("Incident inc-1 [open/rate_limit]: HTTP 429", text)
+            assert_contains(self, text,
+                "Needs your action (1):", "Retrying transiently (1):", "Healthy & quiet (2):", "Paused (1):",
+                "Silent-green (error: not_in_channel):", "No recorded runs yet", "Recent runs: ex-1:ok",
+                "Incident inc-1 [open/rate_limit]: HTTP 429",
+            )
 
 
 class WatchesCliTests(unittest.TestCase):
@@ -282,9 +280,7 @@ class WatchesCliTests(unittest.TestCase):
                 ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "watches"]
             )
             self.assertEqual(rc, 0)
-            self.assertIn("Needs your action (1):", stdout)
-            self.assertIn("No recorded runs yet", stdout)
-            self.assertIn("Invite the bot there", stdout)
+            assert_contains(self, stdout, "Needs your action (1):", "No recorded runs yet", "Invite the bot there")
 
             rc_json, json_out, _ = self._run_cli(
                 [
@@ -355,8 +351,7 @@ class WatchesCliTests(unittest.TestCase):
                 ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "cron-proof", "--text"]
             )
             self.assertEqual(rc_text, 0)
-            self.assertIn("Needs your action (1):", text_out)
-            self.assertIn("No recorded runs yet", text_out)
+            assert_contains(self, text_out, "Needs your action (1):", "No recorded runs yet")
 
     def test_fast_dispatch_parity_for_watches(self) -> None:
         self.assertIn("watches", SUBCOMMAND_REGISTRARS)

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions, requires_symlinks
@@ -550,18 +551,13 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
 
         brief_path = consolidation_path(self.omh_home, self.hermes_home)
         brief_path.parent.mkdir(parents=True, exist_ok=True)
-        brief_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": DREAMING_HANDOFF_SCHEMA_VERSION,
-                    "due": True,
-                    "trigger": "turn",
-                    "raised_at": "2026-05-01T00:00:00Z",
-                    "reasons": ["turn_interval_reached:5/5"],
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(brief_path, {
+            "schema_version": DREAMING_HANDOFF_SCHEMA_VERSION,
+            "due": True,
+            "trigger": "turn",
+            "raised_at": "2026-05-01T00:00:00Z",
+            "reasons": ["turn_interval_reached:5/5"],
+        })
         self.assertIsNone(read_latest_consolidation(self.omh_home, self.hermes_home))
         self.assertIsNotNone(read_latest_consolidation(self.omh_home, self.hermes_home, mode="reminder"))
 
@@ -607,8 +603,8 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         }
         v3_rec["admission"]["payload_digest"] = canonical_payload_digest(v3_rec)
         v3_rev["artifact_identity"] = stable_artifact_identity(v3_rec)
-        (self.omh_home / "memory" / "records" / "rec_v3_priv.json").write_text(json.dumps(v3_rec), encoding="utf-8")
-        (self.omh_home / "memory" / "reviews" / f"{v3_rev['review_id']}.json").write_text(json.dumps(v3_rev), encoding="utf-8")
+        write_json_fixture(self.omh_home / "memory" / "records" / "rec_v3_priv.json", v3_rec)
+        write_json_fixture(self.omh_home / "memory" / "reviews" / f"{v3_rev['review_id']}.json", v3_rev)
 
         # Write an unreviewed record (missing review file) and an incomplete-operation record.
         unrev, _ = materialize_fixture_record(
@@ -620,7 +616,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
                 scope_ref="default",
             )
         )
-        (self.omh_home / "memory" / "records" / "rec_no_review.json").write_text(json.dumps(unrev), encoding="utf-8")
+        write_json_fixture(self.omh_home / "memory" / "records" / "rec_no_review.json", unrev)
 
         incomp, incomp_rev = materialize_fixture_record(
             _record(
@@ -632,8 +628,8 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
             )
         )
         incomp["operation_id"] = "op_pending_123"
-        (self.omh_home / "memory" / "records" / "rec_incomp_op.json").write_text(json.dumps(incomp), encoding="utf-8")
-        (self.omh_home / "memory" / "reviews" / f"{incomp_rev['review_id']}.json").write_text(json.dumps(incomp_rev), encoding="utf-8")
+        write_json_fixture(self.omh_home / "memory" / "records" / "rec_incomp_op.json", incomp)
+        write_json_fixture(self.omh_home / "memory" / "reviews" / f"{incomp_rev['review_id']}.json", incomp_rev)
 
         # With repo_root=None and scope_keys=None: MUST fail closed to user-global:default only!
         report = run_memory_reflect(self.paths, dry_run=False, apply_graph=True, now=now)

@@ -21,6 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -89,8 +90,7 @@ class UnitTests(unittest.TestCase):
     """Characters, not bytes. The distinction only shows up outside ASCII."""
 
     def test_korean_memory_under_cap_is_not_flagged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = _write_memory(home, KOREAN_ENTRY)
             self.assertGreater(path.stat().st_size, DEFAULT_MEMORY_FILE_CAP_CHARS)
             self.assertLess(len(KOREAN_ENTRY), DEFAULT_MEMORY_FILE_CAP_CHARS)
@@ -101,8 +101,7 @@ class UnitTests(unittest.TestCase):
             self.assertNotIn("bytes", entry.observed)
 
     def test_reading_reports_characters_and_entry_count(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_memory(home, "alpha", KOREAN_ENTRY)
             reading = read_hermes_memory(home)[0]
             self.assertEqual(reading.label, "MEMORY.md")
@@ -114,8 +113,7 @@ class UnitTests(unittest.TestCase):
 
 class CapTests(unittest.TestCase):
     def test_over_cap_is_advice_even_when_freshly_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _write_memory(home, "x" * (DEFAULT_MEMORY_FILE_CAP_CHARS + 1))
             entry = check_hermes_memory_staleness(home)
             # Age alone used to decide this, so a full file touched today read
@@ -123,8 +121,7 @@ class CapTests(unittest.TestCase):
             self.assertEqual(entry.status, "advice")
 
     def test_stale_mtime_is_still_advice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = _write_memory(home, "short note")
             old = advisory._now_seconds() - (MEMORY_STALE_AFTER_DAYS + 5) * 86400
             os.utime(path, (old, old))
@@ -229,8 +226,7 @@ class ConfiguredCapTests(unittest.TestCase):
                 )
 
     def test_an_unreadable_config_falls_back_instead_of_raising(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             (home / "config.yaml").mkdir(parents=True)
             self.assertEqual(resolve_memory_caps(home)[0][2], "default")
 
@@ -242,8 +238,7 @@ class ConfiguredCapTests(unittest.TestCase):
             self.assertEqual(check_hermes_memory_staleness(home).status, "ok")
 
     def test_promotion_headroom_follows_the_configured_cap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             hermes_home = root / ".hermes"
             hermes_home.mkdir(parents=True, exist_ok=True)
@@ -280,8 +275,7 @@ class BridgeTests(unittest.TestCase):
         approve_project_memory_candidate(paths, str(capture["candidate"]["candidate_id"]))
 
     def test_record_already_in_hermes_is_not_offered_for_promotion(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             summary = "document-harness는 HTML을 먼저 작성하고 PPTX로 변환하는 문서 시스템이다"
             self._approved(paths, summary)
@@ -294,8 +288,7 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(bridge["already_in_hermes"][0]["nearest_entry_index"], 0)
 
     def test_novel_record_is_promotable_when_it_fits_the_headroom(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             self._approved(paths, "release 스크립트는 --dry-run 플래그로 계획만 출력한다")
             _write_memory(root / ".hermes", "커피 원두는 밀봉 용기에 보관한다")
@@ -306,8 +299,7 @@ class BridgeTests(unittest.TestCase):
             self.assertTrue(bridge["promotable"][0]["fits_headroom"])
 
     def test_record_larger_than_the_headroom_does_not_fit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             self._approved(paths, "격리된 사실 " * 40)
             _write_memory(root / ".hermes", "x" * (DEFAULT_MEMORY_FILE_CAP_CHARS - 10))
@@ -328,8 +320,7 @@ class BridgeTests(unittest.TestCase):
                 self.assertIs(build_hermes_memory_bridge(paths)["promotable"][0]["fits_headroom"], fits)
 
     def test_hermes_entries_without_a_record_are_reported_as_metadata_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             secret = "루트 비밀번호는 hunter2 이다"
             _write_memory(root / ".hermes", secret)
@@ -342,16 +333,14 @@ class BridgeTests(unittest.TestCase):
             self.assertNotIn("hunter2", repr(bridge))
 
     def test_bridge_is_attached_to_memory_status(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             bridge = build_project_memory_status(paths)["hermes_memory"]
             self.assertEqual(bridge["schema_version"], "hermes_memory_bridge/v1")
             self.assertIn("cannot change it", str(bridge["claim_boundary"]))
 
     def test_unreadable_memory_is_unobserved_rather_than_ok(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             path = home / "memories" / "MEMORY.md"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"\xff\xfe not utf-8")
@@ -377,8 +366,7 @@ class MemoryToolTests(unittest.TestCase):
         self.assertEqual(TOOL_FILE_STEMS["omh_memory"], "memory_tool")
 
     def test_the_tool_returns_the_bridge_from_the_installed_package(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             _write_memory(root / ".hermes", "커피 원두는 밀봉 용기에 보관한다")
             payload = self._payload(root)
             self.assertEqual(payload["source_backend"], "bundle_memory")
@@ -386,8 +374,7 @@ class MemoryToolTests(unittest.TestCase):
             self.assertEqual(payload["plugin_tool"], "omh_memory")
 
     def test_no_memory_entry_text_reaches_the_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             secret = "루트비밀번호는hunter2이다"
             _write_memory(root / ".hermes", secret)
             self.assertNotIn(secret, json.dumps(self._payload(root), ensure_ascii=False))
@@ -409,8 +396,7 @@ class MemoryToolTests(unittest.TestCase):
 
 class ExternalContextLabelTests(unittest.TestCase):
     def test_native_entries_are_not_omh_approved_and_disclose_prefetch_egress(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_memory(root / ".hermes", "native private memory")
 
             from omh.plugin_bundle.omh.hermes_memory import build_hermes_memory_bridge

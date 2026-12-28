@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -64,8 +64,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
         return json.loads(stdout)
 
     def test_a_repeated_status_call_returns_counts_instead_of_every_binding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
@@ -85,8 +84,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
             )
 
     def test_full_is_never_suppressed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
@@ -98,8 +96,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
                 self.assertIn("active_executors", full)
 
     def test_new_executor_activity_reopens_the_full_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
@@ -113,8 +110,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
             self.assertIn("active_executors", reopened)
 
     def test_a_second_executor_reopens_the_full_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             first_run = self._bound_run(base, "sess-1")
             self._observe(base, first_run, "repo_exploration", "inspecting")
@@ -128,8 +124,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
             self.assertEqual(len(reopened["active_executors"]), 2)
 
     def test_each_limit_keeps_its_own_comparison(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
@@ -141,8 +136,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
 
     def test_the_ledger_bucket_is_not_a_run_id(self) -> None:
         """The projection spans every binding, so it cannot be charged to one run."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = self._bound_run(base, "sess-1")

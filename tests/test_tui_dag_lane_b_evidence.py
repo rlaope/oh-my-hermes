@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 
+from _assertions import assert_contains, assert_excludes
 from _local_package import load_local_package
 
 load_local_package()
@@ -194,19 +195,17 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
                 surface = message if label == "Basic Catalog" else {**message, "version": "9.0"}
                 rendered = _rendered(evidence_lines(surface, fallback, 100, THEME))
                 with self.subTest(path=label):
-                    self.assertIn("Worker lifecycle", rendered)
-                    self.assertIn("sess-1", rendered)
-                    self.assertIn("Attempt 1", rendered)
-                    self.assertIn("Attempt criteria", rendered)
-                    self.assertIn("self-reported attempt prose, not structured receipt proof", rendered)
+                    assert_contains(self, rendered,
+                        "Worker lifecycle", "sess-1", "Attempt 1", "Attempt criteria",
+                        "self-reported attempt prose, not structured receipt proof",
+                    )
                     self.assertIn("c1: met (#tok999)", rendered)
-                    self.assertIn("Structured receipts", rendered)
-                    self.assertIn("Unavailable / Not emitted", rendered)
-                    self.assertIn("Unverified", rendered)
-                    self.assertIn("Diff unavailable · no attempt revision endpoints recorded", rendered)
-                    self.assertIn("Handoff", rendered)
-                    self.assertIn("Node-level mutable handoff (not bound to an attempt; may be from an earlier attempt)", rendered)
-                    self.assertIn("Contract passed", rendered)
+                    assert_contains(self, rendered,
+                        "Structured receipts", "Unavailable / Not emitted", "Unverified",
+                        "Diff unavailable · no attempt revision endpoints recorded", "Handoff",
+                        "Node-level mutable handoff (not bound to an attempt; may be from an earlier attempt)",
+                        "Contract passed",
+                    )
                     self.assertNotIn("example.invalid", rendered)
 
     def test_structured_receipts_stay_unverified_even_with_invented_fields(self) -> None:
@@ -271,8 +270,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             corrupt_text = _rendered(evidence_lines(*evidence(node, corrupt.handoff, step=corrupt), 100, THEME))
             self.assertIn("Attempt unavailable of 2 (malformed latest attempt)", corrupt_text)
             self.assertIn("Not recorded for this attempt", corrupt_text)
-            self.assertNotIn("old111", corrupt_text)
-            self.assertNotIn("c1: met", corrupt_text)
+            assert_excludes(self, corrupt_text, "old111", "c1: met")
 
             # 2. Missing token or invalid boolean attempt number fails closed for criteria.
             for bad_latest in (
@@ -431,8 +429,7 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             )
             _lines, _pos = pager._page(60, 24, DEFAULT_THEME)
             footer_text = _rendered(pager.footer("1-10/20", DEFAULT_THEME))
-            self.assertIn("Esc Back", footer_text)
-            self.assertIn("node evidence", footer_text)
+            assert_contains(self, footer_text, "Esc Back", "node evidence")
 
 
 def _close_history_reader(app) -> None:
@@ -517,12 +514,9 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             app._on_input(Key(ENTER))
             self.assertIsInstance(app.pager, DagPager)
             rows = "\n".join(screen(app))
-            self.assertIn("Evidence · Export API", rows)
-            self.assertIn("Worker lifecycle", rows)
-            self.assertIn("Attempt criteria", rows)
+            assert_contains(self, rows, "Evidence · Export API", "Worker lifecycle", "Attempt criteria")
             self.assertIn("c1: met (#tok1)", rows)
-            self.assertIn("Unavailable / Not emitted", rows)
-            self.assertIn("Exported JSON schema", rows)
+            assert_contains(self, rows, "Unavailable / Not emitted", "Exported JSON schema")
             self.assertEqual(client.calls, [])
             app._on_input(Key(ESCAPE))
             self.assertIsNone(app.pager)
@@ -538,8 +532,7 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             app._on_input(Key(CHAR, "e"))
             self.assertIsInstance(app.pager, DagPager)
             rows = "\n".join(screen(app))
-            self.assertIn("Evidence · Export UI", rows)
-            self.assertIn("UI in progress handoff", rows)
+            assert_contains(self, rows, "Evidence · Export UI", "UI in progress handoff")
             self.assertEqual(client.calls, [])
             app._on_input(Key(CHAR, "q"))
             self.assertIsNone(app.pager)
@@ -606,8 +599,7 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
                 app._take_dag_history()
                 screen(app)
                 rows = "\n".join(press(app, Key(CHAR, "e")))
-                self.assertIn("Evidence · Export API", rows)
-                self.assertIn("Settled /dag handoff", rows)
+                assert_contains(self, rows, "Evidence · Export API", "Settled /dag handoff")
                 self.assertEqual(client.calls, [])
             finally:
                 # `/dag` started the real history reader's thread, which reads this home's state.db. Close it and wait
@@ -648,21 +640,17 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             screen(app)
             self.assertTrue(app._open_dag_evidence("d:r1:api"))
             rows = "\n".join(screen(app))
-            self.assertIn("Old owner r1 handoff", rows)
-            self.assertIn("seg-old", rows)
+            assert_contains(self, rows, "Old owner r1 handoff", "seg-old")
 
             # Background HUD update with same node key under a different owner or run must not replace it.
             with_hud(app, _tree_hud_graph(run_id="r1", owner_session_id="seg-new"), received_at=20.0)
             rows_after_owner = "\n".join(press(app, Key(CHAR, "r")))
-            self.assertIn("Old owner r1 handoff", rows_after_owner)
-            self.assertIn("seg-old", rows_after_owner)
-            self.assertNotIn("DIFFERENT OWNER SECRET", rows_after_owner)
-            self.assertNotIn("seg-new", rows_after_owner)
+            assert_contains(self, rows_after_owner, "Old owner r1 handoff", "seg-old")
+            assert_excludes(self, rows_after_owner, "DIFFERENT OWNER SECRET", "seg-new")
 
             with_hud(app, _tree_hud_graph(run_id="r2", owner_session_id="seg-old"), received_at=30.0)
             rows_after_run = "\n".join(press(app, Key(CHAR, "r")))
-            self.assertIn("Old owner r1 handoff", rows_after_run)
-            self.assertIn("r1", rows_after_run)
+            assert_contains(self, rows_after_run, "Old owner r1 handoff", "r1")
             self.assertEqual(client.calls, [])
 
 

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -44,8 +44,7 @@ class AdapterQualityTests(unittest.TestCase):
             self.assertEqual(observation["overall_evidence_state"], "observed_no_failures")
 
     def test_delivery_requires_matching_prepared_card_and_stales_on_revision_change(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             observation = build_adapter_quality_observation(
                 observation_id="desktop-quality",
                 subject_id="checkout",
@@ -79,8 +78,7 @@ class AdapterQualityTests(unittest.TestCase):
             )
 
     def test_session_control_fails_closed_until_selected_observation_is_current(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             link_adapter_quality_session(paths, session_id="ws-quality", subject_id="checkout", surface_kind="web", source_revision="build-42")
             self.assertEqual(quality_session_control(paths, "ws-quality")["status"], "linked_no_observation")
             observation = write_adapter_quality_observation(paths, build_adapter_quality_observation(observation_id="web-quality", subject_id="checkout", surface_kind="web", adapter_id="hermes-adapter", source_revision="build-42", checks=[], layout_checks=[], metrics=[]))
@@ -92,15 +90,13 @@ class AdapterQualityTests(unittest.TestCase):
             self.assertEqual(quality_session_control(paths, "ws-quality")["status"], "stale")
 
     def test_session_control_rejects_cross_subject_or_surface_observation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             write_adapter_quality_observation(paths, build_adapter_quality_observation(observation_id="orders-quality", subject_id="orders", surface_kind="desktop", adapter_id="hermes-adapter", source_revision="build-42", checks=[], layout_checks=[], metrics=[]))
             link_adapter_quality_session(paths, session_id="ws-quality", subject_id="checkout", surface_kind="web", source_revision="build-42", observation_id="orders-quality")
             self.assertEqual(quality_session_control(paths, "ws-quality")["status"], "stale")
 
     def test_delivery_and_preparation_retries_are_idempotent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             observation = build_adapter_quality_observation(observation_id="web-quality", subject_id="checkout", surface_kind="web", adapter_id="hermes-adapter", source_revision="build-42", checks=[], layout_checks=[], metrics=[])
             card = build_adapter_quality_delivery_card(observation, renderer_target="discord")
             first = prepare_adapter_quality_delivery(paths, session_id="ws-quality", card=card)
@@ -158,8 +154,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
         )
 
     def test_an_unwritable_store_neither_raises_nor_loses_the_delivery(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             preparation = self._prepared(paths)
             # The exact obstruction the review reproduced: the journal
             # directory the store lives in is occupied by a regular file.
@@ -187,8 +182,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
             self.assertEqual(receipts[0]["observed_result"], "succeeded")
 
     def test_a_busy_store_lock_records_the_unminted_effect_instead_of_raising(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             preparation = self._prepared(paths)
             store_path = paths.runtime_external_effect_receipts_path
 
@@ -227,8 +221,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
             self.assertEqual(len(read_external_effect_receipts(paths)), 1)
 
     def test_repeated_reports_of_one_delivery_mint_exactly_one_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             preparation = self._prepared(paths)
 
             for _ in range(4):
@@ -241,8 +234,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
         """A delivery belongs to a session, not to whatever run that session
         happens to be working on, so binding one would be an invented
         relationship. Visibility comes from being listed as run-less."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self._deliver(paths, self._prepared(paths))
 
             self.assertEqual(read_external_effect_receipts(paths)[0]["run_id"], "")

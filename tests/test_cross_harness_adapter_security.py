@@ -14,6 +14,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from src.quality import cross_harness_adapter_io as adapter_io
 from src.quality.cross_harness_adapter_sandbox import ChildContext, ProcessObservation, environment_is_safe, observe_process, preflight, sandbox_command
@@ -80,8 +81,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
     def test_fifo_device_and_socket_artifacts_and_inventory_fail_without_blocking(self) -> None:
         observation = ProcessObservation("exit", 0, True, "0" * 64, 0, "0" * 64, 0, b"", b"", False)
         request = _request(("fake-adapter",))
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             fifo = root / "artifact-fifo"
             os.mkfifo(fifo)
             artifact: list[tuple[object, str]] = []
@@ -111,8 +111,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
                         adapter_io.inventory(inventory_root, set())
 
     def test_atomic_output_rejects_symlinked_ancestors_without_external_write(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             outside = root / "outside"
             outside.mkdir()
             linked = root / "linked"
@@ -167,8 +166,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
     @requires_posix
     def test_sandbox_exec_policy_pins_write_roots_and_can_keep_caller_resolved_paths(self) -> None:
         """Policy text only, so it runs on the Linux job: no macOS job runs the unit tests."""
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             real = root / "real"
             real.mkdir()
             child = ChildContext(real, real, real, real, real, real / "request.json", real / "result.json", "f" * 64)
@@ -201,8 +199,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "sandbox-exec is macOS-only")
     def test_macos_default_process_exec_policy_remains_strict(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             child = ChildContext(
                 root,
                 root / "home",
@@ -280,8 +277,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
         outcome = self._run("credential-read-denied", sandbox=True, environment=(("OMH_READ_PROBE", str(linked)),), read_roots=(allowed,))
         self.assertEqual(outcome.status, "observed_success")
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             request, spec = _spec(root, "passing")
             sensitive_link = root / "sensitive"
             sensitive_link.symlink_to(Path.home() / ".ssh")
@@ -433,8 +429,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
         self.assertNotIn("--tmpfs", command)
 
     def test_ambient_path_bwrap_is_never_executed(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             fake_bin = root / "bin"
             fake_bin.mkdir()
             sentinel = root / "ambient-bwrap-ran"
@@ -455,8 +450,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
             self.assertFalse(sentinel.exists())
 
     def test_writable_temp_self_swapping_bwrap_candidate_is_never_launched(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             sentinel = root / "self-swap-ran"
             fake = root / "bwrap"
             fake.write_text(f"#!/bin/sh\nprintf changed > {fake}\ntouch {sentinel}\n", encoding="utf-8")
@@ -487,8 +481,7 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
 
     @requires_secure_dir_io
     def test_unsafe_read_roots_fail_before_launch(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             request, spec = _spec(root, "passing")
             # `~/.claude/local` is the fanout lane's #1602 shape, kept here to
             # pin that the strict lane still answers it by refusing the launch.

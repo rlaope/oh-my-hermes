@@ -17,7 +17,8 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from _cli_harness import run_cli  # noqa: E402
+from _assertions import assert_contains, assert_fields
+from _cli_harness import cli_homes, run_cli  # noqa: E402
 from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
@@ -129,8 +130,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                 posture = local_runtime.read_local_runtime_posture(self.home)
                 self.assertFalse(posture["active"])
                 self.assertFalse(posture["detected_local"])
-                self.assertEqual(posture["reasons"], [])
-                self.assertEqual(posture["toolset_mode"], "full")
+                assert_fields(self, posture, reasons=[], toolset_mode="full")
                 self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
                 self.assertFalse(is_local_option({"provider": provider, "base_url": base_url}))
         for provider in (f"custom:custom:{provider_id}", f"{provider_id}-extra", "claude-subscription"):
@@ -160,8 +160,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                     posture = local_runtime.read_local_runtime_posture(self.home)
                     self.assertFalse(posture["active"])
                     self.assertFalse(posture["detected_local"])
-                    self.assertEqual(posture["reasons"], [])
-                    self.assertEqual(posture["toolset_mode"], "full")
+                    assert_fields(self, posture, reasons=[], toolset_mode="full")
                     self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
                     self.assertFalse(is_local_option({"provider": provider, "base_url": base_url}))
         for non_proxy in ("custom:custom:antigravity-acp", "antigravity-acp-extra", "antigravity"):
@@ -190,9 +189,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                 posture = local_runtime.read_local_runtime_posture(self.home)
                 self.assertFalse(posture["active"])
                 self.assertFalse(posture["detected_local"])
-                self.assertEqual(posture["reasons"], [])
-                self.assertEqual(posture["toolset_mode"], "full")
-                self.assertEqual(posture["concurrent_slots"], 4)
+                assert_fields(self, posture, reasons=[], toolset_mode="full", concurrent_slots=4)
                 self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
                 self.assertFalse(local_runtime.local_flush_deferred(self.home))
 
@@ -254,8 +251,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
         forced_on = local_runtime.read_local_runtime_posture(self.home)
         self.assertTrue(forced_on["active"])
         self.assertFalse(forced_on["detected_local"])
-        self.assertEqual(forced_on["toolset_mode"], "lean")
-        self.assertEqual(forced_on["concurrent_slots"], 1)
+        assert_fields(self, forced_on, toolset_mode="lean", concurrent_slots=1)
         self.assertFalse(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
 
         # Env beats YAML.
@@ -945,8 +941,7 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             # --dry-run validates without writing.
             dry_code, dry_out, dry_err = run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "hybrid-saver",
                     "--local-model", "qwen4:35b-a3b",
                     "--cloud-model", "claude-opus-5-5",
@@ -959,8 +954,7 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
 
             code, stdout, stderr = run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "hybrid-saver",
                     "--local-model", "qwen4:35b-a3b",
                     "--cloud-model", "claude-opus-5-5",
@@ -976,21 +970,18 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             # Text mode prints the applied line and then the current chain table.
             text_code, text_out, text_err = run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "local-only",
                     "--local-model", "qwen4:35b-a3b",
                 ]
             )
             self.assertEqual(text_code, 0, text_err)
-            self.assertIn("Applied 'local-only' preset", text_out)
-            self.assertIn("Current model chains", text_out)
+            assert_contains(self, text_out, "Applied 'local-only' preset", "Current model chains")
 
             # Non-generative model refused.
             bad_code, _bad_out, _bad_err = run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "local-only",
                     "--local-model", "jev",
                 ]
@@ -1146,8 +1137,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
         first = self._tool("wave4-local", "patch", args, miss, status="error")
         self.assertIsInstance(first, str)
         self.assertTrue(first.startswith(miss))
-        self.assertIn("[OMH local patch recovery]", first)
-        self.assertIn("2|    total = a + b", first)
+        assert_contains(self, first, "[OMH local patch recovery]", "2|    total = a + b")
         self.assertNotIn("read_file(", first)
         second = self._tool("wave4-local", "patch", args, miss, status="error")
         self.assertIn("read_file(", second)
@@ -1250,7 +1240,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
 
         omh_home, hermes_home = self.root / "omh", self.root / "hermes"
         hermes_home.mkdir()
-        argv = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "local-setup", "--dry-run", "--json"]
+        argv = [*cli_homes(omh_home, hermes_home), "local-setup", "--dry-run", "--json"]
         with mock.patch.object(local_setup, "_default_http_get", fake_http):
             code, stdout, stderr = run_cli(argv)
         self.assertEqual(code, 0, stderr)

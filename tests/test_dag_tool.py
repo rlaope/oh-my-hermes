@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 
@@ -457,8 +458,7 @@ class DefineTests(unittest.TestCase):
                 path.write_bytes(damaged)
                 with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
                     result = call(**args)
-                self.assertEqual(result["status"], "refused")
-                self.assertEqual(result["reason"], "dag_store_unreadable")
+                assert_fields(self, result, status="refused", reason="dag_store_unreadable")
                 self.assertFalse(result.get("calls"))
                 self.assertNotIn(str(home.omh), json.dumps(result))
                 for phrase in ("preserve", "restore", "prior work", "fresh run id"):
@@ -499,8 +499,7 @@ class DefineTests(unittest.TestCase):
                 destination = dag_run.record_path(home.omh, session, "feat")
                 with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
                     result = json.loads(dag_tool.omh_dag_handler(args, session_id=session))
-                self.assertEqual(result["status"], "refused")
-                self.assertEqual(result["reason"], "dag_store_unreadable")
+                assert_fields(self, result, status="refused", reason="dag_store_unreadable")
                 make_room.assert_not_called()
                 self.assertEqual(path.read_bytes(), saved)
                 self.assertFalse(destination.exists())
@@ -707,8 +706,7 @@ class DefineTests(unittest.TestCase):
             with patch.object(dag_run, "make_room", restore), patch.object(dag_tool, "_workspace_root") as workspace:
                 result = call(action="define", run="feat", nodes=[node("api")])
             workspace.assert_not_called()
-            self.assertEqual(result["status"], "refused")
-            self.assertEqual(result["reason"], "dag_store_unreadable")
+            assert_fields(self, result, status="refused", reason="dag_store_unreadable")
             self.assertEqual(path.read_bytes(), b"partial")
             self.assertFalse(path.with_suffix("").exists())
 
@@ -724,8 +722,7 @@ class DefineTests(unittest.TestCase):
 
             with patch.object(dag_tool, "_workspace_root", resolve):
                 result = call(action="define", run="feat", nodes=[node("api")])
-            self.assertEqual(result["status"], "refused")
-            self.assertEqual(result["reason"], "run_exists")
+            assert_fields(self, result, status="refused", reason="run_exists")
             self.assertEqual(dag_run.read_run(path), incoming)
             self.assertFalse(path.with_suffix("").exists())
 
@@ -1604,8 +1601,7 @@ class RepairTests(unittest.TestCase):
                 call(action="settle", run="feat", node="fix", outcome="failed")
                 second = call(action="repair", run="feat", node="fix", nodes=[node("retry", scope=("api.py",))])
                 states = {row["id"]: row["state"] for row in second["nodes"]}
-                self.assertEqual(states["fix"], "superseded")
-                self.assertEqual(states["slow"], "running")
+                assert_fields(self, states, fix="superseded", slow="running")
                 handoff(home, "feat", "retry")
                 held = call(action="settle", run="feat", node="retry", outcome="accepted")
                 self.assertEqual(held["state"], "running")
@@ -2073,8 +2069,7 @@ class OneShotBudgetTests(unittest.TestCase):
                 self.assertEqual(result["status"], "ok", result)
                 self.assertNotIn("oneshot", result["slots"])
                 self.assertEqual([item["nodes"] for item in result["calls"]], [["n0", "n1"], ["n2"]])
-                self.assertNotIn("held_for_slots", result)
-                self.assertNotIn("say", result)
+                assert_excludes(self, result, "held_for_slots", "say")
 
 
 class ExtendTests(unittest.TestCase):
@@ -2372,8 +2367,7 @@ class ClosingUsageTests(unittest.TestCase):
             done = self._finish(home, "verify")
             status = call(action="status", run="feat")
         self.assertEqual(first["state"], "running")
-        self.assertNotIn("usage", first)
-        self.assertNotIn("usage_line", first)
+        assert_excludes(self, first, "usage", "usage_line")
         self.assertEqual(done["state"], "done", done)
         self.assertEqual(done["usage"], {"input": 1_500, "cache_read": 10_000, "cache_write": 1_000, "output": 700,
                                          "cost_usd": 0.05, "cost_estimated": True, "children": 2,
@@ -2425,8 +2419,7 @@ class ClosingUsageTests(unittest.TestCase):
             self._finish(home, "api")
             done = self._finish(home, "verify")
         self.assertEqual(done["state"], "done")
-        self.assertNotIn("usage", done)
-        self.assertNotIn("usage_line", done)
+        assert_excludes(self, done, "usage", "usage_line")
 
 
 class LifecycleTests(unittest.TestCase):
@@ -2887,8 +2880,7 @@ class AutoResumeTests(unittest.TestCase):
         self.assertEqual((ready["nodes"][0]["state"], ready["calls"]), ("running", []))
         self.assertEqual(ready["nodes"][0]["waiting_resume"], {"at": 1_900_000_000.0, "attempt": 1})
         self.assertIn("do not dispatch it again", ready["say"])
-        self.assertEqual(refused["status"], "refused")
-        self.assertEqual(refused["reason"], "child_resume_pending")
+        assert_fields(self, refused, status="refused", reason="child_resume_pending")
 
     def test_a_restart_ended_child_hermes_will_resume_is_not_lost_or_offered_again(self) -> None:
         moment = time.time()
@@ -3070,8 +3062,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual({unit["unit_id"]: unit["depends_on"] for unit in contract["units"]},
                          {"api": [], "ui": [], "docs": ["api"]})
         rows = {row["id"]: row["state"] for row in result["nodes"]}
-        self.assertEqual(rows["api"], "handed_out")
-        self.assertEqual(rows["verify"], "waiting")
+        assert_fields(self, rows, api="handed_out", verify="waiting")
 
     def test_a_second_export_in_one_run_keeps_the_first_exports_files(self) -> None:
         # api goes first; ui waits on a native node, so it goes in a second export once that node passed. The first

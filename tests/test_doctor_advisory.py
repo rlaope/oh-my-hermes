@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_root
 import argparse
 import io
 import json
@@ -9,7 +11,6 @@ import dataclasses
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import mock
 
 from omh.maintenance import advisory
@@ -298,8 +299,7 @@ class OrphanedProjectScopeStoreTests(unittest.TestCase):
             self.assertEqual(check_orphaned_project_scope_store(cwd=nested).status, "ok")
 
     def test_outside_a_repository_there_is_nothing_to_orphan(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            plain = Path(tmp).resolve()
+        with temporary_root(resolve=True) as plain:
             with mock.patch("omh.maintenance.advisory.find_project_root", return_value=None):
                 self.assertEqual(check_orphaned_project_scope_store(cwd=plain).status, "ok")
 
@@ -397,9 +397,7 @@ class GoldenStringTests(unittest.TestCase):
 
     def test_verified_commands_present(self) -> None:
         text = self._all_remediation()
-        self.assertIn("hermes skills config", text)
-        self.assertIn("hermes skills opt-out", text)
-        self.assertIn("threshold_pct 10", text)
+        assert_contains(self, text, "hermes skills config", "hermes skills opt-out", "threshold_pct 10")
 
     def test_forbidden_disable_command_absent(self) -> None:
         report = run_config_advisories(Path(tempfile.mkdtemp()))
@@ -528,8 +526,7 @@ class WorkflowEngineReachTests(unittest.TestCase):
         self.assertEqual(reachable, [])
 
     def test_a_core_install_is_told_what_it_cannot_reach_and_which_command_adds_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="core")
 
             entry = self._entry(paths)
@@ -545,8 +542,7 @@ class WorkflowEngineReachTests(unittest.TestCase):
             self.assertEqual(self._entry(paths).observed, entry.observed)
 
     def test_a_full_install_is_not_told_to_run_full(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
 
             entry = self._entry(paths)
@@ -560,8 +556,7 @@ class WorkflowEngineReachTests(unittest.TestCase):
         real `retained_exception` state -- installs never delete -- and it has
         every engine, so there is nothing to say.
         """
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
             manifest = read_manifest(paths.manifest_path)
             manifest["skill_profile"] = "core"
@@ -573,8 +568,7 @@ class WorkflowEngineReachTests(unittest.TestCase):
 
     def test_an_engine_present_on_a_core_install_is_not_named(self) -> None:
         """The per-engine half: `ultrawork` is the engine the reports named."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="core")
             present = next(
                 engine for engine in self._engines() if str(engine["canonical"]) == "ultrawork"
@@ -593,8 +587,7 @@ class WorkflowEngineReachTests(unittest.TestCase):
                 self.assertIn(str(engine["display_name"]), entry.observed)
 
     def test_a_home_with_no_install_is_unobserved_rather_than_advice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             self.assertEqual(self._entry(paths).status, "unobserved")
 
 
@@ -683,8 +676,7 @@ class ExitCodeParityTests(unittest.TestCase):
         with redirect_stdout(buffer):
             setup_commands.cmd_doctor(args)
         output = buffer.getvalue()
-        self.assertIn("Advice", output)
-        self.assertIn("auxiliary_routing_unset", output)
+        assert_contains(self, output, "Advice", "auxiliary_routing_unset")
 
 
 class PlacementTests(unittest.TestCase):
@@ -706,8 +698,7 @@ class RegistrationThroughCurrentPointerTests(unittest.TestCase):
     def test_doctor_accepts_a_pack_registered_under_the_current_pointer(self) -> None:
         # The staged-update layout: config.yaml names `current/skills`, the
         # command running doctor resolves its own generation.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             generation = root / "generations" / "g1"
             (generation / "skills").mkdir(parents=True)
             os.symlink(generation, root / "current", target_is_directory=True)
@@ -826,11 +817,9 @@ class LoopExposureAdvisoryTests(unittest.TestCase):
         paths = resolve_paths(root / ".omh", hermes_home)
         checks = run_doctor(paths)
         names = {check.name for check in checks}
-        self.assertNotIn("turn_budget_loop_exposure", names)
-        self.assertNotIn("loop_hard_stop_disabled", names)
+        assert_excludes(self, names, "turn_budget_loop_exposure", "loop_hard_stop_disabled")
         statuses = {entry.check_id: entry.status for entry in run_doctor_advisories(paths).entries}
-        self.assertEqual(statuses["turn_budget_loop_exposure"], "advice")
-        self.assertEqual(statuses["loop_hard_stop_disabled"], "advice")
+        assert_fields(self, statuses, turn_budget_loop_exposure="advice", loop_hard_stop_disabled="advice")
         self.assertEqual(doctor_ok(checks), all(check.ok for check in checks))
 
     def test_both_advisories_are_read_only_and_change_no_file(self) -> None:

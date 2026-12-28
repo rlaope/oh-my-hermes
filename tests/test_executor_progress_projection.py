@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -35,8 +35,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
         self.assertEqual(_ROUTING_CATEGORIES, frozenset(MODEL_CATEGORIES))
 
     def test_codex_summary_projects_testing_progress_without_raw_jsonl(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             binding = write_progress_binding(
                 paths,
                 build_progress_binding(
@@ -68,12 +67,10 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             self.assertEqual(observed["event"]["event_type"], "tests_started")
             rendered = json.dumps(projection)
             self.assertIn("tests_started", rendered)
-            self.assertNotIn("private reasoning", rendered)
-            self.assertNotIn("codex-session.jsonl", rendered)
+            assert_excludes(self, rendered, "private reasoning", "codex-session.jsonl")
 
     def test_stale_projection_is_separate_from_active_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             binding = write_progress_binding(
                 paths,
                 build_progress_binding(
@@ -100,8 +97,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             self.assertEqual(projection["stale_executors"][0]["state"], "stale")
 
     def test_plugin_runtime_reader_projects_persisted_progress_without_live_polling(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             binding = write_progress_binding(
                 paths,
@@ -132,12 +128,10 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             )
             closed = read_omh_status(paths.omh_home)
 
-            self.assertEqual(closed["active_executors"], [])
-            self.assertEqual(closed["stale_executors"], [])
+            assert_fields(self, closed, active_executors=[], stale_executors=[])
 
     def test_binding_without_progress_event_does_not_project_as_active_executor(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             write_progress_binding(
                 paths,
@@ -153,12 +147,8 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             cli_projection = project_active_executor_status(paths, now="2026-06-24T00:01:00Z")
             plugin_status = read_omh_status(paths.omh_home)
 
-            self.assertEqual(cli_projection["active_executors"], [])
-            self.assertEqual(cli_projection["stale_executors"], [])
-            self.assertEqual(cli_projection["latest_progress_events"], [])
-            self.assertEqual(plugin_status["active_executors"], [])
-            self.assertEqual(plugin_status["stale_executors"], [])
-            self.assertEqual(plugin_status["latest_progress_events"], [])
+            assert_fields(self, cli_projection, active_executors=[], stale_executors=[], latest_progress_events=[])
+            assert_fields(self, plugin_status, active_executors=[], stale_executors=[], latest_progress_events=[])
 
     def test_binding_delivery_source_is_projected_onto_the_active_executor_row(self) -> None:
         """`omh coding fanout dispatch` opens its binding with
@@ -166,8 +156,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
         already carries); the HUD reader keys off the projected `source` to
         label a fanout unit's row `(<executor>/maestro)` instead of rendering
         it like a Hermes-native delegate_task child."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             binding = write_progress_binding(
                 paths,
@@ -188,8 +177,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             self.assertEqual(projection["active_executors"][0]["source"], "fanout_dispatch")
 
     def test_binding_without_a_delivery_source_projects_no_source_key(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             binding = write_progress_binding(
                 paths,
@@ -209,8 +197,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             self.assertNotIn("source", projection["active_executors"][0])
 
     def test_worktree_branch_only_bindings_project_as_separate_instances(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_one = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             run_two = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             shared = {"worktree": "/tmp/omh-worktree", "branch": "feature/live-progress"}
@@ -251,8 +238,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
                 self.assertEqual(row["linked_bindings"], [])
 
     def test_plugin_reader_drops_invalid_progress_event_payloads(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             binding = write_progress_binding(
                 paths,
@@ -286,14 +272,11 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             status = read_omh_status(paths.omh_home)
             rendered = json.dumps(status)
 
-            self.assertEqual(status["active_executors"], [])
-            self.assertEqual(status["latest_progress_events"], [])
-            self.assertNotIn("secret raw executor output", rendered)
-            self.assertNotIn("unsafe progress summary", rendered)
+            assert_fields(self, status, active_executors=[], latest_progress_events=[])
+            assert_excludes(self, rendered, "secret raw executor output", "unsafe progress summary")
 
     def test_plugin_reader_drops_invalid_progress_binding_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             binding = write_progress_binding(
                 paths,
@@ -322,14 +305,11 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             status = read_omh_status(paths.omh_home)
             rendered = json.dumps(status)
 
-            self.assertEqual(status["active_executors"], [])
-            self.assertEqual(status["latest_progress_events"], [])
-            self.assertNotIn("secret raw binding output", rendered)
-            self.assertNotIn("secret correlation root", rendered)
+            assert_fields(self, status, active_executors=[], latest_progress_events=[])
+            assert_excludes(self, rendered, "secret raw binding output", "secret correlation root")
 
     def test_cross_surface_projection_agrees_for_active_and_terminal_run_progress(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             binding = write_progress_binding(
                 paths,
@@ -367,8 +347,6 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
             shown_closed = show_run(paths, run["run_id"])
             plugin_closed = read_omh_status(paths.omh_home)
 
-            self.assertEqual(cli_closed["active_executors"], [])
-            self.assertEqual(cli_closed["stale_executors"], [])
+            assert_fields(self, cli_closed, active_executors=[], stale_executors=[])
             self.assertEqual(shown_closed["executor_progress"]["state"], "closed")
-            self.assertEqual(plugin_closed["active_executors"], [])
-            self.assertEqual(plugin_closed["stale_executors"], [])
+            assert_fields(self, plugin_closed, active_executors=[], stale_executors=[])

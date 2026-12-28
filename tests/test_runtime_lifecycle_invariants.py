@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -28,8 +27,7 @@ from omh.wrapper_sessions import (
 
 class RuntimeLifecycleInvariantTests(unittest.TestCase):
     def test_local_workflow_metadata_never_proves_execution(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             snapshot = build_executor_capability_snapshot(
                 executor="codex",
                 capabilities={
@@ -70,8 +68,7 @@ class RuntimeLifecycleInvariantTests(unittest.TestCase):
             self.assertTrue(validate_runtime(paths, run_id)["ok"])
 
     def test_local_workflow_wrong_lane_profile_and_replay_are_safe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "$ultrawork complete the goal"
             started = create_or_resume_wrapper_session(paths, message, source="slack")
             session_id = str(started["session"]["session_id"])
@@ -103,8 +100,7 @@ class RuntimeLifecycleInvariantTests(unittest.TestCase):
             self.assertEqual(replay["current_run_id"], "")
 
     def test_codex_session_link_preserves_prepared_not_observed_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "risky refactor with private-token-123"
             started = create_or_resume_wrapper_session(paths, message, source="discord")
             session_id = str(started["session"]["session_id"])
@@ -142,8 +138,7 @@ class RuntimeLifecycleInvariantTests(unittest.TestCase):
             self.assertIn("linked run must preserve prepared_not_observed boundary", json.dumps(validation))
 
     def test_prompt_only_and_runtime_handoff_paths_do_not_create_lifecycle_runs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             prompt_only = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             prompt_only_id = str(prompt_only["session"]["session_id"])
@@ -170,8 +165,7 @@ class RuntimeLifecycleInvariantTests(unittest.TestCase):
             self.assertEqual(validate_runtime(paths)["runs"], [])
 
     def test_legacy_prompt_and_runtime_handoffs_without_local_capability_strategy_validate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             prompt_only = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             prompt_only_id = str(prompt_only["session"]["session_id"])
@@ -199,8 +193,7 @@ class RuntimeLifecycleInvariantTests(unittest.TestCase):
             self.assertEqual(validation["runs"], [])
 
     def test_runtime_completion_claim_waits_for_dispatch_result_and_verification(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "safely add a feature to this repo"
             started = create_or_resume_wrapper_session(paths, message, source="discord")
             session_id = str(started["session"]["session_id"])

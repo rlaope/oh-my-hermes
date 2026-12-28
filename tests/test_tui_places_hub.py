@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 from dataclasses import replace
 from pathlib import Path
 import unittest
@@ -49,16 +50,12 @@ class PlacesHubTests(unittest.TestCase):
         for label in ("[1] Inbox", "[2] Signals", "[3] Artifacts", "[4] Board", "[5] Bots"):
             self.assertIn(label, compact)
         self.assertIn("◆ Morning report", compact)
-        self.assertNotIn("Run preview", compact)
-        self.assertNotIn("│", compact)
+        assert_excludes(self, compact, "Run preview", "│")
         hub.handle_key(Key(ENTER), 24)
         self.assertIn("Run preview", draw(hub))
         self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
         split = draw(hub, 120, 40)
-        self.assertIn("│", split)
-        self.assertIn("◆ Morning report", split)
-        self.assertIn("Run preview", split)
-        self.assertIn("q close · 1–5", split)
+        assert_contains(self, split, "│", "◆ Morning report", "Run preview", "q close · 1–5")
         self.assertEqual(hub.selected_id, RUN.id)
         tiny = draw(hub, 39, 9)
         self.assertIn(SIZE_NOTICE, tiny)
@@ -78,9 +75,7 @@ class PlacesHubTests(unittest.TestCase):
             with self.subTest(cols=cols):
                 hub.invalidate()
                 frame = hub.frame(cols, rows, DEFAULT_THEME)
-                self.assertIn("你好👩‍💻", frame)
-                self.assertIn("MEDIA:/tmp/report.png", frame)
-                self.assertIn("<script>not executed</script>", frame)
+                assert_contains(self, frame, "你好👩‍💻", "MEDIA:/tmp/report.png", "<script>not executed</script>")
                 for bad in ("\x1b_G", "\x1b]8;", "kitty-secret", "osc-secret", "\x00", "\u202e", "[45m"):
                     self.assertNotIn(bad, frame)
 
@@ -93,8 +88,7 @@ class PlacesHubTests(unittest.TestCase):
             with self.subTest(env=env), patch.dict("os.environ", env):
                 self.assertEqual(draw(hub, 120, 40, theme), base)
                 self.assertEqual(hub.frame(120, 40, theme), "")
-        self.assertIn("◆", base)
-        self.assertIn("○", base)
+        assert_contains(self, base, "◆", "○")
 
     def test_refresh_preserves_stable_selection_and_visible_list_anchor(self) -> None:
         rows = tuple(replace(RUN, id=str(n), job_name=f"item-{n:02}") for n in range(50))
@@ -236,8 +230,7 @@ class PlacesHubTests(unittest.TestCase):
         signals = SignalsProjection(executions=(clean_exec,), suggestions=(sug,), source_states=(OK,))
         hub.take(snapshot("signals", signals=signals, initiatives=(card,)))
         rendered = draw(hub)
-        self.assertIn("Pending suggestion: Weekly digest", rendered)
-        self.assertIn("d/u dismiss/mute", rendered)
+        assert_contains(self, rendered, "Pending suggestion: Weekly digest", "d/u dismiss/mute")
         for key in ("d", "u"):
             for cancel in (lambda: hub.handle_key(Key(ESCAPE), 24),
                            lambda: hub.handle_key(Key("focus-out"), 24),
@@ -282,8 +275,7 @@ class PlacesHubTests(unittest.TestCase):
         hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card(2), card(1))))
         shown = draw(hub)
         self.assertEqual(shown.count("Muted"), 1)
-        self.assertIn("Muted: 야간 백업 실패 2", shown)
-        self.assertIn("u unmute", shown)
+        assert_contains(self, shown, "Muted: 야간 백업 실패 2", "u unmute")
         self.assertNotIn("dismiss", shown)
         press(hub, "u")
         self.assertEqual(asked, [("u", card(2))])
@@ -298,8 +290,7 @@ class PlacesHubTests(unittest.TestCase):
         shown = draw(hub, 120, 40)
         self.assertIn("! default  gateway not running", shown)
         self.assertIn("its record still says running (pid 4242 is gone)", " ".join(shown.replace("│", " ").split()))
-        self.assertIn("· work  gateway running", shown)
-        self.assertIn("· side  no gateway record", shown)
+        assert_contains(self, shown, "· work  gateway running", "· side  no gateway record")
         press(hub, "j")
         self.assertIn("pid 77 · 2 sessions active in 24 h · glm-5", draw(hub, 120, 40))
         # Served by the default home's live gateway, as the bot board says it.

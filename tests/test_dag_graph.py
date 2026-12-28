@@ -15,6 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -75,8 +76,7 @@ class GraphTests(unittest.TestCase):
             now = time.time()
             started(home, "api", now=now)
             graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 1)
-        self.assertEqual(graph["status"], "active")
-        self.assertEqual(graph["name"], "export feature")
+        assert_fields(self, graph, status="active", name="export feature")
         self.assertTrue(graph["dag_open"])
         by_id = {node["id"]: node for node in graph["nodes"]}
         self.assertEqual(set(by_id), {"root", "d:export:api", "d:export:ui", "d:export:verify"})
@@ -284,8 +284,7 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(next(row for row in rows if "Export API" in row).endswith("accepted 1h 02m"), rows)
         # Where the statuses leave room it goes back to the nested titles: at 120 they are whole.
         wide = "\n".join(render_delegation_view(late, width=120, layout="tree").text_lines())
-        self.assertIn("Fix the button, with its hotkey ", wide)
-        self.assertIn("Add CSV export ", wide)
+        assert_contains(self, wide, "Fix the button, with its hotkey ", "Add CSV export ")
 
     def test_a_compacted_parent_still_finds_its_run(self) -> None:
         with homes() as home:
@@ -440,8 +439,7 @@ class GraphTests(unittest.TestCase):
                     ["--omh-home", str(home.omh), "--hermes-home", str(home.hermes), "hud", "--graph"],
                     output_json=False)
         self.assertEqual(code, 0, stderr)
-        self.assertIn("\nexport feature · ", stdout)
-        self.assertIn("Export API", stdout)
+        assert_contains(self, stdout, "\nexport feature · ", "Export API")
 
 
 class MessengerTests(unittest.TestCase):
@@ -480,8 +478,7 @@ class MessengerTests(unittest.TestCase):
                                        "+1 added (repair: Fix the red test)"), third)
         self.assertEqual([c["nodes"] for c in rerun["calls"]], [["verify"]])
         self.assertTrue(fourth.endswith("🟣 DAG export feature · 3/4 done · 0 running"), fourth)
-        self.assertIn("🟣 DAG · export feature · ended", fifth)
-        self.assertIn("4 tasks · 4 done", fifth)
+        assert_contains(self, fifth, "🟣 DAG · export feature · ended", "4 tasks · 4 done")
         self.assertIsNone(sixth)
 
     def test_a_separate_agent_never_counts_towards_the_dag_or_delays_its_end(self) -> None:
@@ -514,13 +511,11 @@ class MessengerTests(unittest.TestCase):
                     write_handoff(home, node)
                     call(action="settle", run="export", node=node, outcome="accepted")
                 ended = reply("Export is ready.", turn="t4", platform=platform)
-                self.assertIn("🟣 DAG · export feature · ended", ended)
-                self.assertIn("3 tasks · 3 done", ended)
+                assert_contains(self, ended, "🟣 DAG · export feature · ended", "3 tasks · 3 done")
                 self.assertNotIn("Fix a typo", ended)
                 stop(home, "child-free", now=now + 3)
                 later = reply("Typo fixed.", turn="t5", platform=platform)
-                self.assertIn("🔵 Agents · ended", later)
-                self.assertIn("1 task · 1 done", later)
+                assert_contains(self, later, "🔵 Agents · ended", "1 task · 1 done")
                 self.assertNotIn("DAG", later)
                 self.assertIsNone(reply("All done.", turn="t6", platform=platform))
 
@@ -576,8 +571,7 @@ class MessengerTests(unittest.TestCase):
             dag_pause.resume_run(home.omh, home.hermes, PARENT, "export", now=now + 2)
             resumed = reply("Resuming.", turn="t4")
             self.assertIn("🟣 DAG export feature · 0/3 done · 0 running", resumed)
-            self.assertNotIn("paused", resumed)
-            self.assertNotIn("tasks", resumed)
+            assert_excludes(self, resumed, "paused", "tasks")
 
     def test_a_reply_that_only_mentions_the_run_still_gets_its_count_line(self) -> None:
         with homes() as home:
@@ -732,8 +726,7 @@ class MessengerTests(unittest.TestCase):
         self.assertEqual(status, "🟣 DAG export feature · 3/4 done · 0 running · +1 added (extend: Add CSV export)")
         self.assertTrue(reopened.endswith(status), reopened)
         self.assertNotIn("```", reopened)  # no second start block
-        self.assertIn("🟣 DAG · export feature · ended", closing)
-        self.assertIn("4 tasks · 4 done", closing)
+        assert_contains(self, closing, "🟣 DAG · export feature · ended", "4 tasks · 4 done")
 
     def test_a_runs_posts_are_the_same_with_and_without_token_counts(self) -> None:
         # Messengers do not change: a growing count on the children's rows leaves every post byte-identical.

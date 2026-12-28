@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import re
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -102,8 +102,7 @@ class DriftReportTests(unittest.TestCase):
         invalidated counts, a budget, and generated docs at once and the suite
         revealed them a few at a time across twelve cycles.
         """
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "docs").mkdir()
             (root / "docs" / "STALE.md").write_text("old", encoding="utf-8")
 
@@ -165,8 +164,7 @@ class DriftReportTests(unittest.TestCase):
         self.assertIn("tap_skills", drift_report()["checked"])
 
     def test_stale_generated_skill_files_are_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             payload = drift_report(repo_root=root, counts=(), budgets=(), artifacts=())
             reported = {item["name"] for item in payload["drift"]}
             self.assertIn("tap_skills", reported, "an empty skills/ tree must count as drift")
@@ -180,9 +178,7 @@ class DriftReportTests(unittest.TestCase):
         )
         item = payload["drift"][0]
         assert item["kind"] == "count"
-        self.assertEqual(item["kind"], "count")
-        self.assertEqual(item["expected"], 59)
-        self.assertEqual(item["live"], 60)
+        assert_fields(self, item, kind="count", expected=59, live=60)
         self.assertIn("tests/test_drift_registry.py", item["sites"])
         self.assertIn("59", item["fix"])
         self.assertIn("60", item["fix"])
@@ -204,13 +200,11 @@ class DriftReportTests(unittest.TestCase):
         )
         item = payload["drift"][0]
         assert item["kind"] == "budget"
-        self.assertEqual(item["kind"], "budget")
-        self.assertEqual(item["over_by"], 305)
+        assert_fields(self, item, kind="budget", over_by=305)
         self.assertIn("305", item["fix"])
 
     def test_generated_drift_carries_the_regenerate_command(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "docs").mkdir()
             (root / "docs" / "ROLES.md").write_text("stale", encoding="utf-8")
             payload = drift_report(
@@ -240,8 +234,7 @@ class DriftReportTests(unittest.TestCase):
             include_tap_skills=False,
         )
         text = format_drift_report(payload)
-        self.assertIn("a_count", text)
-        self.assertIn("b_count", text)
+        assert_contains(self, text, "a_count", "b_count")
         self.assertEqual(text.count("fix:"), 2)
 
     def test_the_clean_format_says_how_much_was_checked(self) -> None:

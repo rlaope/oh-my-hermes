@@ -24,10 +24,11 @@ import dataclasses
 import inspect
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -142,8 +143,7 @@ class BudgetedProjectionTests(unittest.TestCase):
         dropped = set(roomy.included_capabilities()) - set(tight.included_capabilities())
         self.assertEqual(set(drop["dropped_capabilities"]), dropped)
         self.assertEqual(drop["dropped_count"], len(dropped))
-        self.assertEqual(drop["remaining_bytes"], 3_000)
-        self.assertEqual(drop["budget_bytes"], 200_000)
+        assert_fields(self, drop, remaining_bytes=3_000, budget_bytes=200_000)
 
         budget_exclusions = {
             entry["capability"]
@@ -167,8 +167,7 @@ class BudgetedProjectionTests(unittest.TestCase):
         self.assertEqual(set(drop["dropped_capabilities"]), set(roomy.included_capabilities()))
         self.assertEqual(drop["dropped_count"], len(roomy.included_capabilities()))
         self.assertGreater(drop["projected_bytes"], drop["remaining_bytes"])
-        self.assertEqual(drop["remaining_bytes"], 10)
-        self.assertEqual(drop["budget_bytes"], 200_000)
+        assert_fields(self, drop, remaining_bytes=10, budget_bytes=200_000)
         self.assertIn("nothing was silently withheld", payload["claim_boundary"])
         self.assertEqual(
             {entry["reason_code"] for entry in payload["exclusions"]},
@@ -182,10 +181,9 @@ class BudgetedProjectionTests(unittest.TestCase):
         self.assertEqual(starved.to_dict()["authority"]["digest"], authority.digest)
 
     def test_the_cli_spends_the_task_budget_through_the_shared_ledger(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli([*base, "capabilities", "project", CODING_REQUEST, "--task-id", "task-a"])
 
@@ -201,10 +199,9 @@ class BudgetedProjectionTests(unittest.TestCase):
             self.assertEqual(run_context_budget(paths, "task-b")["emitted_bytes"], 0)
 
     def test_an_exhausted_task_budget_degrades_the_cli_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             record_context_emission(
                 paths,
                 "task-a",
@@ -322,9 +319,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
 
         self.assertEqual(attribute_writes, set())
         # The two documented escape hatches out of a frozen dataclass.
-        self.assertNotIn("object.__setattr__", source)
-        self.assertNotIn("dataclasses.replace", source)
-        self.assertNotIn("__dict__", source)
+        assert_excludes(self, source, "object.__setattr__", "dataclasses.replace", "__dict__")
 
     def test_no_other_module_constructs_a_grant(self) -> None:
         src_root = PROJECTION_SOURCE.parents[1]
@@ -353,9 +348,8 @@ class ApprovedAuthorityTests(unittest.TestCase):
         self.assertNotIn("granted", json.dumps(changed))
 
     def test_the_cli_refuses_a_projection_whose_grant_no_longer_matches(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, _ = run_cli(
                 [*base, "capabilities", "project", CODING_REQUEST, "--authority-digest", "stale-digest"]
@@ -536,9 +530,8 @@ class ExpansionGuardTests(unittest.TestCase):
         self.assertIn("outside the approved authority", str(caught.exception))
 
     def test_the_cli_expands_only_on_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             _status, stdout, _ = run_cli([*base, "capabilities", "project", CODING_REQUEST])
             target = json.loads(stdout)["included"][0]["capability"]
 
@@ -564,8 +557,7 @@ class ProjectionSurfaceTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(after["schema_version"], "omh_capability_summary/v1")
         self.assertEqual(after["determinism"], "static_projection_no_runtime_clock")
-        self.assertNotIn("projection", after)
-        self.assertNotIn("included", after)
+        assert_excludes(self, after, "projection", "included")
 
     def test_the_same_request_projects_byte_identically(self) -> None:
         first = project_capabilities(CODING_REQUEST, authority=_full_authority(), budget=_budget(200_000))
@@ -588,9 +580,8 @@ class ProjectionSurfaceTests(unittest.TestCase):
             project_capabilities(CODING_REQUEST, authority=_full_authority(), budget=_budget(200_000), limit=0)
 
     def test_the_cli_defaults_to_plain_text_and_opts_into_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             _status, text, _ = run_cli([*base, "capabilities", "project", CODING_REQUEST], output_json=False)
             _status, machine, _ = run_cli(
@@ -598,8 +589,7 @@ class ProjectionSurfaceTests(unittest.TestCase):
             )
 
             self.assertTrue(text.startswith("OMH capability projection for task "))
-            self.assertIn("Expansion is explicit", text)
-            self.assertIn("Excluded", text)
+            assert_contains(self, text, "Expansion is explicit", "Excluded")
             self.assertEqual(
                 json.loads(machine)["schema_version"], CAPABILITY_PROJECTION_SCHEMA_VERSION
             )

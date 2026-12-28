@@ -18,6 +18,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
 load_local_package()
@@ -147,11 +150,10 @@ class NormalizationRecordShapeTests(unittest.TestCase):
         )
 
         self.assertEqual(record["schema_version"], OWNER_PROGRESS_NORMALIZATION_SCHEMA_VERSION)
-        self.assertEqual(record["source_event"], "targeted_tests_passed")
-        self.assertEqual(record["source_version"], "codex_progress_summary/v1")
-        self.assertEqual(record["correlation"], "codex_session:sess-1")
-        self.assertEqual(record["normalized_event"], "tests_passed")
-        self.assertEqual(record["mapping_confidence"], "lossy")
+        assert_fields(self, record,
+            source_event="targeted_tests_passed", source_version="codex_progress_summary/v1",
+            correlation="codex_session:sess-1", normalized_event="tests_passed", mapping_confidence="lossy",
+        )
         self.assertEqual(record["claim_boundary"], OWNER_PROGRESS_NORMALIZATION_CLAIM_BOUNDARY)
         self.assertIn("not result", record["claim_boundary"])
 
@@ -268,8 +270,7 @@ class DeterministicOwnerFixtureTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(set(records)), 1)
         record = normalize_owner_progress_event(PI_DISTRIBUTION_HOST, "workflow_completed")
-        self.assertEqual(record["owner"], "pi-family-runtime")
-        self.assertEqual(record["normalized_event"], "executor_completed")
+        assert_fields(self, record, owner="pi-family-runtime", normalized_event="executor_completed")
 
     def test_progress_lane_profile_spellings_fold_onto_their_owner(self) -> None:
         for spelling, owner in (
@@ -413,22 +414,16 @@ class UnmappedStaysVisibleTests(unittest.TestCase):
 
     def test_collapse_site_status_board_keeps_the_downgrade_and_the_word(self) -> None:
         """status_board.normalize_status kept the safe downgrade, lost the word."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             fanout_dir = paths.fanout_contracts_dir / _FANOUT_ID
             fanout_dir.mkdir(parents=True, exist_ok=True)
-            (fanout_dir / "dispatch_summary.json").write_text(
-                json.dumps(
-                    {
-                        "fanout_id": _FANOUT_ID,
-                        "units": [
-                            {"unit_id": "u-odd", "owner": "codex", "status": "quiesced"},
-                            {"unit_id": "u-known", "owner": "codex", "status": "completed"},
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(fanout_dir / "dispatch_summary.json", {
+                "fanout_id": _FANOUT_ID,
+                "units": [
+                    {"unit_id": "u-odd", "owner": "codex", "status": "quiesced"},
+                    {"unit_id": "u-known", "owner": "codex", "status": "completed"},
+                ],
+            })
             with patch.object(status_board, "read_inflight_markers", return_value=[]):
                 payload = build_status_board(paths, now=_NOW)
 
@@ -800,8 +795,7 @@ class CallerReportedNarrationCannotCorroborateItselfTests(unittest.TestCase):
                                 "latest_progress_event": {"event_type": source_event},
                             },
                         )
-                        self.assertNotIn("progress_status", signal)
-                        self.assertNotIn("progress_summary_source", signal)
+                        assert_excludes(self, signal, "progress_status", "progress_summary_source")
                     else:
                         signal = self._caller_reported_signal(owner, status=status, source_event=source_event)
                         self.assertEqual(signal["progress_summary_source"], CALLER_REPORTED_SUMMARY)
@@ -1135,8 +1129,7 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
         )
         record = progress_event_normalization(event)
         self.assertEqual(event["event_type"], UNMAPPED_NORMALIZED_EVENT)
-        self.assertEqual(record["source_event"], "vibes_checked")
-        self.assertEqual(record["mapping_note"], "source_event_not_in_owner_dialect")
+        assert_fields(self, record, source_event="vibes_checked", mapping_note="source_event_not_in_owner_dialect")
 
     def test_the_projection_keeps_the_refusal_after_a_round_trip(self) -> None:
         from omh.executor_progress import (
@@ -1145,8 +1138,7 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
             write_progress_binding,
         )
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             binding = build_progress_binding(
                 target_type="run",
                 target_id="run-813-projection",
@@ -1294,8 +1286,7 @@ class OwnerEvidenceCeilingTests(unittest.TestCase):
         for owner in ("codex", "claude-code", "hermes"):
             with self.subTest(owner=owner):
                 record = normalize_owner_progress_event(owner, "full_tests_passed")
-                self.assertEqual(record["normalized_event"], "tests_passed")
-                self.assertEqual(record["normalized_evidence_tier"], "verified")
+                assert_fields(self, record, normalized_event="tests_passed", normalized_evidence_tier="verified")
 
     def test_an_pi_family_verification_word_never_becomes_a_verified_lane_event(self) -> None:
         signal = build_safe_progress_signal(
@@ -1387,8 +1378,7 @@ class SilentLossTests(unittest.TestCase):
             status="cancelled",
             severity="catastrophic",
         )
-        self.assertEqual(event["status"], "observed")
-        self.assertEqual(event["severity"], "info")
+        assert_fields(self, event, status="observed", severity="info")
         self.assertEqual(event["omitted"]["unmapped_source_status"], "cancelled")
         self.assertEqual(event["omitted"]["unmapped_source_severity"], "catastrophic")
         self.assertNotIn("unmapped_source_event", event["omitted"])
@@ -1418,8 +1408,7 @@ class SilentLossTests(unittest.TestCase):
     def test_the_owner_less_resolver_cannot_buy_a_verification_claim(self) -> None:
         record = normalize_shared_progress_event("full_tests_passed")
         self.assertEqual(record["normalized_event"], UNMAPPED_NORMALIZED_EVENT)
-        self.assertEqual(record["mapping_note"], "owner_stream_cannot_carry_the_source_evidence_tier")
-        self.assertEqual(record["owner"], "")
+        assert_fields(self, record, mapping_note="owner_stream_cannot_carry_the_source_evidence_tier", owner="")
         self.assertFalse(record["owner_supported"])
 
     def test_serializing_one_signal_twice_is_byte_identical(self) -> None:
@@ -1514,8 +1503,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
             write_progress_binding,
         )
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             binding = build_progress_binding(
                 target_type="run",
                 target_id="run-836-projection",
@@ -1554,8 +1542,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
             write_progress_binding,
         )
 
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             binding = build_progress_binding(
                 target_type="run",
                 target_id="run-836-mapped",

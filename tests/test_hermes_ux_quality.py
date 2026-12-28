@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.quality.hermes_ux_quality import build_hermes_ux_quality_demo, hermes_ux_quality_errors
 from omh.quality.routing_precision import build_routing_precision_demo
@@ -12,10 +13,9 @@ class HermesUxQualityTests(unittest.TestCase):
     def test_hermes_ux_quality_rolls_up_user_visible_contracts(self) -> None:
         payload = build_hermes_ux_quality_demo(source="discord")
 
-        self.assertEqual(payload["schema_version"], "hermes_ux_quality/v1")
-        self.assertEqual(payload["source"], "discord")
-        self.assertEqual(payload["status"], "passed")
-        self.assertEqual(payload["score"], 100)
+        assert_fields(self, payload,
+            schema_version="hermes_ux_quality/v1", source="discord", status="passed", score=100,
+        )
         self.assertEqual(payload["summary"]["gate_count"], 9)
         self.assertEqual(payload["summary"]["passing_gate_count"], 9)
         self.assertEqual(payload["summary"]["grounded_score_scenarios"], 50)
@@ -104,24 +104,18 @@ class HermesUxQualityTests(unittest.TestCase):
 
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
-        self.assertIn("OMH Hermes UX quality", stdout)
-        self.assertIn("Status: passed (100/100)", stdout)
-        self.assertIn("Gates: 9/9", stdout)
-        self.assertIn("generic ack 0", stdout)
-        self.assertIn("route mismatches 0", stdout)
-        self.assertIn("precision overroutes 0", stdout)
-        self.assertIn("missed interventions 0", stdout)
-        self.assertIn("localized 8/8", stdout)
-        self.assertIn("fast paths 11/11", stdout)
-        self.assertIn("common requests 92/92", stdout)
+        assert_contains(self, stdout,
+            "OMH Hermes UX quality", "Status: passed (100/100)", "Gates: 9/9", "generic ack 0",
+            "route mismatches 0", "precision overroutes 0", "missed interventions 0", "localized 8/8",
+            "fast paths 11/11", "common requests 92/92",
+        )
 
         status, stdout, stderr = run_cli(["demo", "hermes-ux-quality", "--json"], output_json=False)
 
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_ux_quality/v1")
-        self.assertEqual(payload["status"], "passed")
+        assert_fields(self, payload, schema_version="hermes_ux_quality/v1", status="passed")
 
 
 if __name__ == "__main__":

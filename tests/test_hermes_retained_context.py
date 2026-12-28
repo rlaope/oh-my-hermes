@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, assert_never
 
+from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 
 UnsafeProviderLabel = Literal["traversal", "absolute", "secret_like"]
@@ -160,15 +161,10 @@ def _write_retained_context_fixture(
     config_text: str | None = None,
 ) -> None:
     (hermes_home / "sessions").mkdir(parents=True)
-    (hermes_home / "sessions" / "sessions.json").write_text(
-        json.dumps(
-            {
-                "slack:T1:C1": {"session_id": "s1"},
-                "discord:guild:channel": {"session_id": "s2"},
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_json_fixture(hermes_home / "sessions" / "sessions.json", {
+        "slack:T1:C1": {"session_id": "s1"},
+        "discord:guild:channel": {"session_id": "s2"},
+    })
     (hermes_home / "state.db").write_text("", encoding="utf-8")
     (hermes_home / "plugins" / "memory" / provider_id).mkdir(parents=True)
     (hermes_home / "plugins" / "memory" / provider_id / "plugin.yaml").write_text(
@@ -181,7 +177,7 @@ def _write_retained_context_fixture(
     )
 
     (omh_home / "memory").mkdir(parents=True)
-    (omh_home / "memory" / "index.json").write_text(json.dumps({"records": [{"id": "m1"}]}), encoding="utf-8")
+    write_json_fixture(omh_home / "memory" / "index.json", {"records": [{"id": "m1"}]})
     (omh_home / "learning" / "traces").mkdir(parents=True)
     (omh_home / "learning" / "traces" / "trace.json").write_text("{}", encoding="utf-8")
     (omh_home / "learning" / "candidates").mkdir(parents=True)
@@ -190,7 +186,4 @@ def _write_retained_context_fixture(
     (omh_home / "runtime" / "journal" / "events.jsonl").write_text("{}\n{}\n", encoding="utf-8")
     (omh_home / "loops").mkdir(parents=True)
     (omh_home / "knowledge").mkdir(parents=True)
-    (omh_home / "knowledge" / "index.json").write_text(
-        json.dumps({"stores": [{"type": "markdown_folder"}]}),
-        encoding="utf-8",
-    )
+    write_json_fixture(omh_home / "knowledge" / "index.json", {"stores": [{"type": "markdown_folder"}]})

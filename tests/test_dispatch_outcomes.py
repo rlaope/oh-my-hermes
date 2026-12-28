@@ -10,8 +10,8 @@ module must bind the shared constants, and its standalone fallback must not
 smuggle a copy of them back in.
 """
 
+from _fixture_files import write_json_fixture
 import ast
-import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -56,16 +56,11 @@ class DispatchOutcomesTest(unittest.TestCase):
     def _write_summary(self, fanout_id, units):
         directory = self.home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "dispatch_summary.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": "fanout_dispatch_summary/v1",
-                    "fanout_id": fanout_id,
-                    "units": units,
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(directory / "dispatch_summary.json", {
+            "schema_version": "fanout_dispatch_summary/v1",
+            "fanout_id": fanout_id,
+            "units": units,
+        })
 
     def _outcomes(self, session_ref=""):
         return unacknowledged_outcomes(

@@ -31,6 +31,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _fixture_files import write_json_fixture
 from _module_patch import patch_modules
 from omh.plugin_bundle.omh import route_endpoint_guard as guard
 from omh.plugin_bundle.omh.delegation_route_restore import (
@@ -58,20 +59,14 @@ BOM = chr(0xFEFF)
 def write_chain(omh_home: Path, models: list[str]) -> None:
     routing = omh_home / "routing"
     routing.mkdir(parents=True, exist_ok=True)
-    (routing / "model-chains.json").write_text(
-        json.dumps({
-            "schema_version": "mixture_chain_overrides/v1",
-            "categories": {"quick": [{"model": m, "reasoning_effort": "low"} for m in models]},
-        }),
-        encoding="utf-8",
-    )
-    (routing / "model-providers.json").write_text(
-        json.dumps({
-            "schema_version": "model_provider_routes/v1",
-            "models": {m: {"provider": "gateway", "model": f"vendor/{m}"} for m in models},
-        }),
-        encoding="utf-8",
-    )
+    write_json_fixture(routing / "model-chains.json", {
+        "schema_version": "mixture_chain_overrides/v1",
+        "categories": {"quick": [{"model": m, "reasoning_effort": "low"} for m in models]},
+    })
+    write_json_fixture(routing / "model-providers.json", {
+        "schema_version": "model_provider_routes/v1",
+        "models": {m: {"provider": "gateway", "model": f"vendor/{m}"} for m in models},
+    })
 
 
 class GuardTestCase(unittest.TestCase):
@@ -97,23 +92,20 @@ class GuardTestCase(unittest.TestCase):
         # catalog name, else `unknown`), so that check reads them as before.
         routing = self.omh_home / "routing"
         routing.mkdir(parents=True)
-        (routing / "providers.json").write_text(
-            json.dumps({
-                "schema_version": "provider_entitlements/v1",
-                "providers": {
-                    **{name: name for name in ("anthropic", "openai", "openai-codex", "google", "openrouter")},
-                    **{
-                        name: "unknown"
-                        for name in (
-                            "azure-foundry", "bedrock", "custom", "custom:cli-proxy", "gateway",
-                            "google-genai", "moa", "my-vllm", "og", "vertex", "vertexai",
-                        )
-                    },
+        write_json_fixture(routing / "providers.json", {
+            "schema_version": "provider_entitlements/v1",
+            "providers": {
+                **{name: name for name in ("anthropic", "openai", "openai-codex", "google", "openrouter")},
+                **{
+                    name: "unknown"
+                    for name in (
+                        "azure-foundry", "bedrock", "custom", "custom:cli-proxy", "gateway",
+                        "google-genai", "moa", "my-vllm", "og", "vertex", "vertexai",
+                    )
                 },
-                "subscription_clis": [],
-            }),
-            encoding="utf-8",
-        )
+            },
+            "subscription_clis": [],
+        })
 
     def write_config(self, delegation: str | None = None, *, head: str = MODEL_BLOCK) -> bytes:
         text = head if delegation is None else f"{head}delegation:\n{delegation}"
@@ -591,14 +583,11 @@ class RouteWithoutProviderTest(GuardTestCase):
         # person's `custom` provider says nothing about this endpoint.
         routing = self.omh_home / "routing"
         routing.mkdir(parents=True, exist_ok=True)
-        (routing / "providers.json").write_text(
-            json.dumps({
-                "schema_version": "provider_entitlements/v1",
-                "providers": {"custom": "openai-codex"},
-                "subscription_clis": [],
-            }),
-            encoding="utf-8",
-        )
+        write_json_fixture(routing / "providers.json", {
+            "schema_version": "provider_entitlements/v1",
+            "providers": {"custom": "openai-codex"},
+            "subscription_clis": [],
+        })
         self.write_config(f"  base_url: {ENDPOINT}\n", head="model:\n  provider: openrouter\n")
         result = self.call(action="set", model="claude-fable-5-1")
         self.assertEqual(result["status"], "routed", result)

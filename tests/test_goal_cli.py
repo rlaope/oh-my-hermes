@@ -11,6 +11,8 @@ from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from typing import Protocol
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 from _typing_support import override
@@ -121,8 +123,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
                 args = _object(vars(parser.parse_args(
                     ["goal", subcommand, "--goal", "g", *extra, "--expected-revision", "4", "--mutation-id", "m-1"],
                 )))
-                self.assertEqual(args["expected_revision"], 4)
-                self.assertEqual(args["mutation_id"], "m-1")
+                assert_fields(self, args, expected_revision=4, mutation_id="m-1")
                 # Absent flags must stay "no guard requested", not 0 / "0".
                 defaults = _object(vars(parser.parse_args(["goal", subcommand, "--goal", "g", *extra])))
                 self.assertIsNone(defaults["expected_revision"])
@@ -150,8 +151,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertTrue(stderr.startswith("omh: "), stderr)
-            self.assertIn("cancelled", stderr)
-            self.assertIn("terminal", stderr)
+            assert_contains(self, stderr, "cancelled", "terminal")
             self.assertNotIn("Traceback", stderr)
 
     def test_fail_reports_the_terminal_state_and_refuses_later_checkpoints(self) -> None:
@@ -186,8 +186,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertTrue(stderr.startswith("omh: "), stderr)
-            self.assertIn("failed", stderr)
-            self.assertIn("terminal", stderr)
+            assert_contains(self, stderr, "failed", "terminal")
             self.assertNotIn("Traceback", stderr)
 
     def test_fail_rejects_an_unsupported_reason_code_at_the_parser(self) -> None:
@@ -205,8 +204,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
                 )
 
     def test_stale_expected_revision_exits_non_zero_with_a_readable_message(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             paths = resolve_paths(root / ".omh", root / ".hermes")
@@ -241,8 +239,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
         # Given: a checkpoint request and one collector result for its transaction.
         # When: the public CLI records the checkpoint.
         # Then: the exact collected fingerprint is persisted after one collection.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             fingerprint = WorkingTreeFingerprint(
@@ -258,8 +255,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(_items(_object(_json(stdout)["goal"])["checkpoints"])[0]["observed_tree"], "f" * 64)
 
     def test_normalized_workspace_refuses_checkpoint_without_ledger_writes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             workspace = root / "workspace"
             workspace.mkdir()
             _init_repo(workspace)
@@ -286,8 +282,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             )
 
     def test_repeated_mutation_id_leaves_one_item_and_reports_replayed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             command = base + [
@@ -337,8 +332,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(_object(first["goal"])["record_revision"], _object(second["goal"])["record_revision"])
 
     def test_mutation_id_reused_across_operations_is_not_swallowed_as_a_replay(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             # A connector deriving mutation ids from one upstream message id
@@ -384,8 +378,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(len(_items(stored["blockers"])), 1)
 
     def test_connector_style_mutation_ids_are_accepted_by_the_goal_cli(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             # Upstream message ids carry ':' and '/'; goals must not be the one
@@ -414,12 +407,10 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             checkpoints = _items(_object(read_goal_ledger(paths, "goal-cli-guard"))["checkpoints"])
             self.assertEqual(len(checkpoints), 1)
             checkpoint_id = _text(checkpoints[0]["checkpoint_id"])
-            self.assertNotIn("/", checkpoint_id)
-            self.assertNotIn(":", checkpoint_id)
+            assert_excludes(self, checkpoint_id, "/", ":")
 
     def test_same_mutation_id_with_different_content_is_refused_not_replayed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             _ = run_cli(
@@ -465,8 +456,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
         # away left an active goal that read as successfully cancelled. The
         # applied_mutations entry below is planted directly to force exactly
         # that state, which operation scoping otherwise makes hard to reach.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             paths = resolve_paths(root / ".omh", root / ".hermes")
@@ -498,8 +488,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
         # eviction floor never fires for this call. Before the fix the retry
         # exited 0 with applied=true/replayed=false and produced TWO blockers
         # sharing one blocker_id, which validate_goal_ledger still called ok.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             paths = resolve_paths(root / ".omh", root / ".hermes")
@@ -548,8 +537,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(_integer(stored["record_revision"]), _integer(evicted["record_revision"]))
 
     def test_an_over_long_mutation_id_is_rejected_with_nothing_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = _base(root)
             _create(base)
             paths = resolve_paths(root / ".omh", root / ".hermes")
@@ -593,8 +581,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
 
 class GoalCliRawWorkspaceTests(unittest.TestCase):
     def test_real_cli_replays_staging_and_revert_but_conflicts_on_raw_byte_change(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             workspace = root / "workspace with spaces-\u00ff"
             workspace.mkdir()
             _init_repo(workspace)

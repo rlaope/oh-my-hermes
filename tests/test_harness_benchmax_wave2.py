@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 
@@ -193,8 +194,7 @@ class OutputCompactorTests(unittest.TestCase):
             )
             self.assertIsNotNone(compacted_str)
             parsed = json.loads(compacted_str)
-            self.assertEqual(parsed["exit_code"], 1)
-            self.assertEqual(parsed["omh_round_end"], "OMH export check: keep me")
+            assert_fields(self, parsed, exit_code=1, omh_round_end="OMH export check: keep me")
             self.assertIn("REAL_FAILURE_TOKEN", parsed["output"])
             self.assertIn("1 failed, 500 passed in 3.20s", parsed["output"])
             spill_files = list((Path(tmp) / "runtime" / "tool_outputs").glob("out-*.log"))
@@ -236,8 +236,7 @@ class OutputCompactorTests(unittest.TestCase):
                 hermes_home=tmp,
             )
             self.assertIsNotNone(res5)
-            self.assertIn("[OMH delegation]", res5)
-            self.assertIn("OMH search compacted", res5)
+            assert_contains(self, res5, "[OMH delegation]", "OMH search compacted")
 
     def test_a_script_gets_the_whole_output_of_its_calls(self) -> None:
         import types
@@ -313,8 +312,7 @@ class OutputCompactorTests(unittest.TestCase):
             long_50 = "\n".join(f"row {i}: " + ("z" * 300) for i in range(50))
             res_50 = output_compactor.compact_text(long_50, tool_name="terminal", omh_home=tmp, session_id="s-m2")
             self.assertIsNotNone(res_50)
-            self.assertNotIn("0 lines elided", res_50)
-            self.assertNotIn("90/50", res_50)
+            assert_excludes(self, res_50, "0 lines elided", "90/50")
 
     def test_symlinked_spill_dir_fails_open_without_writing_outside(self) -> None:
         raw = "\n".join(f"log line {i}: " + ("x" * 60) for i in range(300))
@@ -383,13 +381,9 @@ class LangCallerArityTests(unittest.TestCase):
                     sid, [str(fee), str(calc), str(pricing)], ct.turn_lang_snapshots(sid), "", ct.turn_root(sid)
                 )
             # Fixed calls with string args must stay silent!
-            self.assertNotIn("src/app.ts:2", note)
-            self.assertNotIn("cmd/main.go:6", note)
-            self.assertNotIn("src/main.rs:3", note)
+            assert_excludes(self, note, "src/app.ts:2", "cmd/main.go:6", "src/main.rs:3")
             # Actually broken 1-arg calls (including string with comma + Go aliased import!) MUST be flagged!
-            self.assertIn("src/app.ts:3", note)
-            self.assertIn("cmd/main.go:7", note)
-            self.assertIn("src/main.rs:4", note)
+            assert_contains(self, note, "src/app.ts:3", "cmd/main.go:7", "src/main.rs:4")
 
     def test_param_arity_parsing_handles_ts_callbacks_destructured_and_go_func_params(self) -> None:
         """H6 + M3: arrow-typed TS params, destructured defaults, and Go variadic func-typed params."""
@@ -574,9 +568,7 @@ class PrefixAuditAndStatsTests(unittest.TestCase):
             import prefix_audit
 
             report = prefix_audit.audit_session(turns=5)
-        self.assertEqual(report["turns"], 5)
-        self.assertEqual(report["steady_repeated_memory_blocks_turns"], 0)
-        self.assertEqual(report["steady_nonempty_pre_llm_turns"], 0)
+        assert_fields(self, report, turns=5, steady_repeated_memory_blocks_turns=0, steady_nonempty_pre_llm_turns=0)
         self.assertTrue(report["prefix_stable"])
 
     def test_live_model_tools_statistics_aggregates_efficiency_and_filters_nonfinite(self) -> None:

@@ -9,6 +9,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 from omh.commands import hermes_child as hermes_child_command
 
@@ -172,7 +173,7 @@ class HermesChildCliTests(unittest.TestCase):
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["probe_status"] = "observed"
         payload["load_state"] = "all_loaded"
-        path.write_text(json.dumps(payload), encoding="utf-8")
+        write_json_fixture(path, payload)
         status, stdout, stderr = run_cli([
             "--omh-home", str(self.omh_home), "coding", "hermes-child",
             "skill-load-status", "--run-id", "probe-tamper",
@@ -298,10 +299,7 @@ class HermesChildCliTests(unittest.TestCase):
         observation_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "observation.json"
         observation_path.parent.mkdir(parents=True)
         secret = "ULTRA_PRIVATE_PERSISTED_PROSE_791"
-        observation_path.write_text(
-            json.dumps({"schema_version": "attacker/v1", "status": "completed", "prose": secret}),
-            encoding="utf-8",
-        )
+        write_json_fixture(observation_path, {"schema_version": "attacker/v1", "status": "completed", "prose": secret})
         status, stdout, stderr = run_cli([
             "--omh-home", str(self.omh_home), "coding", "hermes-child", "status",
             "--run-id", "child-456",
@@ -323,7 +321,7 @@ class HermesChildCliTests(unittest.TestCase):
         payload["status"] = "completed"
         payload["claim"] = "observed"
         payload["tokens"] = 987654
-        observation_path.write_text(json.dumps(payload), encoding="utf-8")
+        write_json_fixture(observation_path, payload)
         status, stdout, stderr = run_cli(
             [
                 "--omh-home",
@@ -342,19 +340,14 @@ class HermesChildCliTests(unittest.TestCase):
         run_cli(self.base("prepare"), stdin_text="cancel target")
         active_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "active.json"
         identity = {"start_time": "123.456", "executable": "/safe/omh"}
-        active_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "hermes_child_active/v2",
-                    "run_id": "child-456",
-                    "run_nonce": "a" * 64,
-                    "dispatcher_pid": 43210,
-                    "child_pid": 43211,
-                    "process_identity": identity,
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(active_path, {
+            "schema_version": "hermes_child_active/v2",
+            "run_id": "child-456",
+            "run_nonce": "a" * 64,
+            "dispatcher_pid": 43210,
+            "child_pid": 43211,
+            "process_identity": identity,
+        })
         with patch("omh.commands.hermes_child._process_identity", return_value=identity), patch(
             "omh.commands.hermes_child.os.kill"
         ) as kill:
@@ -371,19 +364,14 @@ class HermesChildCliTests(unittest.TestCase):
     def test_stale_or_forged_process_identity_never_signals_unrelated_pid(self) -> None:
         run_cli(self.base("prepare"), stdin_text="cancel target")
         active_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "active.json"
-        active_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "hermes_child_active/v2",
-                    "run_id": "child-456",
-                    "run_nonce": "b" * 64,
-                    "dispatcher_pid": os.getpid(),
-                    "child_pid": os.getpid(),
-                    "process_identity": {"start_time": "stale", "executable": "/forged"},
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(active_path, {
+            "schema_version": "hermes_child_active/v2",
+            "run_id": "child-456",
+            "run_nonce": "b" * 64,
+            "dispatcher_pid": os.getpid(),
+            "child_pid": os.getpid(),
+            "process_identity": {"start_time": "stale", "executable": "/forged"},
+        })
         live_identity = {"start_time": "live", "executable": "/actual"}
         with patch("omh.commands.hermes_child._process_identity", return_value=live_identity), patch(
             "omh.commands.hermes_child.os.kill"
@@ -401,17 +389,12 @@ class HermesChildCliTests(unittest.TestCase):
     def test_cancel_never_signals_pid_from_forged_or_legacy_active_record(self) -> None:
         run_cli(self.base("prepare"), stdin_text="cancel target")
         active_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "active.json"
-        active_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "hermes_child_active/v1",
-                    "run_id": "child-456",
-                    "dispatcher_pid": os.getpid(),
-                    "child_pid": os.getpid(),
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(active_path, {
+            "schema_version": "hermes_child_active/v1",
+            "run_id": "child-456",
+            "dispatcher_pid": os.getpid(),
+            "child_pid": os.getpid(),
+        })
         with patch("omh.commands.hermes_child.os.kill") as kill:
             status, stdout, stderr = run_cli(
                 [

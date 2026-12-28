@@ -5,6 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -29,13 +30,10 @@ class HermesProcessObservationTests(unittest.TestCase):
 
         self.assertEqual(result["schema_version"], HERMES_PROCESS_SCHEMA_VERSION)
         self.assertTrue(result["observed"])
-        self.assertEqual(result["reason"], "")
-        self.assertEqual(result["agent_count"], 1)
-        self.assertEqual(result["process_count"], 3)
+        assert_fields(self, result, reason="", agent_count=1, process_count=3)
         self.assertNotIn(31599, {row["pid"] for row in result["rows"]})
         self.assertEqual([row["role"] for row in result["rows"]], ["agent", "child", "child"])
-        self.assertEqual(result["observed_at"], "2026-08-16T04:30:00Z")
-        self.assertEqual(result["source"], "local_process_scan")
+        assert_fields(self, result, observed_at="2026-08-16T04:30:00Z", source="local_process_scan")
         self.assertEqual(
             result["claim_boundary"],
             "Local process observation is bounded, best-effort, and is not execution, review, CI, or merge evidence.",
@@ -51,8 +49,7 @@ class HermesProcessObservationTests(unittest.TestCase):
         ):
             result = observe_hermes_processes(ps_output=ps_output)
 
-        self.assertEqual(result["agent_count"], 2)
-        self.assertEqual(result["process_count"], 2)
+        assert_fields(self, result, agent_count=2, process_count=2)
         self.assertEqual({row["role"] for row in result["rows"]}, {"agent"})
 
     def test_ignores_unrelated_commands_with_hermes_path_arguments(self) -> None:
@@ -66,9 +63,7 @@ class HermesProcessObservationTests(unittest.TestCase):
         ):
             result = observe_hermes_processes(ps_output=ps_output)
 
-        self.assertEqual(result["agent_count"], 0)
-        self.assertEqual(result["process_count"], 0)
-        self.assertEqual(result["rows"], [])
+        assert_fields(self, result, agent_count=0, process_count=0, rows=[])
 
     def test_quoted_paths_with_spaces_preserve_the_hermes_entrypoint(self) -> None:
         ps_output = (
@@ -80,8 +75,7 @@ class HermesProcessObservationTests(unittest.TestCase):
         ):
             result = observe_hermes_processes(ps_output=ps_output)
 
-        self.assertEqual(result["agent_count"], 1)
-        self.assertEqual(result["process_count"], 1)
+        assert_fields(self, result, agent_count=1, process_count=1)
         self.assertEqual(result["rows"][0]["label"], "python hermes")
 
     def test_unquoted_ps_paths_with_spaces_preserve_the_hermes_entrypoint(self) -> None:
@@ -94,8 +88,7 @@ class HermesProcessObservationTests(unittest.TestCase):
         ):
             result = observe_hermes_processes(ps_output=ps_output)
 
-        self.assertEqual(result["agent_count"], 1)
-        self.assertEqual(result["process_count"], 1)
+        assert_fields(self, result, agent_count=1, process_count=1)
         self.assertEqual(result["rows"][0]["label"], "python hermes")
 
     def test_ignores_one_shot_hermes_cli_commands(self) -> None:
@@ -111,9 +104,7 @@ class HermesProcessObservationTests(unittest.TestCase):
         ):
             result = observe_hermes_processes(ps_output=ps_output)
 
-        self.assertEqual(result["agent_count"], 0)
-        self.assertEqual(result["process_count"], 0)
-        self.assertEqual(result["rows"], [])
+        assert_fields(self, result, agent_count=0, process_count=0, rows=[])
 
     def test_profile_selector_before_persistent_command_is_counted(self) -> None:
         ps_output = """\
@@ -128,17 +119,13 @@ class HermesProcessObservationTests(unittest.TestCase):
         ):
             result = observe_hermes_processes(ps_output=ps_output)
 
-        self.assertEqual(result["agent_count"], 5)
-        self.assertEqual(result["process_count"], 5)
+        assert_fields(self, result, agent_count=5, process_count=5)
 
     def test_empty_output_is_a_successful_zero_observation(self) -> None:
         result = observe_hermes_processes(now="2026-08-16T04:30:00Z", ps_output="")
 
         self.assertTrue(result["observed"])
-        self.assertEqual(result["reason"], "")
-        self.assertEqual(result["agent_count"], 0)
-        self.assertEqual(result["process_count"], 0)
-        self.assertEqual(result["rows"], [])
+        assert_fields(self, result, reason="", agent_count=0, process_count=0, rows=[])
 
     def test_oserror_from_ps_is_classified_as_unavailable(self) -> None:
         with patch("omh.surfaces.hermes_processes.subprocess.run", side_effect=OSError("ps missing")) as run:
@@ -153,9 +140,7 @@ class HermesProcessObservationTests(unittest.TestCase):
             check=False,
         )
         self.assertFalse(result["observed"])
-        self.assertEqual(result["reason"], "ps_unavailable")
-        self.assertEqual(result["agent_count"], 0)
-        self.assertEqual(result["process_count"], 0)
+        assert_fields(self, result, reason="ps_unavailable", agent_count=0, process_count=0)
 
     def test_nonzero_ps_exit_is_classified_as_unavailable(self) -> None:
         completed = subprocess.CompletedProcess(args=["ps"], returncode=1, stdout="ignored", stderr="denied")

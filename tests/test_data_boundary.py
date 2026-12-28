@@ -17,6 +17,7 @@ import json
 import unittest
 from unittest import mock
 
+from _assertions import assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
 
@@ -65,8 +66,7 @@ class ApprovedBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(verdict["status"], "deny")
         self.assertEqual(verdict["rule_id"], RULE_TARGET_PATHS_BOUNDED)
-        self.assertEqual(verdict["field"], "target_paths[1]")
-        self.assertEqual(verdict["reason_code"], "target_path_outside_workspace_roots")
+        assert_fields(self, verdict, field="target_paths[1]", reason_code="target_path_outside_workspace_roots")
         self.assertTrue(verdict["correction"])
 
     def test_a_root_prefix_is_compared_by_segment_not_by_substring(self) -> None:
@@ -115,8 +115,7 @@ class ApprovedBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(verdict["status"], "deny")
         self.assertEqual(verdict["rule_id"], RULE_DESTINATIONS_APPROVED)
-        self.assertEqual(verdict["field"], "remote_targets[0]")
-        self.assertEqual(verdict["reason_code"], "destination_not_declared")
+        assert_fields(self, verdict, field="remote_targets[0]", reason_code="destination_not_declared")
 
     def test_approving_a_kind_does_not_approve_every_destination_of_that_kind(self) -> None:
         """The pair is the boundary. `git_remote` in the abstract is not one."""
@@ -132,8 +131,7 @@ class ApprovedBoundaryTests(unittest.TestCase):
         verdict = evaluate_safety_preflight(
             request(remote_targets=[{"kind": "git_remote", "ref": "origin"}], access_intents=["read", "share"])
         )
-        self.assertEqual(verdict["status"], "deny")
-        self.assertEqual(verdict["reason_code"], "destination_not_declared")
+        assert_fields(self, verdict, status="deny", reason_code="destination_not_declared")
 
     def test_the_share_axis_is_checked_in_both_directions(self) -> None:
         reaching = evaluate_safety_preflight(sharing_request(access_intents=["read"]))
@@ -158,8 +156,7 @@ class ProhibitedDataClassTests(unittest.TestCase):
                 verdict = evaluate_safety_preflight(request(data_classes=[name]))
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_DATA_CLASSES_PERMITTED)
-                self.assertEqual(verdict["field"], "data_classes[0]")
-                self.assertEqual(verdict["reason_code"], "data_class_prohibited")
+                assert_fields(self, verdict, field="data_classes[0]", reason_code="data_class_prohibited")
                 self.assertIn(name, str(verdict["correction"]))
 
     def test_the_vocabulary_is_exactly_the_permitted_set_plus_the_prohibited_set(self) -> None:
@@ -219,8 +216,7 @@ class ProhibitedDataClassTests(unittest.TestCase):
         for forbidden in ("message", "delegation_prompt", "raw_content", "prompt", "diff"):
             self.assertNotIn(forbidden, REQUEST_FIELDS)
         verdict = evaluate_safety_preflight(request(data_classes=["credential_material"]))
-        self.assertEqual(verdict["status"], "deny")
-        self.assertEqual(verdict["reason_code"], "data_class_prohibited")
+        assert_fields(self, verdict, status="deny", reason_code="data_class_prohibited")
 
 
 class BoundaryVocabularyReachabilityTests(unittest.TestCase):
@@ -519,8 +515,7 @@ class DelegationLaneBoundaryTests(unittest.TestCase):
             intent="coding",
             action="delegate",
         )
-        self.assertEqual(prepared["target_paths"], [])
-        self.assertEqual(prepared["data_classes"], ["workspace_metadata"])
+        assert_fields(self, prepared, target_paths=[], data_classes=["workspace_metadata"])
 
     def test_ordinary_coding_work_is_still_not_denied(self) -> None:
         """The exact class that broke when the preflight first landed.

@@ -13,6 +13,7 @@ from unittest.mock import patch
 import zipfile
 
 from _installer_home import InstallerNeedsItsOwnHome, own_home
+from _distribution_helpers import build_distributions
 from _local_package import load_local_package
 load_local_package()
 
@@ -260,12 +261,8 @@ class BuiltDomainDistributionTests(unittest.TestCase):
         expected = expected_support()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            result = subprocess.run(["uv", "build", "--out-dir", str(root / "dist")], cwd=ROOT, capture_output=True, text=True, timeout=180)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            wheels = list((root / "dist").glob("*.whl"))
-            sdists = list((root / "dist").glob("*.tar.gz"))
-            self.assertEqual((len(wheels), len(sdists)), (1, 1))
-            with zipfile.ZipFile(wheels[0]) as wheel, tarfile.open(sdists[0]) as sdist:
+            built, source = build_distributions(root / "dist")
+            with zipfile.ZipFile(built) as wheel, tarfile.open(source) as sdist:
                 for (owner, relative), content in expected.items():
                     stem = owner.replace("-", "_") + "_toolkit"
                     package_path = f"omh/skills/{stem}/{relative.removeprefix('toolkit/')}"
@@ -276,7 +273,7 @@ class BuiltDomainDistributionTests(unittest.TestCase):
                     self.assertEqual(sdist.extractfile(members[0]).read(), content.encode())
             python = root / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             for command in (["uv", "venv", "--python", sys.executable, str(root / "venv")],
-                            ["uv", "pip", "install", "--python", str(python), "--no-deps", str(wheels[0])]):
+                            ["uv", "pip", "install", "--python", str(python), "--no-deps", str(built)]):
                 result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120)
                 self.assertEqual(result.returncode, 0, result.stderr)
             script = r'''

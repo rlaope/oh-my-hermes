@@ -11,12 +11,12 @@ Pins the exact unmodified stock Hermes contracts:
    `MIN(id)` symmetry, and offscreen/store-mutation ack races.
 """
 
+from _test_temp_root import temporary_root
 from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
-from tempfile import TemporaryDirectory
 from typing import Any
 import unittest
 import uuid
@@ -320,8 +320,7 @@ def make_stock_env(tmp: Path, *, active_profile: str = "default") -> dict[str, s
 
 class StockContractRedTests(unittest.TestCase):
     def test_f1_ack_rendered_rows_accepts_stock_blob_display_identity(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -344,8 +343,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertTrue(acked, "F1: ack_rendered_rows must accept stock 32-byte BLOB display_identity")
 
     def test_f1_mark_unseen_rows_reads_stock_blob_display_identity(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="work")
             default_db_path = tmp / "hermes_root" / "state.db"
             with closing(create_stock_db(default_db_path)) as db:
@@ -387,8 +385,7 @@ class StockContractRedTests(unittest.TestCase):
         ]
         for profile, requested_sid, expected_stored_sid, payload in cases:
             with self.subTest(profile=profile, requested_sid=requested_sid):
-                with TemporaryDirectory() as td:
-                    tmp = Path(td)
+                with temporary_root() as tmp:
                     env = make_stock_env(tmp, active_profile=profile)
                     app, _client = make_app(environ=env)
                     app.launch_profile = profile
@@ -405,8 +402,7 @@ class StockContractRedTests(unittest.TestCase):
                     )
 
     def test_f3_system_marker_hidden_in_transcript_and_does_not_mark_new(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="work")
             default_env = make_stock_env(tmp, active_profile="default")
             default_db_path = tmp / "hermes_root" / "state.db"
@@ -438,8 +434,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertNotIn("[System: Model switched to gpt-5]", texts, "F3: transcript must hide [System: ...] markers")
 
     def test_f4_rewound_removed_rows_excluded_from_transcript_and_ack(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -465,8 +460,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertFalse(acked_rewound, "F4: ack_rendered_rows must reject rewound (active=0, compacted=0) rows")
 
     def test_f5_ack_rendered_rows_matches_multimodal_stock_json(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -496,8 +490,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertTrue(acked, "F5: ack_rendered_rows must decode \\x00json: multimodal content")
 
     def test_hazard_tip_probe_does_not_starve_beyond_64_nonvisible_rows(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             default_env = make_stock_env(tmp, active_profile="default")
             work_env = make_stock_env(tmp, active_profile="work")
             db_path = Path(default_env["HERMES_HOME"]) / "state.db"
@@ -536,8 +529,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertTrue(row.unseen, "Hazard: >64 trailing hidden/model_only rows must not starve New detection")
 
     def test_hazard_compaction_min_id_does_not_retrigger_new_after_ack(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             default_env = make_stock_env(tmp, active_profile="default")
             work_env = make_stock_env(tmp, active_profile="work")
             db_path = Path(default_env["HERMES_HOME"]) / "state.db"
@@ -587,8 +579,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertFalse(row.unseen, "Hazard: compaction copy sharing MIN(id) must not retrigger New")
 
     def test_hazard_offscreen_block_not_acked_and_store_mutation_rejected(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:
@@ -622,8 +613,7 @@ class StockContractRedTests(unittest.TestCase):
             self.assertEqual(len(app._pending_transcript_acks), 1)
 
     def test_f5_resume_render_receipt_stock_multimodal_and_literal_prefixes(self) -> None:
-        with TemporaryDirectory() as td:
-            tmp = Path(td)
+        with temporary_root() as tmp:
             env = make_stock_env(tmp, active_profile="default")
             db_path = Path(env["HERMES_HOME"]) / "state.db"
             with closing(create_stock_db(db_path)) as db:

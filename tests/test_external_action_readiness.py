@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -96,8 +97,7 @@ class ConfigurationIsNeverReadyTests(unittest.TestCase):
     def test_configuration_present_and_nothing_observed_is_not_ready(self) -> None:
         result = answer([evidence("installed", "local_configuration")])
 
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["evidence_tier"], "installed")
+        assert_fields(self, result, state="not_observed", evidence_tier="installed")
         self.assertIn("configured locally", result["reason"])
         self.assertEqual(result["next_action"], "observe_the_surface_before_acting")
 
@@ -113,8 +113,7 @@ class ConfigurationIsNeverReadyTests(unittest.TestCase):
     def test_no_amount_of_configuration_adds_up_to_ready(self) -> None:
         result = answer([evidence("installed", "local_configuration", observed_at=FRESH) for _ in range(5)])
 
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["accepted_count"], 5)
+        assert_fields(self, result, state="not_observed", accepted_count=5)
 
     def test_a_ready_answer_is_rejected_when_its_tier_cannot_support_one(self) -> None:
         forged = answer([evidence("usable_observed", "plugin_host_observation")])
@@ -130,8 +129,7 @@ class EvidenceTierTests(unittest.TestCase):
     def test_installed_is_a_local_fact_and_not_a_capability(self) -> None:
         result = answer([evidence("installed", "local_configuration")])
 
-        self.assertEqual(result["evidence_tier"], "installed")
-        self.assertEqual(result["state"], "not_observed")
+        assert_fields(self, result, evidence_tier="installed", state="not_observed")
 
     def test_host_observed_means_a_host_reported_loading_it(self) -> None:
         result = answer([evidence("host_observed", "plugin_host_observation")])
@@ -144,20 +142,17 @@ class EvidenceTierTests(unittest.TestCase):
     def test_usable_observed_means_a_host_reported_using_it(self) -> None:
         result = answer([evidence("usable_observed", "plugin_host_observation")])
 
-        self.assertEqual(result["evidence_tier"], "usable_observed")
-        self.assertEqual(result["state"], "ready")
+        assert_fields(self, result, evidence_tier="usable_observed", state="ready")
 
     def test_used_means_a_receipt_records_this_outcome_succeeding(self) -> None:
         result = answer([evidence("used", "external_effect_receipt", outcome_id=OUTCOME)])
 
-        self.assertEqual(result["evidence_tier"], "used")
-        self.assertEqual(result["state"], "ready")
+        assert_fields(self, result, evidence_tier="used", state="ready")
 
     def test_stale_means_what_was_true_is_past_its_horizon(self) -> None:
         result = answer([evidence("used", "external_effect_receipt", outcome_id=OUTCOME, observed_at=STALE)])
 
-        self.assertEqual(result["evidence_tier"], "stale")
-        self.assertEqual(result["state"], "stale")
+        assert_fields(self, result, evidence_tier="stale", state="stale")
         self.assertGreater(result["age_seconds"], EXTERNAL_ACTION_STALE_AFTER_SECONDS)
 
     def test_all_five_tiers_are_distinguishable_from_one_another(self) -> None:
@@ -189,8 +184,7 @@ class EvidenceTierTests(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(result["evidence_tier"], "usable_observed")
-        self.assertEqual(result["state"], "ready")
+        assert_fields(self, result, evidence_tier="usable_observed", state="ready")
 
     def test_a_blocked_record_is_neither_ready_nor_a_failure(self) -> None:
         result = answer(
@@ -200,8 +194,7 @@ class EvidenceTierTests(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(result["state"], "blocked")
-        self.assertEqual(result["next_action"], "clear_the_recorded_blocker")
+        assert_fields(self, result, state="blocked", next_action="clear_the_recorded_blocker")
 
     def test_a_failed_attempt_outranks_reachability(self) -> None:
         result = answer(
@@ -211,8 +204,7 @@ class EvidenceTierTests(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(result["state"], "failed")
-        self.assertEqual(result["next_action"], "read_the_recorded_failure_before_retrying")
+        assert_fields(self, result, state="failed", next_action="read_the_recorded_failure_before_retrying")
 
     def test_every_state_carries_the_next_action_it_calls_for(self) -> None:
         cases = {
@@ -248,8 +240,7 @@ class InvalidEvidencePreservesTheLastValidStateTests(unittest.TestCase):
     def test_the_gap_is_explained_rather_than_silently_absorbed(self) -> None:
         result = answer([{"nonsense": True}], prior=self._ready())
 
-        self.assertEqual(result["evidence_integrity"], "unusable")
-        self.assertEqual(result["rejected_count"], 1)
+        assert_fields(self, result, evidence_integrity="unusable", rejected_count=1)
         self.assertEqual([row["index"] for row in result["rejected_evidence"]], [0])
         self.assertTrue(result["rejected_evidence"][0]["reason"].strip())
         self.assertIn("could not be read", result["reason"])
@@ -271,8 +262,7 @@ class InvalidEvidencePreservesTheLastValidStateTests(unittest.TestCase):
 
         result = answer([forged], prior=prior)
 
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["evidence_tier"], "installed")
+        assert_fields(self, result, state="not_observed", evidence_tier="installed")
         self.assertNotEqual(result["state"], "ready")
 
     def test_invalid_evidence_beside_valid_evidence_never_raises_the_answer(self) -> None:
@@ -286,17 +276,15 @@ class InvalidEvidencePreservesTheLastValidStateTests(unittest.TestCase):
 
         # Valid evidence spoke, so the prior is not consulted; the unreadable
         # record is reported and contributed nothing.
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["state_source"], "derived")
-        self.assertEqual(result["evidence_integrity"], "partial")
-        self.assertEqual(result["rejected_count"], 1)
-        self.assertEqual(result["accepted_count"], 1)
+        assert_fields(self, result,
+            state="not_observed", state_source="derived", evidence_integrity="partial", rejected_count=1,
+            accepted_count=1,
+        )
 
     def test_an_unreadable_prior_is_not_a_weaker_prior(self) -> None:
         result = answer([{"nonsense": True}], prior={"state": "ready", "evidence_tier": "used"})
 
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["state_source"], "no_valid_evidence")
+        assert_fields(self, result, state="not_observed", state_source="no_valid_evidence")
 
     def test_a_prior_about_another_outcome_is_never_preserved_into_this_one(self) -> None:
         other = answer_external_action_readiness(
@@ -310,8 +298,7 @@ class InvalidEvidencePreservesTheLastValidStateTests(unittest.TestCase):
 
         result = answer([{"nonsense": True}], prior=other)
 
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["state_source"], "no_valid_evidence")
+        assert_fields(self, result, state="not_observed", state_source="no_valid_evidence")
 
     def test_the_rejected_row_list_is_bounded(self) -> None:
         result = answer([{"nonsense": index} for index in range(40)])
@@ -328,8 +315,7 @@ class ReadinessGuardTests(unittest.TestCase):
                     [evidence(tier, source, outcome_id=OUTCOME if tier == "used" else "", observed_at=STALE)]
                 )
                 self.assertNotEqual(result["state"], "ready")
-                self.assertEqual(result["state"], "stale")
-                self.assertEqual(result["evidence_tier"], "stale")
+                assert_fields(self, result, state="stale", evidence_tier="stale")
 
     def test_a_record_exactly_on_the_horizon_is_still_fresh(self) -> None:
         result = answer(
@@ -342,9 +328,7 @@ class ReadinessGuardTests(unittest.TestCase):
     def test_a_receipt_for_a_different_outcome_does_not_satisfy_this_one(self) -> None:
         result = answer([evidence("used", "external_effect_receipt", outcome_id="message-sent:some-other-run")])
 
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["evidence_tier"], "none")
-        self.assertEqual(result["accepted_count"], 0)
+        assert_fields(self, result, state="not_observed", evidence_tier="none", accepted_count=0)
         # Not rejected either: it is valid evidence about somebody else's
         # outcome, which is a different thing from unreadable evidence.
         self.assertEqual(result["rejected_count"], 0)
@@ -364,8 +348,7 @@ class ReadinessGuardTests(unittest.TestCase):
     def test_surface_evidence_for_another_surface_is_out_of_scope(self) -> None:
         result = answer([evidence("usable_observed", "plugin_host_observation", surface="codex")])
 
-        self.assertEqual(result["state"], "not_observed")
-        self.assertEqual(result["accepted_count"], 0)
+        assert_fields(self, result, state="not_observed", accepted_count=0)
 
     def test_an_unreadable_or_future_timestamp_is_never_fresh(self) -> None:
         for stamp in ("not-a-timestamp", "2027-01-01T00:00:00Z"):
@@ -462,8 +445,7 @@ class StoreAdapterTests(unittest.TestCase):
         record = {"host": SURFACE, "session_id": "s", "event": "plugin_load", "status": "not_observed", "recorded_at": FRESH}
         adapted = evidence_from_plugin_host_observation(record)
 
-        self.assertEqual(adapted["tier"], "installed")
-        self.assertEqual(adapted["result"], "observed")
+        assert_fields(self, adapted, tier="installed", result="observed")
 
     def test_a_blocked_host_event_reads_as_a_blocker(self) -> None:
         record = {"host": SURFACE, "session_id": "s", "event": "tool_call", "status": "blocked", "recorded_at": FRESH}

@@ -11,7 +11,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import run_cli
+from _cli_harness import cli_homes, run_cli
 from omh.core.errors import OmhError
 from omh.installer import (
     DEFAULT_SKILL_PROFILE,
@@ -119,10 +119,7 @@ class LayeredSkillPacksTests(unittest.TestCase):
             hermes_home = Path(tmp) / ".hermes"
             rc, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "install",
                     "--core",
                     "--pack",

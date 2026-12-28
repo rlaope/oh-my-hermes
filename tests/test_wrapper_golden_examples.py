@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -324,10 +325,9 @@ class WrapperGoldenExampleTests(unittest.TestCase):
         steps = {step["id"]: step["state"] for step in item["expected_status_card"]["steps"]}
 
         self.assertEqual(item["expected_status_card"]["severity"], "attention")
-        self.assertEqual(steps["execution"], "complete")
-        self.assertEqual(steps["verification"], "complete")
-        self.assertEqual(steps["review"], "pending")
-        self.assertEqual(steps["merge_ready"], "pending")
+        assert_fields(self, steps,
+            execution="complete", verification="complete", review="pending", merge_ready="pending",
+        )
 
     def test_deep_interview_fixture_is_one_question_before_plan(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/status-ladder.json").read_text(encoding="utf-8"))
@@ -359,8 +359,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             serialized = json.dumps(item).lower()
             self.assertTrue(item["user_visible_upgrade"])
             self.assertTrue(item["claim_boundary"])
-            self.assertNotIn("token", serialized)
-            self.assertNotIn("omh ", serialized)
+            assert_excludes(self, serialized, "token", "omh ")
 
     def test_harness_quality_golden_examples_match_live_contract_sources(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/harness-quality.json").read_text(encoding="utf-8"))
@@ -391,9 +390,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             set(contracts),
             {"chat_interaction/v1", "chat_response/v1", "coding_executor_handoff/v1", "status_card/v1"},
         )
-        self.assertIn("chat_interaction/v1", contracts)
-        self.assertIn("status_card/v1", contracts)
-        self.assertIn("coding_executor_handoff/v1", contracts)
+        assert_contains(self, contracts, "chat_interaction/v1", "status_card/v1", "coding_executor_handoff/v1")
         self.assertIn("chat_response", contracts["chat_interaction/v1"]["required_fields"])
         self.assertIn("claim_boundary", contracts["status_card/v1"]["required_fields"])
         live_handoff = build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex")[
@@ -613,8 +610,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
                 self.assertEqual(payload["source"], source)
-                self.assertEqual(payload["mode"], "route_hint")
-                self.assertEqual(payload["redaction_policy"], "metadata_only")
+                assert_fields(self, payload, mode="route_hint", redaction_policy="metadata_only")
                 self.assertEqual(payload["response"]["kind"], "workflow_route_hint")
                 self.assertEqual(payload["route_hint"]["primary_workflow"], workflow)
                 self.assertEqual(payload["generic_tool_checkpoint"]["schema_version"], "omh_generic_tool_checkpoint/v1")
@@ -661,8 +657,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
                 self.assertEqual(payload["mode"], "route_hint")
                 self.assertEqual(payload["response"]["kind"], "direct_answer_route_hint")
                 self.assertEqual(payload["response"]["headline"], "[omh] no workflow needed.")
-                self.assertEqual(payload["next_action"], "answer_directly")
-                self.assertEqual(payload["actions"], [])
+                assert_fields(self, payload, next_action="answer_directly", actions=[])
                 self.assertIsNone(payload["messenger_rendering"]["primary_action"])
                 self.assertEqual(payload["usage_trace"]["visible_prefix"], "[omh] route_hint")
                 self.assertNotIn(raw_message, result.stdout)

@@ -31,9 +31,9 @@ import hashlib
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _test_temp_root import temporary_omh_paths, temporary_root
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -317,8 +317,7 @@ class DirectApiPlatformContextTests(unittest.TestCase):
 
 class WrapperSessionPlatformContextTests(unittest.TestCase):
     def test_two_event_ids_in_one_conversation_resume_one_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             first = create_or_resume_wrapper_session(
                 paths,
@@ -361,8 +360,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
         }
         human_key = "generic:pf-whatsapp:conv-x:th-y"
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             legacy = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", source_metadata=crafted_metadata
@@ -410,8 +408,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
         )
 
     def test_same_refs_on_two_platforms_open_different_sessions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             whatsapp = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
@@ -428,8 +425,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             )
 
     def test_session_record_carries_compact_platform_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
@@ -466,8 +462,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             )
 
     def test_session_record_rejects_platform_transport_mismatch_with_session_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths, _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
@@ -489,8 +484,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             )
 
     def test_legacy_session_record_has_no_platform_and_still_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths,
@@ -508,8 +502,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(session), [])
 
     def test_missing_conversation_ref_falls_back_to_legacy_thread_key(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             result = create_or_resume_wrapper_session(
                 paths,
@@ -531,8 +524,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(result["session"]), [])
 
     def test_unsafe_ref_fails_before_session_directory_creation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             with self.assertRaises(PlatformContextError):
@@ -546,8 +538,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths.runtime_wrapper_sessions_dir.exists())
 
     def test_unknown_source_fails_before_session_directory_creation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             with self.assertRaises(ValueError):
@@ -566,9 +557,8 @@ def paths_sessions_created(root: Path) -> bool:
 
 class CliPlatformContextTests(unittest.TestCase):
     def test_cli_interact_accepts_platform_and_context_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(
                 base
                 + [
@@ -597,9 +587,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_interact_context_json_may_carry_platform_key(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(
                 base
                 + [
@@ -621,9 +610,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_session_start_persists_compact_platform(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(
                 base
                 + [
@@ -653,9 +641,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(payload["session"]), [])
 
     def test_cli_interact_rejects_whatsapp_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             # argparse --source choices stay the five CHAT_SOURCES, so an
             # unsupported source fails closed at parse time with exit code 2.
             with self.assertRaises(SystemExit) as raised:
@@ -678,9 +665,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_rejects_conflicting_platform_flags(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(
                 base
                 + [
@@ -702,9 +688,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_rejects_non_object_context_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(
                 base
                 + [
@@ -723,9 +708,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertNotEqual(status, 0)
 
     def test_cli_interact_raw_phone_ref_fails_before_any_session_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(
                 base
                 + [
@@ -745,9 +729,8 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_without_platform_flags_is_byte_identical(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             argv = base + [
                 "chat",
                 "interact",

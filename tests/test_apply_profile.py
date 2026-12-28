@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _installed_home import InstalledHomeTests
 from _cli_harness import run_cli
 from omh.commands import setup as _setup_module
 from omh.config_adapter import external_dirs, memory_provider_selection, plugin_is_enabled
@@ -33,12 +34,10 @@ def _tree(root: Path) -> dict[str, bytes]:
     }
 
 
-class ApplyProfileTests(unittest.TestCase):
+class _ProfileHome(InstalledHomeTests):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
         # A space in every path: the command and Hermes both read these homes through `Path`.
-        self.root = Path(self._tmp.name) / "my homes"
+        self.root = self.enterContext(self.fresh_root())
         self.omh_home = self.root / ".omh"
         self.hermes_home = self.root / "Hermes Home"
         patcher = mock.patch.object(
@@ -53,6 +52,12 @@ class ApplyProfileTests(unittest.TestCase):
         return ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home)]
 
     def _setup(self) -> None:
+        if self.root.exists():  # A test supplied its own profiles or config before setup.
+            self._install()
+        else:
+            self.restore_install(self._install)
+
+    def _install(self) -> None:
         status, _stdout, stderr = run_cli(self._base() + ["setup", "--json"], output_json=False)
         self.assertEqual((status, stderr), (0, ""))
 
@@ -71,6 +76,13 @@ class ApplyProfileTests(unittest.TestCase):
     def _skills_dir(self) -> str:
         return (self.omh_home / "skills").resolve().as_posix()
 
+    def _update(self) -> dict[str, object]:
+        status, stdout, _stderr = run_cli(self._base() + ["update", "--json", "--no-restart-gateway"], output_json=False)
+        payload = json.loads(stdout)
+        return {"exit": status, **{row["profile"]: row for row in payload["hermes_profiles"]}}
+
+
+class ApplyProfileTests(_ProfileHome):
     def test_registers_one_profile_and_leaves_every_other_home_byte_identical(self) -> None:
         self._setup()
         bot = self._profile("demo-bot")
@@ -184,11 +196,6 @@ class ApplyProfileTests(unittest.TestCase):
 
     def _repair_config(self, bot: Path) -> None:
         (bot / "config.yaml").write_text("model:\n  default: demo-model\n", encoding="utf-8")
-
-    def _update(self) -> dict[str, object]:
-        status, stdout, _stderr = run_cli(self._base() + ["update", "--json", "--no-restart-gateway"], output_json=False)
-        payload = json.loads(stdout)
-        return {"exit": status, **{row["profile"]: row for row in payload["hermes_profiles"]}}
 
     def test_a_config_omh_cannot_edit_fails_before_anything_is_written_and_a_repair_registers(self) -> None:
         self._setup()
@@ -336,16 +343,8 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertIn("Hermes reads the new skills on its next skill lookup, without a restart", stdout)
 
 
-class ProfilesThatDidNotAskTests(unittest.TestCase):
+class ProfilesThatDidNotAskTests(_ProfileHome):
     """Setup and update refresh OMH where it is on, and leave every other home as the person has it."""
-
-    setUp = ApplyProfileTests.setUp
-    _base = ApplyProfileTests._base
-    _setup = ApplyProfileTests._setup
-    _profile = ApplyProfileTests._profile
-    _apply = ApplyProfileTests._apply
-    _update = ApplyProfileTests._update
-    _skills_dir = ApplyProfileTests._skills_dir
 
     def _homes(self) -> dict[str, bytes]:
         """Every file of the main home and its profiles, but for OMH's own TUI profile, which update builds."""

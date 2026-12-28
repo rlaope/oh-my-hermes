@@ -21,6 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -171,8 +172,7 @@ class RouteHintSurfaceTests(unittest.TestCase):
     def test_with_homes_the_ladder_names_the_model_and_the_unanswered_option(self) -> None:
         from omh.paths import resolve_paths
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             payload = build_chat_route_hint_payload(
                 UNDECIDABLE_MESSAGE, source="discord", paths=paths
@@ -189,8 +189,7 @@ class RouteHintSurfaceTests(unittest.TestCase):
         half a unit test of the builder cannot prove."""
         from omh.paths import resolve_paths
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             plugin_dir = root / ".hermes" / "plugins" / "hermes-jev"
             plugin_dir.mkdir(parents=True)
             (plugin_dir / "plugin.yaml").write_text(
@@ -286,8 +285,7 @@ class InjectedTextIsUnchangedTests(unittest.TestCase):
     def test_the_pre_llm_hook_names_no_jev_tool_on_an_undecidable_turn(self) -> None:
         from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes = root / ".hermes"
             plugin_dir = hermes / "plugins" / "hermes-jev"
             plugin_dir.mkdir(parents=True)
@@ -416,8 +414,7 @@ class AnswererLadderTests(unittest.TestCase):
         outright. The ladder is allowed to cost itself, never its carrier."""
         from omh.paths import resolve_paths
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes)
             (hermes / "config.yaml").write_bytes(b"plugins:\n  enabled:\n    - \xff\xfe\n")
@@ -444,8 +441,7 @@ class AnswererLadderTests(unittest.TestCase):
         self.assertEqual(ladder[0]["status"], "installed")
 
     def test_one_observed_jev_call_reads_as_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes)
             record_tool_call("jev_decide", omh_home=str(omh))
@@ -454,8 +450,7 @@ class AnswererLadderTests(unittest.TestCase):
         self.assertEqual(ladder[0]["status"], "observed")
 
     def test_an_unrelated_tool_call_does_not_read_as_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes)
             record_tool_call("read_file", omh_home=str(omh))
@@ -503,8 +498,7 @@ class AnswererLadderTests(unittest.TestCase):
         observed plugin back into an unobserved one."""
         from omh.plugin_bundle.omh.tool_bursts import MAX_TOOL_BURST_ENTRIES
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes)
             record_tool_call("jev_decide", omh_home=str(omh))
@@ -515,8 +509,7 @@ class AnswererLadderTests(unittest.TestCase):
         self.assertEqual(ladder[0]["status"], "observed")
 
     def test_a_symlinked_plugin_directory_is_not_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             real = root / "outside"
             real.mkdir()
@@ -532,8 +525,7 @@ class AnswererLadderTests(unittest.TestCase):
         self.assertEqual([rung["answerer"] for rung in ladder], ["main_model", "none"])
 
     def test_the_rung_is_bounded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             for index in range(MAX_LADDER_ITEMS + 3):
                 self._install_jev_plugin(
@@ -553,8 +545,7 @@ class AnswererLadderTests(unittest.TestCase):
         one string no other OMH surface echoes; that half is exercised
         through the filesystem below only where the filesystem admits such a
         name, and through the sanitizer directly everywhere."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             hostile = hermes / "plugins" / "jev-helper-dir"
             hostile.mkdir()
@@ -584,8 +575,7 @@ class AnswererLadderTests(unittest.TestCase):
         "filesystem in the test above",
     )
     def test_a_hostile_directory_name_cannot_smuggle_an_escape_through_the_rung(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             hostile = hermes / "plugins" / "jev\x1b[31m-dir"
             hostile.mkdir()
@@ -600,8 +590,7 @@ class AnswererLadderTests(unittest.TestCase):
         self.assertIn("jev-dir", ladder[0]["plugins"])
 
     def test_a_name_that_is_only_control_characters_is_dropped_not_echoed_blank(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes, tools="jev_ok")
             (hermes / "plugins" / "hermes-jev" / "plugin.yaml").write_text(
@@ -617,8 +606,7 @@ class AnswererLadderTests(unittest.TestCase):
         `jev_tool_observed_at("")` falls back to the ambient home, so without
         the guard this answered from the machine's real ledger while claiming
         nothing had been read."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes)
             record_tool_call("jev_decide", omh_home=str(omh))
@@ -628,8 +616,7 @@ class AnswererLadderTests(unittest.TestCase):
         self.assertEqual(ladder[0]["status"], "installed")
 
     def test_the_ladder_writes_nothing_into_either_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes)
             before = sorted(path.relative_to(root) for path in root.rglob("*"))

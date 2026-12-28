@@ -17,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
 
@@ -734,8 +735,7 @@ class StatusTableTests(_ConsentedCase):
             self.assertEqual(request.full_url, "https://api.typesafe.ai/v1/systemone")
             self.assertEqual(set(json.loads(request.data)), {"model", "state", "questions"})
             ledger = ledger_path(home.omh).read_text(encoding="utf-8")
-            self.assertNotIn("README", ledger)
-            self.assertNotIn("pip install", ledger)
+            assert_excludes(self, ledger, "README", "pip install")
             self.assertNotIn(SENTINEL, home.every_written_byte())
 
     def test_custom_typesafe_endpoint_uses_the_typesafe_base_url_setting(self) -> None:
@@ -896,23 +896,19 @@ class RetryTests(unittest.TestCase):
     def test_retry_after_inside_the_budget_is_honored_then_answered(self) -> None:
         transport = _Recorder(TransportReply(429, {"retry-after": "1"}, b""), TransportReply(200, {}, b"{}"))
         result, slept = self._send(transport, [0.0] * 20)
-        self.assertEqual(result["status"], "answered")
-        self.assertEqual(result["attempts"], 2)
+        assert_fields(self, result, status="answered", attempts=2)
         self.assertEqual(slept, [1.0])
 
     def test_retry_after_past_the_budget_is_reported_not_slept(self) -> None:
         transport = _Recorder(TransportReply(429, {"retry-after": "120"}, b""))
         result, slept = self._send(transport, [0.0] * 20)
-        self.assertEqual(result["status"], "rate_limited")
-        self.assertEqual(result["retry_after_s"], 120.0)
-        self.assertEqual(result["attempts"], 1)
+        assert_fields(self, result, status="rate_limited", retry_after_s=120.0, attempts=1)
         self.assertEqual(slept, [])
 
     def test_at_most_two_retries(self) -> None:
         transport = _Recorder(TransportReply(503, {}, b""))
         result, slept = self._send(transport, [0.0] * 40)
-        self.assertEqual(result["status"], "overloaded")
-        self.assertEqual(result["attempts"], 3)
+        assert_fields(self, result, status="overloaded", attempts=3)
         self.assertEqual(len(slept), 2)
 
     def test_only_a_reply_that_says_not_processed_is_retried(self) -> None:
@@ -949,8 +945,7 @@ class RetryTests(unittest.TestCase):
             with self.subTest(code=code):
                 transport = _Recorder(TransportReply(code, {}, b""))
                 result, slept = self._send(transport, [0.0] * 20)
-                self.assertEqual(result["status"], "timeout")
-                self.assertEqual(result["attempts"], 1)
+                assert_fields(self, result, status="timeout", attempts=1)
                 self.assertEqual(slept, [])
 
     def test_a_trickling_body_stops_at_the_deadline(self) -> None:
@@ -1343,8 +1338,7 @@ class ValidationTests(_ConsentedCase):
                 self.assertEqual(result["ledger"], "written")
                 self.assertNotIn("policy_result", result)
                 ledger = ledger_path(home.omh).read_text(encoding="utf-8")
-                self.assertNotIn("bogus", ledger)
-                self.assertNotIn("PLANTED", ledger)
+                assert_excludes(self, ledger, "bogus", "PLANTED")
 
     def test_a_key_shaped_purpose_is_not_stored(self) -> None:
         with TemporaryDirectory() as tmp:

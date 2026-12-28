@@ -34,6 +34,7 @@ from pathlib import Path
 from unittest import mock
 from tempfile import TemporaryDirectory
 
+from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 from _local_package import load_local_package
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
@@ -1017,17 +1018,12 @@ class InstalledPluginTests(unittest.TestCase):
             )
             self.assertIsNone(ended)
 
-            (hermes_home / PROCESS_RECORD_FILENAME).write_text(
-                json.dumps(
-                    [
-                        {
-                            "session_id": "proc_1", "pid": 1, "parent_session_id": "sess-1",
-                            "notify_on_complete": True, "watch_patterns": [],
-                        }
-                    ]
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(hermes_home / PROCESS_RECORD_FILENAME, [
+                {
+                    "session_id": "proc_1", "pid": 1, "parent_session_id": "sess-1",
+                    "notify_on_complete": True, "watch_patterns": [],
+                }
+            ])
             self.assertIsNone(
                 hook(
                     tool_name="terminal", args={"command": "git push"}, result=OK_RESULT,

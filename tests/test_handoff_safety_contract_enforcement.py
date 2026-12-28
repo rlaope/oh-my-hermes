@@ -62,7 +62,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -93,46 +93,60 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "src"
 THIS_TEST = "tests/test_handoff_safety_contract_enforcement.py"
 
-# Parsing 476 modules five times over is wasted work; parse once per process.
-_SOURCE_MODULES: list[tuple[str, ast.Module]] = []
-
-
+@lru_cache(maxsize=1)
 def _source_modules() -> list[tuple[str, ast.Module]]:
     """Every module under `src/`, as (repo-relative posix path, parsed tree).
 
     Paths are `as_posix()` so allowlist keys compare equal on Windows CI, where
     `Path.relative_to` would otherwise yield backslash-separated strings.
     """
-    if not _SOURCE_MODULES:
-        for path in sorted(SOURCE_ROOT.rglob("*.py")):
-            source = path.read_text(encoding="utf-8")
-            tree = ast.parse(source, filename=str(path))
-            _SOURCE_MODULES.append((path.relative_to(REPO_ROOT).as_posix(), tree))
-    return _SOURCE_MODULES
+    return [
+        (path.relative_to(REPO_ROOT).as_posix(), ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+        for path in sorted(SOURCE_ROOT.rglob("*.py"))
+    ]
+
+
+def tearDownModule() -> None:
+    # Long-lived workers move on to unrelated modules. Release this checkout's
+    # trees and all references held by the derived indexes at that boundary.
+    _argv_literals.cache_clear()
+    _ast_index.cache_clear()
+    _source_modules.cache_clear()
 
 
 @dataclass(frozen=True, slots=True)
-class _AstImportIndex:
-    """Single-pass AST import summary for one parsed module."""
+class _AstIndex:
+    """Nodes used by the source-wide checks, in ast.walk order."""
 
+    calls: tuple[ast.Call, ...]
+    sequences: tuple[ast.List | ast.Tuple, ...]
+    from_imports: tuple[ast.ImportFrom, ...]
     imported_modules: tuple[tuple[str, tuple[str, ...], int], ...]
     all_stems: frozenset[str]
     all_dotted_parts: tuple[tuple[tuple[str, ...], str, int], ...]
 
 
 @lru_cache(maxsize=None)
-def _ast_import_index(tree: ast.Module) -> _AstImportIndex:
+def _ast_index(tree: ast.Module) -> _AstIndex:
+    calls = []
+    sequences = []
+    from_imports = []
     imported_modules: list[tuple[str, tuple[str, ...], int]] = []
     stems: set[str] = set()
     dotted_parts: list[tuple[tuple[str, ...], str, int]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
+        if isinstance(node, ast.Call):
+            calls.append(node)
+        elif isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+            sequences.append(node)
+        elif isinstance(node, ast.Import):
             for alias in node.names:
                 imported_modules.append((alias.name, (), node.lineno))
                 parts = tuple(alias.name.split("."))
                 stems.add(parts[-1])
                 dotted_parts.append((parts, alias.name, node.lineno))
         elif isinstance(node, ast.ImportFrom):
+            from_imports.append(node)
             module = node.module or ""
             stems.add(module.split(".")[-1])
             dotted_parts.append((tuple(module.split(".")), module, node.lineno))
@@ -145,7 +159,10 @@ def _ast_import_index(tree: ast.Module) -> _AstImportIndex:
             if node.level:
                 continue
             imported_modules.append((module, tuple(alias.name for alias in node.names), node.lineno))
-    return _AstImportIndex(tuple(imported_modules), frozenset(stems), tuple(dotted_parts))
+    return _AstIndex(
+        tuple(calls), tuple(sequences), tuple(from_imports),
+        tuple(imported_modules), frozenset(stems), tuple(dotted_parts),
+    )
 
 
 def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]]:
@@ -156,7 +173,7 @@ def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]
     inside `cmd_coding_fanout_dispatch`, and a gate that only read module level
     would have missed it.
     """
-    return list(_ast_import_index(tree).imported_modules)
+    return list(_ast_index(tree).imported_modules)
 
 
 # --------------------------------------------------------------------------
@@ -812,9 +829,7 @@ def _calls_to(tree: ast.Module, functions: frozenset[str]) -> list[tuple[str, in
     them (#1637).
     """
     found: list[tuple[str, int]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    for node in _ast_index(tree).calls:
         func = node.func
         if isinstance(func, ast.Name):
             name = func.id
@@ -912,7 +927,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             # The stem check reads only the last dotted part, so a path through the kit
             # (`from omh.skills.show_reel_toolkit.scripts import preflight`, relative or
             # absolute) is caught here instead, `preflight` included.
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+            for parts, dotted, lineno in _ast_index(tree).all_dotted_parts:
                 self.assertNotIn("show_reel_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_verification_gate_toolkit(self) -> None:
@@ -925,7 +940,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             if relative_path.startswith(companion):
                 continue
             self.assertFalse(_imports_module_named(tree, "witness"), relative_path)
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+            for parts, dotted, lineno in _ast_index(tree).all_dotted_parts:
                 self.assertNotIn("verification_gate_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_pr_watch_toolkit(self) -> None:
@@ -940,7 +955,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                 continue
             for stem in ("pr_watch", "pr_event_guard", "verify_landed", "pr_watch_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+            for parts, dotted, lineno in _ast_index(tree).all_dotted_parts:
                 self.assertNotIn("pr_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_monitor_watch_toolkit(self) -> None:
@@ -955,7 +970,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                 continue
             for stem in ("api_watch", "google_watch", "vault_watch", "monitor_watch_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+            for parts, dotted, lineno in _ast_index(tree).all_dotted_parts:
                 self.assertNotIn("monitor_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_the_monitor_watch_scripts_are_stdlib_only_and_write_nothing(self) -> None:
@@ -1035,9 +1050,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
 
     def test_no_module_spawns_through_the_os_module(self) -> None:
         for relative_path, tree in _source_modules():
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
+            for node in _ast_index(tree).calls:
                 func = node.func
                 if not isinstance(func, ast.Attribute) or func.attr not in OS_SPAWN_FUNCTIONS:
                     continue
@@ -1705,7 +1718,7 @@ def _module_stem(relative_path: str) -> str:
 
 def _imports_module_named(tree: ast.Module, stem: str) -> bool:
     """Whether a tree imports a module whose last dotted part is *stem*, at any scope and level."""
-    return stem in _ast_import_index(tree).all_stems
+    return stem in _ast_index(tree).all_stems
 
 
 class NoNetworkClientInSource(unittest.TestCase):
@@ -1776,8 +1789,8 @@ class NoNetworkClientInSource(unittest.TestCase):
                      for node in ast.walk(function) if isinstance(node, ast.Call)}
             self.assertEqual({call for call in calls if "submit" in call or "send" in call}, set(), name)
         # Only `llm_hooks` takes the instruction, and its one reader gates it on the saved mode, never a terminal's env.
-        takers = {p for p, tree in modules.items() for node in ast.walk(tree)
-                  if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "next_prompt"
+        takers = {p for p, tree in modules.items() for node in _ast_index(tree).from_imports
+                  if (node.module or "").split(".")[-1] == "next_prompt"
                   and any(alias.name == "INSTRUCTION" for alias in node.names)}
         self.assertEqual(takers, {"src/plugin_bundle/omh/hooks/llm_hooks.py"})
         hooks = modules["src/plugin_bundle/omh/hooks/llm_hooks.py"]
@@ -2679,6 +2692,7 @@ GH_INVOCATION_EXCEPTIONS: dict[tuple[str, tuple[str, ...]], str] = {
 }
 
 
+@lru_cache(maxsize=1)
 def _argv_literals() -> list[tuple[str, int, list[str | None]]]:
     """Every list/tuple literal in `src/` that starts with a literal program name.
 
@@ -2688,9 +2702,7 @@ def _argv_literals() -> list[tuple[str, int, list[str | None]]]:
     """
     found: list[tuple[str, int, list[str | None]]] = []
     for relative_path, tree in _source_modules():
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
-                continue
+        for node in _ast_index(tree).sequences:
             first = node.elts[0]
             if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
                 continue
@@ -3433,10 +3445,7 @@ class NoRawPromptPersistedUnderOmhHome(unittest.TestCase):
         omh_home = root / ".omh"
         status, stdout, stderr = run_cli(
             [
-                "--omh-home",
-                str(omh_home),
-                "--hermes-home",
-                str(root / ".hermes"),
+                *cli_homes(omh_home, root / ".hermes"),
                 "coding",
                 "delegate",
                 "--record",

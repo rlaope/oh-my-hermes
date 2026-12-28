@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -114,19 +115,12 @@ class RoutingMetricSignalTests(unittest.TestCase):
             projection = project_active_executor_status(paths, now="2026-06-24T00:04:00Z")
 
             row = projection["active_executors"][0]
-            self.assertEqual(row["executor_profile"], "pi_family_runtime")
-            self.assertEqual(row["routed_model"], "anthropic/claude-opus-4")
-            self.assertEqual(row["routed_reasoning_effort"], "high")
-            self.assertEqual(row["tokens_total"], 12345)
-            self.assertEqual(row["elapsed_seconds"], 97)
-            self.assertEqual(row["category"], "deep")
-            self.assertEqual(row["fallback_count"], 2)
-            self.assertEqual(row["turn_count"], 3)
-            self.assertEqual(row["tool_count"], 14)
-            self.assertEqual(row["cost_usd"], 0.1346)
-            self.assertEqual(row["tokens_per_second"], 45.2)
-            self.assertEqual(row["cache_hit_percentage"], 0)
-            self.assertEqual(row["context_percentage"], 41.5)
+            assert_fields(self, row,
+                executor_profile="pi_family_runtime", routed_model="anthropic/claude-opus-4",
+                routed_reasoning_effort="high", tokens_total=12345, elapsed_seconds=97, category="deep",
+                fallback_count=2, turn_count=3, tool_count=14, cost_usd=0.1346, tokens_per_second=45.2,
+                cache_hit_percentage=0, context_percentage=41.5,
+            )
             self.assertEqual(row["latest_event"]["routed_model"], "anthropic/claude-opus-4")
             self.assertEqual(row["latest_event"]["tokens_total"], 12345)
             self.assertIn("not result", row["claim_boundary"])
@@ -150,16 +144,13 @@ class RoutingMetricSignalTests(unittest.TestCase):
                 routed_model="anthropic/claude-opus-4",
             )
 
-            self.assertNotIn("tokens_total", signal)
-            self.assertNotIn("elapsed_seconds", signal)
-            self.assertNotIn("routed_reasoning_effort", signal)
+            assert_excludes(self, signal, "tokens_total", "elapsed_seconds", "routed_reasoning_effort")
 
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:03:00Z")
             row = project_active_executor_status(paths, now="2026-06-24T00:04:00Z")["active_executors"][0]
 
             self.assertEqual(row["routed_model"], "anthropic/claude-opus-4")
-            self.assertNotIn("tokens_total", row)
-            self.assertNotIn("elapsed_seconds", row)
+            assert_excludes(self, row, "tokens_total", "elapsed_seconds")
             self.assertNotIn("tokens_total", row["latest_event"])
 
     def test_an_explicit_zero_token_count_is_kept_as_an_observation(self) -> None:
@@ -179,8 +170,7 @@ class RoutingMetricSignalTests(unittest.TestCase):
             tokens_total=-1,
             elapsed_seconds="not-a-number",  # type: ignore[arg-type]
         )
-        self.assertNotIn("tokens_total", signal)
-        self.assertNotIn("elapsed_seconds", signal)
+        assert_excludes(self, signal, "tokens_total", "elapsed_seconds")
 
     def test_raw_and_hidden_signal_keys_are_still_rejected_next_to_routing_metrics(self) -> None:
         binding = build_progress_binding(

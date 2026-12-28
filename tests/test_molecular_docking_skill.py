@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
+from _test_temp_root import temporary_root
 from _module_patch import patch_modules
 from _toolkit_path_guard import (POSIX_ONLY, assert_alias_does_not_exempt_links_below,
                                  assert_only_system_aliases_trusted, assert_unsearchable_directory_is_refused)
@@ -37,8 +38,7 @@ class PrerequisiteTests(unittest.TestCase):
     def test_validated_inputs_are_not_a_docking_result(self):
         self.assertTrue(SCRIPT.is_file(), "missing prerequisite implementation")
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor = root / "receptor.pdbqt"
             ligand = root / "ligand.pdbqt"
             receptor.write_text(ATOM)
@@ -72,8 +72,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_default_execution_fails_closed_without_vina(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             output = root / "not-created"
             with patch_modules({"vina": None}), contextlib.redirect_stderr(io.StringIO()) as stderr:
@@ -120,8 +119,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_malformed_formats_and_atom_caps(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             bad_ligands = (
                 ATOM, "ROOT\nENDROOT\nTORSDOF 0\n", "ROOT\n" + ATOM,
@@ -153,8 +151,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_path_refusals_preserve_existing_files(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             missing = root / "missing.pdbqt"
             wrong = root / "wrong.pdb"
@@ -180,8 +177,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_receptor_and_ligand_must_be_different_files_however_spelled(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             (root / "sub").mkdir()
             hard_link = root / "hard-link.pdbqt"
@@ -222,8 +218,7 @@ class PrerequisiteTests(unittest.TestCase):
     def test_malformed_engine_pose_refuses_without_success_manifest(self):
         # Corrupted backend output fixture only: never evidence of native execution.
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             output = root / "failed"
             engine = MagicMock()
@@ -241,8 +236,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_engine_nonfinite_energies_refuse_before_pose_write(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             for energies in ([], [[float("nan")] * 5], [[float("inf")] * 5], [[0.0]]):
                 with self.subTest(energies=energies):

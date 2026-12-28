@@ -20,6 +20,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -103,12 +105,10 @@ class RouteQuestionModeReaderTests(unittest.TestCase):
                 )
 
     def test_a_config_path_that_is_not_a_readable_file_is_unknown(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             route_question_config_path(home).mkdir(parents=True)
             reading = read_route_question_mode(home)
-        self.assertEqual(reading["mode"], "unknown")
-        self.assertEqual(reading["mode_error"], "unreadable")
+        assert_fields(self, reading, mode="unknown", mode_error="unreadable")
 
 
 def _seam_removed():
@@ -172,8 +172,7 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
                 self.assertEqual(moved, [])
 
     def test_recording_a_shadow_question_does_not_change_the_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
             recorded = 0
             for case in ROUTING_PRECISION_CASES:
@@ -189,8 +188,7 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
             self.assertGreater(recorded, 0)
 
     def test_off_records_the_question_before_withholding_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
             shadow = build_chat_interaction_payload(UNDECIDABLE_MESSAGE, source="discord", paths=paths)
             self.assertIn("route_question", shadow["route"])
@@ -212,8 +210,7 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
 
     def test_off_withholds_the_question_and_changes_nothing_else(self) -> None:
         """The negative half, over every negative control: `off` moves the payload only by the question."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_mode(root / "omh", '{"mode": "off"}')
             off_paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
             shadow_paths = resolve_paths(omh_home=root / "other", hermes_home=root / "hermes")
@@ -229,16 +226,14 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
         self.assertGreater(asked, 0)
 
     def test_unknown_keeps_the_question_on_the_route_hint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_mode(root / "omh", "{not json")
             paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
             hint = build_chat_route_hint_payload(UNDECIDABLE_MESSAGE, source="discord", paths=paths)
         self.assertIsInstance(hint["route_question"], dict)
 
     def test_off_withholds_the_question_on_the_route_hint_too(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_mode(root / "omh", '{"mode": "off"}')
             paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
             hint = build_chat_route_hint_payload(UNDECIDABLE_MESSAGE, source="discord", paths=paths)
@@ -406,8 +401,7 @@ class InvalidAnswerTests(unittest.TestCase):
             choice_probabilities={"plan": 0.9, "none": 0.1},
             mode_reading={"mode": "shadow", "mode_source": "default"},
         )
-        self.assertEqual(record["answer_verdict"], "invalid_answer")
-        self.assertEqual(record["invalid_answer_reasons"], ["argmax"])
+        assert_fields(self, record, answer_verdict="invalid_answer", invalid_answer_reasons=["argmax"])
         self.assertEqual((record["mode"], record["mode_source"]), ("shadow", "default"))
         accepted = build_route_answer_record(question_digest="ab" * 32, answered_by="main_model", route_choice="none")
         self.assertEqual(accepted["answer_verdict"], "accepted")
@@ -482,8 +476,7 @@ class ShadowReportTests(unittest.TestCase):
         return record
 
     def test_the_report_joins_answers_to_recorded_routes_and_every_rate_is_well_formed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             kept = "review my patch for the export feature"
             declined = "please run doctor"
@@ -523,16 +516,14 @@ class ShadowReportTests(unittest.TestCase):
         self.assertFalse(cost["turn_shape"]["observed_by_omh"])
         self.assertEqual(cost["per_turn_usd"], round((192_000 * 10.0 + 5_600 * 50.0) / 1_000_000, 6))
         self.assertEqual(cost["turns_in_window"], 3)
-        self.assertIn("declared from kerpopule/hermes-jev-skills", text)
-        self.assertIn("not priced (no_model_named)", text)
+        assert_contains(self, text, "declared from kerpopule/hermes-jev-skills", "not priced (no_model_named)")
         self.assertEqual(report["routes"]["by_lane"], {"route_record": 3, "wrapper_session": 0})
         self.assertEqual(report["join_rules"], list(JOIN_RULES))
         self.assertIn("Join rule: The join ignores the route's source surface", text)
         self.assertIn("one request routed twice counts twice", " ".join(report["join_rules"]))
 
     def test_an_answer_whose_coverage_was_not_checked_is_excluded_from_agreement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             kept = "review my patch for the export feature"
             self._record_route(base, kept)
@@ -550,8 +541,7 @@ class ShadowReportTests(unittest.TestCase):
         self.assertIn("coverage_unchecked", report["rates"]["agreement_rate"]["excluded"])
 
     def test_an_answer_with_no_recorded_route_is_unjoined_not_agreeing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             self._answer(root, UNDECIDABLE_MESSAGE, {"answered_by": "main_model", "route_choice": "none"})
             report = build_route_question_shadow_report(
                 root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
@@ -561,8 +551,7 @@ class ShadowReportTests(unittest.TestCase):
         self.assertIsNone(report["rates"]["agreement_rate"]["percent"])
 
     def test_wrapper_routes_and_answers_share_an_inclusive_window(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             session = root / "sessions" / "one"
             session.mkdir(parents=True)
             events = []
@@ -637,8 +626,7 @@ class ShadowReportTests(unittest.TestCase):
         self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 1)
 
     def test_an_empty_window_reports_unmeasured_rates_not_zero(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             report = build_route_question_shadow_report(root / "answers", root / "runs", since="")
         for rate in report["rates"].values():
             self.assertEqual(reported_rate_shape_errors(rate), ())
@@ -648,8 +636,7 @@ class ShadowReportTests(unittest.TestCase):
         self.assertIn("unmeasured", format_route_question_shadow_report(report))
 
     def test_off_is_recorded_as_built_but_not_asked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             _write_mode(root / ".omh", '{"mode": "off"}')
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             status, stdout, stderr = run_cli(

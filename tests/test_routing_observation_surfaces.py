@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fixture_files import write_json_fixture
 from _local_package import load_local_package
 
 load_local_package()
@@ -49,41 +50,31 @@ def _write_status_artifacts(root: Path) -> None:
     paths = resolve_paths(root / ".omh", root / ".hermes")
     fanout_dir = paths.fanout_contracts_dir / _FANOUT_ID
     fanout_dir.mkdir(parents=True, exist_ok=True)
-    (fanout_dir / "fanout_contract.json").write_text(
-        json.dumps(
+    write_json_fixture(fanout_dir / "fanout_contract.json", {
+        "fanout_id": _FANOUT_ID,
+        "units": [
             {
-                "fanout_id": _FANOUT_ID,
-                "units": [
-                    {
-                        "unit_id": "core",
-                        "title": "Core work",
-                        "handoff": {"model_route": _route()},
-                    }
-                ],
+                "unit_id": "core",
+                "title": "Core work",
+                "handoff": {"model_route": _route()},
             }
-        ),
-        encoding="utf-8",
-    )
-    (fanout_dir / "dispatch_summary.json").write_text(
-        json.dumps(
+        ],
+    })
+    write_json_fixture(fanout_dir / "dispatch_summary.json", {
+        "fanout_id": _FANOUT_ID,
+        "units": [
             {
-                "fanout_id": _FANOUT_ID,
-                "units": [
-                    {
-                        "unit_id": "core",
-                        "run_ref": "run-core",
-                        "owner": "codex",
-                        "model": "gpt-5.6-sol",
-                        "reasoning_effort": "high",
-                        "status": "completed",
-                        "duration_seconds": 12,
-                        "tokens_total": 345,
-                    }
-                ],
+                "unit_id": "core",
+                "run_ref": "run-core",
+                "owner": "codex",
+                "model": "gpt-5.6-sol",
+                "reasoning_effort": "high",
+                "status": "completed",
+                "duration_seconds": 12,
+                "tokens_total": 345,
             }
-        ),
-        encoding="utf-8",
-    )
+        ],
+    })
 
 
 class RoutingObservationSurfaceParityTests(unittest.TestCase):

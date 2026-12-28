@@ -34,6 +34,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
 load_local_package()
@@ -293,8 +295,7 @@ class RawContentCannotSerialize(unittest.TestCase):
     def test_the_stored_shape_names_no_file_from_the_request(self) -> None:
         record = _record(request=_request(target_paths=["src/auth/token.py", "src/billing/card.py"]))
         serialized = json.dumps(record)
-        self.assertNotIn("token.py", serialized)
-        self.assertNotIn("billing", serialized)
+        assert_excludes(self, serialized, "token.py", "billing")
         self.assertIn("field_class:path", record["request_class_shape"])
 
 
@@ -441,8 +442,7 @@ class AnAllowIsNeverAttemptedOrCompleted(unittest.TestCase):
         self.assertEqual(record["recovery_action"], ALLOW_RECOVERY_ACTION)
 
     def test_the_history_renders_an_allow_as_not_attempted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             record_blocked_work(
                 paths,
                 source="safety_preflight",
@@ -456,8 +456,7 @@ class AnAllowIsNeverAttemptedOrCompleted(unittest.TestCase):
             history = decision_history(paths)
             self.assertEqual(len(history["entries"]), 1)
             entry = history["entries"][0]
-            self.assertEqual(entry["outcome"], "allowed")
-            self.assertEqual(entry["work_claim"], "not_attempted")
+            assert_fields(self, entry, outcome="allowed", work_claim="not_attempted")
             self.assertEqual(history["summary"]["outcome_counts"]["allowed"], 1)
             self.assertEqual(history["summary"]["blocked_count"], 0)
 
@@ -544,8 +543,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
     """#806 AC1: the answer survives the turn that produced it."""
 
     def test_a_block_is_explainable_from_the_store_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             record_blocked_work(
                 paths,
                 source="safety_preflight",
@@ -562,8 +560,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             reloaded = [json.loads(line) for line in raw.splitlines() if line.strip()]
             history = project_decision_history(reloaded)
             entry = history["entries"][0]
-            self.assertEqual(entry["outcome"], "blocked")
-            self.assertEqual(entry["reason_code"], "secret_shaped_value")
+            assert_fields(self, entry, outcome="blocked", reason_code="secret_shaped_value")
             self.assertTrue(entry["reason"])
             self.assertIn(entry["recovery_action"], RECOVERY_ACTIONS)
             self.assertEqual(history["summary"]["explainable_blocked_count"], 1)
@@ -572,8 +569,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
     def test_a_record_with_no_run_is_still_in_the_history(self) -> None:
         # The case the family exists for: a preflight denial happens before a
         # run exists, so `run_id` is empty and per-run storage would lose it.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             record = record_blocked_work(
                 paths,
                 source="safety_preflight",
@@ -588,8 +584,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             self.assertEqual(len(decision_history(paths)["entries"]), 1)
 
     def test_only_the_current_record_for_a_decision_is_rendered(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             common = {
                 "source": "safety_preflight",
                 "reason_domain": "safety_preflight_correction",
@@ -610,8 +605,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
         # class shape is deliberately shared by every request of that shape, so
         # the fold collapsed different requests on different turns and then
         # reported the wrong time for the one record it kept.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             kwargs = {
                 "source": "safety_preflight",
                 "outcome": "blocked",
@@ -637,8 +631,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             self.assertEqual(history["entries"][0]["decided_at"], "2026-06-01T00:00:00Z")
 
     def test_the_repeat_chain_still_validates_as_one_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             kwargs = {
                 "source": "safety_preflight",
                 "outcome": "blocked",
@@ -655,8 +648,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             self.assertEqual(report["record_count"], 3)
 
     def test_the_history_is_scopeable_to_one_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             common = {
                 "source": "safety_preflight",
                 "outcome": "blocked",
@@ -676,8 +668,7 @@ class HistoryCarriesNoRequestContent(unittest.TestCase):
     """#806 AC2, checked on the rendered projection rather than the stored line."""
 
     def test_the_projection_carries_no_path_no_secret_and_no_prompt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             record_blocked_work(
                 paths,
                 source="safety_preflight",
@@ -713,8 +704,7 @@ class StoreWiring(unittest.TestCase):
     """The shared mechanics are reached, with this family's own key names."""
 
     def test_the_store_validates_clean_and_counts_its_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             record_blocked_work(
                 paths,
                 source="safety_preflight",
@@ -740,8 +730,7 @@ class StoreWiring(unittest.TestCase):
             report = validate_blocked_work_record_store(path)
             self.assertFalse(report["ok"])
             joined = " ".join(report["errors"])
-            self.assertIn("supersedes_record_ref", joined)
-            self.assertIn("earlier record", joined)
+            assert_contains(self, joined, "supersedes_record_ref", "earlier record")
             self.assertNotIn("receipt", joined)
 
     def test_an_unparseable_line_is_reported_by_the_shared_walk(self) -> None:
@@ -751,8 +740,7 @@ class StoreWiring(unittest.TestCase):
             self.assertFalse(validate_blocked_work_record_store(path)["ok"])
 
     def test_a_write_failure_returns_rather_than_raises_and_logs_a_sidecar(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             result = mint_blocked_work_record(
                 paths,
                 source="safety_preflight",
@@ -780,8 +768,7 @@ class StoreWiring(unittest.TestCase):
         self.assertTrue(entry.validator({"schema_version": "approval_receipt/v1"}))
 
     def test_the_store_lives_beside_its_siblings_and_not_inside_a_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(
                 paths.runtime_blocked_work_records_path.parent,
                 paths.runtime_approval_receipts_path.parent,
@@ -923,8 +910,7 @@ class TheRenderPathAppliesThePathGuard(unittest.TestCase):
     def test_the_history_projection_publishes_no_path_either(self) -> None:
         record = {**_record(), "owner": "src/views/home.py"}
         serialized = json.dumps(project_decision_history([record]))
-        self.assertNotIn("src/views/home.py", serialized)
-        self.assertNotIn("views", serialized)
+        assert_excludes(self, serialized, "src/views/home.py", "views")
 
     def test_every_path_shape_folds_at_render_not_only_the_absolute_ones(self) -> None:
         # The accurate scope of what leaked: a leading `/`, any `\`, and `../`
@@ -954,8 +940,7 @@ class TheClassShapeBudgetKeepsEveryDistinctLabel(unittest.TestCase):
             set(request_class_shape(small)) <= set(shape),
             sorted(set(request_class_shape(small)) - set(shape)),
         )
-        self.assertIn("raw_content:included", shape)
-        self.assertIn("message_context_mode:bounded", shape)
+        assert_contains(self, shape, "raw_content:included", "message_context_mode:bounded")
 
     def test_raw_content_never_merges_with_a_request_that_excluded_it(self) -> None:
         # The concrete failure of alphabetical truncation: `raw_content:*` sorts
@@ -1134,8 +1119,7 @@ class ABlockIsRecoverableAndNotTerminal(unittest.TestCase):
                 _milestone("blocked", "blocked", "2026-02-01T00:00:00Z"),
             ]
         )
-        self.assertEqual(summary["next_action"], "surface_runtime_blocker:blocked")
-        self.assertEqual(summary["standing_block"], "blocked")
+        assert_fields(self, summary, next_action="surface_runtime_blocker:blocked", standing_block="blocked")
 
     def test_a_block_that_cleared_no_longer_pins_the_next_action(self) -> None:
         summary = summarize_runtime_observation_status(
@@ -1199,8 +1183,7 @@ class CoverageIsWhatTheDocsSay(unittest.TestCase):
     def test_the_export_carries_the_decision_history(self) -> None:
         # #806 asks for a block to be explainable after the turn. Until the
         # export carried this, the only way to answer it was to open the JSONL.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             record_blocked_work(
                 paths,
                 source="safety_preflight",
@@ -1249,8 +1232,7 @@ class RecoveryActionCopy(unittest.TestCase):
         for action in RECOVERY_ACTIONS:
             for locale in SUPPORTED_COPY_LOCALES:
                 line = recovery_action_copy(action, locale=locale)
-                self.assertNotIn("{", line)
-                self.assertNotIn("}", line)
+                assert_excludes(self, line, "{", "}")
 
 
 class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
@@ -1265,11 +1247,10 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
         verdict = _denied_verdict(["secret_shaped_value"])
         self.assertNotIn("reason_code", verdict["denial"])
         decision = decision_from_action_gate(verdict, owner="hermes", safety_profile_revision="", request=_request())
-        self.assertEqual(decision["outcome"], "blocked")
-        self.assertEqual(decision["reason_code"], "secret_shaped_value")
-        self.assertEqual(decision["reason_domain"], "safety_preflight_correction")
-        self.assertEqual(decision["source"], "safety_preflight")
-        self.assertEqual(decision["safety_profile_revision"], "rev-9")
+        assert_fields(self, decision,
+            outcome="blocked", reason_code="secret_shaped_value", reason_domain="safety_preflight_correction",
+            source="safety_preflight", safety_profile_revision="rev-9",
+        )
 
     def test_an_allowed_gate_maps_to_an_allowed_decision(self) -> None:
         decision = decision_from_action_gate(
@@ -1278,8 +1259,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
             safety_profile_revision="",
             request=_request(),
         )
-        self.assertEqual(decision["outcome"], "allowed")
-        self.assertEqual(decision["reason_code"], "allowed")
+        assert_fields(self, decision, outcome="allowed", reason_code="allowed")
         self.assertEqual(decision["recovery_action"], ALLOW_RECOVERY_ACTION)
 
     def test_a_denial_with_an_unknown_code_is_still_recorded_as_blocked(self) -> None:
@@ -1291,8 +1271,7 @@ class DeniedDelegationLeavesADurableRecord(unittest.TestCase):
             safety_profile_revision="rev-1",
             request=_request(),
         )
-        self.assertEqual(decision["outcome"], "blocked")
-        self.assertEqual(decision["reason_code"], "safety_preflight_denied")
+        assert_fields(self, decision, outcome="blocked", reason_code="safety_preflight_denied")
 
     def test_a_revision_drift_denial_records_the_weaker_true_claim(self) -> None:
         # `_revision_drift_denial` carries `carried:`/`live:` codes that belong

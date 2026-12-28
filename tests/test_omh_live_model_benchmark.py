@@ -5,10 +5,11 @@ import json
 from pathlib import Path
 import stat
 import sys
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -112,9 +113,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
             run_id="child",
             timeout=30,
         )
-        self.assertIn("hermes-child", argv)
-        self.assertIn("dispatch", argv)
-        self.assertIn("--confirm-dispatch", argv)
+        assert_contains(self, argv, "hermes-child", "dispatch", "--confirm-dispatch")
         self.assertNotIn(RUNTIME_SHORT_NAME, argv)
 
     def test_current_session_argv_uses_current_config_without_isolated_child_flags(self) -> None:
@@ -154,8 +153,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
                 str(Path("/tmp/usage.json")),
             ],
         )
-        self.assertNotIn("--ignore-user-config", argv)
-        self.assertNotIn("--safe-mode", argv)
+        assert_excludes(self, argv, "--ignore-user-config", "--safe-mode")
 
     def test_current_session_argv_accepts_an_explicit_profile_provider_override(self) -> None:
         module = _load_omh_live()
@@ -291,8 +289,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
         )
 
     def test_snapshot_and_changed_paths_use_canonical_posix_keys(self) -> None:
-        with TemporaryDirectory() as root_text:
-            root = Path(root_text)
+        with temporary_root() as root:
             target = root / "nested" / "file.txt"
             target.parent.mkdir()
             target.write_text("before", encoding="utf-8")
@@ -367,8 +364,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
 
     def test_current_session_trial_uses_fake_authenticated_cli_and_labels_execution(self) -> None:
         module = _load_omh_live()
-        with TemporaryDirectory() as root_text:
-            root = Path(root_text)
+        with temporary_root() as root:
             omh = root / "omh.py"
             hermes = root / "hermes.py"
             workspace = root / "workspace"
@@ -420,8 +416,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
 
     def test_current_session_trial_retains_a_redacted_failure_receipt(self) -> None:
         module = _load_omh_live()
-        with TemporaryDirectory() as root_text:
-            root = Path(root_text)
+        with temporary_root() as root:
             omh = root / "omh.py"
             hermes = root / "hermes.py"
             workspace = root / "workspace"
@@ -495,8 +490,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
 
     def test_baseline_and_optimized_run_through_real_omh_observation_surface(self) -> None:
         module = _load_omh_live()
-        with TemporaryDirectory() as root_text:
-            root = Path(root_text)
+        with temporary_root() as root:
             omh = root / "omh.py"
             hermes = root / "hermes.py"
             capture = root / "capture"

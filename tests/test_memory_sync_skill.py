@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -43,9 +44,7 @@ class MemorySyncSkillTests(unittest.TestCase):
         # only moment the choice exists. The bullet names the alternative
         # rather than only refusing, and claims no tool availability.
         body = _template_content("memory-new")
-        self.assertIn("**Retrieve instead**", body)
-        self.assertIn("session store", body)
-        self.assertIn("when that tool is available", body)
+        assert_contains(self, body, "**Retrieve instead**", "session store", "when that tool is available")
         decision_block = body.split("## Candidate Decision", 1)[1].split("##", 1)[0]
         self.assertIn("**Retrieve instead**", decision_block)
 
@@ -107,16 +106,13 @@ class MemorySyncSkillTests(unittest.TestCase):
         self.assertIn("A clear durable fact needs no interview", memory_new)
         self.assertNotIn("Ask these five questions", memory_new)
         self.assertIn('`action="capture"`', memory_sync)
-        self.assertIn("**Remember**", memory_new)
-        self.assertIn("**Refuse**", memory_new)
-        self.assertIn("**Defer**", memory_new)
-        self.assertIn("not_omh_reviewed", memory_new)
-        self.assertIn("model request", memory_new)
-        self.assertIn("memory_curation_review/v1", memory_sync)
-        self.assertIn("English-Canonical Interview Protocol", memory_sync)
-        self.assertIn("Claim extraction (추출)", memory_sync)
-        self.assertIn("no OMH surface invokes, applies, or observes a `MEMORY.md`/`USER.md` write", memory_sync)
-        self.assertIn("not_omh_reviewed", memory_sync)
+        assert_contains(self, memory_new,
+            "**Remember**", "**Refuse**", "**Defer**", "not_omh_reviewed", "model request",
+        )
+        assert_contains(self, memory_sync,
+            "memory_curation_review/v1", "English-Canonical Interview Protocol", "Claim extraction (추출)",
+            "no OMH surface invokes, applies, or observes a `MEMORY.md`/`USER.md` write", "not_omh_reviewed",
+        )
         self.assertNotIn("memory_new_candidate/v1", memory_sync)
 
     def test_memory_new_routes_capture_while_memory_sync_routes_existing_memory_review(self) -> None:
@@ -151,8 +147,7 @@ class MemorySyncSkillTests(unittest.TestCase):
         for query in capture_queries:
             with self.subTest(query=query):
                 result = recommend_module.recommend_skills(query, limit=1)[0]
-                self.assertEqual(result["skill"], "memory-new")
-                self.assertEqual(result["next_action"], "prepare_memory_new")
+                assert_fields(self, result, skill="memory-new", next_action="prepare_memory_new")
 
         refusal = recommend_module.recommend_skills("do not save this token", limit=1)[0]
         self.assertEqual(refusal["skill"], "memory-new")
@@ -161,8 +156,7 @@ class MemorySyncSkillTests(unittest.TestCase):
         for query in review_queries:
             with self.subTest(query=query):
                 result = recommend_module.recommend_skills(query, limit=1)[0]
-                self.assertEqual(result["skill"], "memory-sync")
-                self.assertEqual(result["next_action"], "prepare_memory_sync")
+                assert_fields(self, result, skill="memory-sync", next_action="prepare_memory_sync")
 
     def test_memory_curation_review_removed(self) -> None:
         self.assertNotIn("memory-curation-review", installable_skill_names())

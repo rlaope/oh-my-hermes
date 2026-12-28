@@ -6,6 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -66,8 +68,7 @@ class ParseCoverageTests(unittest.TestCase):
                 raise ValueError
             return json.loads(data)
 
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp)
+        with temporary_root() as runs:
             _write_runs(runs, valid)
             (runs / "b").mkdir()
             for case, data in (
@@ -115,10 +116,9 @@ class ParseCoverageTests(unittest.TestCase):
             payload = build_routing_log_calibration(runs, since="")
 
         coverage = payload["coverage"]
-        self.assertEqual(coverage["run_dirs_seen"], 5)
-        self.assertEqual(coverage["routing_records_found"], 4)
-        self.assertEqual(coverage["parsed"], 1)
-        self.assertEqual(coverage["parse_coverage_percent"], 25.0)
+        assert_fields(self, coverage,
+            run_dirs_seen=5, routing_records_found=4, parsed=1, parse_coverage_percent=25.0,
+        )
         self.assertEqual(
             coverage["skipped"],
             {
@@ -165,9 +165,7 @@ class NormalizedMedianTests(unittest.TestCase):
         # The flat median is dragged to the heavy day's value.
         self.assertEqual(margin["median"], 1.0)
         # Per-day medians are 1, 40, 50 -> 40.
-        self.assertEqual(margin["normalized_median"], 40.0)
-        self.assertEqual(margin["day_count"], 3)
-        self.assertEqual(margin["normalization_unit"], "recording_day")
+        assert_fields(self, margin, normalized_median=40.0, day_count=3, normalization_unit="recording_day")
         self.assertIn("no session id", str(margin["normalization_note"]))
 
     def test_decisions_without_a_margin_are_excluded_from_the_margin_denominator(self) -> None:
@@ -193,8 +191,7 @@ class SinceWindowTests(unittest.TestCase):
             "equal": "2026-01-02T02:04:05-01:00",
             "later": "2026-01-02T03:04:05.500Z",
         }
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp)
+        with temporary_root() as runs:
             _write_runs(runs, {
                 name: _record(name, updated_at=stamp, margin=1, stage="rule", action="dispatch")
                 for name, stamp in stamps.items()
@@ -206,8 +203,7 @@ class SinceWindowTests(unittest.TestCase):
                     self.assertEqual(coverage.skipped, {"recorded_before_since": 1})
 
     def test_legacy_timestamps_keep_string_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp)
+        with temporary_root() as runs:
             _write_runs(runs, {
                 run_id: _record(run_id, updated_at=stamp, margin=1, stage="rule", action="dispatch")
                 for run_id, stamp in (
@@ -257,9 +253,7 @@ class BoundaryTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             payload = build_routing_log_calibration(Path(tmp), since="")
         boundary = str(payload["claim_boundary"])
-        self.assertIn("never message text", boundary)
-        self.assertIn("decision distributions", boundary)
-        self.assertIn("never phrasings", boundary)
+        assert_contains(self, boundary, "never message text", "decision distributions", "never phrasings")
         self.assertEqual(payload["schema_version"], ROUTING_LOG_CALIBRATION_SCHEMA_VERSION)
         self.assertIn("operator's own message", str(payload["corpus"]["note"]))
 

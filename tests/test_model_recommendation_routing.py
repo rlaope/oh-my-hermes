@@ -4,6 +4,7 @@ import json
 import unittest
 from unittest import mock
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -240,17 +241,15 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             active_models=[],
         )
 
-        self.assertEqual(route["status"], "model_unrouted")
-        self.assertEqual(route["provenance"], "executor_default")
-        self.assertEqual(route["selected_model"], "")
-        self.assertEqual(route["chain"], [])
+        assert_fields(self, route,
+            status="model_unrouted", provenance="executor_default", selected_model="", chain=[],
+        )
         self.assertEqual(route["recommendation"]["status"], "owner_default")
         outcomes = {
             entry["stage"]: entry["outcome"]
             for entry in route["attempted"]
         }
-        self.assertEqual(outcomes["recommendation_chain"], "owner_default")
-        self.assertEqual(outcomes["executor_default"], "selected")
+        assert_fields(self, outcomes, recommendation_chain="owner_default", executor_default="selected")
 
     def test_dead_category_chain_routes_hermes_through_the_shared_last_resort(self) -> None:
         route = resolve_model_route(
@@ -280,8 +279,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         self.assertEqual(route["recommendation"]["source"], "recommendation_chain")
         self.assertEqual(route["recommendation"]["projection"]["binding"], "xai/grok-build-0.1")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
-        self.assertEqual(outcomes["domain_affinity"], "reordered")
-        self.assertEqual(outcomes["recommendation_chain"], "selected")
+        assert_fields(self, outcomes, domain_affinity="reordered", recommendation_chain="selected")
 
     def test_domain_last_resort_never_outranks_an_active_category_candidate(self) -> None:
         route = resolve_model_route(
@@ -349,8 +347,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             requested_model="gemini-4-argon",
             active_models=[_GROK, _KIMI, _GEMINI],
         )
-        self.assertEqual(active["provenance"], "request_named_model")
-        self.assertEqual(active["selected_model"], "google/gemini-4-argon")
+        assert_fields(self, active, provenance="request_named_model", selected_model="google/gemini-4-argon")
 
         missing = resolve_model_route(
             "hermes",
@@ -359,11 +356,10 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             requested_model="qwen3-coder",
             active_models=[_GROK, _KIMI, _GEMINI],
         )
-        self.assertEqual(missing["status"], "choice_required")
-        self.assertEqual(missing["provenance"], "request_named_model_unavailable")
-        self.assertEqual(missing["selected_model"], "")
-        self.assertEqual(missing["requested_model"], "qwen3-coder")
-        self.assertEqual(missing["chain"], [])
+        assert_fields(self, missing,
+            status="choice_required", provenance="request_named_model_unavailable", selected_model="",
+            requested_model="qwen3-coder", chain=[],
+        )
 
     def test_editable_qwen_recommendation_routes_without_pi_family_catalog_relabeling(self) -> None:
         overrides = {
@@ -460,16 +456,14 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         route = resolve_model_route(
             "hermes", role="brain", requested_category="ultrabrain", active_models=[sol]
         )
-        self.assertEqual(route["category"], "ultrabrain")
-        self.assertEqual(route["selected_reasoning_effort"], "medium")
+        assert_fields(self, route, category="ultrabrain", selected_reasoning_effort="medium")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         self.assertNotIn("recommendation_category", [entry["stage"] for entry in route["attempted"]])
 
         kimi = resolve_model_route(
             "hermes", role="brain", requested_category="ultrabrain", active_models=[_KIMI]
         )
-        self.assertEqual(kimi["status"], "model_unrouted")
-        self.assertEqual(kimi["provenance"], "executor_default")
+        assert_fields(self, kimi, status="model_unrouted", provenance="executor_default")
 
     def test_without_a_deep_candidate_the_ultrabrain_resolution_stands(self) -> None:
         dead = [
@@ -501,8 +495,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
     def test_the_step_never_reaches_a_role_that_does_not_head_on_ultrabrain(self) -> None:
         # Values as origin/main resolves them before the step existed.
         glm = resolve_model_route("hermes", role="implementation", active_models=[_active("glm-5.3", "zai", "glm")])
-        self.assertEqual(glm["status"], "model_unrouted")
-        self.assertEqual(glm["category"], "unspecified-high")
+        assert_fields(self, glm, status="model_unrouted", category="unspecified-high")
         self.assertEqual(
             [entry["stage"] + ":" + entry["outcome"] for entry in glm["attempted"]],
             ["requested_model:skipped", "recommendation_chain:owner_default", "executor_default:selected"],
@@ -567,9 +560,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             )
         self.assertEqual((code, stderr), (0, ""))
         route = json.loads(stdout)
-        self.assertEqual(route["category"], "quick")
-        self.assertEqual(route["role"], "implementation")
-        self.assertEqual(route["selected_model"], "zai/glm-5.3-flash")
+        assert_fields(self, route, category="quick", role="implementation", selected_model="zai/glm-5.3-flash")
 
     def test_cli_routes_hermes_from_confirmed_discovery_and_freezes_missing_explicit(self) -> None:
         inventory = {

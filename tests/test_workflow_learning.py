@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import unittest
-from tempfile import TemporaryDirectory
-from pathlib import Path
 
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -69,8 +69,7 @@ class WorkflowLearningTests(unittest.TestCase):
         self.assertEqual(trace["workflow"]["selected_workflow"], "ralplan")
         self.assertIn("plan acceptance", trace["reasoning_summary"]["not_evidence_yet"])
         self.assertNotIn(message, serialized)
-        self.assertNotIn("secret-token-123", serialized)
-        self.assertNotIn("body_text", serialized)
+        assert_excludes(self, serialized, "secret-token-123", "body_text")
 
         enriched = attach_learning_trace_ref_to_interaction(interaction, trace)
         ref = learning_trace_ref(trace["trace_id"])
@@ -89,8 +88,7 @@ class WorkflowLearningTests(unittest.TestCase):
         self.assertEqual(checks["prepared_vs_observed_boundary"]["status"], "failed")
 
     def test_candidate_is_review_only_and_regression_replay_is_deterministic(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "I want to safely add a feature to this repo"
             fixture = "safely add a feature to this repo"
             interaction = build_chat_interaction_payload(message, source="discord")
@@ -153,11 +151,9 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertFalse(case["fixture"]["privacy"]["raw_prompt_stored"])
             self.assertTrue(case["fixture"]["privacy"]["operator_must_redact_private_content"])
             self.assertFalse(case["fixture"]["privacy"]["redaction_provable_by_omh"])
-            self.assertEqual(replay["status"], "passed")
-            self.assertEqual(replay["passed"], 1)
+            assert_fields(self, replay, status="passed", passed=1)
             ready_proposal = build_improvement_patch_proposal(paths, approved_without_regression)
-            self.assertEqual(ready_proposal["status"], "ready_for_human_patch")
-            self.assertEqual(ready_proposal["primary_action"], "copy_patch_handoff")
+            assert_fields(self, ready_proposal, status="ready_for_human_patch", primary_action="copy_patch_handoff")
             self.assertEqual(ready_proposal["regression_gate"]["replay_status"], "passed")
             self.assertNotEqual(ready_proposal["proposal_id"], no_regression_proposal["proposal_id"])
             self.assertEqual(ready_proposal["regression_gate"]["snapshot"][0]["status"], "passed")
@@ -189,27 +185,20 @@ class WorkflowLearningTests(unittest.TestCase):
             write_improvement_patch_proposal(paths, ready_proposal)
             self.assertEqual(list_learning_traces(paths, limit=0), [])
             limited_replay = replay_regression_cases(paths, limit=0)
-            self.assertEqual(limited_replay["status"], "no_cases")
-            self.assertEqual(limited_replay["total"], 0)
-            self.assertEqual(limited_replay["passed"], 0)
+            assert_fields(self, limited_replay, status="no_cases", total=0, passed=0)
 
     def test_regression_replay_does_not_pass_when_cases_are_skipped(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             interaction = build_chat_interaction_payload("I want to safely add a feature to this repo", source="discord")
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
             write_regression_case(paths, build_regression_case_from_trace(trace))
 
             replay = replay_regression_cases(paths)
 
-            self.assertEqual(replay["status"], "skipped")
-            self.assertEqual(replay["total"], 1)
-            self.assertEqual(replay["passed"], 0)
-            self.assertEqual(replay["skipped"], 1)
+            assert_fields(self, replay, status="skipped", total=1, passed=0, skipped=1)
 
     def test_missed_route_helper_records_review_bundle_without_raw_prompt_output(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "make an image explaining the cron feature"
             interaction = build_chat_interaction_payload(message, source="discord")
 
@@ -237,8 +226,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(replay_regression_cases(paths)["status"], "passed")
 
     def test_routing_quality_metrics_aggregate_outcomes_and_corrections(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             write_learning_trace(
                 paths,
                 build_trace_from_chat_interaction(
@@ -271,8 +259,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertNotIn("make an image explaining the cron feature", json.dumps(metrics))
 
     def test_missed_route_helper_dry_run_does_not_write_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "make an image explaining the cron feature"
             interaction = build_chat_interaction_payload(message, source="discord")
 
@@ -291,8 +278,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(replay_regression_cases(paths)["status"], "no_cases")
 
     def test_patch_proposal_regression_snapshot_is_order_stable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             interaction = build_chat_interaction_payload("I want to safely add a feature to this repo", source="discord")
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
             candidate = build_improvement_candidate(trace, build_workflow_eval_result(trace))
@@ -328,13 +314,11 @@ class WorkflowLearningTests(unittest.TestCase):
             )
 
     def test_empty_learning_review_queue_has_valid_primary_action(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             queue = build_workflow_learning_review_queue(paths, limit=None)
 
-            self.assertEqual(queue["status"], "empty")
-            self.assertEqual(queue["primary_action"], "record_workflow_learning_trace")
+            assert_fields(self, queue, status="empty", primary_action="record_workflow_learning_trace")
             self.assertIn("record_workflow_learning_trace", queue["wrapper_actions"])
             validate_workflow_learning_review_queue(queue)
 
@@ -389,8 +373,7 @@ class WorkflowLearningTests(unittest.TestCase):
                 routing = build_self_improvement_store_routing(text, source_kind="operator_feedback")
                 serialized = json.dumps(routing)
 
-                self.assertEqual(routing["schema_version"], "self_improvement_store_routing/v1")
-                self.assertEqual(routing["status"], "prepared")
+                assert_fields(self, routing, schema_version="self_improvement_store_routing/v1", status="prepared")
                 self.assertEqual(routing["classification"]["destination"], destination)
                 self.assertEqual(routing["classification"]["target_workflow"], workflow)
                 self.assertEqual(routing["next_action"], next_action)
@@ -433,8 +416,7 @@ class WorkflowLearningTests(unittest.TestCase):
             validate_self_improvement_store_routing(invalid_signal_flag)
 
     def test_self_improvement_store_route_review_queue_records_metadata_only_decisions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "According to the Hermes Agent docs, the LLM wiki uses SCHEMA.md and source-backed pages."
             routing = build_self_improvement_store_routing(message, source_kind="operator_feedback")
             route = write_self_improvement_store_route(
@@ -495,8 +477,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(export["provenance"]["source_trace_count"], 0)
 
     def test_learning_review_queue_tracks_candidate_decisions_without_raw_review_note(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "I want to safely add a feature to this repo"
             interaction = build_chat_interaction_payload(message, source="discord")
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
@@ -572,8 +553,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertIn("source patch applied", ready_queue["not_evidence_yet"])
 
     def test_regression_case_id_includes_fixture_and_expected_shape(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             interaction = build_chat_interaction_payload("I want to safely add a feature to this repo", source="discord")
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
             first = write_regression_case(
@@ -596,8 +576,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(replay["total"], 2)
 
     def test_learning_index_is_read_before_directory_scan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             first_trace = write_learning_trace(
                 paths,
                 build_trace_from_chat_interaction(build_chat_interaction_payload("safely add a feature", source="discord")),
@@ -630,8 +609,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(replay["results"][0]["case_id"], second_case["case_id"])
 
     def test_learning_index_rebuild_repairs_stale_index(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             first_trace = write_learning_trace(
                 paths,
                 build_trace_from_chat_interaction(build_chat_interaction_payload("safely add a feature", source="discord")),
@@ -680,8 +658,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual({item["case_id"] for item in replay["results"]}, {first_case["case_id"], second_case["case_id"]})
 
     def test_learning_index_rebuild_reports_invalid_records_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             write_learning_trace(
                 paths,
                 build_trace_from_chat_interaction(build_chat_interaction_payload("safely add a feature", source="discord")),
@@ -698,8 +675,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(rebuilt["invalid_records"][0]["kind"], "trace")
 
     def test_learning_index_check_allows_empty_first_install_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             check = check_learning_index(paths)
 
@@ -708,8 +684,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(check["records_total"], 0)
 
     def test_learning_export_bundle_is_metadata_only_and_redacts_fixture_text(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "I want to safely add a feature with secret-token-123"
             interaction = build_chat_interaction_payload(message, source="discord")
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
@@ -763,8 +738,7 @@ class WorkflowLearningTests(unittest.TestCase):
             index_check = check_learning_index(paths)
 
             validate_workflow_learning_export(written)
-            self.assertEqual(written["schema_version"], "workflow_learning_export/v1")
-            self.assertEqual(written["status"], "ready")
+            assert_fields(self, written, schema_version="workflow_learning_export/v1", status="ready")
             self.assertEqual(written["privacy"]["mode"], "metadata_only")
             self.assertFalse(written["privacy"]["raw_prompt_stored"])
             self.assertFalse(written["privacy"]["fixture_text_stored"])
@@ -789,39 +763,25 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertNotIn("redacted_message", written["records"]["regression_cases"][0]["fixture"])
             self.assertFalse(written["provenance"]["canonical_learning_index_includes_exports"])
             self.assertNotIn(message, serialized)
-            self.assertNotIn("secret-token-123", serialized)
-            self.assertNotIn("feature request with secret-token-123", serialized)
-            self.assertNotIn("RAW SECRET PROMPT SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE MATCHED ROUTE TEXT SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE NEXT ACTION SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE ROUTING REASON SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE REASONING ACTION SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE NOT EVIDENCE TEXT SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE CLAIM BOUNDARY SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE PREPARED REF SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE OBSERVED REF SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE USER FEEDBACK SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE OVERCLAIM GUARD SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("RAW EVAL PAYLOAD SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE EVAL SUMMARY SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE CHECK SUMMARY SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE EVAL EVIDENCE REF SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("RAW CANDIDATE EVENT SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE CANDIDATE TITLE SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE CANDIDATE PROBLEM SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE CANDIDATE CHANGE SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE REGRESSION CLAIM SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE REGRESSION NOT EVIDENCE SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("PRIVATE REGRESSION SKIP SHOULD NOT EXPORT", serialized)
-            self.assertNotIn("raw_text", serialized)
-            self.assertNotIn("rawPayload", serialized)
-            self.assertNotIn("event_json", serialized)
+            assert_excludes(self, serialized,
+                "secret-token-123", "feature request with secret-token-123", "RAW SECRET PROMPT SHOULD NOT EXPORT",
+                "PRIVATE MATCHED ROUTE TEXT SHOULD NOT EXPORT", "PRIVATE NEXT ACTION SHOULD NOT EXPORT",
+                "PRIVATE ROUTING REASON SHOULD NOT EXPORT", "PRIVATE REASONING ACTION SHOULD NOT EXPORT",
+                "PRIVATE NOT EVIDENCE TEXT SHOULD NOT EXPORT", "PRIVATE CLAIM BOUNDARY SHOULD NOT EXPORT",
+                "PRIVATE PREPARED REF SHOULD NOT EXPORT", "PRIVATE OBSERVED REF SHOULD NOT EXPORT",
+                "PRIVATE USER FEEDBACK SHOULD NOT EXPORT", "PRIVATE OVERCLAIM GUARD SHOULD NOT EXPORT",
+                "RAW EVAL PAYLOAD SHOULD NOT EXPORT", "PRIVATE EVAL SUMMARY SHOULD NOT EXPORT",
+                "PRIVATE CHECK SUMMARY SHOULD NOT EXPORT", "PRIVATE EVAL EVIDENCE REF SHOULD NOT EXPORT",
+                "RAW CANDIDATE EVENT SHOULD NOT EXPORT", "PRIVATE CANDIDATE TITLE SHOULD NOT EXPORT",
+                "PRIVATE CANDIDATE PROBLEM SHOULD NOT EXPORT", "PRIVATE CANDIDATE CHANGE SHOULD NOT EXPORT",
+                "PRIVATE REGRESSION CLAIM SHOULD NOT EXPORT", "PRIVATE REGRESSION NOT EVIDENCE SHOULD NOT EXPORT",
+                "PRIVATE REGRESSION SKIP SHOULD NOT EXPORT", "raw_text", "rawPayload", "event_json",
+            )
             self.assertEqual(index_check["status"], "passed")
             self.assertTrue((paths.learning_exports_dir / f"{written['export_id']}.json").exists())
 
     def test_learning_export_bundle_empty_state_is_not_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             bundle = build_learning_export_bundle(paths)
 
@@ -831,13 +791,11 @@ class WorkflowLearningTests(unittest.TestCase):
                 write_learning_export(paths, bundle)
 
     def test_learning_audit_tracks_readiness_without_raw_prompt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             message = "I want to safely add a feature with secret-token-123"
 
             empty = build_workflow_learning_audit(paths)
-            self.assertEqual(empty["schema_version"], "workflow_learning_audit/v1")
-            self.assertEqual(empty["status"], "no_records")
+            assert_fields(self, empty, schema_version="workflow_learning_audit/v1", status="no_records")
             self.assertTrue(empty["ok"])
             self.assertEqual(empty["learning_audit_card"]["schema_version"], "learning_audit_card/v1")
             self.assertEqual(empty["learning_audit_card"]["status"], "no_records")
@@ -894,12 +852,10 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(ready["regression_replay"]["status"], "passed")
             self.assertEqual(ready["warnings"], [])
             card = ready["learning_audit_card"]
-            self.assertEqual(card["schema_version"], "learning_audit_card/v1")
-            self.assertEqual(card["status"], "ready")
-            self.assertEqual(card["severity"], "ok")
-            self.assertEqual(card["primary_action"], "audit_learning_readiness")
-            self.assertEqual(card["blocking_issue_count"], 0)
-            self.assertEqual(card["warning_count"], 0)
+            assert_fields(self, card,
+                schema_version="learning_audit_card/v1", status="ready", severity="ok",
+                primary_action="audit_learning_readiness", blocking_issue_count=0, warning_count=0,
+            )
             self.assertEqual(card["coverage"]["eval_coverage_percent"], 100)
             self.assertEqual(card["regression_replay"]["status"], "passed")
             self.assertTrue(
@@ -921,8 +877,7 @@ class WorkflowLearningTests(unittest.TestCase):
                 validate_learning_audit_card(broken_card)
 
     def test_learning_audit_blocks_on_stale_index(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             trace = write_learning_trace(
                 paths,
                 build_trace_from_chat_interaction(build_chat_interaction_payload("diagnose installation health", source="discord")),
@@ -939,8 +894,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertIn("learning_index_not_clean", {item["id"] for item in audit["blocking_issues"]})
 
     def test_learning_audit_blocks_on_invalid_records_without_valid_traces(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             paths.learning_traces_dir.mkdir(parents=True, exist_ok=True)
             (paths.learning_traces_dir / "broken.json").write_text(
                 json.dumps({"schema_version": "workflow_learning_trace/v1"}),
@@ -956,8 +910,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertIn("invalid_learning_record", {item["id"] for item in audit["blocking_issues"]})
 
     def test_learning_review_queue_orders_invalid_records_stably(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             paths.learning_traces_dir.mkdir(parents=True, exist_ok=True)
             (paths.learning_traces_dir / "z-broken.json").write_text(
                 json.dumps({"schema_version": "workflow_learning_trace/v1"}),

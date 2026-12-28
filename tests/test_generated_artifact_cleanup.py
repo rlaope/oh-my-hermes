@@ -28,7 +28,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_fields
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -253,8 +254,7 @@ class CurrentAndSupersededRevisionTests(unittest.TestCase):
                     # Two revisions of one thing, not two unrelated artifacts.
                     self.assertEqual(older["revision_line"], newer["revision_line"])
                     self.assertEqual((older["revision_index"], newer["revision_index"]), (1, 2))
-                    self.assertEqual(older["revision_count"], 2)
-                    self.assertEqual(older["lifecycle"], "superseded")
+                    assert_fields(self, older, revision_count=2, lifecycle="superseded")
                     self.assertEqual(newer["lifecycle"], "current")
                     # The replacement relationship is named in both directions.
                     self.assertEqual(older["replaced_by"], newer_id)
@@ -283,8 +283,7 @@ class CurrentAndSupersededRevisionTests(unittest.TestCase):
 
             record = project_generated_artifacts(paths, now=NOW_AFTER_RETENTION)[0]
 
-            self.assertEqual(record["declared_status"], "superseded")
-            self.assertEqual(record["lifecycle"], "superseded")
+            assert_fields(self, record, declared_status="superseded", lifecycle="superseded")
 
     def test_a_line_with_no_distinct_creation_times_keeps_every_member_current(self) -> None:
         """Fail closed: unorderable revisions are never called superseded."""
@@ -537,8 +536,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
 
             self.assertEqual(inside["eligible"], [])
             held = retained[old_plan.stem]
-            self.assertEqual(held["lifecycle"], "superseded")
-            self.assertEqual(held["reference_count"], 0)
+            assert_fields(self, held, lifecycle="superseded", reference_count=0)
             self.assertEqual(held["retention_days"], DEFAULT_RETENTION_DAYS)
             self.assertEqual(held["retention_expires_at"], "2026-01-31T00:00:00Z")
             self.assertIn("retention window until 2026-01-31T00:00:00Z", held["cleanup_reason"])
@@ -574,8 +572,7 @@ class RetainedArtifactIsNeverEligibleTests(unittest.TestCase):
 
             self.assertEqual(preview["eligible"], [])
             held = retained["undated-plan"]
-            self.assertEqual(held["created_at"], "")
-            self.assertEqual(held["retention_expires_at"], "")
+            assert_fields(self, held, created_at="", retention_expires_at="")
             self.assertIn("cannot be evaluated", held["retention_reason"])
 
     def test_the_validator_refuses_an_eligible_verdict_on_an_unsafe_artifact(self) -> None:
@@ -742,10 +739,7 @@ class CleanupPreviewCommandTests(unittest.TestCase):
 
             status, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "runtime",
                     "artifacts",
                 ],
@@ -753,8 +747,7 @@ class CleanupPreviewCommandTests(unittest.TestCase):
             )
 
             self.assertEqual(status, 0)
-            self.assertIn("Generated artifacts", stdout)
-            self.assertIn("Safe to remove", stdout)
+            assert_contains(self, stdout, "Generated artifacts", "Safe to remove")
             self.assertIn(old_plan.stem, stdout)
             self.assertIn(new_plan.stem, stdout)
             self.assertIn("dry run", stdout)
@@ -767,10 +760,7 @@ class CleanupPreviewCommandTests(unittest.TestCase):
 
             status, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "runtime",
                     "artifacts",
                     "--retention-days",
@@ -782,9 +772,7 @@ class CleanupPreviewCommandTests(unittest.TestCase):
             payload = json.loads(stdout)
             self.assertEqual(status, 0)
             self.assertEqual(validate_generated_artifact_cleanup_preview(payload), [])
-            self.assertEqual(payload["retention_days"], 1)
-            self.assertEqual(payload["artifact_count"], 2)
-            self.assertEqual(payload["eligible_count"], 1)
+            assert_fields(self, payload, retention_days=1, artifact_count=2, eligible_count=1)
 
     def test_the_rendered_text_names_a_reason_for_every_listed_artifact(self) -> None:
         with TemporaryDirectory() as tmp:

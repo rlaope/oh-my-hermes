@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
@@ -178,10 +179,7 @@ class ChangeClassificationTests(unittest.TestCase):
         payload = build_plugin_catalog_coverage(current, previous=current, now=NOW)
 
         counts = payload["summary"]["change_class_counts"]
-        self.assertEqual(counts["unchanged"], 2)
-        self.assertEqual(counts["added"], 0)
-        self.assertEqual(counts["changed"], 0)
-        self.assertEqual(counts["removed"], 0)
+        assert_fields(self, counts, unchanged=2, added=0, changed=0, removed=0)
 
     def test_a_reviewed_revision_change_is_changed_and_keeps_both_revisions(self) -> None:
         previous = snapshot([entry("alpha-provider", content_revision="rev-1")])
@@ -206,8 +204,7 @@ class ChangeClassificationTests(unittest.TestCase):
 
         row = rows_by_id(build_plugin_catalog_coverage(current, previous=previous, now=NOW))["alpha-plugin"]
 
-        self.assertEqual(row["change_class"], "changed")
-        self.assertEqual(row["changed_fields"], ["declared_capabilities"])
+        assert_fields(self, row, change_class="changed", changed_fields=["declared_capabilities"])
 
     def test_an_entry_that_left_the_catalog_reports_removed_and_keeps_its_prior_revision(self) -> None:
         previous = snapshot([entry("alpha-provider"), entry("beta-connector", declared_capabilities=("connector",))])
@@ -215,11 +212,9 @@ class ChangeClassificationTests(unittest.TestCase):
 
         row = rows_by_id(build_plugin_catalog_coverage(current, previous=previous, now=NOW))["beta-connector"]
 
-        self.assertEqual(row["change_class"], "removed")
-        self.assertEqual(row["coverage_class"], "removed")
+        assert_fields(self, row, change_class="removed", coverage_class="removed")
         self.assertFalse(row["present_in_snapshot"])
-        self.assertEqual(row["previous_content_revision"], "rev-1")
-        self.assertEqual(row["content_revision"], "")
+        assert_fields(self, row, previous_content_revision="rev-1", content_revision="")
 
     def test_without_a_prior_snapshot_every_row_is_a_first_sighting(self) -> None:
         payload = build_plugin_catalog_coverage(snapshot([entry("alpha-provider")]), now=NOW)
@@ -239,8 +234,7 @@ class RemovalAndCompatibilityHoldTests(unittest.TestCase):
         )
         row = rows_by_id(payload)["alpha-provider"]
 
-        self.assertEqual(row["coverage_class"], "removed")
-        self.assertEqual(row["adoption_guidance"], "held")
+        assert_fields(self, row, coverage_class="removed", adoption_guidance="held")
         self.assertEqual(row["route"], HELD_REVIEW_ROUTE)
         self.assertIn("catalog_removal", row["holds"])
         self.assertEqual(payload["held_entries"], ["alpha-provider"])
@@ -273,8 +267,7 @@ class RemovalAndCompatibilityHoldTests(unittest.TestCase):
         )
         row = rows_by_id(payload)["alpha-provider"]
 
-        self.assertEqual(row["coverage_class"], "incompatible")
-        self.assertEqual(row["adoption_guidance"], "held")
+        assert_fields(self, row, coverage_class="incompatible", adoption_guidance="held")
         self.assertIn("host_version_unsatisfied", row["holds"])
         self.assertEqual(row["host_version_constraint"], ">=0.14")
 
@@ -333,8 +326,7 @@ class OutcomeRoutingTests(unittest.TestCase):
                 row = rows[f"{capability}-plugin"]
                 self.assertEqual(row["coverage_class"], "mapped")
                 self.assertEqual(row["route"], workflow)
-                self.assertEqual(row["owner_boundary"], "omh")
-                self.assertEqual(row["adoption_guidance"], "route_to_owner")
+                assert_fields(self, row, owner_boundary="omh", adoption_guidance="route_to_owner")
 
     def test_a_multi_capability_entry_takes_one_primary_route_and_lists_the_rest(self) -> None:
         payload = build_plugin_catalog_coverage(
@@ -355,9 +347,7 @@ class OutcomeRoutingTests(unittest.TestCase):
         )
         row = rows_by_id(payload)["desktop-media"]
 
-        self.assertEqual(row["coverage_class"], "mapped")
-        self.assertEqual(row["route"], "media-input-operator")
-        self.assertEqual(row["platform_limits"], ["desktop"])
+        assert_fields(self, row, coverage_class="mapped", route="media-input-operator", platform_limits=["desktop"])
         self.assertIn("platform_limited", row["advisories"])
         self.assertIn("host_platform_match", row["unavailable_evidence"])
 
@@ -368,8 +358,7 @@ class OutcomeRoutingTests(unittest.TestCase):
         )
         row = rows_by_id(payload)["loader-core"]
 
-        self.assertEqual(row["owner_boundary"], "hermes_host")
-        self.assertEqual(row["adoption_guidance"], "host_owned")
+        assert_fields(self, row, owner_boundary="hermes_host", adoption_guidance="host_owned")
         self.assertEqual(row["route"], GENERIC_REVIEW_ROUTE)
         self.assertIn("host_owned_mechanics", row["advisories"])
 
@@ -544,9 +533,7 @@ class FreshnessTests(unittest.TestCase):
     def test_a_missing_snapshot_reports_unavailable_and_carries_no_entries(self) -> None:
         payload = plugin_catalog_coverage_unavailable("no snapshot was supplied")
 
-        self.assertEqual(payload["snapshot_state"], "unavailable")
-        self.assertEqual(payload["entries"], [])
-        self.assertEqual(payload["entry_count"], 0)
+        assert_fields(self, payload, snapshot_state="unavailable", entries=[], entry_count=0)
         self.assertEqual(payload["snapshot"]["catalog_revision"], "")
         self.assertEqual(payload["diagnostics"], ["no snapshot was supplied"])
 
@@ -669,8 +656,7 @@ class CliSurfaceTests(unittest.TestCase):
 
         self.assertEqual(status, 1, stderr)
         payload = json.loads(stdout)
-        self.assertEqual(payload["snapshot_state"], "unavailable")
-        self.assertEqual(payload["entries"], [])
+        assert_fields(self, payload, snapshot_state="unavailable", entries=[])
 
     def test_the_cli_refuses_a_cross_profile_snapshot(self) -> None:
         with TemporaryDirectory() as directory:
@@ -698,9 +684,7 @@ class CliSurfaceTests(unittest.TestCase):
             )
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("catalog-rev-1", stdout)
-            self.assertIn("alpha-provider: catalog_removal", stdout)
-            self.assertIn("snapshot_limited", stdout)
+            assert_contains(self, stdout, "catalog-rev-1", "alpha-provider: catalog_removal", "snapshot_limited")
 
     def test_the_packaged_outcome_surfaces_still_answer_and_say_what_they_cover(self) -> None:
         status, stdout, stderr = run_cli(["ecosystem", "awesome-hermes", "outcomes", "--json"])

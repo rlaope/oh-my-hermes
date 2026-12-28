@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -32,8 +33,7 @@ class HermesModelSettingsTests(unittest.TestCase):
         )
         self.assertEqual(result["schema_version"], HERMES_MODEL_SETTINGS_SCHEMA_VERSION)
         self.assertTrue(result["observed"])
-        self.assertEqual(result["reason"], "")
-        self.assertEqual(result["provider"], "auto")
+        assert_fields(self, result, reason="", provider="auto")
         self.assertEqual(
             result["aliases"][0],
             {
@@ -90,10 +90,7 @@ class HermesModelSettingsTests(unittest.TestCase):
             root = Path(tmp)
             result = read_hermes_model_settings(OmhPaths(root / ".omh", root / ".hermes"))
         self.assertFalse(result["observed"])
-        self.assertEqual(result["reason"], "config_unreadable")
-        self.assertEqual(result["aliases"], [])
-        self.assertEqual(result["configured_count"], 0)
-        self.assertEqual(result["inherit_count"], 0)
+        assert_fields(self, result, reason="config_unreadable", aliases=[], configured_count=0, inherit_count=0)
 
     def test_malformed_utf8_config_degrades_to_config_unreadable(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -105,15 +102,13 @@ class HermesModelSettingsTests(unittest.TestCase):
             result = read_hermes_model_settings(OmhPaths(root / ".omh", hermes_home))
 
         self.assertFalse(result["observed"])
-        self.assertEqual(result["reason"], "config_unreadable")
-        self.assertEqual(result["aliases"], [])
+        assert_fields(self, result, reason="config_unreadable", aliases=[])
 
     def test_block_scalar_degrades_instead_of_publishing_yaml_syntax(self) -> None:
         result = self._read("model:\n  default: >-\n    gpt-5.6-sol\n")
 
         self.assertFalse(result["observed"])
-        self.assertEqual(result["reason"], "config_unreadable")
-        self.assertEqual(result["aliases"], [])
+        assert_fields(self, result, reason="config_unreadable", aliases=[])
 
     def test_yaml_null_scalars_mean_inherit(self) -> None:
         result = self._read(

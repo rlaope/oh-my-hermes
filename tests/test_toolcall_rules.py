@@ -17,7 +17,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _fixture_files import write_json_fixture
+from _assertions import assert_excludes, assert_fields
+from _cli_harness import cli_homes, run_cli
 
 from omh.plugin_bundle.omh import toolcall_rule_faults
 from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance, tool_hooks
@@ -41,10 +43,7 @@ from omh.plugin_bundle.omh.toolcall_rules import (
 def _write_rules(home: Path, rules: list[dict]) -> Path:
     path = toolcall_rules_path(str(home))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"schema_version": TOOLCALL_RULES_SCHEMA_VERSION, "rules": rules}),
-        encoding="utf-8",
-    )
+    write_json_fixture(path, {"schema_version": TOOLCALL_RULES_SCHEMA_VERSION, "rules": rules})
     return path
 
 
@@ -77,7 +76,7 @@ class LoadAndValidateTest(_RuleHomeTestCase):
     def test_wrong_schema_version_yields_no_rules(self):
         path = toolcall_rules_path(str(self.home))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"schema_version": "other/v9", "rules": [BOX_LEAK_RULE]}), encoding="utf-8")
+        write_json_fixture(path, {"schema_version": "other/v9", "rules": [BOX_LEAK_RULE]})
         self.assertEqual(load_toolcall_rules(path), ())
 
     def test_invalid_entries_are_skipped_and_valid_ones_kept(self):
@@ -329,8 +328,7 @@ class AskEffectTest(_RuleHomeTestCase):
         _write_rules(self.home, [ASK_RULE])
         session_attendance.note_session_platform("session-a", "cli")
         result = self._call()
-        self.assertEqual(result["action"], "approve")
-        self.assertEqual(result["rule_key"], "omh-toolcall-rule:ask-box-leak")
+        assert_fields(self, result, action="approve", rule_key="omh-toolcall-rule:ask-box-leak")
         self.assertIn(BOX_LEAK_RULE["message"], result["message"])
         self.assertIn("ask-box-leak", result["message"])
 
@@ -509,7 +507,7 @@ class ValidateCliTest(_RuleHomeTestCase):
         document = json.loads(path.read_text(encoding="utf-8"))
         document["rules"][0]["message"] = "x" * 900
         document["padding"] = "y" * 300_000
-        path.write_text(json.dumps(document), encoding="utf-8")
+        write_json_fixture(path, document)
         result = self._run("--path", str(path))
         self.assertEqual(result.returncode, 1)
         payload = json.loads(result.stdout)
@@ -572,9 +570,7 @@ class RuleGateFaultTest(_RuleHomeTestCase):
                 omh_home=str(self.home),
             )
         record = read_toolcall_rule_faults(str(self.home))
-        self.assertEqual(record["fault_count"], 1)
-        self.assertEqual(record["last_tool"], "write_file")
-        self.assertEqual(record["last_error_type"], "RuntimeError")
+        assert_fields(self, record, fault_count=1, last_tool="write_file", last_error_type="RuntimeError")
         self.assertTrue(record["first_fault_at"])
         self.assertFalse(record["unreadable"])
 
@@ -638,8 +634,7 @@ class RuleGateFaultTest(_RuleHomeTestCase):
         second = read_toolcall_rule_faults(str(self.home))
         self.assertEqual(second["fault_count"], 2)
         self.assertEqual(second["first_fault_at"], first["first_fault_at"])
-        self.assertEqual(second["last_tool"], "read_file")
-        self.assertEqual(second["last_error_type"], "ValueError")
+        assert_fields(self, second, last_tool="read_file", last_error_type="ValueError")
 
     def test_an_unreadable_record_reads_as_unreadable_not_as_zero(self):
         path = toolcall_rule_faults_path(str(self.home))
@@ -676,23 +671,19 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
 
     def _checks(self) -> dict[str, dict]:
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home), "doctor"]
+            [*cli_homes(self.omh_home, self.hermes_home), "doctor"]
         )
         self.assertIn(status, (0, 1), stderr)
         return {check["name"]: check for check in json.loads(stdout)["checks"]}
 
     def test_no_rules_file_says_nothing_about_rules(self):
         checks = self._checks()
-        self.assertNotIn("toolcall_rules", checks)
-        self.assertNotIn("toolcall_rule_gate", checks)
+        assert_excludes(self, checks, "toolcall_rules", "toolcall_rule_gate")
 
     def test_a_wrong_schema_version_is_named_as_refusing_the_whole_document(self):
         path = toolcall_rules_path(str(self.omh_home))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"schema_version": "omh_toolcall_rules/v0", "rules": [BOX_LEAK_RULE]}),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {"schema_version": "omh_toolcall_rules/v0", "rules": [BOX_LEAK_RULE]})
         check = self._checks()["toolcall_rules"]
         self.assertEqual(check["severity"], "warning")
         # Resolved on both sides. On Windows a temp directory comes back as an
@@ -799,8 +790,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
     def test_a_hook_call_that_did_not_come_back_observed_is_named(self):
         status, _stdout, stderr = run_cli(
             [
-                "--omh-home", str(self.omh_home),
-                "--hermes-home", str(self.hermes_home),
+                *cli_homes(self.omh_home, self.hermes_home),
                 "plugin", "observe-host",
                 "--host", "hermes-agent",
                 "--session", "session-a",
@@ -818,8 +808,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
     def test_an_observed_hook_call_is_not_a_finding(self):
         status, _stdout, stderr = run_cli(
             [
-                "--omh-home", str(self.omh_home),
-                "--hermes-home", str(self.hermes_home),
+                *cli_homes(self.omh_home, self.hermes_home),
                 "plugin", "observe-host",
                 "--host", "hermes-agent",
                 "--session", "session-a",
@@ -861,9 +850,9 @@ class AskRuleDoesNotOverrideTheBoardTest(unittest.TestCase):
                 caps.return_value = ({}, HOOKS)
             path = rules.toolcall_rules_path(str(home.omh))
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"schema_version": rules.TOOLCALL_RULES_SCHEMA_VERSION, "rules": [
-                {"name": "ask-before-board", "pattern": "kanban_create", "message": "Allow this board action?",
-                 "tools": ["kanban_create"], "effect": "ask", "repeat": "always"}]}), encoding="utf-8")
+            write_json_fixture(path, {"schema_version": rules.TOOLCALL_RULES_SCHEMA_VERSION, "rules": [
+            {"name": "ask-before-board", "pattern": "kanban_create", "message": "Allow this board action?",
+             "tools": ["kanban_create"], "effect": "ask", "repeat": "always"}]})
             _reset_state()
             directive = pre_tool_call(tool_name=action["tool_name"], args=args, session_id="session",
                                       task_id="host-task", tool_call_id="call", **home.hooks())
@@ -887,8 +876,7 @@ class AskRuleDoesNotOverrideTheBoardTest(unittest.TestCase):
 
     def test_an_admissible_board_call_is_asked_and_not_reserved_yet(self):
         directive, state, in_flight = self._run("ordinary")
-        self.assertEqual(directive["action"], "approve")
-        self.assertEqual(directive["rule_key"], "omh-toolcall-rule:ask-before-board")
+        assert_fields(self, directive, action="approve", rule_key="omh-toolcall-rule:ask-before-board")
         self.assertEqual((state, in_flight), ("prepared", False))
 
 

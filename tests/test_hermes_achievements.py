@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -167,8 +168,7 @@ class ObserveAchievementsTests(HermesAchievementsTestCase):
 
         self.assertEqual(payload["status"], "not_observed")
         self.assertFalse(payload["observed"])
-        self.assertEqual(payload["errors"], [])
-        self.assertEqual(payload["badges"], [])
+        assert_fields(self, payload, errors=[], badges=[])
         self.assertEqual(payload["summary"]["unlocked_count"], 0)
         self.assertEqual(payload["summary"]["total_count"], 0)
         self.assertEqual(payload["privacy"], "metadata_only")
@@ -178,15 +178,12 @@ class ObserveAchievementsTests(HermesAchievementsTestCase):
 
         payload = observe_achievements(self.paths)
 
-        self.assertEqual(payload["status"], "observed")
-        self.assertEqual(payload["errors"], [])
+        assert_fields(self, payload, status="observed", errors=[])
         summary = payload["summary"]
-        self.assertEqual(summary["total_count"], 4)
-        self.assertEqual(summary["unlocked_count"], 2)
-        self.assertEqual(summary["discovered_count"], 1)
-        self.assertEqual(summary["secret_count"], 1)
-        self.assertEqual(summary["top_tier"], "gold")
-        self.assertEqual(summary["last_scan_at"], "2026-07-01T10:00:00Z")
+        assert_fields(self, summary,
+            total_count=4, unlocked_count=2, discovered_count=1, secret_count=1, top_tier="gold",
+            last_scan_at="2026-07-01T10:00:00Z",
+        )
         self.assertEqual(
             summary["categories"],
             [
@@ -219,8 +216,7 @@ class ObserveAchievementsTests(HermesAchievementsTestCase):
         self.assertEqual(payload["summary"]["unlocked_count"], 2)
         self.assertEqual(payload["summary"]["top_tier"], "diamond")
         badge = find_badge(payload["badges"], "toolchain-maxxer")
-        self.assertEqual(badge["name"], "Toolchain Maxxer")
-        self.assertEqual(badge["state"], "unlocked")
+        assert_fields(self, badge, name="Toolchain Maxxer", state="unlocked")
 
     def test_corrupt_snapshot_degrades_to_state_only_observation(self) -> None:
         self.plugin_dir.mkdir(parents=True, exist_ok=True)
@@ -242,8 +238,7 @@ class ObserveAchievementsTests(HermesAchievementsTestCase):
 
         payload = observe_achievements(self.paths)
 
-        self.assertEqual(payload["status"], "observed")
-        self.assertEqual(payload["badges"], [])
+        assert_fields(self, payload, status="observed", badges=[])
         self.assertEqual(payload["summary"]["unlocked_count"], 0)
 
     def test_filter_badges_by_category_state_and_limit(self) -> None:
@@ -279,20 +274,15 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
 
         payload = observe_achievements(self.paths, now=1_760_000_060)
 
-        self.assertEqual(payload["status"], "observed")
-        self.assertEqual(payload["errors"], [])
+        assert_fields(self, payload, status="observed", errors=[])
         source = payload["source"]
-        self.assertEqual(source["snapshot_location"], "plugin_data")
-        self.assertEqual(source["state_location"], "plugin_data")
+        assert_fields(self, source, snapshot_location="plugin_data", state_location="plugin_data")
         self.assertEqual(source["snapshot_path"], str(self.data_dir / "scan_snapshot.json"))
         self.assertEqual(source["state_path"], str(self.data_dir / "state.json"))
         self.assertEqual(source["data_dir"], str(self.data_dir))
         self.assertEqual(source["legacy_dir"], str(self.plugin_dir))
         summary = payload["summary"]
-        self.assertEqual(summary["total_count"], 4)
-        self.assertEqual(summary["unlocked_count"], 2)
-        self.assertEqual(summary["secret_count"], 1)
-        self.assertEqual(summary["top_tier"], "silver")
+        assert_fields(self, summary, total_count=4, unlocked_count=2, secret_count=1, top_tier="silver")
         # A raw count of 1 (or 640) is not a fraction or a percent.
         self.assertEqual(find_badge(payload["badges"], "patch_wizard")["progress_percent"], 0.0)
         # `first_tier` fills a tier the snapshot does not carry and never lowers one it does.
@@ -309,9 +299,7 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
         at_ttl = observe_achievements(self.paths, now=1_760_000_120)["snapshot_freshness"]
         past_ttl = observe_achievements(self.paths, now=1_760_000_121)["snapshot_freshness"]
 
-        self.assertEqual(at_ttl["generated_at"], 1_760_000_000)
-        self.assertEqual(at_ttl["ttl_seconds"], 120)
-        self.assertEqual(at_ttl["age_seconds"], 120)
+        assert_fields(self, at_ttl, generated_at=1_760_000_000, ttl_seconds=120, age_seconds=120)
         self.assertFalse(at_ttl["stale"])
         self.assertEqual(past_ttl["age_seconds"], 121)
         self.assertTrue(past_ttl["stale"])
@@ -423,8 +411,7 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
 
         source = observe_achievements(self.paths)["source"]
 
-        self.assertEqual(source["snapshot_location"], "legacy_plugins_dir")
-        self.assertEqual(source["state_location"], "legacy_plugins_dir")
+        assert_fields(self, source, snapshot_location="legacy_plugins_dir", state_location="legacy_plugins_dir")
         self.assertEqual(source["snapshot_path"], str(self.plugin_dir / "scan_snapshot.json"))
         self.assertEqual(source["state_path"], str(self.plugin_dir / "state.json"))
 
@@ -495,8 +482,7 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
 
         document = render_achievements_markdown(observe_achievements(self.paths))
 
-        self.assertIn("- Last plugin scan: 2026-07-01T10:00:00Z", document)
-        self.assertIn("| 2026-06-30T09:00:00Z |", document)
+        assert_contains(self, document, "- Last plugin scan: 2026-07-01T10:00:00Z", "| 2026-06-30T09:00:00Z |")
 
     def test_files_saved_with_a_byte_order_mark_are_read(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -549,9 +535,7 @@ class AgentProfileTests(HermesAchievementsTestCase):
         profile = observe_achievements(self.paths)["agent_profile"]
 
         self.assertFalse(profile["observed"])
-        self.assertEqual(profile["derivation"], "none")
-        self.assertEqual(profile["strengths"], [])
-        self.assertEqual(profile["gaps"], [])
+        assert_fields(self, profile, derivation="none", strengths=[], gaps=[])
 
 
 class ContextBriefInjectionTests(HermesAchievementsTestCase):
@@ -563,8 +547,7 @@ class ContextBriefInjectionTests(HermesAchievementsTestCase):
         self.assertEqual(status, 0, stderr)
         payload = json.loads(stdout)
         profile = payload["achievements_profile"]
-        self.assertEqual(profile["derivation"], "derived_from_observed_badges")
-        self.assertEqual(profile["gaps"], ["toolchain"])
+        assert_fields(self, profile, derivation="derived_from_observed_badges", gaps=["toolchain"])
         self.assertIn("advisory", profile["routing_rule"])
 
     def test_context_brief_omits_profile_without_artifacts(self) -> None:
@@ -611,8 +594,7 @@ class AchievementsCliTests(HermesAchievementsTestCase):
 
         self.assertEqual(status, 0, stderr)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_achievements_observation/v1")
-        self.assertEqual(payload["status"], "not_observed")
+        assert_fields(self, payload, schema_version="hermes_achievements_observation/v1", status="not_observed")
 
     def test_summary_text_without_artifacts_names_both_directories(self) -> None:
         status, stdout, stderr = run_cli([*self._base_args(), "achievements", "summary"], output_json=False)
@@ -648,10 +630,7 @@ class AchievementsCliTests(HermesAchievementsTestCase):
         status, stdout, stderr = run_cli([*self._base_args(), "achievements", "summary"], output_json=False)
 
         self.assertEqual(status, 0, stderr)
-        self.assertIn("Unlocked: 2 / 4", stdout)
-        self.assertIn("Top tier: gold", stdout)
-        self.assertIn("Weekend Warrior", stdout)
-        self.assertIn("Boundary:", stdout)
+        assert_contains(self, stdout, "Unlocked: 2 / 4", "Top tier: gold", "Weekend Warrior", "Boundary:")
 
     def test_list_applies_filters(self) -> None:
         self._write_list_shaped_artifacts()

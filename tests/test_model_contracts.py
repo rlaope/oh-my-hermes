@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -294,8 +295,7 @@ class EffortFloorTests(unittest.TestCase):
             self.assertEqual(route["selected_reasoning_effort"], requested)
             self.assertEqual(route["effort_change"]["kind"], "unchanged")
         route = resolve_model_route("hermes", requested_model="openai/gpt-6-astra", requested_effort="off")
-        self.assertEqual(route["selected_model"], "openai/gpt-6-astra")
-        self.assertEqual(route["selected_reasoning_effort"], "low")
+        assert_fields(self, route, selected_model="openai/gpt-6-astra", selected_reasoning_effort="low")
         self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
 
     def test_hermes_recommendation_path_applies_the_same_floor(self) -> None:
@@ -308,8 +308,7 @@ class EffortFloorTests(unittest.TestCase):
             requested_category="ultrabrain",
             active_models=("gpt-6.3-astra",),
         )
-        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
-        self.assertEqual(route["selected_reasoning_effort"], "low")
+        assert_fields(self, route, selected_model="gpt-6.3-astra", selected_reasoning_effort="low")
         self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
         # A model without a contract keeps the previous behavior byte for byte.
         # (GPT-5.6 Sol, Kimi K3 and GLM 5.3 Flash, the earlier subjects here,
@@ -322,8 +321,7 @@ class EffortFloorTests(unittest.TestCase):
             requested_category="unspecified-low",
             active_models=("glm-5.3",),
         )
-        self.assertEqual(route["selected_model"], "glm-5.3")
-        self.assertEqual(route["selected_reasoning_effort"], "off")
+        assert_fields(self, route, selected_model="glm-5.3", selected_reasoning_effort="off")
         self.assertNotIn("effort_change", route)
 
     def test_a_model_the_catalog_has_not_met_is_never_labeled_supported(self) -> None:
@@ -402,8 +400,7 @@ class DynamicEffortGuidanceTests(unittest.TestCase):
             policy = dynamic_effort_guidance("gpt-6-astra", profile)
             assert policy is not None
             with self.subTest(profile=profile):
-                self.assertEqual(policy["mode"], "per_turn")
-                self.assertEqual(policy["effort_floor"], "low")
+                assert_fields(self, policy, mode="per_turn", effort_floor="low")
                 self.assertIn("no mid-conversation change is claimed", policy["note"])
                 self.assertEqual(policy["status"], "documented_not_observed")
         self.assertIsNone(dynamic_effort_guidance("gpt-5.6-sol", "codex"))
@@ -416,8 +413,7 @@ class DynamicEffortGuidanceTests(unittest.TestCase):
         with mock.patch.dict(MODEL_CONTRACTS, {"gpt-6-astra": contract}):
             policy = dynamic_effort_guidance("gpt-6-astra", "lab-runtime")
             assert policy is not None
-            self.assertEqual(policy["mode"], "mid_conversation")
-            self.assertEqual(policy["mechanism"], "configuration_update")
+            assert_fields(self, policy, mode="mid_conversation", mechanism="configuration_update")
             self.assertIn("standard single-agent", policy["scope"])
             self.assertTrue(policy["constraints"])
             self.assertEqual(dynamic_effort_guidance("gpt-6-astra", "codex")["mode"], "per_turn")
@@ -430,9 +426,7 @@ class ModelOptiDocCoverageTests(unittest.TestCase):
         doc = (Path(__file__).resolve().parents[1] / "MODEL_OPTI.md").read_text(encoding="utf-8")
         for model_id in MODEL_HIGH_EFFORT_CALIBRATIONS:
             self.assertIn(f"### `{model_id}`", doc, model_id)
-        self.assertIn("MODEL_CONTRACTS", doc)
-        self.assertIn("MODEL_HIGH_EFFORT_CALIBRATIONS", doc)
-        self.assertIn("floor_raised", doc)
+        assert_contains(self, doc, "MODEL_CONTRACTS", "MODEL_HIGH_EFFORT_CALIBRATIONS", "floor_raised")
 
 
 _DEEPSEEK_FORMS = (
@@ -455,8 +449,7 @@ class DeepSeekV41FlashTests(unittest.TestCase):
                 self.assertEqual(contract_model_id(form), "deepseek-v4.1-flash")
                 projection = model_contract_projection(form)
                 assert projection is not None
-                self.assertEqual(projection["provenance"], "exact")
-                self.assertEqual(projection["reasoning_mode"], "thinking")
+                assert_fields(self, projection, provenance="exact", reasoning_mode="thinking")
 
     def test_first_party_pointer_is_a_declared_projection_not_a_second_contract(self) -> None:
         for form in ("deepseek-flash", "deepseek/deepseek-flash"):
@@ -549,12 +542,10 @@ class DeepSeekV41FlashTests(unittest.TestCase):
     def test_counters_name_the_documented_traits_and_never_push(self) -> None:
         subagent = MODEL_HIGH_EFFORT_CALIBRATIONS["deepseek-v4.1-flash"]
         composer = MODEL_COMPOSITION_CALIBRATIONS["deepseek-v4.1-flash"]
-        self.assertIn("thinking on by default", subagent)
-        self.assertIn("never only in reasoning", subagent)
-        self.assertIn("exact literal strings", subagent)
-        self.assertIn("report the blocker", subagent)
-        self.assertIn("low, high, or max", composer)
-        self.assertIn("no synthetic thinking instructions", composer)
+        assert_contains(self, subagent,
+            "thinking on by default", "never only in reasoning", "exact literal strings", "report the blocker",
+        )
+        assert_contains(self, composer, "low, high, or max", "no synthetic thinking instructions")
         for text in (subagent, composer):
             lowered = text.casefold()
             for word in _MONITORING_WORDS:
@@ -633,16 +624,14 @@ class ModelContractCliTests(unittest.TestCase):
         status, stdout, _stderr = run_cli(["coding", "model-contract", "--model", "openai/gpt-6-astra", "--json"])
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "model_contract_report/v1")
-        self.assertEqual(payload["family"], "gpt")
+        assert_fields(self, payload, schema_version="model_contract_report/v1", family="gpt")
         self.assertEqual(payload["contract"]["model_id"], "gpt-6-astra")
         self.assertEqual(payload["effort_policy"]["mode"], "per_turn")
         status, stdout, _stderr = run_cli(
             ["coding", "model-contract", "--model", "gpt-6-astra", "--executor", "codex"], output_json=False
         )
         self.assertEqual(status, 0)
-        self.assertIn("floor `low`", stdout)
-        self.assertIn("effort policy (per_turn)", stdout)
+        assert_contains(self, stdout, "floor `low`", "effort policy (per_turn)")
         self.assertIn(MODEL_CONTRACT_CLAIM_BOUNDARY, stdout)
 
     def test_declared_variant_report_exposes_projection_instead_of_base_mode(self) -> None:
@@ -673,9 +662,7 @@ class ModelContractCliTests(unittest.TestCase):
             output_json=False,
         )
         self.assertEqual(status, 0, stderr)
-        self.assertIn("declared_inheritance", stdout)
-        self.assertIn("reasoning mode `pro`", stdout)
-        self.assertIn("service tier `fast`", stdout)
+        assert_contains(self, stdout, "declared_inheritance", "reasoning mode `pro`", "service tier `fast`")
 
     def test_model_contract_refuses_a_model_without_a_record(self) -> None:
         status, _stdout, stderr = run_cli(["coding", "model-contract", "--model", "gpt-5.6-sol"], output_json=False)
@@ -717,8 +704,7 @@ class JevContractTests(unittest.TestCase):
             with self.subTest(form=form):
                 projection = model_contract_projection(form)
                 assert projection is not None
-                self.assertEqual(projection["contract_model_id"], "jev-1.13.0")
-                self.assertEqual(projection["provenance"], "declared_inheritance")
+                assert_fields(self, projection, contract_model_id="jev-1.13.0", provenance="declared_inheritance")
         for form in ("jev-latest", "jev-preview"):
             self.assertNotIn(form, MODEL_CONTRACTS)
         # The bare word is recognized as a family but no vendor page
@@ -728,20 +714,17 @@ class JevContractTests(unittest.TestCase):
         # A dated snapshot of the exact id projects onto its base, one way.
         snapshot = model_contract_projection("jev-1.13.0-2026-09-15")
         assert snapshot is not None
-        self.assertEqual(snapshot["provenance"], "dated_snapshot")
-        self.assertEqual(snapshot["contract_model_id"], "jev-1.13.0")
+        assert_fields(self, snapshot, provenance="dated_snapshot", contract_model_id="jev-1.13.0")
         self.assertIsNone(model_contract_projection("jev-2.0.0"))
 
     def test_the_record_documents_a_typed_answer_surface_instead_of_a_ladder(self) -> None:
         contract = model_contract("jev-latest")
         assert contract is not None
         self.assertEqual(contract["model_class"], NON_GENERATIVE_MODEL_CLASS)
-        self.assertEqual(contract["question_types"], ("choice", "score", "noul"))
-        self.assertEqual(contract["max_choice_options"], 255)
-        self.assertEqual(contract["reasoning_efforts"], ())
-        self.assertEqual(contract["effort_floor"], "")
-        self.assertEqual(contract["effort_default"], "")
-        self.assertEqual(contract["unsupported_efforts"], {})
+        assert_fields(self, contract,
+            question_types=("choice", "score", "noul"), max_choice_options=255, reasoning_efforts=(),
+            effort_floor="", effort_default="", unsupported_efforts={},
+        )
         # The ladderless record must stay safe at the one call site that
         # reads a floor: nothing to raise to means nothing is raised.
         for effort in ("off", "minimal", "low", "high", "max", ""):
@@ -751,8 +734,7 @@ class JevContractTests(unittest.TestCase):
     def test_limits_carry_the_zero_output_as_a_documented_int(self) -> None:
         contract = model_contract("jev-1.13.0")
         assert contract is not None
-        self.assertEqual(contract["context_window_tokens"], 64_000)
-        self.assertEqual(contract["max_input_tokens"], 32_000)
+        assert_fields(self, contract, context_window_tokens=64_000, max_input_tokens=32_000)
         # An int, not a string: `omh coding model-contract` formats this
         # field with a thousands separator, and a string breaks the one
         # command this contract exists to serve.
@@ -794,12 +776,10 @@ class JevContractTests(unittest.TestCase):
             status, stdout, stderr = run_cli(["coding", "model-contract", "--model", model], output_json=False)
             with self.subTest(model=model):
                 self.assertEqual((status, stderr), (0, ""))
-                self.assertIn("question types: choice, score, noul", stdout)
-                self.assertIn("255 options", stdout)
-                self.assertIn("250,000 tokens/s", stdout)
-                self.assertIn("input $0.042; output $0.0", stdout)
-                self.assertIn("not trained to generate text", stdout)
-                self.assertIn("https://docs.typesafe.ai/models", stdout)
+                assert_contains(self, stdout,
+                    "question types: choice, score, noul", "255 options", "250,000 tokens/s",
+                    "input $0.042; output $0.0", "not trained to generate text", "https://docs.typesafe.ai/models",
+                )
                 # The ladder line belongs to the generative branch only.
                 self.assertNotIn("reasoning efforts:", stdout)
 
@@ -959,8 +939,7 @@ class Gpt6LunaContractTests(unittest.TestCase):
             requested_effort="none",
             active_models=("gpt-6-luna",),
         )
-        self.assertEqual(route["selected_model"], "gpt-6-luna")
-        self.assertEqual(route["selected_reasoning_effort"], "none")
+        assert_fields(self, route, selected_model="gpt-6-luna", selected_reasoning_effort="none")
         route = resolve_model_route(
             "hermes", requested_model="gpt-6-luna", requested_effort="off", active_models=("gpt-6-luna",)
         )
@@ -1016,8 +995,7 @@ class Gpt6LunaContractTests(unittest.TestCase):
     def test_dated_snapshot_resolves_to_the_contract_and_an_unknown_base_stays_unknown(self) -> None:
         projection = model_contract_projection("openai/gpt-6-luna-2026-09-22")
         assert projection is not None
-        self.assertEqual(projection["contract_model_id"], "gpt-6-luna")
-        self.assertEqual(projection["provenance"], "dated_snapshot")
+        assert_fields(self, projection, contract_model_id="gpt-6-luna", provenance="dated_snapshot")
         for model_id in ("gpt-6-lunar-2026-09-22", "luna-2026-09-22", "gpt-6-luna-pro-2026-09-22"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_contract_projection(model_id))
@@ -1062,8 +1040,7 @@ class Gpt6SolContractTests(unittest.TestCase):
         self.assertEqual(contract["effort_floor"], "none")
         self.assertEqual(contract["effort_default"], "medium")
         self.assertEqual(set(contract["unsupported_efforts"]), {"minimal"})
-        self.assertEqual(contract["released"], "2026-09-22")
-        self.assertEqual(contract["knowledge_cutoff"], "2026-04-20")
+        assert_fields(self, contract, released="2026-09-22", knowledge_cutoff="2026-04-20")
         self.assertEqual(
             (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
             (1_050_000, 922_000, 128_000),
@@ -1072,8 +1049,7 @@ class Gpt6SolContractTests(unittest.TestCase):
         self.assertIn("reasoning effort `none`", contract["tool_calling"]["note"])
         self.assertEqual(contract["unsupported_parameters"], ("temperature", "top_p", "top_logprobs"))
         note = contract["unsupported_parameters_note"]
-        self.assertIn("not `none`", note)
-        self.assertIn("`logprobs` is rejected", note)
+        assert_contains(self, note, "not `none`", "`logprobs` is rejected")
         self.assertNotIn("drops", note)
         pricing = contract["pricing_usd_per_mtok"]
         self.assertEqual(
@@ -1231,8 +1207,7 @@ class Gpt6SolContractTests(unittest.TestCase):
     def test_dated_snapshot_resolves_to_the_contract_and_an_unknown_base_stays_unknown(self) -> None:
         projection = model_contract_projection("openai/gpt-6-sol-2026-09-22")
         assert projection is not None
-        self.assertEqual(projection["contract_model_id"], "gpt-6-sol")
-        self.assertEqual(projection["provenance"], "dated_snapshot")
+        assert_fields(self, projection, contract_model_id="gpt-6-sol", provenance="dated_snapshot")
         for model_id in ("gpt-6-sole-2026-09-22", "sol-2026-09-22", "gpt-6-sol-pro-2026-09-22"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_contract_projection(model_id))
@@ -1277,8 +1252,7 @@ class Gpt61SolContractTests(unittest.TestCase):
             with self.subTest(form=form):
                 projection = model_contract_projection(form)
                 assert projection is not None
-                self.assertEqual(projection["contract_model_id"], "gpt-6.1-sol")
-                self.assertEqual(projection["provenance"], "dated_snapshot")
+                assert_fields(self, projection, contract_model_id="gpt-6.1-sol", provenance="dated_snapshot")
 
     def test_contract_records_the_api_ladder_limits_and_price(self) -> None:
         contract = model_contract("gpt-6.1-sol")
@@ -1287,8 +1261,7 @@ class Gpt61SolContractTests(unittest.TestCase):
         self.assertEqual(contract["effort_floor"], "low")
         self.assertEqual(contract["effort_default"], "medium")
         self.assertEqual(set(contract["unsupported_efforts"]), {"off", "minimal"})
-        self.assertEqual(contract["generation"], "gpt-6.1")
-        self.assertEqual(contract["released"], "2026-09-29")
+        assert_fields(self, contract, generation="gpt-6.1", released="2026-09-29")
         self.assertEqual(
             (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
             (1_050_000, 922_000, 128_000),
@@ -1359,8 +1332,7 @@ class Gpt61SolContractTests(unittest.TestCase):
         )
         self.assertNotEqual(route["selected_model"], "gpt-6.1-sol")
         explicit = resolve_model_route("hermes", requested_model="gpt-6.1-sol", requested_effort="none")
-        self.assertEqual(explicit["selected_model"], "gpt-6.1-sol")
-        self.assertEqual(explicit["selected_reasoning_effort"], "low")
+        assert_fields(self, explicit, selected_model="gpt-6.1-sol", selected_reasoning_effort="low")
 
     def test_exact_calibration_reuses_astra_wording_and_sol_keeps_the_family_block(self) -> None:
         # The vendor's Codex client gives 6.1 Sol Astra's base prompt, so the
@@ -1425,8 +1397,7 @@ class Gpt62ContractTests(unittest.TestCase):
             contract = model_contract(model)
             assert contract is not None
             with self.subTest(model=model):
-                self.assertEqual(contract["released"], "2026-11-17")
-                self.assertEqual(contract["generation"], "gpt-6.2")
+                assert_fields(self, contract, released="2026-11-17", generation="gpt-6.2")
                 self.assertEqual(contract["knowledge_cutoff"], cutoff)
                 self.assertEqual(
                     (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
@@ -1558,8 +1529,7 @@ class Gpt62ContractTests(unittest.TestCase):
                 "hermes", requested_effort=effort, requested_category="deep", active_models=("gpt-6.2-sol",)
             )
             with self.subTest(effort=effort):
-                self.assertEqual(route["provenance"], "recommendation_chain_head")
-                self.assertEqual(route["selected_model"], "gpt-6.2-sol")
+                assert_fields(self, route, provenance="recommendation_chain_head", selected_model="gpt-6.2-sol")
                 self.assertEqual(route["selected_reasoning_effort"], selected)
                 change = route.get("effort_change")
                 self.assertEqual(change["kind"] if change else None, kind)
@@ -1755,8 +1725,7 @@ class Gpt6CyberContractTests(unittest.TestCase):
             (pricing["input"], pricing["cached_input"], pricing["cache_write"], pricing["output"]),
             (20.0, 2.0, 25.0, 100.0),
         )
-        self.assertEqual(pricing["cache_write_12h"], 50.0)
-        self.assertEqual(pricing["long_context_over_272k_input"], "not published")
+        assert_fields(self, pricing, cache_write_12h=50.0, long_context_over_272k_input="not published")
         self.assertEqual(contract["sources_read"], "2026-11-06")
         self.assertIn("https://deploymentsafety.openai.com/gpt-6-cyber", contract["sources"])
         self.assertEqual(contract["claim_boundary"], MODEL_CONTRACT_CLAIM_BOUNDARY)
@@ -2059,8 +2028,7 @@ class ClaudeOpus55ContractTests(unittest.TestCase):
                 active_models=("claude-opus-5-5",),
             )
             with self.subTest(requested=requested):
-                self.assertEqual(route["provenance"], "request_named_model")
-                self.assertEqual(route["selected_reasoning_effort"], "low")
+                assert_fields(self, route, provenance="request_named_model", selected_reasoning_effort="low")
                 change = route["effort_change"]
                 self.assertEqual(change["kind"], EFFORT_FLOOR_KIND)
                 self.assertEqual(change["requested"], requested)
@@ -2322,8 +2290,7 @@ class KimiK31ProContractTests(unittest.TestCase):
         for contract in (base, fast):
             self.assertEqual(contract["reasoning_efforts"], ("low", "high", "max"))
             self.assertEqual((contract["effort_floor"], contract["effort_default"]), ("low", "max"))
-            self.assertEqual(contract["context_window_tokens"], 1_048_576)
-            self.assertEqual(contract["released"], "2026-10-23")
+            assert_fields(self, contract, context_window_tokens=1_048_576, released="2026-10-23")
             self.assertEqual(contract["tool_calling"]["api"], "chat_completions")
             self.assertIn("thinking", contract["unsupported_parameters"])
             self.assertTrue(all(source.startswith("https://platform.kimi.ai/") for source in contract["sources"]))
@@ -2371,8 +2338,7 @@ class GeminiArgonContractTests(unittest.TestCase):
                 self.assertEqual(projection["provenance"], "exact")
         snapshot = model_contract_projection("google/gemini-4-argon-2026-10-13")
         assert snapshot is not None
-        self.assertEqual(snapshot["contract_model_id"], "gemini-4-argon")
-        self.assertEqual(snapshot["provenance"], "dated_snapshot")
+        assert_fields(self, snapshot, contract_model_id="gemini-4-argon", provenance="dated_snapshot")
         # The predecessor and spellings Google never published stay uncontracted.
         for model_id in ("gemini-3.1-pro", "gemini-4-argon-preview", "gemini-4", "gemini-4-argon-cyber-permissive"):
             with self.subTest(model_id=model_id):
@@ -2538,8 +2504,7 @@ class FableTwoContractTests(unittest.TestCase):
         self.assertEqual(contract["served_ids"], {
             "first_party": "claude-fable-5-2", "bedrock": "anthropic.claude-fable-5-2",
         })
-        self.assertEqual(contract["released"], "2026-11-09")
-        self.assertEqual(contract["retirement"], "not sooner than 2027-11-09")
+        assert_fields(self, contract, released="2026-11-09", retirement="not sooner than 2027-11-09")
         self.assertEqual((contract["context_window_tokens"], contract["max_output_tokens"]), (1_000_000, 128_000))
         self.assertEqual(contract["sources_read"], "2026-11-10")
         self.assertTrue(all("/fable-5-2/" in source or source.endswith("/effort") for source in contract["sources"]))
@@ -2606,9 +2571,7 @@ class FableTwoContractTests(unittest.TestCase):
                 self.assertNotIn(model_id, hermes)
                 self.assertNotIn(model_id, maestro)
         route = resolve_model_route("claude-code", requested_model="claude-mythos-5-2", requested_effort="xhigh")
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "claude-mythos-5-2")
-        self.assertEqual(route["model_family"], "claude")
+        assert_fields(self, route, status="routed", selected_model="claude-mythos-5-2", model_family="claude")
 
     def test_fable_52_heads_ultrabrain_and_takes_every_fable_51_slot(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
@@ -2765,12 +2728,10 @@ class Qwen4MaxContractTests(unittest.TestCase):
         self.assertIn("routed effort rung", subagent)
         self.assertIn("never in the visible text", subagent)
         self.assertIn("stop after one passing verification run", subagent)
-        self.assertIn("low, high, or xhigh", composer)
-        self.assertIn("no synthetic thinking instructions", composer)
+        assert_contains(self, composer, "low, high, or xhigh", "no synthetic thinking instructions")
         for text in (subagent, composer):
             lowered = text.casefold()
-            self.assertNotIn("non-thinking", lowered)
-            self.assertNotIn("do not ask it to emit reasoning", lowered)
+            assert_excludes(self, lowered, "non-thinking", "do not ask it to emit reasoning")
             for word in _MONITORING_WORDS:
                 self.assertNotIn(word, lowered, word)
             for push in ("to completion", "keep going", "keep working", "instead of pausing", "finish the whole"):
@@ -2783,8 +2744,7 @@ class Qwen4MaxContractTests(unittest.TestCase):
             for slot, chain in SHIPPED_MODEL_RECOMMENDATIONS[section].items():
                 with self.subTest(section=section, slot=slot):
                     aliases = [candidate["model_alias"] for candidate in chain]
-                    self.assertNotIn("qwen4-max", aliases)
-                    self.assertNotIn("qwen4-max-preview", aliases)
+                    assert_excludes(self, aliases, "qwen4-max", "qwen4-max-preview")
 
     def test_the_cli_prints_the_ladder(self) -> None:
         status, stdout, _stderr = run_cli(["coding", "model-contract", "--model", "qwen4-max"], output_json=False)
@@ -2885,8 +2845,7 @@ class Qwen4ThirtyFiveBContractTests(unittest.TestCase):
         self.assertIn("lower effort can cost more through retries", composer)
         for text in (subagent, composer):
             lowered = text.casefold()
-            self.assertNotIn("non-thinking", lowered)
-            self.assertNotIn("do not ask it to emit reasoning", lowered)
+            assert_excludes(self, lowered, "non-thinking", "do not ask it to emit reasoning")
             for word in _MONITORING_WORDS:
                 self.assertNotIn(word, lowered, word)
             for push in ("to completion", "keep going", "keep working", "instead of pausing", "finish the whole"):

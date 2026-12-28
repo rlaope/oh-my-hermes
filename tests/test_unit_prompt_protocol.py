@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains
 from _local_package import load_local_package
 
 load_local_package()
@@ -62,8 +63,7 @@ class ProtocolContentTests(unittest.TestCase):
         self.assertIn("verification is never skipped", prompt)
         # A policy denial is a boundary, and "blocked" needs a named persistent
         # condition — neither may be relitigated by a rewrite.
-        self.assertIn("policy denial is a boundary, not a bug", prompt)
-        self.assertIn("remaining work is not blocked", prompt)
+        assert_contains(self, prompt, "policy denial is a boundary, not a bug", "remaining work is not blocked")
         # Every unit prompt instructs the parse-then-validate structured return.
         self.assertIn(UNIT_RESULT_RETURN_PROTOCOL, prompt)
         # Code exploration is bounded the same way verification is: capped,
@@ -77,8 +77,7 @@ class ProtocolContentTests(unittest.TestCase):
         # AGENTS.md convention (branch first), declining the task before any
         # edit. The brief now outranks repository workflow rules; only a
         # brief that contradicts itself is stopped on.
-        self.assertIn("brief outranks repo workflow rules", GOAL_ECHO_PROTOCOL)
-        self.assertIn("only a self-contradiction", GOAL_ECHO_PROTOCOL)
+        assert_contains(self, GOAL_ECHO_PROTOCOL, "brief outranks repo workflow rules", "only a self-contradiction")
         self.assertNotIn("If they conflict with your brief", GOAL_ECHO_PROTOCOL)
 
     def test_structural_search_discipline_rides_the_shared_invariant_preamble(self) -> None:
@@ -109,8 +108,7 @@ class ProtocolContentTests(unittest.TestCase):
     def test_structured_return_names_the_shape_and_the_parse_rule(self) -> None:
         """The report must end in a fenced fanout_unit_result/v1 JSON object so
         collection is parse-then-validate, never prose-scraping."""
-        self.assertIn("```json", UNIT_RESULT_RETURN_PROTOCOL)
-        self.assertIn("fanout_unit_result/v1", UNIT_RESULT_RETURN_PROTOCOL)
+        assert_contains(self, UNIT_RESULT_RETURN_PROTOCOL, "```json", "fanout_unit_result/v1")
         for field in (
             "schema_version",
             "unit_id",
@@ -124,9 +122,7 @@ class ProtocolContentTests(unittest.TestCase):
             "findings",
         ):
             self.assertIn(field, UNIT_RESULT_RETURN_PROTOCOL, field)
-        self.assertIn("parses", UNIT_RESULT_RETURN_PROTOCOL)
-        self.assertIn("validates", UNIT_RESULT_RETURN_PROTOCOL)
-        self.assertIn("never scraped", UNIT_RESULT_RETURN_PROTOCOL)
+        assert_contains(self, UNIT_RESULT_RETURN_PROTOCOL, "parses", "validates", "never scraped")
 
     def test_integration_checks_become_numbered_criteria(self) -> None:
         unit = _contract_unit(
@@ -210,8 +206,7 @@ class SharedPreambleCacheTests(unittest.TestCase):
         self.assertNotIn("datetime", dir(module))
 
     def test_prompt_cache_protocol_names_the_rule_and_the_families(self) -> None:
-        self.assertIn("byte-identical", PROMPT_CACHE_COMPOSITION_PROTOCOL)
-        self.assertIn("stagger", PROMPT_CACHE_COMPOSITION_PROTOCOL)
+        assert_contains(self, PROMPT_CACHE_COMPOSITION_PROTOCOL, "byte-identical", "stagger")
         for family_mechanism in ("Anthropic", "OpenAI", "Gemini", "DeepSeek"):
             self.assertIn(family_mechanism, PROMPT_CACHE_COMPOSITION_PROTOCOL)
 
@@ -524,8 +519,7 @@ class CompositionCalibrationTests(unittest.TestCase):
             ["coding", "composition-guide", "--model", "claude-fable-5"], output_json=False
         )
         self.assertEqual(status, 0)
-        self.assertIn("claude family", stdout)
-        self.assertIn("Composition calibration:", stdout)
+        assert_contains(self, stdout, "claude family", "Composition calibration:")
         status, stdout, _stderr = run_cli(["coding", "composition-guide", "--json"])
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
@@ -543,8 +537,7 @@ class DomainSkillBundleTests(unittest.TestCase):
             "ops",
         )
         prompt = build_unit_prompt(unit, _GOAL)
-        self.assertIn("OMH skill bundle (devops)", prompt)
-        self.assertIn("omh-build-failure-triage", prompt)
+        assert_contains(self, prompt, "OMH skill bundle (devops)", "omh-build-failure-triage")
 
     def test_no_domain_or_unknown_domain_means_no_bundle(self) -> None:
         from omh.coding.unit_prompt_protocol import DOMAIN_SKILL_GUIDANCE, domain_skill_guidance_line

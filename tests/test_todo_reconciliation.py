@@ -15,7 +15,7 @@ plan does not name gets one line and the rule that names the verbs owed,
 and a turn that promised to continue while nothing moved gets a finding.
 """
 
-import json
+from _fixture_files import write_json_fixture
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -264,27 +264,22 @@ class DispatchOutcomeReminderTest(unittest.TestCase):
         fanout_id = "fanout-0123456789ab"
         directory = self.home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "dispatch_summary.json").write_text(
-            json.dumps(
+        write_json_fixture(directory / "dispatch_summary.json", {
+            "schema_version": "fanout_dispatch_summary/v1",
+            "fanout_id": fanout_id,
+            "units": [
                 {
-                    "schema_version": "fanout_dispatch_summary/v1",
-                    "fanout_id": fanout_id,
-                    "units": [
-                        {
-                            "unit_id": f"unit-{index}",
-                            "run_ref": f"{fanout_id}-unit-{index}",
-                            "status": "failed",
-                            "failure_kind": "limit_shaped",
-                            "finished_at": (
-                                plan_at + timedelta(seconds=30 + index)
-                            ).isoformat().replace("+00:00", "Z"),
-                        }
-                        for index in range(count)
-                    ],
+                    "unit_id": f"unit-{index}",
+                    "run_ref": f"{fanout_id}-unit-{index}",
+                    "status": "failed",
+                    "failure_kind": "limit_shaped",
+                    "finished_at": (
+                        plan_at + timedelta(seconds=30 + index)
+                    ).isoformat().replace("+00:00", "Z"),
                 }
-            ),
-            encoding="utf-8",
-        )
+                for index in range(count)
+            ],
+        })
         return fanout_id
 
     def test_one_line_per_outcome_carries_the_state_and_the_verb(self):
@@ -320,26 +315,21 @@ class DispatchOutcomeReminderTest(unittest.TestCase):
         plan_at = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
         directory = self.home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "dispatch_summary.json").write_text(
-            json.dumps(
+        write_json_fixture(directory / "dispatch_summary.json", {
+            "schema_version": "fanout_dispatch_summary/v1",
+            "fanout_id": fanout_id,
+            "units": [
                 {
-                    "schema_version": "fanout_dispatch_summary/v1",
-                    "fanout_id": fanout_id,
-                    "units": [
-                        {
-                            "unit_id": "unit-0",
-                            "run_ref": f"{fanout_id}-unit-0",
-                            "status": "completed",
-                            "process_succeeded": True,
-                            "finished_at": (plan_at + timedelta(seconds=30))
-                            .isoformat()
-                            .replace("+00:00", "Z"),
-                        }
-                    ],
+                    "unit_id": "unit-0",
+                    "run_ref": f"{fanout_id}-unit-0",
+                    "status": "completed",
+                    "process_succeeded": True,
+                    "finished_at": (plan_at + timedelta(seconds=30))
+                    .isoformat()
+                    .replace("+00:00", "Z"),
                 }
-            ),
-            encoding="utf-8",
-        )
+            ],
+        })
 
         reminder = open_todo_reminder(omh_home=str(self.home))
 
@@ -479,26 +469,21 @@ class ContinuationClaimGuardTest(unittest.TestCase):
         plan_at = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
         directory = home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "dispatch_summary.json").write_text(
-            json.dumps(
+        write_json_fixture(directory / "dispatch_summary.json", {
+            "schema_version": "fanout_dispatch_summary/v1",
+            "fanout_id": fanout_id,
+            "units": [
                 {
-                    "schema_version": "fanout_dispatch_summary/v1",
-                    "fanout_id": fanout_id,
-                    "units": [
-                        {
-                            "unit_id": "unit-0",
-                            "run_ref": f"{fanout_id}-unit-0",
-                            "status": "failed",
-                            "failure_kind": "crash",
-                            "finished_at": (plan_at + timedelta(seconds=30))
-                            .isoformat()
-                            .replace("+00:00", "Z"),
-                        }
-                    ],
+                    "unit_id": "unit-0",
+                    "run_ref": f"{fanout_id}-unit-0",
+                    "status": "failed",
+                    "failure_kind": "crash",
+                    "finished_at": (plan_at + timedelta(seconds=30))
+                    .isoformat()
+                    .replace("+00:00", "Z"),
                 }
-            ),
-            encoding="utf-8",
-        )
+            ],
+        })
         return home
 
     def test_pre_llm_call_holds_the_finding_back_on_a_turn_someone_opened(self):
@@ -540,26 +525,21 @@ class ContinuationClaimGuardTest(unittest.TestCase):
             plan_at = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
             directory = home / "coding" / "fanout" / fanout_id
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / "dispatch_summary.json").write_text(
-                json.dumps(
+            write_json_fixture(directory / "dispatch_summary.json", {
+                "schema_version": "fanout_dispatch_summary/v1",
+                "fanout_id": fanout_id,
+                "units": [
                     {
-                        "schema_version": "fanout_dispatch_summary/v1",
-                        "fanout_id": fanout_id,
-                        "units": [
-                            {
-                                "unit_id": "unit-0",
-                                "run_ref": f"{fanout_id}-unit-0",
-                                "status": "failed",
-                                "failure_kind": "crash",
-                                "finished_at": (plan_at + timedelta(seconds=30))
-                                .isoformat()
-                                .replace("+00:00", "Z"),
-                            }
-                        ],
+                        "unit_id": "unit-0",
+                        "run_ref": f"{fanout_id}-unit-0",
+                        "status": "failed",
+                        "failure_kind": "crash",
+                        "finished_at": (plan_at + timedelta(seconds=30))
+                        .isoformat()
+                        .replace("+00:00", "Z"),
                     }
-                ),
-                encoding="utf-8",
-            )
+                ],
+            })
 
             # No inbound message: nobody is owed an answer, so the finding is
             # the only block claiming the turn and it is still delivered.

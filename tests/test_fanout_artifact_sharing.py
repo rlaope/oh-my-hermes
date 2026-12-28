@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_fields
+from _test_temp_root import temporary_root
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 from _platform_support import requires_symlinks
@@ -78,8 +80,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
 
     @requires_symlinks
     def test_links_an_allowlisted_gitignored_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root, gitignore_lines=["node_modules"])
             (repo / "node_modules").mkdir()
             (repo / "node_modules" / "pkg.js").write_text("module.exports = 1;\n", encoding="utf-8")
@@ -92,8 +93,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
             self.assertFalse(result["opted_out"])
             self.assertIn("node_modules", result["linked"])
             entry = next(e for e in result["entries"] if e["name"] == "node_modules")
-            self.assertEqual(entry["action"], "linked")
-            self.assertEqual(entry["reason"], "")
+            assert_fields(self, entry, action="linked", reason="")
             self.assertTrue(entry["rationale"])
             self.assertTrue((worktree / "node_modules").is_symlink())
             self.assertEqual(
@@ -107,8 +107,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
         # directory, and the guard must never displace real, checked-out
         # source with a symlink -- the exact MUST NOT the absorbed precedent
         # names.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             (repo / "build").mkdir()
             (repo / "build" / "tracked_source.py").write_text("value = 1\n", encoding="utf-8")
@@ -120,8 +119,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
 
             self.assertNotIn("build", result["linked"])
             entry = next(e for e in result["entries"] if e["name"] == "build")
-            self.assertEqual(entry["action"], "skipped")
-            self.assertEqual(entry["reason"], "path_exists_in_worktree")
+            assert_fields(self, entry, action="skipped", reason="path_exists_in_worktree")
             self.assertFalse((worktree / "build").is_symlink())
             self.assertEqual(
                 (worktree / "build" / "tracked_source.py").read_text(encoding="utf-8"), "value = 1\n"
@@ -130,8 +128,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
     def test_present_but_not_gitignored_source_is_never_linked(self) -> None:
         # Untracked in the parent AND not covered by any .gitignore rule: the
         # guard must refuse on the gitignore check alone.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             (repo / "target").mkdir()
             (repo / "target" / "f.bin").write_bytes(b"x")
@@ -146,8 +143,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
             self.assertFalse((worktree / "target").exists())
 
     def test_missing_source_falls_back_for_every_entry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             names = [entry["name"] for entry in SHAREABLE_ARTIFACT_ALLOWLIST]
             repo, sha = _make_repo(root, gitignore_lines=names)
             worktree = root / "unit-worktree"
@@ -160,8 +156,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
                 self.assertEqual(entry["reason"], "source_missing")
 
     def test_opt_out_env_var_disables_linking_entirely(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root, gitignore_lines=["node_modules"])
             (repo / "node_modules").mkdir()
             (repo / "node_modules" / "pkg.js").write_text("x\n", encoding="utf-8")
@@ -176,8 +171,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
             )
 
             self.assertTrue(result["opted_out"])
-            self.assertEqual(result["entries"], [])
-            self.assertEqual(result["linked"], [])
+            assert_fields(self, result, entries=[], linked=[])
             self.assertFalse((worktree / "node_modules").exists())
 
     def test_shared_artifacts_opted_out_helper(self) -> None:
@@ -193,8 +187,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
         # git's dir-only match uses the on-disk type from lstat and a symlink
         # is never a directory to it. Left unguarded, the freshly created
         # symlink would show up as an untracked change in the unit worktree.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root, gitignore_lines=["node_modules/"])
             (repo / "node_modules").mkdir()
             (repo / "node_modules" / "pkg.js").write_text("x\n", encoding="utf-8")
@@ -204,8 +197,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
             result = plan_and_link_shared_artifacts(repo_root=repo, worktree_path=worktree, runner=subprocess.run)
 
             entry = next(e for e in result["entries"] if e["name"] == "node_modules")
-            self.assertEqual(entry["action"], "skipped")
-            self.assertEqual(entry["reason"], "symlink_not_recognized_ignored")
+            assert_fields(self, entry, action="skipped", reason="symlink_not_recognized_ignored")
             self.assertNotIn("node_modules", result["linked"])
             # The undo actually ran: nothing left behind for the unit to trip on.
             self.assertFalse((worktree / "node_modules").exists())
@@ -219,8 +211,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
         # otherwise an entry with no source would report `source_missing`
         # instead, the same way it does on a platform that DOES support
         # symlinks.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             names = [entry["name"] for entry in SHAREABLE_ARTIFACT_ALLOWLIST]
             repo, sha = _make_repo(root, gitignore_lines=names)
             for name in names:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 import unittest
 
 from omh.plugin_bundle.omh.native_tools import native_tool_presence_clause
@@ -47,8 +48,7 @@ class ContextFrontierPolicyTests(unittest.TestCase):
     def test_policy_exposes_bounded_batch_semantics(self) -> None:
         policy = self._policy()
 
-        self.assertEqual(policy["schema_version"], "decision_frontier_policy/v1")
-        self.assertEqual(policy["harness"], "decision-frontier")
+        assert_fields(self, policy, schema_version="decision_frontier_policy/v1", harness="decision-frontier")
         self.assertEqual(
             policy["max_rounds"],
             skill_catalog.DEEP_INTERVIEW_MAX_ROUNDS,
@@ -57,35 +57,20 @@ class ContextFrontierPolicyTests(unittest.TestCase):
             policy["soft_check_round"],
             skill_catalog.DEEP_INTERVIEW_SOFT_CHECK_ROUND,
         )
-        self.assertEqual(policy["budget_scope"], "clarification_episode")
-        self.assertEqual(policy["round_unit"], "dependency_ready_batch")
-        self.assertEqual(policy["decision_id_prefix"], "D")
-        self.assertEqual(
-            policy["decision_states"],
-            ["open", "resolved", "deferred", "blocked"],
+        assert_fields(self, policy,
+            budget_scope="clarification_episode", round_unit="dependency_ready_batch", decision_id_prefix="D",
+            decision_states=["open", "resolved", "deferred", "blocked"],
         )
 
     def test_policy_exposes_stop_partial_answer_and_recovery_rules(self) -> None:
         policy = self._policy()
 
-        self.assertEqual(
-            policy["stop_rule_order"],
-            ["frontier_terminal", "user_stop", "round_ceiling"],
-        )
-        self.assertEqual(policy["partial_answer_policy"], "addressed_only")
-        self.assertEqual(policy["omitted_answer_transition"], "none")
-        self.assertEqual(
-            policy["recommendation_policy"],
-            "explicit_acceptance_only",
-        )
-        self.assertEqual(policy["user_stop_scope"], "questioning_only")
-        self.assertEqual(
-            policy["compaction_failure_action"],
-            "close_with_recovery_blocker",
-        )
-        self.assertEqual(
-            policy["consent_gates"],
-            ["frontier_entry", "summary_confirmation", "next_path"],
+        assert_fields(self, policy,
+            stop_rule_order=["frontier_terminal", "user_stop", "round_ceiling"],
+            partial_answer_policy="addressed_only", omitted_answer_transition="none",
+            recommendation_policy="explicit_acceptance_only", user_stop_scope="questioning_only",
+            compaction_failure_action="close_with_recovery_blocker",
+            consent_gates=["frontier_entry", "summary_confirmation", "next_path"],
         )
 
     def test_policy_returns_fresh_nested_lists(self) -> None:
@@ -105,9 +90,7 @@ class ContextFrontierPolicyTests(unittest.TestCase):
     def test_policy_is_static_and_contains_no_live_round_state(self) -> None:
         policy = self._policy()
 
-        self.assertNotIn("round_number", policy)
-        self.assertNotIn("current_round", policy)
-        self.assertNotIn("decisions", policy)
+        assert_excludes(self, policy, "round_number", "current_round", "decisions")
         self.assertLess(
             skill_catalog.DEEP_INTERVIEW_SOFT_CHECK_ROUND,
             skill_catalog.DEEP_INTERVIEW_MAX_ROUNDS,
@@ -125,11 +108,7 @@ class ContextFrontierWrapperTests(unittest.TestCase):
         policy = state.get("frontier_policy")
         self.assertIsInstance(policy, dict)
         assert isinstance(policy, dict)
-        self.assertEqual(
-            policy["schema_version"],
-            "decision_frontier_policy/v1",
-        )
-        self.assertEqual(policy["harness"], "decision-frontier")
+        assert_fields(self, policy, schema_version="decision_frontier_policy/v1", harness="decision-frontier")
         self.assertEqual(
             policy["max_rounds"],
             skill_catalog.DEEP_INTERVIEW_MAX_ROUNDS,

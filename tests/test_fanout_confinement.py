@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -108,8 +109,7 @@ class _ConfinedSpawnContract:
 
     def test_owner_cli_under_a_sensitive_directory_is_really_fenced(self) -> None:
         """#1602: a CLI installed at `~/.claude/local/<cli>` gets a fence, not an exemption."""
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             install = root / ".claude" / "local"
@@ -226,8 +226,7 @@ class _ConfinedSpawnContract:
             self.assertEqual(status, "passed")
 
     def test_integration_plan_preserves_confined_verification_environment_overrides(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             worktree = _linked_worktree(root)
             revision = subprocess.run(
                 ("/usr/bin/git", "rev-parse", "HEAD^{tree}"),
@@ -436,8 +435,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         self.assertEqual(child_env[PI_DISTRIBUTION_BRAND_ENV], "ambient")
 
     def test_probe_writes_every_owner_state_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             worktree = root / "worktree"
             worktree.mkdir()
             first_state = root / "first-state"
@@ -489,8 +487,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         Reads are broad in this lane whatever `roots` say, so the read screen
         could only ever have removed the write fence.
         """
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary).resolve()
+        with temporary_root(resolve=True) as home:
             worktree = home / "worktree"
             worktree.mkdir()
             directories = {"sensitive": home / ".claude" / "local", "ordinary": home / "opt" / "local"}
@@ -695,8 +692,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
             self.assertEqual(unenforced, {"PATH": "/usr/bin"})
 
     def test_caller_uv_cache_and_tmpprefix_are_kept_only_inside_a_write_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             scratch = worktree / ".omh" / "confinement-tmp"
@@ -802,8 +798,7 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
     probe_refusal = "Operation not permitted"
 
     def test_devin_program_cannot_be_replaced_from_inside_its_writable_state_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "home" / ".local" / "share" / "devin"
@@ -839,8 +834,7 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_selected_owner_state_is_a_write_only_root_and_escape_routes_stay_refused(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "claude-state"
@@ -989,8 +983,7 @@ print("write_synchronize=%s" % cf.CFPreferencesAppSynchronize(domain))
             self.assertFalse(plist_written)
 
     def test_seatbelt_literal_replacement_does_not_grant_descendant_writes(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             literal = root / "state-file"
@@ -1032,8 +1025,7 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
     probe_refusal = "Read-only file system"
 
     def test_selected_owner_state_is_a_write_only_root_and_escape_routes_stay_refused(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "claude-state"
@@ -1198,8 +1190,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
         )
 
     def test_own_branch_commits_and_shared_metadata_stays_read_only(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             self._repo = root / "repo"
             common = (root / "repo" / ".git").resolve()
@@ -1302,8 +1293,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
                 )
 
     def test_gitdir_of_another_repository_gets_no_git_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             other_root = root / "other"
             other_root.mkdir()
@@ -1344,8 +1334,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
                         hidden.chmod(0o755)
 
     def test_git_failure_adds_no_root_and_never_falls_back_to_unconfined(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             with mock.patch("subprocess.run", side_effect=FileNotFoundError("git")):
                 from omh.coding.fanout_confinement import _git_write_roots
@@ -1366,8 +1355,7 @@ class MacosLinkedWorktreeGitWriteRootTests(unittest.TestCase):
         )
 
     def test_own_branch_commits_and_shared_metadata_stays_read_only(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             repo = root / "repo"
             common = (repo / ".git").resolve()
@@ -1441,8 +1429,7 @@ class MacosLinkedWorktreeGitWriteRootTests(unittest.TestCase):
 
     def test_the_worktree_cannot_be_swapped_through_an_owner_state_root(self) -> None:
         """No git root involved: any second write root is a place to park the first one."""
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "codex-state"
@@ -1526,8 +1513,7 @@ class GitLfsWriteRootTests(unittest.TestCase):
     """`_git_write_roots` needs no sandbox, so these run on every POSIX job, CI included."""
 
     def test_lfs_is_granted_and_created_as_a_real_directory(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             common = (root / "repo" / ".git").resolve()
             self.assertFalse((common / "lfs").exists())
@@ -1538,8 +1524,7 @@ class GitLfsWriteRootTests(unittest.TestCase):
             self.assertFalse((common / "lfs").is_symlink())
 
     def test_a_symlinked_lfs_root_gets_no_git_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             common = (root / "repo" / ".git").resolve()
             (common / "lfs").symlink_to(common / "hooks", target_is_directory=True)
@@ -1558,8 +1543,7 @@ class GitLfsWriteRootTests(unittest.TestCase):
                 self.assertEqual(git_roots_skip_reason(worktree), "hygiene")
 
     def test_an_ordinary_lfs_store_keeps_its_git_roots(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             common = (root / "repo" / ".git").resolve()
             for directory in ("tmp", "cache/locks", "objects/ab/cd"):
@@ -1650,8 +1634,7 @@ class UnconfinedDispatchRefusalTests(unittest.TestCase):
         self.assertEqual(summary["unconfined_units"], ["unit"])
 
     def test_a_verification_command_is_not_run_unfenced(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             outside = root / "outside"
@@ -1706,8 +1689,7 @@ class AllowUnconfinedCliTests(unittest.TestCase):
         from omh.commands.coding import cmd_coding_fanout_dispatch, cmd_coding_run
         from omh.commands.main import build_parser
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             repo, _base = _dispatch_repo(root)
             goal = root / "goal.txt"
             goal.write_text("thread the opt-in", encoding="utf-8")

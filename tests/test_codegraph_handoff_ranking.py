@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.codegraph import build_codegraph, build_handoff_context, codegraph_artifact_path, write_codegraph_artifact
 from omh.codegraph.schema import CODEGRAPH_CONTEXT_TRUTH_LEVEL
@@ -65,8 +66,7 @@ def _handoff_of(payload: dict) -> dict:
 
 class StructuralRankingTests(unittest.TestCase):
     def test_central_file_outranks_a_lexically_matching_leaf(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _hub_repo(repo)
             graph = build_codegraph(repo, generated_at="2026-09-28T00:00:00Z")
             context = build_handoff_context(graph, task="redraw the widget")
@@ -76,8 +76,7 @@ class StructuralRankingTests(unittest.TestCase):
         self.assertLess(order.index("pkg/store.py"), order.index("pkg/widget_leaf.py"), order)
 
     def test_same_graph_and_seed_give_the_same_order_whatever_the_input_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _hub_repo(repo)
             _two_cluster_repo(repo)
             first = build_codegraph(repo, generated_at="2026-09-28T00:00:00Z")
@@ -95,8 +94,7 @@ class StructuralRankingTests(unittest.TestCase):
                 self.assertEqual(expected["focus_files"], build_handoff_context(shuffled, task=task)["focus_files"])
 
     def test_a_term_every_file_carries_seeds_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _hub_repo(repo)
             graph = build_codegraph(repo, generated_at="2026-09-28T00:00:00Z")
             # "pkg" is in every path; only "widget_leaf" names a file.
@@ -105,8 +103,7 @@ class StructuralRankingTests(unittest.TestCase):
         self.assertEqual(_paths(context), ["pkg/widget_leaf.py"])
 
     def test_equal_ranks_break_by_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _two_cluster_repo(repo)
             graph = build_codegraph(repo, generated_at="2026-09-28T00:00:00Z")
             # No term matches, so the restart is uniform and the two clusters
@@ -116,8 +113,7 @@ class StructuralRankingTests(unittest.TestCase):
         self.assertEqual(_paths(context), ["alpha/core.py", "beta/core.py", "alpha/entry.py", "beta/entry.py"])
 
     def test_changed_paths_seed_the_walk(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _two_cluster_repo(repo)
             graph = build_codegraph(repo, generated_at="2026-09-28T00:00:00Z")
             unseeded = build_handoff_context(graph, task="zzz")
@@ -129,8 +125,7 @@ class StructuralRankingTests(unittest.TestCase):
         self.assertEqual(seeded["changed_paths"], ["beta/entry.py"])
 
     def test_cli_changed_flag_resolves_paths_against_the_repo(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _two_cluster_repo(repo)
             status, stdout, stderr = run_cli(
                 [
@@ -155,8 +150,7 @@ class HandoffWiringTests(unittest.TestCase):
         )
 
     def test_handoff_with_a_stored_codegraph_carries_a_derived_pack(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _hub_repo(repo)
             graph = build_codegraph(repo, generated_at="2026-09-28T00:00:00Z")
             write_codegraph_artifact(graph)
@@ -179,8 +173,7 @@ class HandoffWiringTests(unittest.TestCase):
         self.assertEqual(manifest_refs, expected)
 
     def test_caller_supplied_pack_wins(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _hub_repo(repo)
             graph = build_codegraph(repo, generated_at="2026-09-28T00:00:00Z")
             write_codegraph_artifact(graph)
@@ -192,8 +185,7 @@ class HandoffWiringTests(unittest.TestCase):
         self.assertEqual(_handoff_of(payload)["context_pack"], supplied)
 
     def test_project_without_a_codegraph_keeps_its_handoff(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _hub_repo(repo)
             without = self._payload(repo)
 
@@ -218,8 +210,7 @@ class HandoffWiringTests(unittest.TestCase):
                 self.assertEqual(payload["codegraph_context_not_attached"]["reason"], reason)
 
     def test_files_named_in_the_input_manifest_seed_the_ranking(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _two_cluster_repo(repo)
             write_codegraph_artifact(build_codegraph(repo, generated_at="2026-09-28T00:00:00Z"))
             manifest = build_handoff_input_manifest(

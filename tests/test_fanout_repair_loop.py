@@ -22,6 +22,7 @@ from typing import Any
 import unittest
 from unittest import mock
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -238,9 +239,7 @@ class RepairReachesVerifiedTests(unittest.TestCase):
         self.assertEqual(summary["integration_ready_units"], ["core"])
         repair = core["repair"]
         self.assertEqual(repair["schema_version"], FANOUT_UNIT_REPAIR_SCHEMA_VERSION)
-        self.assertEqual(repair["attempts_used"], 1)
-        self.assertEqual(repair["status"], "passed")
-        self.assertEqual(repair["stop_reason"], "checks_passed")
+        assert_fields(self, repair, attempts_used=1, status="passed", stop_reason="checks_passed")
         self.assertEqual([attempt["attempt"] for attempt in repair["attempts"]], [1])
         self.assertEqual(repair["attempts"][0]["check"]["command"], _CHECK)
         self.assertEqual(repair["attempts"][0]["check"]["exit_code"], 1)
@@ -272,9 +271,7 @@ class RepairReachesVerifiedTests(unittest.TestCase):
         # Same goal, scope, and criteria; only the sidecar path differs per attempt.
         self.assertEqual(re.sub(r"\S+\.json", "<sidecar>", head), re.sub(r"\S+\.json", "<sidecar>", first))
         brief = json.loads(brief_text)
-        self.assertEqual(brief["repair_attempt"], 1)
-        self.assertEqual(brief["max_repair_attempts"], 2)
-        self.assertEqual(brief["observed_by"], "dispatcher")
+        assert_fields(self, brief, repair_attempt=1, max_repair_attempts=2, observed_by="dispatcher")
         self.assertEqual(
             brief["failing_checks"], [{"command": _CHECK, "exit_code": 1, "failure_kind": "nonzero"}]
         )
@@ -328,8 +325,7 @@ class RepairStopsBlockedTests(unittest.TestCase):
         self.assertEqual(len(harness.prompts), 3)
         self.assertEqual(harness.plan, ["broken"])
         repair = core["repair"]
-        self.assertEqual(repair["attempts_used"], 2)
-        self.assertEqual(repair["status"], "blocked")
+        assert_fields(self, repair, attempts_used=2, status="blocked")
         self.assertEqual(repair["stop_reason"], REPAIR_BUDGET_EXHAUSTED)
         self.assertEqual(repair["blocked_reason"], REPAIR_BUDGET_EXHAUSTED)
         self.assertEqual(repair["last_failing_check"]["command"], _CHECK)
@@ -366,9 +362,7 @@ class RepairStopsBlockedTests(unittest.TestCase):
         briefed = _brief_repair(core)["repair"]
 
         for record in (shown, briefed):
-            self.assertEqual(record["attempts_used"], 1)
-            self.assertEqual(record["max_repair_attempts"], 1)
-            self.assertEqual(record["status"], "blocked")
+            assert_fields(self, record, attempts_used=1, max_repair_attempts=1, status="blocked")
             self.assertEqual(record["stop_reason"], REPAIR_BUDGET_EXHAUSTED)
             self.assertEqual(record["last_failing_check"]["command"], _CHECK)
         self.assertEqual(shown["last_failing_check"], core["repair"]["last_failing_check"])
@@ -494,8 +488,7 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
 
         projection = project_unit_repair(events, run_id="r", max_repair_attempts=2)
 
-        self.assertEqual(projection["attempts_used"], 2)
-        self.assertEqual(projection["state"], "blocked")
+        assert_fields(self, projection, attempts_used=2, state="blocked")
         self.assertEqual(projection["attempts"][0]["check"], {"command": "c", "exit_code": 1, "observed_at": "t0"})
 
 
@@ -781,8 +774,7 @@ class RepairTriggerNegativeTests(unittest.TestCase):
 
         self.assertEqual(len(harness.prompts), 1)
         self.assertEqual(core["unit_state_reason"], "verification_failed")
-        self.assertNotIn("repair", core)
-        self.assertNotIn("verification_observed_failures", core)
+        assert_excludes(self, core, "repair", "verification_observed_failures")
         self.assertEqual(harness.events(REPAIR_ATTEMPT_STARTED_EVENT), [])
         self.assertEqual(harness.events(REPAIR_ATTEMPT_OBSERVED_EVENT), [])
         # Observed failing verification is failed work whether or not a budget

@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
 from _local_package import load_local_package
@@ -77,8 +79,7 @@ class MemoryDrawerStorageTests(unittest.TestCase):
         self.assertEqual(written["text"], verbatim)
         self.assertEqual(written["char_count"], len(verbatim))
         self.assertEqual(written["content_sha256"], hashlib.sha256(verbatim.encode("utf-8")).hexdigest())
-        self.assertEqual(written["source_label"], "design-doc")
-        self.assertEqual(written["source_ref"], "hermes-session:sess-1")
+        assert_fields(self, written, source_label="design-doc", source_ref="hermes-session:sess-1")
 
         # Readable via either omh_home or memory_root.
         from_home = read_drawer(self.omh_home, "mem_abc123")
@@ -154,7 +155,7 @@ class MemoryDrawerStorageTests(unittest.TestCase):
         # Tampered text without updating sha256.
         data = json.loads(path.read_text(encoding="utf-8"))
         data["text"] = "Tampered text"
-        path.write_text(json.dumps(data), encoding="utf-8")
+        write_json_fixture(path, data)
         self.assertIsNone(read_drawer(self.omh_home, "mem_corrupt"))
 
         # Corrupt JSON.
@@ -163,21 +164,16 @@ class MemoryDrawerStorageTests(unittest.TestCase):
 
         # Hand-planted secret with matching sha256 still rejected on read.
         secret = f"leaked {AWS_ACCESS_KEY_ID}"
-        path.write_text(
-            json.dumps(
-                {
-                    "schema_version": MEMORY_DRAWER_SCHEMA_VERSION,
-                    "record_id": "mem_corrupt",
-                    "text": secret,
-                    "char_count": len(secret),
-                    "content_sha256": hashlib.sha256(secret.encode("utf-8")).hexdigest(),
-                    "source_label": "",
-                    "source_ref": "",
-                    "created_at": "2026-12-06T05:00:00Z",
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {
+            "schema_version": MEMORY_DRAWER_SCHEMA_VERSION,
+            "record_id": "mem_corrupt",
+            "text": secret,
+            "char_count": len(secret),
+            "content_sha256": hashlib.sha256(secret.encode("utf-8")).hexdigest(),
+            "source_label": "",
+            "source_ref": "",
+            "created_at": "2026-12-06T05:00:00Z",
+        })
         self.assertIsNone(read_drawer(self.omh_home, "mem_corrupt"))
 
     @requires_symlinks
@@ -307,8 +303,7 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
             summary="Billing service runs on port 8080.",
             verbatim=f"Config excerpt with leaked key {AWS_ACCESS_KEY_ID}",
         )
-        self.assertEqual(res["status"], "refused")
-        self.assertEqual(res["reason"], "unsafe_verbatim_content")
+        assert_fields(self, res, status="refused", reason="unsafe_verbatim_content")
         self.assertNotIn(AWS_ACCESS_KEY_ID, json.dumps(res))
         self.assertFalse((self.store / "memory" / "records").exists() and list((self.store / "memory" / "records").glob("*.json")))
         self.assertFalse(memory_drawers_dir(self.store).exists())
@@ -363,7 +358,7 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
         past = (datetime.now(timezone.utc) - timedelta(days=2)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         exp_record["ttl"]["expires_at"] = past
         exp_record["retention"]["expires_at"] = past
-        exp_path.write_text(json.dumps(exp_record), encoding="utf-8")
+        write_json_fixture(exp_path, exp_record)
 
         read_exp = self.call("read", record_id=exp_id, verbatim=True)
         self.assertEqual(read_exp["status"], "refused")
@@ -394,8 +389,7 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
 
         # Current CLI session has no Alice principal -> must refuse and never expose drawer.
         read_alice = self.call("read", record_id=alice_id, verbatim=True)
-        self.assertEqual(read_alice["status"], "refused")
-        self.assertEqual(read_alice["reason"], "record_not_in_scope")
+        assert_fields(self, read_alice, status="refused", reason="record_not_in_scope")
         self.assertNotIn("drawer", read_alice)
         self.assertNotIn("Alice private verbatim note", json.dumps(read_alice))
 
@@ -439,16 +433,13 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
 
         # Non-matching wing returns nothing_found with a clear spatial-filter message.
         empty_recall = self.call("recall", wing="ops")
-        self.assertEqual(empty_recall["status"], "nothing_found")
-        self.assertEqual(empty_recall["records"], [])
+        assert_fields(self, empty_recall, status="nothing_found", records=[])
         self.assertIn("wing='ops'", empty_recall["next_action"])
 
         # Status reports wing/room spatial map.
         tool_status = self.call("status")
         smap = tool_status["spatial_map"]
-        self.assertEqual(smap["wing_count"], 2)
-        self.assertEqual(smap["room_count"], 3)
-        self.assertEqual(smap["unassigned_records"], 1)
+        assert_fields(self, smap, wing_count=2, room_count=3, unassigned_records=1)
         self.assertEqual(smap["wings"]["payments"], {"record_count": 2, "rooms": {"billing": 1, "stripe-webhook": 1}})
         self.assertEqual(smap["wings"]["frontend"], {"record_count": 1, "rooms": {"design-mode": 1}})
 
@@ -482,7 +473,7 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
             path = memory_record_path(self.store, rec_id)
             data = json.loads(path.read_text(encoding="utf-8"))
             data["approved_at"] = stamp
-            path.write_text(json.dumps(data), encoding="utf-8")
+            write_json_fixture(path, data)
 
         # Filtering to wing="ops" MUST NOT resurrect old_id, because new_id in wing="platform" holds the subject!
         ops_res = self.call("recall", wing="ops")
@@ -590,7 +581,7 @@ class MemoryWikiExportTests(unittest.TestCase):
         past = (datetime.now(timezone.utc) - timedelta(days=3)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         exp_data["ttl"]["expires_at"] = past
         exp_data["retention"]["expires_at"] = past
-        exp_path.write_text(json.dumps(exp_data), encoding="utf-8")
+        write_json_fixture(exp_path, exp_data)
 
         # Dry run writes nothing.
         dry_out = self.root / "dry-vault"
@@ -598,9 +589,7 @@ class MemoryWikiExportTests(unittest.TestCase):
         self.assertEqual(dry["schema_version"], MEMORY_WIKI_EXPORT_SCHEMA_VERSION)
         self.assertFalse(dry["exported"])
         self.assertTrue(dry["dry_run"])
-        self.assertEqual(dry["record_count"], 2)
-        self.assertEqual(dry["excluded_count"], 3)
-        self.assertEqual(dry["drawer_count"], 1)
+        assert_fields(self, dry, record_count=2, excluded_count=3, drawer_count=1)
         self.assertFalse(dry_out.exists())
 
         # Real export without drawers.
@@ -619,30 +608,26 @@ class MemoryWikiExportTests(unittest.TestCase):
             ],
         )
         index_md = (out_no_drawer / "INDEX.md").read_text(encoding="utf-8")
-        self.assertIn('source: "oh-my-hermes"', index_md)
-        self.assertIn("record_count: 2", index_md)
-        self.assertIn("[[payments/_overview|payments]]", index_md)
-        self.assertIn("[[payments/stripe-webhook|stripe-webhook]]", index_md)
-        self.assertIn("[[general/decision|decision]]", index_md)
-        self.assertNotIn("Other project", index_md)
-        self.assertNotIn("Alice private", index_md)
+        assert_contains(self, index_md,
+            'source: "oh-my-hermes"', "record_count: 2", "[[payments/_overview|payments]]",
+            "[[payments/stripe-webhook|stripe-webhook]]", "[[general/decision|decision]]",
+        )
+        assert_excludes(self, index_md, "Other project", "Alice private")
 
         room_plain = (out_no_drawer / "payments" / "stripe-webhook.md").read_text(encoding="utf-8")
         self.assertIn('wing: "payments"', room_plain)
         self.assertIn('room: "stripe-webhook"', room_plain)
         self.assertIn("Stripe webhooks verify signatures on raw bytes.", room_plain)
-        self.assertNotIn("<details>", room_plain)
-        self.assertNotIn("Expired sprint flag", room_plain)
+        assert_excludes(self, room_plain, "<details>", "Expired sprint flag")
 
         # Real export WITH drawers.
         out_drawers = self.root / "vault-drawers"
         res_drawers = export_memory_wiki(self.paths, out_drawers, repo_root=self.repo, include_drawers=True)
         self.assertEqual(res_drawers["drawer_count"], 1)
         room_drawers = (out_drawers / "payments" / "stripe-webhook.md").read_text(encoding="utf-8")
-        self.assertIn("<details>", room_drawers)
-        self.assertIn("stripe-adr", room_drawers)
-        self.assertIn("Verbatim excerpt with ```code``` fence inside.", room_drawers)
-        self.assertIn("````text", room_drawers)
+        assert_contains(self, room_drawers,
+            "<details>", "stripe-adr", "Verbatim excerpt with ```code``` fence inside.", "````text",
+        )
 
         # Global-only scope when repo_root=None excludes project records!
         out_global = self.root / "vault-global"
@@ -715,8 +700,7 @@ class MemoryWikiExportTests(unittest.TestCase):
         vault = self.root / "escaped-vault"
         export_memory_wiki(self.paths, vault, repo_root=self.repo, include_drawers=True)
         md = (vault / "payments" / "audit.md").read_text(encoding="utf-8")
-        self.assertNotIn("<script>", md)
-        self.assertNotIn("</summary><script>", md)
+        assert_excludes(self, md, "<script>", "</summary><script>")
         self.assertIn("&lt;/summary&gt;&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; note", md)
 
         for bad_map in (
@@ -754,8 +738,7 @@ class MemoryWikiExportTests(unittest.TestCase):
             self.assertEqual(code, 0, stderr)
             payload = json.loads(stdout)
             self.assertTrue(payload["exported"])
-            self.assertEqual(payload["record_count"], 1)
-            self.assertEqual(payload["drawer_count"], 1)
+            assert_fields(self, payload, record_count=1, drawer_count=1)
             self.assertTrue((vault / "INDEX.md").is_file())
             self.assertTrue((vault / "ops" / "cli.md").is_file())
             self.assertIn("CLI verbatim evidence excerpt.", (vault / "ops" / "cli.md").read_text(encoding="utf-8"))

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
 from _local_package import load_local_package
 
 load_local_package()
@@ -93,7 +94,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
 
             for summary in cases:
                 with self.subTest(summary=summary):
-                    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+                    write_json_fixture(summary_path, summary)
                     self.assertEqual(_reason(paths), "invalid_fanout_status")
 
     def test_invalid_or_unreadable_inflight_markers_fail_closed(self) -> None:
@@ -105,16 +106,11 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
             fanout_dir = summary_path.parent
             inflight = fanout_dir / "inflight"
             inflight.mkdir()
-            (inflight / "api.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "omh_inflight_marker/v1",
-                        "fanout_id": "fanout-000000000000",
-                        "unit_id": "other",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(inflight / "api.json", {
+                "schema_version": "omh_inflight_marker/v1",
+                "fanout_id": "fanout-000000000000",
+                "unit_id": "other",
+            })
             self.assertEqual(_reason(paths), "invalid_fanout_status")
 
             (inflight / "api.json").write_text("{", encoding="utf-8")
@@ -128,7 +124,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
             summary = _summary(contract)
             summary["units"][0]["status"] = "executor_not_ready"
             summary["units"][1]["status"] = "not_selected"
-            summary_path.write_text(json.dumps(summary), encoding="utf-8")
+            write_json_fixture(summary_path, summary)
 
             graph = read_omh_hud(
                 paths.omh_home,

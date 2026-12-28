@@ -16,6 +16,9 @@ import re
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains
+from _test_temp_root import temporary_root
 from _legacy_display import seed_legacy_skins
 from _platform_support import requires_symlinks
 from omh.skin_pack import (
@@ -131,16 +134,14 @@ class SkinPayloadTests(unittest.TestCase):
         self.assertIn("name: omh", text)
         # The rename is the point: Hermes' banner title and welcome line read
         # OH-MY-HERMES through skin branding alone, never through a patch.
-        self.assertIn('agent_name: "OH-MY-HERMES"', text)
-        self.assertIn("banner_logo:", text)
+        assert_contains(self, text, 'agent_name: "OH-MY-HERMES"', "banner_logo:")
         # The palette anchors on the README badge turquoise.
         self.assertIn('"#00CED1"', text)
         # Diff underlays are dark-palette overrides: the engine's light-pastel
         # defaults render as harsh full-brightness bands on a dark terminal.
         self.assertIn('diff_removed: "#3A2027"', text)
         self.assertIn('diff_added: "#12362D"', text)
-        self.assertIn("diff_removed_word:", text)
-        self.assertIn("diff_added_word:", text)
+        assert_contains(self, text, "diff_removed_word:", "diff_added_word:")
 
     def test_every_theme_keeps_the_default_key_structure(self) -> None:
         # The parity guard. A new theme that forgets `status_bar_bg` or a diff
@@ -155,9 +156,7 @@ class SkinPayloadTests(unittest.TestCase):
         for theme in SKIN_THEMES:
             with self.subTest(theme=theme.short_name):
                 text = skin_payload(theme.skin_name).decode("utf-8")
-                self.assertIn('agent_name: "OH-MY-HERMES"', text)
-                self.assertIn("diff_removed_word:", text)
-                self.assertIn("diff_added_word:", text)
+                assert_contains(self, text, 'agent_name: "OH-MY-HERMES"', "diff_removed_word:", "diff_added_word:")
 
     def test_no_theme_declares_a_background_token(self) -> None:
         # Any `background` value that differs from the terminal's own paints
@@ -212,16 +211,13 @@ class SkinRemovalTests(unittest.TestCase):
     """`uninstall_skin`, which setup, update and uninstall all use on the files earlier versions installed."""
 
     def _stale_v1_record(self, skins: Path) -> None:
-        (skins / MANIFEST_FILENAME).write_text(
-            json.dumps(
-                {"schema_version": "omh_skin_manifest/v1", "filename": SKIN_FILENAME, "sha256": "1420e408" + "0" * 56}
-            ),
-            encoding="utf-8",
+        write_json_fixture(
+            skins / MANIFEST_FILENAME,
+            {"schema_version": "omh_skin_manifest/v1", "filename": SKIN_FILENAME, "sha256": "1420e408" + "0" * 56},
         )
 
     def test_every_file_an_earlier_install_wrote_goes_with_its_manifest(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             seed_legacy_skins(home)
             self.assertEqual(uninstall_skin(home)["status"], "removed")
             for theme in SKIN_THEMES:
@@ -229,8 +225,7 @@ class SkinRemovalTests(unittest.TestCase):
             self.assertFalse((home / "skins" / MANIFEST_FILENAME).exists())
 
     def test_a_dry_run_removes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             seed_legacy_skins(home)
             self.assertEqual(uninstall_skin(home, dry_run=True)["status"], "would_remove")
             for theme in SKIN_THEMES:
@@ -241,22 +236,16 @@ class SkinRemovalTests(unittest.TestCase):
         # Every machine installed before themes existed carries a v1 manifest,
         # over bytes an older build shipped. Failing to read it would read
         # OMH's own omh.yaml as the person's and leave it behind.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             skins = home / "skins"
             skins.mkdir(parents=True)
             legacy_payload = b"name: omh\n# an older shipped build\n"
             (skins / SKIN_FILENAME).write_bytes(legacy_payload)
-            (skins / MANIFEST_FILENAME).write_text(
-                json.dumps(
-                    {
-                        "schema_version": "omh_skin_manifest/v1",
-                        "filename": SKIN_FILENAME,
-                        "sha256": hashlib.sha256(legacy_payload).hexdigest(),
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(skins / MANIFEST_FILENAME, {
+                "schema_version": "omh_skin_manifest/v1",
+                "filename": SKIN_FILENAME,
+                "sha256": hashlib.sha256(legacy_payload).hexdigest(),
+            })
             entries = {entry["filename"]: entry["status"] for entry in uninstall_skin(home)["skins"]}
             self.assertEqual(entries[SKIN_FILENAME], "removed")
             self.assertFalse((skins / SKIN_FILENAME).exists())
@@ -265,8 +254,7 @@ class SkinRemovalTests(unittest.TestCase):
         # Observed on the owner's machine: omh.yaml byte-identical to the
         # shipped template while the v1 manifest still recorded an older sha.
         # Record-only ownership would leave an orphan behind.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             skins = home / "skins"
             skins.mkdir(parents=True)
             (skins / SKIN_FILENAME).write_bytes(skin_payload())
@@ -278,8 +266,7 @@ class SkinRemovalTests(unittest.TestCase):
     def test_a_genuinely_edited_file_stays(self) -> None:
         # Matching neither the record nor the shipped bytes is what
         # user-authored means.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             skins = home / "skins"
             skins.mkdir(parents=True)
             mine = skin_payload().replace(b"name: omh\n", b"name: omh\n# my own tweak\n")
@@ -290,8 +277,7 @@ class SkinRemovalTests(unittest.TestCase):
             self.assertEqual((skins / SKIN_FILENAME).read_bytes(), mine)
 
     def test_a_user_authored_file_stays_and_keeps_its_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             seed_legacy_skins(home)
             mine = home / "skins" / "omh-amber.yaml"
             mine.write_text("name: omh-amber\n# mine\n", encoding="utf-8")
@@ -307,8 +293,7 @@ class SkinRemovalTests(unittest.TestCase):
             self.assertEqual(entries[SKIN_FILENAME], "absent")
 
     def test_one_file_of_the_persons_does_not_keep_the_others(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             seed_legacy_skins(home)
             mine = home / "skins" / "omh-mono.yaml"
             mine.write_text("name: omh-mono\n# mine\n", encoding="utf-8")
@@ -322,8 +307,7 @@ class SkinRemovalTests(unittest.TestCase):
     def test_manifest_only_leaves_our_bytes_without_a_record(self) -> None:
         # After the display release, a copy of the shipped file is the
         # person's; only a manifest record still proves a file OMH's.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             skins = home / "skins"
             skins.mkdir(parents=True)
             (skins / SKIN_FILENAME).write_bytes(skin_payload())
@@ -337,8 +321,7 @@ class SkinRemovalTests(unittest.TestCase):
 
     def test_the_skin_the_config_still_names_stays_with_its_record(self) -> None:
         # Removing it would leave Hermes naming a skin that is not there.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             seed_legacy_skins(home)
             entries = {
                 entry["filename"]: entry["status"] for entry in uninstall_skin(home, keep=("omh-crimson",))["skins"]
@@ -354,8 +337,7 @@ class SkinRemovalTests(unittest.TestCase):
 
     @requires_symlinks
     def test_a_symlinked_skins_directory_is_refused_and_its_target_left_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             elsewhere = seed_legacy_skins(root / "elsewhere")
             home = root / "home"
             home.mkdir()
@@ -368,8 +350,7 @@ class SkinRemovalTests(unittest.TestCase):
     def test_a_symlinked_skins_directory_with_nothing_of_omhs_is_absent_not_refused(self) -> None:
         # A dotfiles-managed `skins/` holding only the person's skins: there
         # is nothing to remove, so there is nothing to refuse either.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             elsewhere = root / "dotfiles" / "skins"
             elsewhere.mkdir(parents=True)
             (elsewhere / "ares.yaml").write_text("name: ares\n", encoding="utf-8")
@@ -381,8 +362,7 @@ class SkinRemovalTests(unittest.TestCase):
             self.assertEqual((elsewhere / "ares.yaml").read_text(encoding="utf-8"), "name: ares\n")
 
     def test_a_clean_home_is_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             self.assertEqual(uninstall_skin(home)["status"], "absent")
 
 

@@ -7,6 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 
 from omh.workflows.hermes_readiness import _path_registered
@@ -36,8 +38,7 @@ class SkillDirRegistrationTests(unittest.TestCase):
 
 class HermesReadinessCliTests(unittest.TestCase):
     def test_reports_native_surfaces_and_omh_reinforcement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             _write_ready_fixture(omh_home, hermes_home)
@@ -50,8 +51,7 @@ class HermesReadinessCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_agent_readiness/v1")
-        self.assertEqual(payload["status"], "ready")
+        assert_fields(self, payload, schema_version="hermes_agent_readiness/v1", status="ready")
         self.assertEqual(payload["official_basis"]["source_repo"], "NousResearch/hermes-agent")
         self.assertIn("sessions/sessions.json", " ".join(payload["official_basis"]["stable_surfaces"]))
         surfaces = {surface["id"]: surface for surface in payload["native_surfaces"]}
@@ -70,16 +70,12 @@ class HermesReadinessCliTests(unittest.TestCase):
         self.assertIn("not proof that Hermes loaded OMH", payload["claim_boundary"])
         self.assertEqual(payload["official_basis"]["checked_at"], "2026-07-21")
         stable_surfaces_text = " ".join(payload["official_basis"]["stable_surfaces"])
-        self.assertIn("kanban.db", stable_surfaces_text)
-        self.assertIn("skill-bundles", stable_surfaces_text)
-        self.assertIn("pending/skills", stable_surfaces_text)
-        self.assertIn("memories", stable_surfaces_text)
-        self.assertIn("auth.json", stable_surfaces_text)
-        self.assertIn("SOUL.md", stable_surfaces_text)
+        assert_contains(self, stable_surfaces_text,
+            "kanban.db", "skill-bundles", "pending/skills", "memories", "auth.json", "SOUL.md",
+        )
 
     def test_reinforcement_covers_memory_learning_loop_wiki_runtime_and_subagents(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             _write_ready_fixture(omh_home, hermes_home)
@@ -110,8 +106,7 @@ class HermesReadinessCliTests(unittest.TestCase):
             self.assertNotIn("status", item)
 
     def test_handles_empty_target_home_as_setup_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
 
@@ -123,8 +118,7 @@ class HermesReadinessCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_agent_readiness/v1")
-        self.assertEqual(payload["status"], "needs_setup")
+        assert_fields(self, payload, schema_version="hermes_agent_readiness/v1", status="needs_setup")
         surfaces = {surface["id"]: surface for surface in payload["native_surfaces"]}
         self.assertEqual(surfaces["hermes_config"]["status"], "missing")
         self.assertEqual(surfaces["managed_omh_skills"]["status"], "missing")

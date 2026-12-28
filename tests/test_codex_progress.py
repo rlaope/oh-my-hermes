@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -207,8 +208,7 @@ class CodexProgressTests(unittest.TestCase):
         self.assertIn("Codex changed files.", summary["observable_activity"])
         self.assertIn("Codex decided via assistant-visible message", summary["chat_summary"])
         rendered = json.dumps(summary)
-        self.assertNotIn("hidden private reasoning", rendered)
-        self.assertNotIn("hidden private content", rendered)
+        assert_excludes(self, rendered, "hidden private reasoning", "hidden private content")
         self.assertIn("not raw JSONL", summary["claim_boundary"])
         self.assertEqual(summary["privacy"], "summary_only")
 
@@ -273,10 +273,9 @@ class CodexProgressTests(unittest.TestCase):
         event_types = [event["event_type"] for event in summary["progress_events"]]
         self.assertEqual(summary["progress_reporting"]["mode"], "event_triggered")
         self.assertFalse(summary["progress_reporting"]["timed_polling_required"])
-        self.assertIn("bug_discovered", event_types)
-        self.assertIn("root_cause_identified", event_types)
-        self.assertIn("fix_strategy_selected", event_types)
-        self.assertIn("targeted_tests_passed", event_types)
+        assert_contains(self, event_types,
+            "bug_discovered", "root_cause_identified", "fix_strategy_selected", "targeted_tests_passed",
+        )
         self.assertLessEqual(len(summary["progress_events"]), summary["context_budget"]["max_progress_events"])
         self.assertEqual(summary["latest_progress_event"]["event_type"], "targeted_tests_passed")
         self.assertEqual(summary["latest_progress_event"]["severity"], "success")
@@ -303,8 +302,7 @@ class CodexProgressTests(unittest.TestCase):
         self.assertEqual(signal["executor_profile"], "codex")
         self.assertEqual(infer_progress_event_type(signal), "diff_started")
         rendered = json.dumps(signal)
-        self.assertNotIn("hidden private reasoning", rendered)
-        self.assertNotIn("raw", rendered)
+        assert_excludes(self, rendered, "hidden private reasoning", "raw")
 
     def test_codex_live_progress_snapshots_emit_stateful_intermediate_reports(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -346,8 +344,7 @@ class CodexProgressTests(unittest.TestCase):
             self.assertEqual(first["event"]["event_type"], "repo_exploration")
             self.assertIn("inspecting", first["chat_report"])
             self.assertFalse(repeated["reported"])
-            self.assertEqual(repeated["reporting_action"], "suppress")
-            self.assertEqual(repeated["suppressed_reason"], "duplicate_transition")
+            assert_fields(self, repeated, reporting_action="suppress", suppressed_reason="duplicate_transition")
 
             diff_summary = summarize_codex_jsonl_text(
                 "\n".join(
@@ -400,9 +397,7 @@ class CodexProgressTests(unittest.TestCase):
             self.assertTrue(tests["reported"])
             self.assertIn(tests["event"]["event_type"], {"tests_started", "tests_passed"})
             rendered = json.dumps(tests)
-            self.assertNotIn("hidden private reasoning", rendered)
-            self.assertNotIn("analysis", rendered)
-            self.assertNotIn("raw_log", rendered)
+            assert_excludes(self, rendered, "hidden private reasoning", "analysis", "raw_log")
 
     def test_nested_reasoning_does_not_influence_observable_summary(self) -> None:
         raw = json.dumps(
@@ -417,13 +412,11 @@ class CodexProgressTests(unittest.TestCase):
 
         summary = summarize_codex_jsonl_text(raw, source="codex-run.jsonl")
 
-        self.assertEqual(summary["event_count"], 1)
-        self.assertEqual(summary["status"], "no_observable_events")
+        assert_fields(self, summary, event_count=1, status="no_observable_events")
         self.assertEqual(summary["activity_counts"]["testing"], 0)
         self.assertEqual(summary["activity_counts"]["editing"], 0)
         rendered = json.dumps(summary)
-        self.assertNotIn("hidden tests passed", rendered)
-        self.assertNotIn("completed_or_passed_observed", rendered)
+        assert_excludes(self, rendered, "hidden tests passed", "completed_or_passed_observed")
 
     def test_terminal_status_avoids_negated_or_partial_success_words(self) -> None:
         negated = summarize_codex_jsonl_text(
@@ -460,9 +453,7 @@ class CodexProgressTests(unittest.TestCase):
         )
 
         self.assertTrue(observation["observed"])
-        self.assertEqual(observation["session_ref"], "session-1")
-        self.assertEqual(observation["thread_ref"], "thread-1")
-        self.assertEqual(observation["event_count"], 1)
+        assert_fields(self, observation, session_ref="session-1", thread_ref="thread-1", event_count=1)
         self.assertEqual(observation["resume"]["argv_template"], ["codex", "exec", "resume", "session-1"])
         self.assertTrue(observation["resume"]["not_omh_backend_execution"])
         self.assertIn("do not prove", observation["claim_boundary"])
@@ -474,8 +465,7 @@ class CodexProgressTests(unittest.TestCase):
         )
 
         self.assertTrue(observation["observed"])
-        self.assertEqual(observation["session_ref"], "")
-        self.assertEqual(observation["thread_ref"], "codex-thread-only")
+        assert_fields(self, observation, session_ref="", thread_ref="codex-thread-only")
         self.assertFalse(observation["resume"]["available"])
         self.assertEqual(observation["resume"]["argv_template"], [])
 

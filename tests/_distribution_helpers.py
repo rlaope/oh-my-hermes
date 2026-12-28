@@ -6,6 +6,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+import unittest
 
 from tools.package_manager.metadata import canonical_version
 
@@ -36,29 +38,44 @@ def run(
     )
 
 
-def build_wheel(
-    output_dir: Path,
-    *,
-    env: dict[str, str] | None = None,
-) -> Path:
+def _build(output_dir: Path, *options: str, env: dict[str, str] | None, timeout: int | None) -> Path:
+    """Serialize setuptools writes to the checkout, including its shared sdist tree and egg-info."""
+    from omh.system.local_store import file_lock
+
     output_dir.mkdir(parents=True, exist_ok=True)
-    result = run(
-        [
-            require_tool("uv"),
-            "build",
-            "--wheel",
-            "--out-dir",
-            str(output_dir),
-        ],
-        cwd=PROJECT_ROOT,
-        env=env,
-    )
-    wheels = list(output_dir.glob("oh_my_hermes-*.whl"))
-    if len(wheels) != 1:
-        raise AssertionError(
-            f"expected one OMH wheel, found {wheels}: {result.stdout}{result.stderr}"
+    with file_lock(PROJECT_ROOT / "build" / "distribution-tests", timeout_seconds=600):
+        result = subprocess.run(
+            [require_tool("uv"), "build", *options, "--out-dir", str(output_dir)],
+            cwd=PROJECT_ROOT, env=env, timeout=timeout, capture_output=True, text=True,
         )
+    wheels = list(output_dir.glob("*.whl"))
+    if result.returncode or len(wheels) != 1 or not wheels[0].name.startswith("oh_my_hermes-"):
+        raise AssertionError(f"expected one OMH wheel, found {wheels}: {result.stdout}{result.stderr}")
     return wheels[0]
+
+
+def build_wheel(output_dir: Path, *, env: dict[str, str] | None = None, timeout: int | None = None) -> Path:
+    return _build(output_dir, "--wheel", env=env, timeout=timeout)
+
+
+def build_distributions(output_dir: Path, *, env: dict[str, str] | None = None) -> tuple[Path, Path]:
+    wheel = _build(output_dir, env=env, timeout=180)
+    (sdist,) = output_dir.glob("*.tar.gz")
+    return wheel, sdist
+
+
+class WheelTestCase(unittest.TestCase):
+    """Build once for these consumers. Every test gets its own writable files and inode."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._original_wheel = build_wheel(Path(cls.enterClassContext(TemporaryDirectory())))
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.wheel = self.root / "wheel" / self._original_wheel.name
+        self.wheel.parent.mkdir()
+        shutil.copy2(self._original_wheel, self.wheel)
 
 
 def stage_npm_package(wheel: Path, output_dir: Path) -> Path:

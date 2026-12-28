@@ -16,7 +16,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli, turn_omh_on
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _cli_harness import cli_homes, run_cli, turn_omh_on
+from _fixture_files import write_json_fixture
+from _test_temp_root import temporary_root as _temporary_root
 from _legacy_display import brand_legacy_home, legacy_branded_display
 from omh.local_store import utc_now
 from _platform_support import requires_posix
@@ -72,15 +75,15 @@ def release_quality_gathered_once():
 
 
 @contextmanager
-def _temporary_root() -> Iterator[Path]:
-    with TemporaryDirectory() as tmp:
-        yield Path(tmp)
+def _temporary_homes() -> Iterator[tuple[Path, Path, Path]]:
+    with _temporary_root() as root:
+        yield root, root / ".omh", root / ".hermes"
 
 
 def _home_args(omh_home: Path, hermes_home: Path | None = None) -> list[str]:
     if hermes_home is None:
         hermes_home = omh_home.parent / ".hermes"
-    return ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+    return cli_homes(omh_home, hermes_home)
 
 
 def _discord_start_args(message: str) -> list[str]:
@@ -94,6 +97,135 @@ def _runtime_record_args(omh_home: Path) -> list[str]:
     return [
         "--omh-home", str(omh_home), "runtime", "record",
         "--skill", "oh-my-hermes", "--harness", "coding-handling",
+    ]
+
+
+def _discord_brief(*options: str) -> list[str]:
+    return ["context", "brief", "--source", "discord", *options]
+
+
+def _discord_chat(command: str, *options: str) -> list[str]:
+    return ["chat", command, "--source", "discord", *options]
+
+
+def _executor_session(action: str, session_id: str, *options: str) -> list[str]:
+    return ["chat", "session", action, session_id, *options]
+
+
+def _capability_snapshot(path: Path, *options: str) -> list[str]:
+    return [
+        "coding", "capability-snapshot", "record", "--executor", "codex",
+        "--capabilities-json", str(path), *options,
+    ]
+
+
+def _missed_image_route(message: str, *options: str) -> list[str]:
+    return [
+        "learning", "missed-route", message, "--source", "discord",
+        "--expected-workflow", "img-summary", "--expected-harness", "img-summary",
+        "--expected-next-action", "prepare_visual_prompt_card", *options,
+    ]
+
+
+def _mcp_setup(host: str, config: Path, *options: str) -> list[str]:
+    return [
+        "setup", "--with-mcp", "--mcp-host", host, "--mcp-config-path", str(config), *options,
+    ]
+
+
+def _hermes_smoke(command: str, *options: str) -> list[str]:
+    return ["release", "hermes-smoke", "--install-path", "setup", "--omh-command", command, *options]
+
+
+def _install_smoke(root: Path, script: Path, *options: str) -> list[str]:
+    return ["release", "install-smoke", "--repo-root", str(root), "--install-script", str(script), *options]
+
+
+def _deck_observation(*options: str) -> list[str]:
+    return [
+        "plan", "--kind", "deck", "--title", "Observed deck", "--target-format", "pptx",
+        "--observed", "--observed-file", "/tmp/deck.pptx", *options,
+    ]
+
+
+def _prompt_card(kind: str, *options: str) -> list[str]:
+    return ["prompt-card", "--kind", kind, *options]
+
+
+def _image_observation(card_id: str, path: Path, summary: str, *options: str) -> list[str]:
+    return [
+        "observe", "--card-id", card_id, "--type", "generated-image", "--path", str(path),
+        "--summary", summary, *options,
+    ]
+
+
+def _failed_image_receipt(
+    card_id: str, digest: str, *, action: str, attempt: str, stage: str, summary: str,
+) -> list[str]:
+    return [
+        "receipt", "--card-id", card_id, "--card-digest", digest,
+        "--action-id", action, "--attempt-id", attempt, "--producer", "hermes-image-connector",
+        "--outcome", "failed", "--failure-stage", stage, "--operation", "generate", "--summary", summary, "--json",
+    ]
+
+
+def _checkout_package(package_id: str, *options: str) -> list[str]:
+    return ["package", "--package-id", package_id, "--target", "Checkout page", *options]
+
+
+def _loop_start(loop_id: str, summary: str, reframe: str, criterion: str, *options: str) -> list[str]:
+    return [
+        "loop", "start", "--loop-id", loop_id, "--goal-summary", summary, "--goal-reframe", reframe,
+        "--criterion", criterion, *options,
+    ]
+
+
+def _goal_observation(loop_id: str, observation: str, *options: str) -> list[str]:
+    return ["loop", "goal-driver-observe", "--loop", loop_id, "--observation-json", observation, *options]
+
+
+def _record_delegation(*options: str) -> list[str]:
+    return ["coding", "delegate", "--record", *options]
+
+
+def _runtime_observation(scope: str, target: str, profile: str, event: str, *options: str) -> list[str]:
+    return [
+        "runtime", "observe", scope, target, "--runtime-profile", profile, "--event", event, *options,
+    ]
+
+
+def _runtime_review(run_id: str) -> list[str]:
+    return [
+        "runtime", "review", "--run", run_id, "--status", "passed", "--reviewer", "code-review",
+        "--evidence-ref", "review-comment",
+    ]
+
+
+def _delegate_plan(plan: Path, *options: str) -> list[str]:
+    return ["coding", "delegate", "--executor", "codex", "--from-plan", str(plan), "--record", *options]
+
+
+def _preview_package(action: str, source: str, *options: str) -> list[str]:
+    return [
+        action, "--channel", "preview", "--source-ref", source, "--command-package-updated", *options,
+    ]
+
+
+def _stable_package(action: str, version: str, source: str, *options: str) -> list[str]:
+    return [
+        action, "--channel", "stable", "--version", version, "--source-ref", source,
+        "--command-package-updated", *options,
+    ]
+
+
+def _updated_package(action: str, source: str, *options: str) -> list[str]:
+    return [action, "--source-ref", source, "--command-package-updated", *options]
+
+
+def _start_runtime(*options: str) -> list[str]:
+    return [
+        "runtime", "record", "--skill", "oh-my-hermes", "--harness", "coding-handling",
+        "--status", "started", *options,
     ]
 
 
@@ -118,6 +250,10 @@ class CliTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         super().setUpClass()
         cls.enterClassContext(patch("omh.commands.main.build_parser", new=_one_parser))
+
+    def _assert_not_json(self, stdout: str) -> None:
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(stdout)
 
     def _cli_stdout(self, args: list[str], **options) -> str:
         """Run a successful command that must leave stderr empty."""
@@ -156,8 +292,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(payload["schema_version"], "product_evidence_loop/v1")
             self.assertEqual(payload["status"], "prepared_not_observed")
             self.assertEqual(payload["proposed_next_decision"], "experiment")
-            self.assertNotIn("store", payload)
-            self.assertNotIn("runtime", payload)
+            assert_excludes(self, payload, "store", "runtime")
 
     def test_ops_product_evidence_loop_rejects_uncoupled_source_metadata(self) -> None:
         status, _stdout, stderr = run_cli(
@@ -186,13 +321,7 @@ class CliTests(unittest.TestCase):
             prepare_wrapper_session_handoff(paths, session_id, "safely add a feature to this repo")
 
             status, stdout, stderr = run_cli(
-                [
-                    *_home_args(paths.omh_home, paths.hermes_home),
-                    "chat",
-                    "session",
-                    "mission-control",
-                    session_id,
-                ]
+                _home_args(paths.omh_home, paths.hermes_home) + _executor_session("mission-control", session_id),
             )
 
         self.assertEqual(status, 0, stderr)
@@ -214,13 +343,7 @@ class CliTests(unittest.TestCase):
             (paths.runtime_runs_dir / run_id / "run.json").unlink()
 
             status, stdout, stderr = run_cli(
-                [
-                    *_home_args(paths.omh_home, paths.hermes_home),
-                    "chat",
-                    "session",
-                    "mission-control",
-                    session_id,
-                ]
+                _home_args(paths.omh_home, paths.hermes_home) + _executor_session("mission-control", session_id),
             )
 
         self.assertEqual(status, 0, stderr)
@@ -232,25 +355,20 @@ class CliTests(unittest.TestCase):
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
             capabilities_path = root / "capabilities.json"
-            capabilities_path.write_text(
-                json.dumps(
-                    {
-                        "parallel_agents": {
-                            "status": "host_observed",
-                            "scope": {"host": "local", "surface": "native_subagents"},
-                            "evidence_ref": "host-probe:codex-subagents",
-                            "observed_at": "2026-07-15T00:00:00Z",
-                        },
-                        "visual_qa": {"status": "unknown"},
-                        "input_modality_text": {"status": "unknown"},
-                        "input_modality_image": {"status": "unknown"},
-                        "input_modality_audio": {"status": "unknown"},
-                        "input_modality_video": {"status": "unknown"},
-                        "input_modality_document": {"status": "unknown"},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(capabilities_path, {
+                "parallel_agents": {
+                    "status": "host_observed",
+                    "scope": {"host": "local", "surface": "native_subagents"},
+                    "evidence_ref": "host-probe:codex-subagents",
+                    "observed_at": "2026-07-15T00:00:00Z",
+                },
+                "visual_qa": {"status": "unknown"},
+                "input_modality_text": {"status": "unknown"},
+                "input_modality_image": {"status": "unknown"},
+                "input_modality_audio": {"status": "unknown"},
+                "input_modality_video": {"status": "unknown"},
+                "input_modality_document": {"status": "unknown"},
+            })
 
             prepare = [
                 "coding",
@@ -264,16 +382,14 @@ class CliTests(unittest.TestCase):
                 "2026-07-15T00:00:01Z",
             ]
             prepared = self._cli_json(base + prepare)
-            self.assertEqual(prepared["schema_version"], "executor_capability_snapshot/v3")
-            self.assertEqual(prepared["executor"], "codex")
+            assert_fields(self, prepared, schema_version="executor_capability_snapshot/v3", executor="codex")
             self.assertEqual(prepared["capabilities"]["parallel_agents"]["status"], "host_observed")
             for modality in ("text", "image", "audio", "video", "document"):
                 self.assertEqual(
                     prepared["capabilities"][f"input_modality_{modality}"],
                     {"status": "unknown"},
                 )
-            self.assertNotIn("execution", prepared)
-            self.assertNotIn("verification", prepared)
+            assert_excludes(self, prepared, "execution", "verification")
 
             recorded = self._cli_json(base + prepare[:2] + ["record"] + prepare[3:])
             snapshot_path = Path(recorded["snapshot_path"])
@@ -294,7 +410,7 @@ class CliTests(unittest.TestCase):
 
             invalid = dict(recorded["snapshot"])
             invalid["execution"] = "not allowed"
-            snapshot_path.write_text(json.dumps(invalid), encoding="utf-8")
+            write_json_fixture(snapshot_path, invalid)
 
             status, stdout, stderr = run_cli(
                 base + ["coding", "capability-snapshot", "validate", "--executor", "codex"]
@@ -308,37 +424,21 @@ class CliTests(unittest.TestCase):
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
             capabilities_path = root / "local-workflow-capabilities.json"
-            capabilities_path.write_text(
-                json.dumps(
-                    {
-                        "local_workflow": {
-                            "status": "host_observed",
-                            "scope": {
-                                "profile": "codex",
-                                "skill_id": "ultrawork",
-                                "environment": "local_codex",
-                            },
-                            "evidence_ref": "operator:codex-skill-catalog",
-                            "observed_at": "2026-08-02T00:00:00Z",
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(capabilities_path, {
+                "local_workflow": {
+                    "status": "host_observed",
+                    "scope": {
+                        "profile": "codex",
+                        "skill_id": "ultrawork",
+                        "environment": "local_codex",
+                    },
+                    "evidence_ref": "operator:codex-skill-catalog",
+                    "observed_at": "2026-08-02T00:00:00Z",
+                }
+            })
 
             recorded = self._cli_json(
-                base
-                + [
-                    "coding",
-                    "capability-snapshot",
-                    "record",
-                    "--executor",
-                    "codex",
-                    "--capabilities-json",
-                    str(capabilities_path),
-                    "--recorded-at",
-                    "2026-08-02T00:00:01Z",
-                ]
+                base + _capability_snapshot(capabilities_path, "--recorded-at", "2026-08-02T00:00:01Z"),
             )
             self.assertEqual(recorded["snapshot"]["capabilities"]["local_workflow"]["status"], "host_observed")
 
@@ -352,22 +452,11 @@ class CliTests(unittest.TestCase):
             )
             self.assertTrue(json.loads(stdout)["valid"])
 
-            capabilities_path.write_text(
-                json.dumps({"local_workflow": {"status": "unavailable", "scope": {"profile": "codex"}}}),
-                encoding="utf-8",
+            write_json_fixture(
+                capabilities_path,
+                {"local_workflow": {"status": "unavailable", "scope": {"profile": "codex"}}},
             )
-            status, _, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "capability-snapshot",
-                    "record",
-                    "--executor",
-                    "codex",
-                    "--capabilities-json",
-                    str(capabilities_path),
-                ]
-            )
+            status, _, stderr = run_cli(base + _capability_snapshot(capabilities_path))
             self.assertNotEqual(status, 0)
             self.assertIn("scope", stderr)
 
@@ -414,37 +503,21 @@ class CliTests(unittest.TestCase):
             with self.subTest(name=name), _temporary_root() as root:
                 omh_home = root / ".omh"
                 capabilities = root / "capabilities.json"
-                capabilities.write_text(
-                    json.dumps(
-                        {
-                            "local_workflow": {
-                                "status": observed_status,
-                                "scope": {
-                                    "profile": observed_profile,
-                                    "skill_id": observed_skill,
-                                    "environment": "test_host",
-                                },
-                                "evidence_ref": f"operator:{name}",
-                                "observed_at": "2026-08-02T00:00:00Z",
-                            }
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                write_json_fixture(capabilities, {
+                    "local_workflow": {
+                        "status": observed_status,
+                        "scope": {
+                            "profile": observed_profile,
+                            "skill_id": observed_skill,
+                            "environment": "test_host",
+                        },
+                        "evidence_ref": f"operator:{name}",
+                        "observed_at": "2026-08-02T00:00:00Z",
+                    }
+                })
                 base = ["--omh-home", str(omh_home)]
                 status, _, stderr = run_cli(
-                    base
-                    + [
-                        "coding",
-                        "capability-snapshot",
-                        "record",
-                        "--executor",
-                        "codex",
-                        "--capabilities-json",
-                        str(capabilities),
-                        "--recorded-at",
-                        "2026-08-02T00:00:01Z",
-                    ]
+                    base + _capability_snapshot(capabilities, "--recorded-at", "2026-08-02T00:00:01Z"),
                 )
                 self.assertEqual((status, stderr), (0, ""))
 
@@ -458,17 +531,14 @@ class CliTests(unittest.TestCase):
                     handoff["codex_invocation"]["dispatch_text_template"],
                     "$ai-slop-cleaner {message}" if candidate_dispatchable else "{message}",
                 )
-                self.assertEqual(handoff["dispatch_policy"], "ask_before_dispatch")
-                self.assertEqual(handoff["status"], "prepared_not_observed")
+                assert_fields(self, handoff, dispatch_policy="ask_before_dispatch", status="prepared_not_observed")
 
     def test_no_arg_cli_shows_welcome_instead_of_error(self) -> None:
         stdout = self._cli_stdout([], output_json=False)
-        self.assertIn("OMH - oh-my-hermes", stdout)
-        self.assertIn("omh setup", stdout)
-        self.assertIn("Open the OMH terminal", stdout)
-        self.assertIn("interactive shell with Hermes installed", stdout)
-        self.assertIn("If you just removed OMH", stdout)
-        self.assertIn("omh --help", stdout)
+        assert_contains(self, stdout,
+            "OMH - oh-my-hermes", "omh setup", "Open the OMH terminal", "interactive shell with Hermes installed",
+            "If you just removed OMH", "omh --help",
+        )
         self.assertNotIn("omh runtime", stdout)
 
     def test_root_version_flag_prints_installed_command_version(self) -> None:
@@ -481,31 +551,19 @@ class CliTests(unittest.TestCase):
     def test_root_help_explains_command_lanes(self) -> None:
         help_text = build_parser().format_help()
 
-        self.assertIn("Install OMH once, then use Hermes chat.", help_text)
-        self.assertIn("Quick start:", help_text)
-        self.assertIn("First five minutes:", help_text)
-        self.assertIn("Normal use happens in Hermes chat:", help_text)
-        self.assertIn("`omh` was not found", help_text)
-        self.assertIn("setup", help_text)
-        self.assertIn("Connect OMH workflows to the target Hermes profile", help_text)
-        self.assertIn("quickstart", help_text)
-        self.assertIn("Show the first-use OMH/Hermes path", help_text)
-        self.assertIn("chat", help_text)
-        self.assertIn("wrapper chat events", help_text)
-        self.assertIn("omh cases recommend", help_text)
-        self.assertIn("omh ops list", help_text)
-        self.assertIn("omh materials list", help_text)
-        self.assertIn("omh paper list", help_text)
-        self.assertIn("Human-facing maintenance, catalog, and operator checklist commands print summaries", help_text)
-        self.assertIn("Plain chat preview commands such as chat route, route-hint, and interact are summary-first", help_text)
-        self.assertIn("Ledger/control-plane commands", help_text)
-        self.assertIn("release smoke", help_text)
-        self.assertIn("learning, memory, state", help_text)
-        self.assertIn("img-summary", help_text)
-        self.assertNotIn("commands such as chat, coding", help_text)
-        self.assertNotIn("chat, coding, runtime", help_text)
-        self.assertNotIn("==SUPPRESS==", help_text)
-        self.assertNotIn("visual               ==", help_text)
+        assert_contains(self, help_text,
+            "Install OMH once, then use Hermes chat.", "Quick start:", "First five minutes:",
+            "Normal use happens in Hermes chat:", "`omh` was not found", "setup",
+            "Connect OMH workflows to the target Hermes profile", "quickstart",
+            "Show the first-use OMH/Hermes path", "chat", "wrapper chat events", "omh cases recommend",
+            "omh ops list", "omh materials list", "omh paper list",
+            "Human-facing maintenance, catalog, and operator checklist commands print summaries",
+            "Plain chat preview commands such as chat route, route-hint, and interact are summary-first",
+            "Ledger/control-plane commands", "release smoke", "learning, memory, state", "img-summary",
+        )
+        assert_excludes(self, help_text,
+            "commands such as chat, coding", "chat, coding, runtime", "==SUPPRESS==", "visual               ==",
+        )
 
     def test_chat_help_names_summary_first_preview_commands(self) -> None:
         stdout_buffer = io.StringIO()
@@ -532,41 +590,30 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(exit_context.exception.code, 0)
         stdout = stdout_buffer.getvalue()
-        self.assertIn("Run local OMH demo artifacts", stdout)
-        self.assertIn("Demo lanes:", stdout)
-        self.assertIn("orchestration           Shows recommend -> chat -> plan -> handoff -> status", stdout)
-        self.assertIn("grounded-score          Scores representative real-world prompts", stdout)
-        self.assertIn("routing-precision       Guards against over-routing simple requests", stdout)
-        self.assertIn("common-request-coverage Checks ordinary Hermes-agent request breadth", stdout)
-        self.assertIn("localized-chat-copy     Verifies common non-English prompts", stdout)
-        self.assertIn("hermes-ux-quality       Runs the combined user-feel gate", stdout)
-        self.assertIn("Recommended operator checks:", stdout)
-        self.assertIn("omh demo common-request-coverage --summary", stdout)
-        self.assertIn("omh demo hermes-ux-quality --summary", stdout)
-        self.assertIn("omh demo localized-chat-copy --summary", stdout)
-        self.assertIn("Boundary:", stdout)
-        self.assertIn("They do not call Hermes", stdout)
-        self.assertIn("dispatch a coding agent", stdout)
+        assert_contains(self, stdout,
+            "Run local OMH demo artifacts", "Demo lanes:",
+            "orchestration           Shows recommend -> chat -> plan -> handoff -> status",
+            "grounded-score          Scores representative real-world prompts",
+            "routing-precision       Guards against over-routing simple requests",
+            "common-request-coverage Checks ordinary Hermes-agent request breadth",
+            "localized-chat-copy     Verifies common non-English prompts",
+            "hermes-ux-quality       Runs the combined user-feel gate", "Recommended operator checks:",
+            "omh demo common-request-coverage --summary", "omh demo hermes-ux-quality --summary",
+            "omh demo localized-chat-copy --summary", "Boundary:", "They do not call Hermes",
+            "dispatch a coding agent",
+        )
 
     def test_context_brief_exposes_omh_mental_model_and_route_hint(self) -> None:
-        stdout = self._cli_stdout(
-            ["context", "brief", "--source", "discord", "make an image card for this PR"],
-            output_json=False,
-        )
-        self.assertIn("OMH context brief", stdout)
-        self.assertIn(
-            "Route hint: img-summary -> preparing an image prompt card",
-            stdout,
+        stdout = self._cli_stdout(_discord_brief("make an image card for this PR"), output_json=False)
+        assert_contains(self, stdout,
+            "OMH context brief", "Route hint: img-summary -> preparing an image prompt card",
         )
         self.assertNotIn("(`prepare_visual_prompt_card`)", stdout)
         self.assertIn("Workflow lanes", stdout)
         self.assertIn("Generic tool checkpoint", stdout)
         self.assertIn("Do not skip OMH merely because a generic tool", stdout)
 
-        stdout = self._cli_stdout(
-            ["context", "brief", "--source", "discord", "what OMH workflows are available?"],
-            output_json=False,
-        )
+        stdout = self._cli_stdout(_discord_brief("what OMH workflows are available?"), output_json=False)
         self.assertIn(
             "Catalog question: opening the workflow picker via skill_view",
             stdout,
@@ -574,20 +621,11 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("(`show_workflow_picker`)", stdout)
 
         stdout = self._cli_stdout(
-            [
-                "context",
-                "brief",
-                "--source",
-                "discord",
-                "--prompt-context",
-                "--json",
-                "make an image card for this PR with secret-token-123",
-            ],
+            _discord_brief("--prompt-context", "--json", "make an image card for this PR with secret-token-123"),
             output_json=False,
         )
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "omh_context_brief/v1")
-        self.assertEqual(payload["source"], "discord")
+        assert_fields(self, payload, schema_version="omh_context_brief/v1", source="discord")
         self.assertEqual(payload["route_hint"]["primary_workflow"], "img-summary")
         self.assertEqual(payload["route_hint"]["primary_next_action"], "prepare_visual_prompt_card")
         self.assertIn("[OMH Awareness]", payload["prompt_context"])
@@ -612,38 +650,23 @@ class CliTests(unittest.TestCase):
                 build_context_brief("what can OMH do?")
 
         stdout = self._cli_stdout(
-            [
-                "context",
-                "brief",
-                "--source",
-                "discord",
-                "--json",
-                "what OMH workflows are available with secret-token-123?",
-            ],
+            _discord_brief("--json", "what OMH workflows are available with secret-token-123?"),
             output_json=False,
         )
         payload = json.loads(stdout)
         catalog_question = payload["catalog_question"]
-        self.assertEqual(catalog_question["schema_version"], "omh_catalog_question_hint/v1")
-        self.assertEqual(catalog_question["status"], "matched")
-        self.assertEqual(catalog_question["next_action"], "show_workflow_picker")
-        self.assertEqual(catalog_question["recommended_tool"], "skill_view")
-        self.assertEqual(catalog_question["recommended_tool_args"],
-                         {"name": "omh-routing", "file_path": "references/catalog-index.md"})
+        assert_fields(self, catalog_question,
+            schema_version="omh_catalog_question_hint/v1", status="matched", next_action="show_workflow_picker",
+            recommended_tool="skill_view",
+            recommended_tool_args={"name": "omh-routing", "file_path": "references/catalog-index.md"},
+        )
         self.assertIn("omh_skill_picker/v1", catalog_question["wrapper_contracts"])
         self.assertIn("omh_capability_summary/v1", catalog_question["wrapper_contracts"])
         self.assertIn("./omh", catalog_question["direct_invocation_aliases"])
         self.assertNotIn("secret-token-123", stdout)
 
         payload = self._cli_json(
-            [
-                "context",
-                "brief",
-                "--source",
-                "discord",
-                "--json",
-                "what does OMH do in src/omh/routing/catalog_questions.py?",
-            ],
+            _discord_brief("--json", "what does OMH do in src/omh/routing/catalog_questions.py?"),
             output_json=False,
         )
         self.assertNotIn("catalog_question", payload)
@@ -657,10 +680,7 @@ class CliTests(unittest.TestCase):
 
         for message in cases:
             with self.subTest(message=message):
-                payload = self._cli_json(
-                    ["context", "brief", "--source", "discord", "--prompt-context", "--json", message],
-                    output_json=False,
-                )
+                payload = self._cli_json(_discord_brief("--prompt-context", "--json", message), output_json=False)
                 route_hint = payload["route_hint"]
                 self.assertEqual(route_hint["primary_workflow"], "ulw-work")
                 self.assertEqual(route_hint["primary_next_action"], "prepare_one_cycle_delivery")
@@ -753,10 +773,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(recommendations[0]["skill"], "workflow-learning")
         self.assertNotIn("ultraprocess", [recommendation["skill"] for recommendation in recommendations[:2]])
 
-        payload = self._cli_json(
-            ["chat", "interact", "--source", "discord", "--json", message],
-            output_json=False,
-        )
+        payload = self._cli_json(_discord_chat("interact", "--json", message), output_json=False)
         self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
         self.assertEqual(payload["next_action"], "audit_learning_readiness")
 
@@ -766,10 +783,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         stdout = self._cli_stdout(["recommend", message, "--limit", "3"])
         self.assertEqual(json.loads(stdout)["recommendations"][0]["skill"], "workflow-learning")
 
-        payload = self._cli_json(
-            ["chat", "interact", "--source", "discord", "--json", message],
-            output_json=False,
-        )
+        payload = self._cli_json(_discord_chat("interact", "--json", message), output_json=False)
         self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
         self.assertEqual(payload["next_action"], "record_missed_route")
 
@@ -781,10 +795,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                payload = self._cli_json(
-                    ["context", "brief", "--source", "discord", "--prompt-context", "--json", message],
-                    output_json=False,
-                )
+                payload = self._cli_json(_discord_brief("--prompt-context", "--json", message), output_json=False)
                 route_hint = payload["route_hint"]
                 self.assertEqual(route_hint["primary_workflow"], "feedback-triage")
                 self.assertEqual(route_hint["primary_next_action"], "triage_feedback")
@@ -795,8 +806,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ["chat", "interact", "--source", "discord", "--json", "learn from this workflow run"],
             output_json=False,
         )
-        self.assertEqual(payload["schema_version"], "chat_interaction/v1")
-        self.assertEqual(payload["mode"], "route")
+        assert_fields(self, payload, schema_version="chat_interaction/v1", mode="route")
         self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
         self.assertEqual(payload["next_action"], "audit_learning_readiness")
         self.assertEqual(payload["chat_response"]["kind"], "workflow_learning")
@@ -821,7 +831,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "Hermes did not use OMH for my image request; record this as workflow learning",
             "이미지 생성 요청에서 OMH 안 썼어. workflow-learning으로 기록해줘",
         ):
-            payload = self._cli_json(["chat", "interact", "--source", "discord", "--json", message], output_json=False)
+            payload = self._cli_json(_discord_chat("interact", "--json", message), output_json=False)
             self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
             self.assertEqual(payload["next_action"], "record_missed_route")
             self.assertEqual(payload["chat_response"]["state"]["learning_intent"], "missed_route")
@@ -838,8 +848,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 base + ["chat", "interact", "--source", "discord", "--json", "omh 상태랑 다음 액션 알려줘"],
                 output_json=False,
             )
-            self.assertEqual(payload["mode"], "status")
-            self.assertEqual(payload["next_action"], "show_quickstart")
+            assert_fields(self, payload, mode="status", next_action="show_quickstart")
             self.assertEqual(payload["chat_response"]["kind"], "quickstart")
             self.assertTrue(payload["chat_response"]["headline"].startswith("[omh] quickstart - "))
             state = payload["chat_response"]["state"]
@@ -858,12 +867,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_chat_interact_omh_status_question_uses_sectioned_status_card(self) -> None:
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
-            payload = self._cli_json(
-                base + ["chat", "interact", "--source", "discord", "--json", "show OMH status"],
-                output_json=False,
-            )
-            self.assertEqual(payload["mode"], "status")
-            self.assertEqual(payload["next_action"], "show_status")
+            payload = self._cli_json(base + _discord_chat("interact", "--json", "show OMH status"), output_json=False)
+            assert_fields(self, payload, mode="status", next_action="show_status")
             self.assertEqual(payload["chat_response"]["kind"], "status")
             self.assertIn("Current status:", payload["chat_response"]["body"])
             self.assertIn("Next action:", payload["chat_response"]["body"])
@@ -978,13 +983,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(ready_queue["entries"][0]["primary_action"], "copy_patch_handoff")
 
             replay = self._cli_json(base + ["learning", "regression", "replay"])
-            self.assertEqual(replay["schema_version"], "workflow_regression_replay/v1")
-            self.assertEqual(replay["status"], "passed")
-            self.assertEqual(replay["passed"], 1)
+            assert_fields(self, replay, schema_version="workflow_regression_replay/v1", status="passed", passed=1)
 
             index_check = self._cli_json(base + ["learning", "index", "check"])
-            self.assertEqual(index_check["schema_version"], "workflow_learning_index_check/v1")
-            self.assertEqual(index_check["status"], "passed")
+            assert_fields(self, index_check, schema_version="workflow_learning_index_check/v1", status="passed")
 
             export_preview = self._cli_json(base + ["learning", "export", "--trace-id", trace_id, "--dry-run"])
             self.assertEqual(export_preview["schema_version"], "learning_export_result/v1")
@@ -1008,8 +1010,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(Path(export_payload["export_path"]).exists())
 
             audit = self._cli_json(base + ["learning", "audit"])
-            self.assertEqual(audit["schema_version"], "workflow_learning_audit/v1")
-            self.assertEqual(audit["status"], "ready")
+            assert_fields(self, audit, schema_version="workflow_learning_audit/v1", status="ready")
             self.assertEqual(audit["counts"]["patch_proposals"], 2)
             self.assertEqual(audit["coverage"]["eval_coverage_percent"], 100)
             self.assertEqual(audit["coverage"]["regression_coverage_percent"], 100)
@@ -1032,7 +1033,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             index_path = root / ".omh" / "learning" / "index.json"
             index = json.loads(index_path.read_text(encoding="utf-8"))
             index["records"] = [item for item in index["records"] if item["kind"] != "regression_case"]
-            index_path.write_text(json.dumps(index), encoding="utf-8")
+            write_json_fixture(index_path, index)
 
             status, stdout, stderr = run_cli(base + ["learning", "index", "check"])
 
@@ -1054,8 +1055,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stale_audit["learning_audit_card"]["primary_action"], "rebuild_learning_index")
 
             rebuild = self._cli_json(base + ["learning", "index", "rebuild"])
-            self.assertEqual(rebuild["schema_version"], "workflow_learning_index_rebuild/v1")
-            self.assertEqual(rebuild["status"], "rebuilt")
+            assert_fields(self, rebuild, schema_version="workflow_learning_index_rebuild/v1", status="rebuilt")
             self.assertTrue(rebuild["wrote"])
 
             stdout = self._cli_stdout(base + ["learning", "index", "check"])
@@ -1154,24 +1154,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = _home_args(root / ".omh")
             message = "make an image explaining the cron feature"
 
-            stdout = self._cli_stdout(
-                base
-                + [
-                    "learning",
-                    "missed-route",
-                    message,
-                    "--source",
-                    "discord",
-                    "--expected-workflow",
-                    "img-summary",
-                    "--expected-harness",
-                    "img-summary",
-                    "--expected-next-action",
-                    "prepare_visual_prompt_card",
-                    "--fixture-message",
-                    message,
-                ]
-            )
+            stdout = self._cli_stdout(base + _missed_image_route(message, "--fixture-message", message))
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "learning_missed_route_result/v1")
             self.assertTrue(payload["recorded"])
@@ -1189,31 +1172,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn(message, stdout)
 
             replay = self._cli_json(base + ["learning", "regression", "replay"])
-            self.assertEqual(replay["schema_version"], "workflow_regression_replay/v1")
-            self.assertEqual(replay["status"], "passed")
-            self.assertEqual(replay["passed"], 1)
+            assert_fields(self, replay, schema_version="workflow_regression_replay/v1", status="passed", passed=1)
 
     def test_learning_missed_route_without_fixture_is_metadata_only_placeholder(self) -> None:
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
             message = "make an image explaining the cron feature"
 
-            stdout = self._cli_stdout(
-                base
-                + [
-                    "learning",
-                    "missed-route",
-                    message,
-                    "--source",
-                    "discord",
-                    "--expected-workflow",
-                    "img-summary",
-                    "--expected-harness",
-                    "img-summary",
-                    "--expected-next-action",
-                    "prepare_visual_prompt_card",
-                ]
-            )
+            stdout = self._cli_stdout(base + _missed_image_route(message))
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "learning_missed_route_result/v1")
             self.assertEqual(payload["status"], "needs_regression_fixture")
@@ -1224,9 +1190,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn(message, stdout)
 
             replay = self._cli_json(base + ["learning", "regression", "replay"])
-            self.assertEqual(replay["schema_version"], "workflow_regression_replay/v1")
-            self.assertEqual(replay["status"], "skipped")
-            self.assertEqual(replay["skipped"], 1)
+            assert_fields(self, replay, schema_version="workflow_regression_replay/v1", status="skipped", skipped=1)
 
     @small_release()
     def test_setup_seeds_the_editable_model_chain_overrides_once(self) -> None:
@@ -1248,7 +1212,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 "schema_version": "mixture_chain_overrides/v1",
                 "categories": {"quick": [{"model": "kimi-k3-ultrafast", "reasoning_effort": "low"}]},
             }
-            chains_path.write_text(json.dumps(custom), encoding="utf-8")
+            write_json_fixture(chains_path, custom)
             status, _, stderr = run_cli(base + ["setup", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             self.assertEqual(json.loads(chains_path.read_text(encoding="utf-8")), custom)
@@ -1267,57 +1231,39 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Installing OMH workflows", stdout)
             self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             self.assertIn("workflow(s) ready", stdout)
-            self.assertNotIn("Install location:", stdout)
-            self.assertNotIn("Terminal command: omh found", stdout)
+            assert_excludes(self, stdout, "Install location:", "Terminal command: omh found")
             self.assertIn("Hermes connection:", stdout)
             self.assertIn("Coding requests:", stdout)
             self.assertIn("Coding requests: Ask every time", stdout)
             self.assertNotIn("Hermes profile check:", stdout)
-            self.assertIn("OMH status helper:", stdout)
-            self.assertIn("Restart or reload Hermes Agent", stdout)
-            self.assertIn("If Hermes cannot see OMH yet", stdout)
-            self.assertIn("Run `omh` to open", stdout)
-            self.assertIn("omh model-chains interview", stdout)
+            assert_contains(self, stdout,
+                "OMH status helper:", "Restart or reload Hermes Agent", "If Hermes cannot see OMH yet",
+                "Run `omh` to open", "omh model-chains interview",
+            )
             # No verdict on whether bare `hermes` shows OMH: it does not.
-            self.assertNotIn("OMH TUI:", stdout)
-            self.assertNotIn("For machine-readable output", stdout)
-            self.assertNotIn("skills.external_dirs", stdout)
-            self.assertNotIn("Plugin bridge", stdout)
-            self.assertNotIn("MCP mode: none", stdout)
-            self.assertNotIn("Routing guardrails", stdout)
-            self.assertNotIn("Operating model", stdout)
-            self.assertNotIn("Target topology", stdout)
-            self.assertNotIn("single_agent_target", stdout)
-            self.assertNotIn("State log:", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            assert_excludes(self, stdout,
+                "OMH TUI:", "For machine-readable output", "skills.external_dirs", "Plugin bridge",
+                "MCP mode: none", "Routing guardrails", "Operating model", "Target topology", "single_agent_target",
+                "State log:",
+            )
+            self._assert_not_json(stdout)
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, stdout, stderr = run_cli(base + ["doctor"], output_json=False)
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("OMH doctor complete.", stdout)
-            self.assertIn("Status: ok", stdout)
-            self.assertIn("Checks:", stdout)
-            self.assertIn("Issues: 0 blocking", stdout)
-            self.assertIn("Command availability: ok", stdout)
-            self.assertIn("Managed skills: ok", stdout)
-            self.assertIn("Hermes registration: ok", stdout)
-            self.assertIn("Observation boundaries", stdout)
-            self.assertIn("Plugin bridge:", stdout)
-            self.assertIn("Hermes runtime: not observed yet", stdout)
-            self.assertIn("Use OMH request-to-handoff", stdout)
-            self.assertIn("State log:", stdout)
-            self.assertIn("last_doctor", stdout)
-            self.assertIn("Boundary: restart or reload Hermes", stdout)
-            self.assertIn("For machine-readable output, rerun with `--json`.", stdout)
+            assert_contains(self, stdout,
+                "OMH doctor complete.", "Status: ok", "Checks:", "Issues: 0 blocking", "Command availability: ok",
+                "Managed skills: ok", "Hermes registration: ok", "Observation boundaries", "Plugin bridge:",
+                "Hermes runtime: not observed yet", "Use OMH request-to-handoff", "State log:", "last_doctor",
+                "Boundary: restart or reload Hermes", "For machine-readable output, rerun with `--json`.",
+            )
 
             dry_root = root / "dry"
             dry_base = _home_args(dry_root / ".omh")
             stdout = self._cli_stdout(dry_base + ["setup", "--dry-run"], output_json=False)
-            self.assertIn("OMH setup preview complete.", stdout)
-            self.assertIn("Rerun without `--dry-run`", stdout)
+            assert_contains(self, stdout, "OMH setup preview complete.", "Rerun without `--dry-run`")
             self.assertNotIn("restart or reload Hermes Agent", stdout)
             self.assertFalse((dry_root / ".omh").exists())
             self.assertFalse((dry_root / ".hermes").exists())
@@ -1369,18 +1315,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("OMH quickstart", stdout)
-            self.assertIn("Status: ready", stdout)
-            self.assertIn("Plugin bridge:", stdout)
-            self.assertIn("Live Hermes plugin use: not observed yet", stdout)
-            self.assertIn("Wrapper usage: not recorded yet", stdout)
-            self.assertIn("First-value packs", stdout)
-            self.assertIn("Frontend Rescue", stdout)
-            self.assertIn("Failure-to-Fix", stdout)
-            self.assertIn("Toolbelt Readiness", stdout)
-            self.assertIn("Use OMH request-to-handoff", stdout)
-            self.assertIn("A ready local plugin bridge is not proof", stdout)
-            self.assertIn("For machine-readable output, rerun with `--json`.", stdout)
+            assert_contains(self, stdout,
+                "OMH quickstart", "Status: ready", "Plugin bridge:", "Live Hermes plugin use: not observed yet",
+                "Wrapper usage: not recorded yet", "First-value packs", "Frontend Rescue", "Failure-to-Fix",
+                "Toolbelt Readiness", "Use OMH request-to-handoff", "A ready local plugin bridge is not proof",
+                "For machine-readable output, rerun with `--json`.",
+            )
             self.assertFalse((root / ".omh" / "runtime" / "wrapper_sessions").exists())
             self.assertFalse((root / ".omh" / "runtime" / "plugin_runtime_observations.jsonl").exists())
 
@@ -1390,9 +1330,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
             payload = json.loads(stdout)
-            self.assertEqual(payload["schema_version"], "omh_quickstart_card/v1")
-            self.assertEqual(payload["status"], "ready")
-            self.assertEqual(payload["source"], "discord")
+            assert_fields(self, payload, schema_version="omh_quickstart_card/v1", status="ready", source="discord")
             family_cards = {family["id"]: family for family in payload["first_use_family_cards"]}
             self.assertIn("paper-learning", family_cards["learn_and_gather"]["primary_workflows"])
             self.assertIn("img-summary", family_cards["create_materials_and_visuals"]["primary_workflows"])
@@ -1488,16 +1426,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             en_status, en_stdout, en_err = run_cli(base + ["quickstart", "--language", "en"], output_json=False)
             self.assertEqual(en_status, 0, en_err)
             self.assertEqual(en_err, "")
-            self.assertIn("OMH quickstart", en_stdout)
-            self.assertIn("Next step: Run `omh setup`", en_stdout)
+            assert_contains(self, en_stdout, "OMH quickstart", "Next step: Run `omh setup`")
             self.assertNotRegex(en_stdout, r"[\uac00-\ud7a3]")
 
             ko_status, ko_stdout, ko_err = run_cli(base + ["quickstart", "--language", "ko"], output_json=False)
             self.assertEqual(ko_status, 0, ko_err)
             self.assertEqual(ko_err, "")
-            self.assertIn("OMH 빠른 시작", ko_stdout)
-            self.assertIn("다음 실행 단계", ko_stdout)
-            self.assertIn("`omh setup`", ko_stdout)
+            assert_contains(self, ko_stdout, "OMH 빠른 시작", "다음 실행 단계", "`omh setup`")
             ko_starters = ko_stdout.split("자연어 시작 예시", 1)[1].split("\n")
             self.assertIn("제품 피드백 분류", ko_starters[1])
             self.assertIn("릴리즈 준비 점검", ko_starters[2])
@@ -1513,8 +1448,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(json_status, 0, json_err)
             en_payload = json.loads(en_json_out)
             ko_payload = json.loads(ko_json_out)
-            self.assertEqual(en_payload["schema_version"], "omh_quickstart_card/v1")
-            self.assertEqual(en_payload["status"], "needs_attention")
+            assert_fields(self, en_payload, schema_version="omh_quickstart_card/v1", status="needs_attention")
             self.assertEqual(en_payload, ko_payload)
             self.assertEqual(
                 [starter["id"] for starter in en_payload["natural_language_starters"][:4]],
@@ -1523,9 +1457,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_recovers_bare_null_external_dirs_shape(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             hermes_home.mkdir()
             config_path = hermes_home / "config.yaml"
             original_config = "skills:\n  external_dirs: null\n"
@@ -1713,8 +1645,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 stdout = self._cli_stdout(args, output_json=False)
                 self.assertIn(human_marker, stdout)
                 self.assertIn("For machine-readable output, rerun with `--json`.", stdout)
-                with self.assertRaises(json.JSONDecodeError):
-                    json.loads(stdout)
+                self._assert_not_json(stdout)
 
                 stdout = self._cli_stdout(args + ["--json"], output_json=False)
                 self.assertIn(json_key, json.loads(stdout))
@@ -1754,11 +1685,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ["playbook", "recommend", "turn", "this", "issue", "into", "a", "PR"],
             output_json=False,
         )
-        self.assertIn("Next action: scope event", stdout)
-        self.assertIn("Next action: recommending the playbook", stdout)
-        self.assertNotIn("(`scope_event`)", stdout)
-        self.assertNotIn("(`recommend`)", stdout)
-        self.assertNotIn("Next action: recommend\n", stdout)
+        assert_contains(self, stdout, "Next action: scope event", "Next action: recommending the playbook")
+        assert_excludes(self, stdout, "(`scope_event`)", "(`recommend`)", "Next action: recommend\n")
 
         payload = self._cli_json(
             ["playbook", "recommend", "turn", "this", "issue", "into", "a", "PR", "--json"],
@@ -1788,8 +1716,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("Why: Risky code-change requests should get a reviewed plan before cleanup.", stdout)
         self.assertIn("Why: Matched workflow trigger language for this task.", stdout)
         self.assertIn("Why: Matched workflow trigger language for this task.", stdout)
-        self.assertNotIn("metadata metadata", stdout)
-        self.assertNotIn("Matched guard/trigger metadata", stdout)
+        assert_excludes(self, stdout, "metadata metadata", "Matched guard/trigger metadata")
 
         payload = self._cli_json(["recommend", "risky", "refactor", "--json"], output_json=False)
         reasons = [str(item.get("why", "")) for item in payload["recommendations"]]
@@ -1800,8 +1727,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_cases_catalog_exposes_g1_to_g10_and_recommends_real_situations(self) -> None:
         payload = self._cli_json(["cases", "list", "--json"], output_json=False)
-        self.assertEqual(payload["schema_version"], "omh_use_case_catalog/v1")
-        self.assertEqual(payload["count"], 10)
+        assert_fields(self, payload, schema_version="omh_use_case_catalog/v1", count=10)
         self.assertEqual([case["goal"] for case in payload["use_cases"]], [f"G{index}" for index in range(1, 11)])
 
         inspected = self._cli_json(["cases", "inspect", "G10", "--json"], output_json=False)["use_case"]
@@ -1846,8 +1772,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertIn("not", item["evidence_boundary"].lower())
 
         demo = self._cli_json(["cases", "demo", "G1", "--json"], output_json=False)
-        self.assertEqual(demo["schema_version"], "omh_use_case_demo_card/v1")
-        self.assertEqual(demo["goal"], "G1")
+        assert_fields(self, demo, schema_version="omh_use_case_demo_card/v1", goal="G1")
         self.assertEqual(demo["route"]["primary_skill"], "automation-blueprint")
         self.assertEqual(demo["route"]["next_action"], "prepare_scheduled_ops_blueprint")
         self.assertEqual(demo["route"]["next_action_label"], "preparing a scheduled-ops blueprint")
@@ -1876,8 +1801,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotIn("automation-blueprint -> prepare_scheduled_ops_blueprint (", stdout)
 
         demo_collection = self._cli_json(["cases", "demo", "--all", "--json"], output_json=False)
-        self.assertEqual(demo_collection["schema_version"], "omh_use_case_demo_collection/v1")
-        self.assertEqual(demo_collection["count"], 10)
+        assert_fields(self, demo_collection, schema_version="omh_use_case_demo_collection/v1", count=10)
         self.assertEqual([card["goal"] for card in demo_collection["cards"]], [f"G{index}" for index in range(1, 11)])
         self.assertEqual(
             sum(card["route"]["primary_skill"] == "context" for card in demo_collection["cards"]),
@@ -1910,8 +1834,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertTrue(any(step["kind"] == "hermes_prompt" for step in artifact["operator_steps"]))
 
         artifact_collection = self._cli_json(["cases", "artifact", "--all", "--json"], output_json=False)
-        self.assertEqual(artifact_collection["schema_version"], "omh_use_case_artifact_collection/v1")
-        self.assertEqual(artifact_collection["count"], 10)
+        assert_fields(self, artifact_collection, schema_version="omh_use_case_artifact_collection/v1", count=10)
         self.assertEqual(
             [artifact["goal"] for artifact in artifact_collection["artifacts"]],
             [f"G{index}" for index in range(1, 11)],
@@ -1921,15 +1844,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = ["--omh-home", str(Path(tmp) / ".omh")]
 
             write_payload = self._cli_json(base + ["cases", "artifact", "--all", "--write", "--json"], output_json=False)
-            self.assertEqual(write_payload["schema_version"], "omh_use_case_artifact_write/v1")
-            self.assertEqual(write_payload["count"], 10)
+            assert_fields(self, write_payload, schema_version="omh_use_case_artifact_write/v1", count=10)
             self.assertTrue(Path(write_payload["index_path"]).exists())
             self.assertEqual(len(list((Path(tmp) / ".omh" / "use-cases" / "artifacts").glob("*.json"))), 10)
 
             validation_payload = self._cli_json(base + ["cases", "artifact-validate", "--json"], output_json=False)
             self.assertTrue(validation_payload["ok"])
-            self.assertEqual(validation_payload["artifact_count"], 10)
-            self.assertEqual(validation_payload["missing_goals"], [])
+            assert_fields(self, validation_payload, artifact_count=10, missing_goals=[])
 
             status, stdout, stderr = run_cli(base + ["cases", "artifact", "G1", "--write", "--json"], output_json=False)
 
@@ -1941,10 +1862,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(json.loads(stdout)["replaced"])
 
         replay = self._cli_json(["cases", "replay", "--json"], output_json=False)
-        self.assertEqual(replay["schema_version"], "omh_use_case_replay/v1")
-        self.assertEqual(replay["status"], "passed")
-        self.assertEqual(replay["total"], 20)
-        self.assertEqual(replay["passed"], 20)
+        assert_fields(self, replay, schema_version="omh_use_case_replay/v1", status="passed", total=20, passed=20)
         self.assertEqual(replay["covered_goals"], [f"G{index}" for index in range(1, 11)])
         self.assertFalse([result for result in replay["results"] if result["status"] != "passed"])
         self.assertIn("does not execute workflows", replay["boundary"])
@@ -1959,10 +1877,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = ["--omh-home", str(Path(tmp) / ".omh")]
 
             readiness = self._cli_json(base + ["cases", "readiness", "--json"], output_json=False)
-            self.assertEqual(readiness["schema_version"], "omh_use_case_readiness/v1")
-            self.assertEqual(readiness["status"], "ready")
-            self.assertEqual(readiness["score"], 100)
-            self.assertEqual(readiness["blocking_failures"], 0)
+            assert_fields(self, readiness,
+                schema_version="omh_use_case_readiness/v1", status="ready", score=100, blocking_failures=0,
+            )
             gates = {gate["id"]: gate for gate in readiness["gates"]}
             self.assertEqual(gates["catalog"]["status"], "passed")
             self.assertEqual(gates["demo_cards"]["command"], "omh cases demo --all --json")
@@ -2048,8 +1965,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     stdout = self._cli_stdout(base + args, output_json=False)
                     self.assertIn(human_marker, stdout)
                     self.assertIn("For machine-readable output, rerun with `--json`.", stdout)
-                    with self.assertRaises(json.JSONDecodeError):
-                        json.loads(stdout)
+                    self._assert_not_json(stdout)
 
                     stdout = self._cli_stdout(base + args + ["--json"], output_json=False)
                     self.assertIn(json_key, json.loads(stdout))
@@ -2070,17 +1986,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
 
             stdout = self._cli_stdout(base + ["list"], output_json=False)
-            self.assertIn("Workflow lanes", stdout)
-            self.assertIn("Intent -> plan", stdout)
-            self.assertIn("Coding handoff", stdout)
-            self.assertIn("In chat, ask Hermes what OMH can do", stdout)
+            assert_contains(self, stdout,
+                "Workflow lanes", "Intent -> plan", "Coding handoff", "In chat, ask Hermes what OMH can do",
+            )
 
             payload = self._cli_json(base + ["list", "--json"], output_json=False)
             self.assertEqual(payload["catalog_context"]["schema_version"], "omh_installed_skill_catalog_context/v1")
             self.assertGreaterEqual(payload["catalog_context"]["described_skill_count"], 40)
             lane_ids = {lane["id"] for lane in payload["catalog_context"]["lanes"]}
-            self.assertIn("intent_to_plan", lane_ids)
-            self.assertIn("coding_handoff", lane_ids)
+            assert_contains(self, lane_ids, "intent_to_plan", "coding_handoff")
             skills = {skill["name"]: skill for skill in payload["skills"]}
             self.assertIn("description", skills["loop"])
             self.assertIn("workflow_routing_hint", skills["loop"])
@@ -2116,27 +2030,22 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("does not claim hidden worker launch", matrix["claim_boundary"])
 
             stdout = self._cli_stdout(base + ["probe", "--parity"], output_json=False)
-            self.assertIn("OMH capability probe", stdout)
-            self.assertIn("Parity matrix", stdout)
-            self.assertIn("Team, swarm, and worker protocol: available", stdout)
-            self.assertIn("Worktree and project-session isolation: available", stdout)
-            self.assertIn("Capability roadmap", stdout)
-            self.assertIn("Gaps: 0 product setup", stdout)
-            self.assertIn("Record Hermes plugin runtime observation", stdout)
-            self.assertIn("For machine-readable output, rerun with `--json`.", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            assert_contains(self, stdout,
+                "OMH capability probe", "Parity matrix", "Team, swarm, and worker protocol: available",
+                "Worktree and project-session isolation: available", "Capability roadmap", "Gaps: 0 product setup",
+                "Record Hermes plugin runtime observation", "For machine-readable output, rerun with `--json`.",
+            )
+            self._assert_not_json(stdout)
 
     def test_runtime_team_readiness_reports_contract_without_claiming_execution(self) -> None:
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
 
             payload = self._cli_json(base + ["runtime", "team-readiness"], output_json=False)
-            self.assertEqual(payload["schema_version"], "omh_team_worker_readiness/v1")
-            self.assertEqual(payload["status"], "available")
-            self.assertEqual(payload["contract_status"], "available")
-            self.assertEqual(payload["presentation_status"], "not_installed")
-            self.assertEqual(payload["hermes_visibility_status"], "not_installed")
+            assert_fields(self, payload,
+                schema_version="omh_team_worker_readiness/v1", status="available", contract_status="available",
+                presentation_status="not_installed", hermes_visibility_status="not_installed",
+            )
             self.assertEqual(payload["observed_runtime"]["status"], "not_observed")
             self.assertEqual(payload["observed_runtime"]["worker_event_count"], 0)
             self.assertEqual(payload["observed_runtime"]["target_scan_limit"], 50)
@@ -2150,8 +2059,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
 
             installed = self._cli_json(base + ["runtime", "team-readiness"], output_json=False)
-            self.assertEqual(installed["hermes_visibility_status"], "available")
-            self.assertEqual(installed["presentation_status"], "available")
+            assert_fields(self, installed, hermes_visibility_status="available", presentation_status="available")
             self.assertGreaterEqual(installed["installed_skill_count"], 2)
 
     def test_runtime_team_readiness_reflects_worker_observations(self) -> None:
@@ -2194,9 +2102,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_interactive_wizard_records_user_choices(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             with patch("omh.commands.setup._wizard_has_terminal", return_value=True):
@@ -2205,12 +2111,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
             self.assertIn("OMH setup", stdout)
-            self.assertNotIn("Default coding agent", stdout)
-            self.assertNotIn("Choose who Hermes should suggest for coding work", stdout)
-            self.assertNotIn("Register OMH workflows", stdout)
-            self.assertNotIn("Show advanced tool bridge options", stdout)
-            self.assertNotIn("GitHub star", stdout)
-            self.assertNotIn("Add an optional visible team role preset", stdout)
+            assert_excludes(self, stdout,
+                "Default coding agent", "Choose who Hermes should suggest for coding work",
+                "Register OMH workflows", "Show advanced tool bridge options", "GitHub star",
+                "Add an optional visible team role preset",
+            )
             self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             self.assertIn("OMH status helper:", stdout)
             self.assertIn("coding preference saved: Ask every time", stdout)
@@ -2230,9 +2135,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_interactive_wizard_uses_defaults_on_eof(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             with patch(
@@ -2257,8 +2160,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             yes_no.assert_not_called()
             star.assert_not_called()
             profile = json.loads((omh_home / "setup-profile.json").read_text(encoding="utf-8"))
-            self.assertEqual(profile["selected_categories"], ["safety-first"])
-            self.assertEqual(profile["default_executor"], "choose")
+            assert_fields(self, profile, selected_categories=["safety-first"], default_executor="choose")
             self.assertTrue((hermes_home / "plugins" / "omh" / "plugin.yaml").exists())
 
     @small_release()
@@ -2280,9 +2182,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_and_update_json_ignore_forced_interactive_mode(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             with patch("omh.commands.setup._ask_yes_no") as yes_no:
@@ -2308,14 +2208,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(json.loads(stdout)["operation"], "update")
             yes_no.assert_not_called()
             config_text = config.read_text(encoding="utf-8")
-            self.assertIn("  interface: cli\n", config_text)
-            self.assertIn("  skin: default\n", config_text)
+            assert_contains(self, config_text, "  interface: cli\n", "  skin: default\n")
 
     @small_release()
     def test_setup_star_flag_records_star_headless(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             with patch(
@@ -2330,9 +2227,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_setup_output_defaults_to_english_regardless_of_os_locale(self) -> None:
         cleared = {name: "" for name in ("OMH_LANG", "OMH_LANGUAGE", "LC_ALL", "LC_MESSAGES")}
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
             with patch.dict(os.environ, {**cleared, "LANG": "ko_KR.UTF-8"}):
                 status, stdout, stderr = run_cli(base + ["setup", "--dry-run"], output_json=False)
@@ -2379,9 +2274,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_with_mcp_records_unobserved_bridge_preference(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             payload = self._cli_json(base + ["setup", "--with-mcp"])
@@ -2405,9 +2298,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_with_mcp_codex_host_writes_config_idempotently(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             codex_config = root / "codex-config.toml"
             codex_config.write_text(
                 "\n".join(
@@ -2431,51 +2322,20 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             base = _home_args(omh_home, hermes_home)
 
-            payload = self._cli_json(
-                base
-                + [
-                    "setup",
-                    "--with-mcp",
-                    "--mcp-host",
-                    "codex",
-                    "--mcp-config-path",
-                    str(codex_config),
-                    "--mcp-command",
-                    "/tmp/omh",
-                ]
-            )
+            payload = self._cli_json(base + _mcp_setup("codex", codex_config, "--mcp-command", "/tmp/omh"))
             mcp = payload["steps"]["mcp"]
-            self.assertEqual(mcp["status"], "host_config_written")
-            self.assertEqual(mcp["host"], "codex")
+            assert_fields(self, mcp, status="host_config_written", host="codex")
             self.assertEqual(mcp["host_config"]["status"], "updated")
             self.assertTrue(mcp["host_config"]["written"])
             self.assertFalse(mcp["host_config"]["host_runtime_observed"])
             self.assertEqual(payload["operator_summary"]["mcp_host"], "codex")
             self.assertEqual(payload["operator_summary"]["mcp_host_config_status"], "updated")
             text = codex_config.read_text(encoding="utf-8")
-            self.assertIn("[profiles.default]", text)
-            self.assertIn("[mcp_servers.omh]", text)
-            self.assertIn("[mcp_servers.other]", text)
-            self.assertNotIn("[mcp_servers.omh.env]", text)
-            self.assertNotIn("OLD_SECRET", text)
-            self.assertIn('command = "/tmp/omh"', text)
-            self.assertIn('args = ["--omh-home"', text)
-            self.assertIn('"mcp"', text)
-            self.assertIn('"serve"', text)
+            assert_contains(self, text, "[profiles.default]", "[mcp_servers.omh]", "[mcp_servers.other]")
+            assert_excludes(self, text, "[mcp_servers.omh.env]", "OLD_SECRET")
+            assert_contains(self, text, 'command = "/tmp/omh"', 'args = ["--omh-home"', '"mcp"', '"serve"')
 
-            second = self._cli_json(
-                base
-                + [
-                    "setup",
-                    "--with-mcp",
-                    "--mcp-host",
-                    "codex",
-                    "--mcp-config-path",
-                    str(codex_config),
-                    "--mcp-command",
-                    "/tmp/omh",
-                ]
-            )
+            second = self._cli_json(base + _mcp_setup("codex", codex_config, "--mcp-command", "/tmp/omh"))
             self.assertEqual(second["steps"]["mcp"]["status"], "host_config_unchanged")
             self.assertEqual(second["steps"]["mcp"]["host_config"]["status"], "unchanged")
 
@@ -2510,17 +2370,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             base = _home_args(root / ".omh")
 
-            payload = self._cli_json(
-                base
-                + [
-                    "setup",
-                    "--with-mcp",
-                    "--mcp-host",
-                    "claude-code",
-                    "--mcp-config-path",
-                    str(config_path),
-                ]
-            )
+            payload = self._cli_json(base + _mcp_setup("claude-code", config_path))
             self.assertEqual(payload["steps"]["mcp"]["host_config"]["status"], "updated")
             data = json.loads(config_path.read_text(encoding="utf-8"))
             self.assertEqual(data["project"], "demo")
@@ -2534,18 +2384,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             config_path = root / ".cursor" / "mcp.json"
             base = _home_args(root / ".omh")
 
-            payload = self._cli_json(
-                base
-                + [
-                    "setup",
-                    "--with-mcp",
-                    "--mcp-host",
-                    "cursor",
-                    "--mcp-config-path",
-                    str(config_path),
-                    "--dry-run",
-                ]
-            )
+            payload = self._cli_json(base + _mcp_setup("cursor", config_path, "--dry-run"))
             self.assertEqual(payload["steps"]["mcp"]["status"], "host_config_planned")
             self.assertEqual(payload["steps"]["mcp"]["host_config"]["status"], "dry_run_would_write")
             self.assertFalse(config_path.exists())
@@ -2566,23 +2405,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = _home_args(root / ".omh")
 
             stdout = self._cli_stdout(base + ["setup", "--no-interactive", "--language", "ko"], output_json=False)
-            self.assertIn("OMH 설정", stdout)
-            self.assertIn("OMH 워크플로 설치", stdout)
-            self.assertIn("OMH를 설치했습니다. 에이전트가 답하는지는 확인하지 않았습니다.", stdout)
-            self.assertIn("`omh`를 실행해", stdout)
-            self.assertIn("코딩 요청: 매번 물어보기", stdout)
-            self.assertNotIn("skills.external_dirs", stdout)
-            self.assertNotIn("토폴로지", stdout)
-            self.assertNotIn("플러그인 브리지", stdout)
-            self.assertNotIn("관리 스킬", stdout)
-            self.assertNotIn("기계가 읽는 출력", stdout)
+            assert_contains(self, stdout,
+                "OMH 설정", "OMH 워크플로 설치", "OMH를 설치했습니다. 에이전트가 답하는지는 확인하지 않았습니다.", "`omh`를 실행해", "코딩 요청: 매번 물어보기",
+            )
+            assert_excludes(self, stdout, "skills.external_dirs", "토폴로지", "플러그인 브리지", "관리 스킬", "기계가 읽는 출력")
 
             stdout = self._cli_stdout(base + ["doctor", "--language", "ko"], output_json=False)
-            self.assertIn("OMH doctor가 완료되었습니다.", stdout)
-            self.assertIn("검사:", stdout)
-            self.assertIn("관측 경계", stdout)
-            self.assertIn("플러그인 브리지:", stdout)
-            self.assertIn("Hermes 런타임: 아직 관측 안 됨", stdout)
+            assert_contains(self, stdout,
+                "OMH doctor가 완료되었습니다.", "검사:", "관측 경계", "플러그인 브리지:", "Hermes 런타임: 아직 관측 안 됨",
+            )
             self.assertTrue(
                 "Hermes Agent를 열고 시도하세요" in stdout
                 or "설치기가 출력한 절대 경로" in stdout
@@ -2597,9 +2428,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("OMH install 已完成。", stdout)
 
     def test_setup_reports_status_helper_conflict_in_plain_language(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             plugin_dir = hermes_home / "plugins" / "omh"
             plugin_dir.mkdir(parents=True)
             (plugin_dir / "README.txt").write_text("operator-owned\n", encoding="utf-8")
@@ -2618,8 +2447,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self.assertEqual(status, 2)
             self.assertIn("Installing OMH workflows", stdout)
-            self.assertIn("OMH status helper location already exists", stderr)
-            self.assertIn("omh setup --force", stderr)
+            assert_contains(self, stderr, "OMH status helper location already exists", "omh setup --force")
             self.assertNotIn("plugin manifest", stderr.lower())
             self.assertNotIn("PluginPackError", stderr)
 
@@ -2634,33 +2462,25 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = _home_args(root / ".omh")
 
             stdout = self._cli_stdout(base + ["install"], output_json=False)
-            self.assertIn("Installing OMH workflows", stdout)
-            self.assertIn("OMH install complete.", stdout)
+            assert_contains(self, stdout, "Installing OMH workflows", "OMH install complete.")
             self.assertIn(f"OMH workflows: {len(builtin_skill_templates())} ready", stdout)
             self.assertIn("Run `omh setup`", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            self._assert_not_json(stdout)
 
             stdout = self._cli_stdout(base + ["update", "--dry-run"], output_json=False)
-            self.assertIn("OMH update preview complete.", stdout)
-            self.assertIn("Rerun without `--dry-run`", stdout)
+            assert_contains(self, stdout, "OMH update preview complete.", "Rerun without `--dry-run`")
 
             stdout = self._cli_stdout(base + ["update"], output_json=False)
-            self.assertIn("OMH update complete.", stdout)
-            self.assertIn("Source: installed command package (builtin)", stdout)
-            self.assertIn("Recorded package URL:", stdout)
-            self.assertIn("Source ref: main -> main", stdout)
-            self.assertIn("Release state: refreshed", stdout)
-            self.assertIn("OMH command: not updated (workflows only)", stdout)
-            self.assertIn("State log:", stdout)
-            self.assertIn("last_update", stdout)
-            self.assertIn("Run `omh doctor` to verify health", stdout)
-            self.assertIn("To update the `omh` command itself", stdout)
+            assert_contains(self, stdout,
+                "OMH update complete.", "Source: installed command package (builtin)", "Recorded package URL:",
+                "Source ref: main -> main", "Release state: refreshed", "OMH command: not updated (workflows only)",
+                "State log:", "last_update", "Run `omh doctor` to verify health",
+                "To update the `omh` command itself",
+            )
             self.assertNotIn("  Package URL:", stdout)
 
             payload = self._cli_json(base + ["update", "--json"], output_json=False)
-            self.assertEqual(payload["package"], "oh-my-hermes")
-            self.assertEqual(payload["operation"], "update")
+            assert_fields(self, payload, package="oh-my-hermes", operation="update")
             self.assertEqual(payload["managed_skills"]["status"], "updated")
             self.assertEqual(payload["command_package"]["schema_version"], "command_package_status/v1")
             self.assertEqual(payload["command_package"]["status"], "not_updated")
@@ -2796,16 +2616,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             entrypoint = package_root / "bin" / "omh.js"
             entrypoint.parent.mkdir(parents=True)
             entrypoint.write_text("export {};\n", encoding="utf-8")
-            (package_root / "package.json").write_text(
-                json.dumps(
-                    {
-                        "name": "oh-my-hermes",
-                        "version": setup_commands.__version__,
-                        "bin": {"omh": "bin/omh.js"},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(package_root / "package.json", {
+                "name": "oh-my-hermes",
+                "version": setup_commands.__version__,
+                "bin": {"omh": "bin/omh.js"},
+            })
             runtime = root / "node"
             runtime.touch()
 
@@ -2935,16 +2750,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             entrypoint = package_root / "bin" / "omh.js"
             entrypoint.parent.mkdir(parents=True)
             entrypoint.write_text("export {};\n", encoding="utf-8")
-            (package_root / "package.json").write_text(
-                json.dumps(
-                    {
-                        "name": "oh-my-hermes",
-                        "version": setup_commands.__version__,
-                        "bin": {"omh": "bin/omh.js"},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(package_root / "package.json", {
+                "name": "oh-my-hermes",
+                "version": setup_commands.__version__,
+                "bin": {"omh": "bin/omh.js"},
+            })
             runtime = root / "node"
             runtime.touch()
             env = {
@@ -2987,16 +2797,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             entrypoint = package_root / "bin" / "omh.js"
             entrypoint.parent.mkdir(parents=True)
             entrypoint.write_text("export {};\n", encoding="utf-8")
-            (package_root / "package.json").write_text(
-                json.dumps(
-                    {
-                        "name": "oh-my-hermes",
-                        "version": setup_commands.__version__,
-                        "bin": {"omh": "bin/omh.js"},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(package_root / "package.json", {
+                "name": "oh-my-hermes",
+                "version": setup_commands.__version__,
+                "bin": {"omh": "bin/omh.js"},
+            })
             runtime = root / "node"
             runtime.touch()
             manager = root / "npm.cmd"
@@ -3036,16 +2841,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             entrypoint = package_root / "bin" / "omh.js"
             entrypoint.parent.mkdir(parents=True)
             entrypoint.write_text("export {};\n", encoding="utf-8")
-            (package_root / "package.json").write_text(
-                json.dumps(
-                    {
-                        "name": "oh-my-hermes",
-                        "version": setup_commands.__version__,
-                        "bin": {"omh": "bin/omh.js"},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(package_root / "package.json", {
+                "name": "oh-my-hermes",
+                "version": setup_commands.__version__,
+                "bin": {"omh": "bin/omh.js"},
+            })
             runtime = root / "node"
             runtime.touch()
             manager = root / "npm"
@@ -3140,10 +2940,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
         reentry_args = run.call_args_list[1].args[0]
         self.assertEqual(reentry_args[:1], ["/usr/local/bin/omh"])
-        self.assertIn("update", reentry_args)
-        self.assertIn("--json", reentry_args)
-        self.assertIn("--command-package-updated", reentry_args)
-        self.assertIn(r"C:\safe&sound\omh", reentry_args)
+        assert_contains(self, reentry_args, "update", "--json", "--command-package-updated", r"C:\safe&sound\omh")
         self.assertEqual(
             run.call_args_list[1].kwargs["env"][
                 setup_commands.SELF_UPDATE_REENTRY_ENV
@@ -3729,54 +3526,24 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(payload["query"], "risky refactor")
 
     def test_release_hermes_smoke_defaults_to_human_plan_with_json_escape_hatch(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            stdout = self._cli_stdout(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "release",
-                    "hermes-smoke",
-                    "--install-path",
-                    "setup",
-                    "--omh-command",
-                    "omh-dev",
-                ],
-                output_json=False,
+        with _temporary_homes() as (root, omh_home, hermes_home):
+            stdout = self._cli_stdout(_home_args(omh_home, hermes_home) + _hermes_smoke("omh-dev"), output_json=False)
+            assert_contains(self, stdout,
+                "OMH Hermes release smoke", "Mode: plan; observed evidence: no", "Status: ok",
+                "Install path: setup", "Planned steps", "omh-dev --omh-home", "hermes skills list --enabled-only",
+                "Installed command", "First-use status", "Boundary:", "For machine-readable output",
             )
-            self.assertIn("OMH Hermes release smoke", stdout)
-            self.assertIn("Mode: plan; observed evidence: no", stdout)
-            self.assertIn("Status: ok", stdout)
-            self.assertIn("Install path: setup", stdout)
-            self.assertIn("Planned steps", stdout)
-            self.assertIn("omh-dev --omh-home", stdout)
-            self.assertIn("hermes skills list --enabled-only", stdout)
-            self.assertIn("Installed command", stdout)
-            self.assertIn("First-use status", stdout)
-            self.assertIn("Boundary:", stdout)
-            self.assertIn("For machine-readable output", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            self._assert_not_json(stdout)
 
             status, stdout, stderr = run_cli(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "release",
-                    "hermes-smoke",
-                    "--install-path",
-                    "setup",
-                    "--omh-command",
-                    "omh-dev",
-                    "--json",
-                ],
+                _home_args(omh_home, hermes_home) + _hermes_smoke("omh-dev", "--json"),
                 output_json=False,
             )
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "hermes_release_smoke/v1")
-        self.assertEqual(payload["mode"], "plan")
+        assert_fields(self, payload, schema_version="hermes_release_smoke/v1", mode="plan")
         self.assertFalse(payload["observed"])
         self.assertEqual(payload["target_binding"]["hermes_home"], str(hermes_home.resolve()))
         commands = [step["command"] for step in payload["steps"]]
@@ -3813,29 +3580,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ["release", "checklist", "--version", "v1.0.0", "--omh-command", "/tmp/omh"],
             output_json=False,
         )
-        self.assertIn("OMH release checklist for 1.0.0 (v1.0.0)", stdout)
-        self.assertIn("Required gates:", stdout)
-        self.assertIn("installed_command_smoke", stdout)
-        self.assertIn("use_case_demo_cards", stdout)
-        self.assertIn("use_case_artifact_bundle", stdout)
-        self.assertIn("use_case_replay", stdout)
-        self.assertIn("use_case_readiness", stdout)
-        self.assertIn("product_readiness", stdout)
-        self.assertIn("/tmp/omh --help", stdout)
-        self.assertIn("live_tap_smoke", stdout)
-        self.assertIn("profile-mutating", stdout)
-        self.assertIn("Manual release-authority actions", stdout)
-        self.assertIn("tag_and_publish [release-authority; release authority]", stdout)
-        self.assertIn("Optional follow-ups", stdout)
-        self.assertIn("machine_sync_after_cut [post-release-sync; profile-mutating]", stdout)
-        self.assertIn("/tmp/omh update && /tmp/omh --version && /tmp/omh doctor", stdout)
-        self.assertIn("For machine-readable output", stdout)
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
+        assert_contains(self, stdout,
+            "OMH release checklist for 1.0.0 (v1.0.0)", "Required gates:", "installed_command_smoke",
+            "use_case_demo_cards", "use_case_artifact_bundle", "use_case_replay", "use_case_readiness",
+            "product_readiness", "/tmp/omh --help", "live_tap_smoke", "profile-mutating",
+            "Manual release-authority actions", "tag_and_publish [release-authority; release authority]",
+            "Optional follow-ups", "machine_sync_after_cut [post-release-sync; profile-mutating]",
+            "/tmp/omh update && /tmp/omh --version && /tmp/omh doctor", "For machine-readable output",
+        )
+        self._assert_not_json(stdout)
 
         payload = self._cli_json(["release", "checklist", "--version", "1.0.0", "--json"], output_json=False)
-        self.assertEqual(payload["schema_version"], "release_readiness_checklist/v1")
-        self.assertEqual(payload["version"], "1.0.0")
+        assert_fields(self, payload, schema_version="release_readiness_checklist/v1", version="1.0.0")
         self.assertFalse(payload["observed"])
         items = {item["id"]: item for item in payload["items"]}
         self.assertIn("uv build", items["build_artifacts"]["command"])
@@ -3867,37 +3623,24 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("img-summary", payload["representative_skills"])
         self.assertEqual(payload["awareness_budget_failures"], [])
         self.assertGreaterEqual(payload["full_capability_skill_count"], payload["workflow_skill_count"])
-        self.assertEqual(payload["missing_full_capability_skills"], [])
-        self.assertEqual(payload["missing_full_capability_context_skills"], [])
+        assert_fields(self, payload, missing_full_capability_skills=[], missing_full_capability_context_skills=[])
         self.assertGreaterEqual(payload["playbook_capability_count"], 20)
         self.assertGreaterEqual(payload["standalone_playbook_capability_count"], 8)
-        self.assertEqual(payload["missing_required_playbook_capabilities"], [])
-        self.assertEqual(payload["missing_required_standalone_playbook_capabilities"], [])
-        self.assertEqual(payload["missing_playbook_context_playbooks"], [])
-        self.assertEqual(payload["missing_standalone_playbook_context_playbooks"], [])
-        self.assertEqual(payload["missing_standalone_capability_skills"], [])
-        self.assertEqual(payload["unexpected_standalone_capability_skills"], [])
-        self.assertEqual(payload["missing_standalone_capability_context_skills"], [])
-        self.assertEqual(payload["capability_budget_failures"], [])
-        self.assertEqual(payload["use_case_demo_collection_schema"], "omh_use_case_demo_collection/v1")
-        self.assertEqual(payload["use_case_demo_card_count"], 10)
-        self.assertEqual(payload["expected_use_case_demo_card_count"], 10)
-        self.assertEqual(payload["use_case_demo_failures"], [])
-        self.assertEqual(payload["use_case_artifact_collection_schema"], "omh_use_case_artifact_collection/v1")
-        self.assertEqual(payload["use_case_artifact_count"], 10)
-        self.assertEqual(payload["expected_use_case_artifact_count"], 10)
-        self.assertEqual(payload["use_case_artifact_failures"], [])
-        self.assertEqual(payload["use_case_replay_schema"], "omh_use_case_replay/v1")
-        self.assertEqual(payload["use_case_replay_status"], "passed")
-        self.assertEqual(payload["use_case_replay_total"], 20)
-        self.assertEqual(payload["use_case_replay_passed"], 20)
-        self.assertEqual(payload["expected_use_case_replay_total"], 20)
-        self.assertEqual(payload["use_case_replay_failures"], [])
-        self.assertEqual(payload["use_case_readiness_schema"], "omh_use_case_readiness/v1")
-        self.assertEqual(payload["use_case_readiness_status"], "ready")
-        self.assertEqual(payload["use_case_readiness_score"], 100)
-        self.assertEqual(payload["use_case_readiness_blocking_failures"], 0)
-        self.assertEqual(payload["use_case_readiness_failures"], [])
+        assert_fields(self, payload,
+            missing_required_playbook_capabilities=[], missing_required_standalone_playbook_capabilities=[],
+            missing_playbook_context_playbooks=[], missing_standalone_playbook_context_playbooks=[],
+            missing_standalone_capability_skills=[], unexpected_standalone_capability_skills=[],
+            missing_standalone_capability_context_skills=[], capability_budget_failures=[],
+            use_case_demo_collection_schema="omh_use_case_demo_collection/v1", use_case_demo_card_count=10,
+            expected_use_case_demo_card_count=10, use_case_demo_failures=[],
+            use_case_artifact_collection_schema="omh_use_case_artifact_collection/v1", use_case_artifact_count=10,
+            expected_use_case_artifact_count=10, use_case_artifact_failures=[],
+            use_case_replay_schema="omh_use_case_replay/v1", use_case_replay_status="passed",
+            use_case_replay_total=20, use_case_replay_passed=20, expected_use_case_replay_total=20,
+            use_case_replay_failures=[], use_case_readiness_schema="omh_use_case_readiness/v1",
+            use_case_readiness_status="ready", use_case_readiness_score=100, use_case_readiness_blocking_failures=0,
+            use_case_readiness_failures=[],
+        )
         self.assertLessEqual(
             payload["full_capability_skill_section_chars"],
             payload["capability_context_char_limits"]["full_skill_section"],
@@ -3919,39 +3662,25 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 base + ["release", "product-readiness", "--version", "v1.0.1", "--omh-command", "/tmp/omh"],
                 output_json=False,
             )
-            self.assertIn("OMH product readiness for 1.0.1", stdout)
-            self.assertIn("Status: ready", stdout)
-            self.assertIn("Score: 100/100", stdout)
-            self.assertIn("Warnings: 1", stdout)
-            self.assertIn("use_cases: passed", stdout)
-            self.assertIn("local artifact store not_written", stdout)
-            self.assertIn("local_artifact_store: not_written", stdout)
-            self.assertIn("cases artifact --all --write", stdout)
-            self.assertIn("skill_content: passed", stdout)
-            self.assertIn("grounded_score: passed", stdout)
-            self.assertIn("chat_card_coverage: passed", stdout)
-            self.assertIn("route_hint_alignment: passed", stdout)
-            self.assertIn("context_brief_coverage: passed", stdout)
-            self.assertIn("routing_precision: passed", stdout)
-            self.assertIn("localized_chat_copy: passed", stdout)
-            self.assertIn("router_fast_path: passed", stdout)
-            self.assertIn("common_request_coverage: passed", stdout)
-            self.assertIn("hermes_ux_quality: passed", stdout)
-            self.assertIn("parity_contracts: passed", stdout)
-            self.assertIn("release_checklist: passed", stdout)
-            self.assertIn("Boundary:", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            assert_contains(self, stdout,
+                "OMH product readiness for 1.0.1", "Status: ready", "Score: 100/100", "Warnings: 1",
+                "use_cases: passed", "local artifact store not_written", "local_artifact_store: not_written",
+                "cases artifact --all --write", "skill_content: passed", "grounded_score: passed",
+                "chat_card_coverage: passed", "route_hint_alignment: passed", "context_brief_coverage: passed",
+                "routing_precision: passed", "localized_chat_copy: passed", "router_fast_path: passed",
+                "common_request_coverage: passed", "hermes_ux_quality: passed", "parity_contracts: passed",
+                "release_checklist: passed", "Boundary:",
+            )
+            self._assert_not_json(stdout)
 
             payload = self._cli_json(
                 base + ["release", "product-readiness", "--version", "1.0.1", "--json"],
                 output_json=False,
             )
-            self.assertEqual(payload["schema_version"], "omh_product_readiness/v1")
-            self.assertEqual(payload["status"], "ready")
-            self.assertEqual(payload["score"], 100)
-            self.assertEqual(payload["blocking_failures"], 0)
-            self.assertEqual(payload["local_artifact_store"], "not_written")
+            assert_fields(self, payload,
+                schema_version="omh_product_readiness/v1", status="ready", score=100, blocking_failures=0,
+                local_artifact_store="not_written",
+            )
             self.assertIn("local_artifact_store: not_written", payload["warnings"])
             gates = {gate["id"]: gate for gate in payload["gates"]}
             self.assertEqual(
@@ -4011,15 +3740,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("not run the release checklist", payload["boundary"])
 
         stdout = self._cli_stdout(["release", "skill-content-smoke"], output_json=False)
-        self.assertIn("OMH skill content smoke", stdout)
-        self.assertIn("Status: ok", stdout)
-        self.assertIn("Awareness context:", stdout)
-        self.assertIn("workflow max", stdout)
-        self.assertIn("Role context:", stdout)
-        self.assertIn("role surface(s)", stdout)
-        self.assertIn("Capability payload:", stdout)
-        self.assertIn("Full capability manifest:", stdout)
-        self.assertIn("Playbook capabilities:", stdout)
+        assert_contains(self, stdout,
+            "OMH skill content smoke", "Status: ok", "Awareness context:", "workflow max", "Role context:",
+            "role surface(s)", "Capability payload:", "Full capability manifest:", "Playbook capabilities:",
+        )
 
     @release_quality_gathered_once()
     def test_release_evidence_bundle_cli_packages_optional_write_artifact(self) -> None:
@@ -4035,12 +3759,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 base + ["release", "evidence-bundle", "--version", "v1.0.1", "--omh-command", "/tmp/omh"],
                 output_json=False,
             )
-            self.assertIn("OMH release evidence bundle for 1.0.1", stdout)
-            self.assertIn("Status: ready", stdout)
-            self.assertIn("Written: no", stdout)
-            self.assertIn("Grounded score: 50/50 (avg 10.0)", stdout)
-            self.assertIn("Chat card coverage: 90/90 (generic ack 0)", stdout)
-            self.assertIn("Context brief coverage: 12/12 (route hints 11, catalog hints 1)", stdout)
+            assert_contains(self, stdout,
+                "OMH release evidence bundle for 1.0.1", "Status: ready", "Written: no",
+                "Grounded score: 50/50 (avg 10.0)", "Chat card coverage: 90/90 (generic ack 0)",
+                "Context brief coverage: 12/12 (route hints 11, catalog hints 1)",
+            )
             routing = build_routing_precision_demo(source="discord")["summary"]
             negatives, interventions = routing["case_count"], routing["intervention_case_count"]
             self.assertIn(
@@ -4072,8 +3795,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ],
                 output_json=False,
             )
-            self.assertEqual(payload["schema_version"], "omh_release_evidence_bundle/v2")
-            self.assertEqual(payload["status"], "ready")
+            assert_fields(self, payload, schema_version="omh_release_evidence_bundle/v2", status="ready")
             self.assertTrue(payload["written"])
             # Source-only evidence is inspectable but lacks the notes binding.
             self.assertFalse(payload["publication_ready"])
@@ -4151,10 +3873,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo)],
                 output_json=False,
             )
-            self.assertIn("OMH release evidence verification for", stdout)
-            self.assertIn("Verification: matching", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            assert_contains(self, stdout, "OMH release evidence verification for", "Verification: matching")
+            self._assert_not_json(stdout)
 
     @release_quality_gathered_once()
     def test_release_evidence_bundle_verify_nonmatching_exits_one_in_json_and_human_output(self) -> None:
@@ -4189,58 +3909,29 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             self.assertEqual(status, 1)
             self.assertEqual(stderr, "")
-            self.assertIn("OMH release evidence verification for", stdout)
-            self.assertIn("Verification: dirty", stdout)
-            self.assertIn("Reasons", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            assert_contains(self, stdout, "OMH release evidence verification for", "Verification: dirty", "Reasons")
+            self._assert_not_json(stdout)
 
     def test_release_install_smoke_defaults_to_human_plan_with_json_escape_hatch(self) -> None:
         with _temporary_root() as root:
             install_script = root / "install.sh"
             install_script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
 
-            stdout = self._cli_stdout(
-                [
-                    "release",
-                    "install-smoke",
-                    "--repo-root",
-                    str(root),
-                    "--install-script",
-                    str(install_script),
-                ],
-                output_json=False,
+            stdout = self._cli_stdout(_install_smoke(root, install_script), output_json=False)
+            assert_contains(self, stdout,
+                "OMH install smoke", "Mode: plan; observed evidence: no", "install_script",
+                "installed_command_smoke", "For machine-readable output",
             )
-            self.assertIn("OMH install smoke", stdout)
-            self.assertIn("Mode: plan; observed evidence: no", stdout)
-            self.assertIn("install_script", stdout)
-            self.assertIn("installed_command_smoke", stdout)
-            self.assertIn("For machine-readable output", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            self._assert_not_json(stdout)
 
-            payload = self._cli_json(
-                [
-                    "release",
-                    "install-smoke",
-                    "--repo-root",
-                    str(root),
-                    "--install-script",
-                    str(install_script),
-                    "--json",
-                ],
-                output_json=False,
-            )
-            self.assertEqual(payload["schema_version"], "install_script_smoke/v1")
-            self.assertEqual(payload["mode"], "plan")
+            payload = self._cli_json(_install_smoke(root, install_script, "--json"), output_json=False)
+            assert_fields(self, payload, schema_version="install_script_smoke/v1", mode="plan")
             self.assertFalse(payload["observed"])
             self.assertEqual(payload["install_script"], str(install_script.resolve()))
 
     @requires_posix
     def test_release_hermes_smoke_cli_can_observe_installed_command_without_live_profile_mutation(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             fake_omh = root / "fake-omh"
             fake_omh.write_text(
                 "#!/usr/bin/env python3\n"
@@ -4253,17 +3944,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             fake_omh.chmod(0o755)
             status, stdout, stderr = run_cli(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "release",
-                    "hermes-smoke",
-                    "--install-path",
-                    "setup",
-                    "--omh-command",
+                _home_args(omh_home, hermes_home) + _hermes_smoke(
                     str(fake_omh),
                     "--include-command-smoke",
                     "--json",
-                ]
+                ),
             )
 
         self.assertEqual(stderr, "")
@@ -4282,22 +3967,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertFalse(payload["first_use_status_smoke"]["observed"])
 
     def test_release_hermes_smoke_cli_fails_when_installed_command_is_not_on_path(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             missing_command = "omh-definitely-not-on-path-for-test"
             status, stdout, stderr = run_cli(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "release",
-                    "hermes-smoke",
-                    "--install-path",
-                    "setup",
-                    "--omh-command",
+                _home_args(omh_home, hermes_home) + _hermes_smoke(
                     missing_command,
                     "--include-command-smoke",
                     "--json",
-                ]
+                ),
             )
 
         self.assertEqual(stderr, "")
@@ -4317,56 +3994,43 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("--target-confirmed", stderr)
 
     def test_memory_cli_inspects_packs_and_applies_review_updates(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             fixture = root / "memory-snapshot.json"
-            fixture.write_text(
-                json.dumps(
+            write_json_fixture(fixture, {
+                "schema_version": "memory_snapshot/v1",
+                "source": "wrapper_snapshot",
+                "scope": {"kind": "project", "ref": "default"},
+                "items": [
                     {
-                        "schema_version": "memory_snapshot/v1",
-                        "source": "wrapper_snapshot",
-                        "scope": {"kind": "project", "ref": "default"},
-                        "items": [
-                            {
-                                "item_id": "executor-pref",
-                                "key": "default_executor",
-                                "value": "codex",
-                                "summary": "Use Codex by default",
-                            }
-                        ],
+                        "item_id": "executor-pref",
+                        "key": "default_executor",
+                        "value": "codex",
+                        "summary": "Use Codex by default",
                     }
-                ),
-                encoding="utf-8",
-            )
+                ],
+            })
 
             inspection = self._cli_json([*_home_args(omh_home, hermes_home), "memory", "inspect", "--fixture", str(fixture)])
             self.assertEqual(inspection["schema_version"], "memory_inspection/v1")
             self.assertEqual(inspection["review_card"]["schema_version"], "memory_review_card/v1")
 
             batch_path = root / "memory-batch.json"
-            batch_path.write_text(
-                json.dumps(
+            write_json_fixture(batch_path, {
+                "schema_version": "memory_update_batch/v1",
+                "updates": [
                     {
-                        "schema_version": "memory_update_batch/v1",
-                        "updates": [
-                            {
-                                "op": "update",
-                                "item_id": "executor-pref",
-                                "scope": {"kind": "project", "ref": "default"},
-                                "key": "default_executor",
-                                "value": "codex",
-                                "summary": "Use Codex by default",
-                            }
-                        ],
+                        "op": "update",
+                        "item_id": "executor-pref",
+                        "scope": {"kind": "project", "ref": "default"},
+                        "key": "default_executor",
+                        "value": "codex",
+                        "summary": "Use Codex by default",
                     }
-                ),
-                encoding="utf-8",
-            )
+                ],
+            })
 
             dry_run = self._cli_json(["--omh-home", str(omh_home), "memory", "apply", "--batch", str(batch_path), "--dry-run"])
-            self.assertEqual(dry_run["schema_version"], "memory_update_batch/v1")
-            self.assertEqual(dry_run["status"], "review_required")
+            assert_fields(self, dry_run, schema_version="memory_update_batch/v1", status="review_required")
             self.assertFalse(dry_run["applied"])
             self.assertFalse((omh_home / "memory").exists())
 
@@ -4380,10 +4044,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(staged["status"], "pending_review")
 
             decisions_path = root / "memory-batch-decisions.json"
-            decisions_path.write_text(
-                json.dumps({staged["items"][0]["item_id"]: "remember"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(decisions_path, {staged["items"][0]["item_id"]: "remember"})
             stdout = self._cli_stdout(
                 ["--omh-home", str(omh_home), "memory", "batch-review", staged["batch_id"], "--decisions", str(decisions_path)]
             )
@@ -4397,12 +4058,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("receipt", applied)
 
             context_pack = self._cli_json(["--omh-home", str(omh_home), "memory", "pack", "--executor", "codex", "--scope-kind", "project", "--scope-ref", "default"])
-            self.assertEqual(context_pack["schema_version"], "handoff_context_pack/v1")
-            self.assertEqual(context_pack["blocked_by_conflicts"], [])
+            assert_fields(self, context_pack, schema_version="handoff_context_pack/v1", blocked_by_conflicts=[])
             self.assertTrue(context_pack["included_context"])
 
             pack_path = root / "handoff-context.json"
-            pack_path.write_text(json.dumps(context_pack), encoding="utf-8")
+            write_json_fixture(pack_path, context_pack)
             delegation = self._cli_json(
                 [
                     "--omh-home",
@@ -4425,32 +4085,27 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             omh_home = root / ".omh"
             batch_path = root / "mixed-batch.json"
-            batch_path.write_text(
-                json.dumps(
+            write_json_fixture(batch_path, {
+                "schema_version": "memory_update_batch/v1",
+                "updates": [
                     {
-                        "schema_version": "memory_update_batch/v1",
-                        "updates": [
-                            {
-                                "op": "update",
-                                "item_id": "remembered",
-                                "scope": {"kind": "project", "ref": "default"},
-                                "key": "remembered",
-                                "value": "safe remembered value",
-                                "summary": "Remember this value",
-                            },
-                            {
-                                "op": "update",
-                                "item_id": "deferred",
-                                "scope": {"kind": "project", "ref": "default"},
-                                "key": "deferred",
-                                "value": "safe deferred value",
-                                "summary": "Defer this value",
-                            },
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
+                        "op": "update",
+                        "item_id": "remembered",
+                        "scope": {"kind": "project", "ref": "default"},
+                        "key": "remembered",
+                        "value": "safe remembered value",
+                        "summary": "Remember this value",
+                    },
+                    {
+                        "op": "update",
+                        "item_id": "deferred",
+                        "scope": {"kind": "project", "ref": "default"},
+                        "key": "deferred",
+                        "value": "safe deferred value",
+                        "summary": "Defer this value",
+                    },
+                ],
+            })
             base = ["--omh-home", str(omh_home), "memory"]
 
             staged = self._cli_json(base + ["batch-stage", "--batch", str(batch_path)])
@@ -4459,7 +4114,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 staged["items"][1]["item_id"]: "defer",
             }
             decisions_path = root / "mixed-decisions.json"
-            decisions_path.write_text(json.dumps(decisions), encoding="utf-8")
+            write_json_fixture(decisions_path, decisions)
             self._cli_stdout(base + ["batch-review", staged["batch_id"], "--decisions", str(decisions_path)])
 
             result = self._cli_json(base + ["batch-apply", staged["batch_id"], "--apply"])
@@ -4468,9 +4123,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse((omh_home / "memory" / "scopes").exists())
 
     def test_project_memory_cli_captures_reviews_approves_recalls_and_rejects(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
             # The manual review path is under test; auto-safe is the default.
             pin_review_first(resolve_paths(omh_home, hermes_home))
@@ -4515,8 +4168,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(approved["record"]["schema_version"], "project_memory_record/v2")
 
             recall = self._cli_json(base + ["memory", "recall", "--executor", "codex", "workflow", "docs"])
-            self.assertEqual(recall["schema_version"], "project_memory_recall_pack/v1")
-            self.assertEqual(recall["record_count"], 1)
+            assert_fields(self, recall, schema_version="project_memory_recall_pack/v1", record_count=1)
             self.assertIn("prepared context", recall["claim_boundary"])
 
             stdout = self._cli_stdout(
@@ -4550,9 +4202,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(memory_status["counts"]["approved_records"], 1)
 
     def test_memory_cli_inventory_reactivation_and_lifecycle_reports_are_receipt_bound(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             inventory = self._cli_json(base + ["memory", "inventory"])
@@ -4560,8 +4210,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(inventory["dry_run"])
 
             ledger = self._cli_json(base + ["memory", "inventory", "--write-ledger"])
-            self.assertEqual(ledger["schema_version"], "memory_migration_ledger_write/v1")
-            self.assertEqual(ledger["state"], "completed")
+            assert_fields(self, ledger, schema_version="memory_migration_ledger_write/v1", state="completed")
             self.assertIn("receipt", ledger)
 
             legacy = {
@@ -4577,7 +4226,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             reviews_dir = omh_home / "memory" / "reviews"
             records_dir.mkdir(parents=True, exist_ok=True)
             reviews_dir.mkdir(parents=True, exist_ok=True)
-            (records_dir / "legacy-record.json").write_text(json.dumps(legacy), encoding="utf-8")
+            write_json_fixture(records_dir / "legacy-record.json", legacy)
             review_id = "review-legacy-record"
             review = {
                 "schema_version": "project_memory_review_record/v2",
@@ -4595,7 +4244,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 "policy_version": "governance/v2",
                 "reviewed_at": "2026-07-30T12:00:00Z",
             }
-            (reviews_dir / f"{review_id}.json").write_text(json.dumps(review), encoding="utf-8")
+            write_json_fixture(reviews_dir / f"{review_id}.json", review)
 
             reactivation_report = self._cli_json(
                 base + ["memory", "reactivate", "legacy-record", "--revision", "1", "--review-id", review_id]
@@ -4613,22 +4262,17 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             def write_record(record_id: str, retention: dict[str, object], *, directory: str = "records") -> None:
                 path = omh_home / "memory" / directory / f"{record_id}.json"
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(
-                    json.dumps(
-                        {
-                            "schema_version": "project_memory_record/v2",
-                            "record_id": record_id,
-                            "revision": 1,
-                            "record_type": "fact",
-                            "summary": "Lifecycle fixture summary",
-                            "scope": {"kind": "project", "ref": "default"},
-                            "source_class": "omh_local",
-                            "admission": {"state": "approved_manual"},
-                            "retention": retention,
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                write_json_fixture(path, {
+                    "schema_version": "project_memory_record/v2",
+                    "record_id": record_id,
+                    "revision": 1,
+                    "record_type": "fact",
+                    "summary": "Lifecycle fixture summary",
+                    "scope": {"kind": "project", "ref": "default"},
+                    "source_class": "omh_local",
+                    "admission": {"state": "approved_manual"},
+                    "retention": retention,
+                })
 
             write_record("restore-record", {"class": "standard", "expires_at": "2020-01-01T00:00:00Z"}, directory="archive")
             stdout = self._cli_stdout(base + ["memory", "restore", "restore-record", "--revision", "1"])
@@ -4636,7 +4280,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             operation_path = omh_home / "memory" / "operations" / "memory-restore-restore-record-r1.json"
             operation_path.parent.mkdir(parents=True, exist_ok=True)
             for state in ("failed", "interrupted"):
-                operation_path.write_text(json.dumps({"state": state}), encoding="utf-8")
+                write_json_fixture(operation_path, {"state": state})
                 restored = self._cli_json(base + ["memory", "restore", "restore-record", "--revision", "1", "--apply"])
                 self.assertFalse(restored["applied"])
                 self.assertEqual(restored["reason_code"], f"operation_{state}")
@@ -4682,9 +4326,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_memory_evaluate_parser_routes_and_propagates_seed_and_repetitions(self) -> None:
         """Lightweight parser-level invocation test for memory evaluate routing and propagation."""
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             output_path = root / "result.json"
 
             payload = self._cli_json(
@@ -4702,9 +4344,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     str(output_path),
                 ]
             )
-            self.assertEqual(payload["schema_version"], "omh_memory_evaluation/v1")
-            self.assertEqual(payload["profile"], "small")
-            self.assertEqual(payload["seed"], 1)
+            assert_fields(self, payload, schema_version="omh_memory_evaluation/v1", profile="small", seed=1)
             self.assertEqual(len(payload["repetitions"]), 2)
             self.assertEqual(len(payload["raw_elapsed_ns"]), 2)
             self.assertEqual(len(payload["baseline"]["raw_elapsed_ns"]), 2)
@@ -4739,16 +4379,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             artifact = rhythm["artifact"]
             self.assertEqual(rhythm["schema_version"], "omh_ops_write_result/v1")
-            self.assertEqual(artifact["surface"], "operating-rhythm")
-            self.assertEqual(artifact["kind"], "retro")
-            self.assertEqual(artifact["observation_status"], "prepared")
+            assert_fields(self, artifact, surface="operating-rhythm", kind="retro", observation_status="prepared")
             self.assertTrue(rhythm["boundary"]["prepared_is_not_observed"])
             self.assertTrue((omh_home / "operations" / "index.json").exists())
 
             listing = self._cli_json(base + ["list", "--surface", "operating-rhythm"])
-            self.assertEqual(listing["schema_version"], "omh_ops_list/v1")
-            self.assertEqual(listing["count"], 1)
-            self.assertEqual(listing["index_authority"], "cache_only")
+            assert_fields(self, listing, schema_version="omh_ops_list/v1", count=1, index_authority="cache_only")
 
             stdout = self._cli_stdout(base + ["show", artifact["artifact_id"]])
             self.assertEqual(json.loads(stdout)["artifact"]["title"], "Sprint retro")
@@ -4921,24 +4557,19 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             listing = self._cli_json(base + ["list"])
             self.assertEqual(listing["schema_version"], "omh_ops_list/v1")
             self.assertTrue(listing["summary_only"])
-            self.assertEqual(listing["limit"], 20)
-            self.assertEqual(listing["total_count"], 22)
-            self.assertEqual(listing["count"], 20)
+            assert_fields(self, listing, limit=20, total_count=22, count=20)
             self.assertTrue(listing["truncated"])
             self.assertLessEqual(len(listing["artifacts"][0]["summary"]), 240)
             self.assertNotIn("sections", listing["artifacts"][0])
 
             exported = self._cli_json(base + ["export"])
-            self.assertEqual(exported["limit"], 20)
-            self.assertEqual(exported["total_count"], 22)
-            self.assertEqual(exported["exported_count"], 20)
+            assert_fields(self, exported, limit=20, total_count=22, exported_count=20)
             self.assertTrue(exported["truncated"])
             self.assertEqual(exported["export"]["limit"], 20)
             self.assertEqual(len(exported["export"]["artifacts"]), 20)
 
             all_export = self._cli_json(base + ["export", "--all"])
-            self.assertEqual(all_export["limit"], "all")
-            self.assertEqual(all_export["exported_count"], 22)
+            assert_fields(self, all_export, limit="all", exported_count=22)
             self.assertFalse(all_export["truncated"])
 
     def test_ops_cli_keeps_report_package_independent_and_reliability_observed_evidence_strict(self) -> None:
@@ -4982,8 +4613,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "availability=99.95",
                 ]
             )["artifact"]
-            self.assertEqual(reliability["surface"], "reliability-review")
-            self.assertEqual(reliability["observation_status"], "observed")
+            assert_fields(self, reliability, surface="reliability-review", observation_status="observed")
 
     def test_materials_cli_records_generation_handoff_and_observed_export_boundaries(self) -> None:
         with _temporary_root() as root:
@@ -5032,40 +4662,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("# Sales report package", exported["export"])
             self.assertIn("binary_export", exported["export"])
 
-            status, _, stderr = run_cli(
-                base
-                + [
-                    "plan",
-                    "--kind",
-                    "deck",
-                    "--title",
-                    "Observed deck",
-                    "--target-format",
-                    "pptx",
-                    "--observed",
-                    "--observed-file",
-                    "/tmp/deck.pptx",
-                ]
-            )
+            status, _, stderr = run_cli(base + _deck_observation())
             self.assertEqual(status, 2)
             self.assertIn("observed material export requires at least one observed QA check", stderr)
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "plan",
-                    "--kind",
-                    "deck",
-                    "--title",
-                    "Observed deck",
-                    "--target-format",
-                    "pptx",
-                    "--observed",
-                    "--observed-file",
-                    "/tmp/deck.pptx",
-                    "--qa-observed",
-                    "pptx:render_screenshot:/tmp/deck.png",
-                ]
+                base + _deck_observation("--qa-observed", "pptx:render_screenshot:/tmp/deck.png"),
             )
             self.assertEqual(status, 0, stderr)
             observed = json.loads(stdout)
@@ -5085,18 +4687,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             artifact = root / "card.png"
 
             stdout = self._cli_stdout(
-                base
-                + [
-                    "prompt-card",
-                    "--kind",
+                base + _prompt_card(
                     "pr",
-                    "--headline",
-                    "PR Review Card",
-                    "--language",
-                    "ko",
-                    "--section",
-                    "summary:What changed:Setup output is easier to read.",
-                ],
+                    "--headline", "PR Review Card",
+                    "--language", "ko",
+                    "--section", "summary:What changed:Setup output is easier to read.",
+                ),
                 output_json=False,
             )
             self.assertIn("Visual prompt card prepared.", stdout)
@@ -5110,37 +4706,20 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Choose and set up an image tool before generation.", stdout)
             self.assertIn("GPT image tool", stdout)
             self.assertIn("Setup is capability preparation only", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            self._assert_not_json(stdout)
 
             stdout = self._cli_stdout(
-                legacy_base
-                + [
-                    "prompt-card",
-                    "--kind",
+                legacy_base + _prompt_card(
                     "pr",
-                    "--headline",
-                    "Compatibility Card",
-                    "--section",
-                    "summary:What changed:Alias still prepares the card.",
+                    "--headline", "Compatibility Card",
+                    "--section", "summary:What changed:Alias still prepares the card.",
                     "--json",
-                ],
+                ),
                 output_json=False,
             )
             self.assertEqual(json.loads(stdout)["schema_version"], "visual_prompt_card/v1")
 
-            card = self._cli_json(
-                base
-                + [
-                    "prompt-card",
-                    "--kind",
-                    "meeting",
-                    "--from-file",
-                    __file__,
-                    "--json",
-                ],
-                output_json=False,
-            )
+            card = self._cli_json(base + _prompt_card("meeting", "--from-file", __file__, "--json"), output_json=False)
             self.assertEqual(card["schema_version"], "visual_prompt_card/v1")
             self.assertEqual(card["source_kind"], "meeting")
             self.assertEqual(card["visual_format"], "meeting_recap_card")
@@ -5152,48 +4731,28 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(card["capability_setup"]["required"])
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "prompt-card",
-                    "--kind",
+                base + _prompt_card(
                     "report",
-                    "--aspect-ratio",
-                    "long_scroll",
-                    "--poster-archetype",
-                    "editorial_magazine",
+                    "--aspect-ratio", "long_scroll",
+                    "--poster-archetype", "editorial_magazine",
                     "--brand-mark",
-                    "--section",
-                    "summary:Executive summary:Revenue grew while support cost increased.",
+                    "--section", "summary:Executive summary:Revenue grew while support cost increased.",
                     "--json",
-                ],
+                ),
                 output_json=False,
             )
 
             self.assertEqual(status, 0, stderr)
             report = json.loads(stdout)
-            self.assertEqual(report["source_kind"], "report_summary")
-            self.assertEqual(report["visual_format"], "report_digest_card")
+            assert_fields(self, report, source_kind="report_summary", visual_format="report_digest_card")
             self.assertTrue(report["generation_prompt"].endswith("\nOMH generated"))
-            self.assertEqual(report["poster_archetype"], "editorial_magazine")
-            self.assertEqual(report["aspect_ratio"], "long_scroll")
+            assert_fields(self, report, poster_archetype="editorial_magazine", aspect_ratio="long_scroll")
             self.assertIn("Editorial magazine spread", report["generation_prompt"])
             self.assertIn("long vertical document-style canvas", report["generation_prompt"])
 
             card_id = "20260618T011325Z-github-pr-abc123"
             observation = self._cli_json(
-                base
-                + [
-                    "observe",
-                    "--card-id",
-                    card_id,
-                    "--type",
-                    "generated-image",
-                    "--path",
-                    str(artifact),
-                    "--summary",
-                    "Wrapper reported generated PNG.",
-                    "--json",
-                ],
+                base + _image_observation(card_id, artifact, "Wrapper reported generated PNG.", "--json"),
                 output_json=False,
             )
             self.assertEqual(observation["schema_version"], "visual_observation/v1")
@@ -5202,14 +4761,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue((root / ".omh" / "visual" / "observations" / "index.json").exists())
 
             status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "prompt-card",
-                    "--kind",
-                    "meeting",
-                    "--section",
-                    "summary:Title",
-                ],
+                base + _prompt_card("meeting", "--section", "summary:Title"),
                 output_json=False,
             )
 
@@ -5222,15 +4774,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             digest = "a" * 64
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "prompt-card",
-                    "--kind",
+                base + _prompt_card(
                     "pr",
-                    "--section",
-                    "summary:What changed:Route evidence contract landed.",
+                    "--section", "summary:What changed:Route evidence contract landed.",
                     "--json",
-                ],
+                ),
                 output_json=False,
             )
             self.assertEqual(status, 0, stderr)
@@ -5284,13 +4832,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ]
 
             stdout = self._cli_stdout(receipt_args, output_json=False)
-            self.assertIn("Visual generation receipt recorded.", stdout)
-            self.assertIn("Outcome: succeeded (stage none)", stdout)
-            self.assertIn("model=gpt-image-1 ", stdout)
-            self.assertIn("model=gpt-image-1-mini ", stdout)
-            self.assertIn("quality=unknown", stdout)
-            self.assertIn("- route_mismatch:model", stdout)
-            self.assertIn("- unknown_observed_route:quality", stdout)
+            assert_contains(self, stdout,
+                "Visual generation receipt recorded.", "Outcome: succeeded (stage none)", "model=gpt-image-1 ",
+                "model=gpt-image-1-mini ", "quality=unknown", "- route_mismatch:model",
+                "- unknown_observed_route:quality",
+            )
 
             status, stdout, stderr = run_cli(receipt_args + ["--json"], output_json=False)
             self.assertEqual(status, 0, stderr)
@@ -5307,21 +4853,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "observe",
-                    "--card-id",
-                    card_id,
-                    "--type",
-                    "generated-image",
-                    "--path",
-                    str(root / "card.png"),
-                    "--summary",
-                    "Wrapper reported generated PNG.",
-                    "--receipt-id",
-                    receipt_id,
+                base + _image_observation(
+                    card_id, root / "card.png", "Wrapper reported generated PNG.",
+                    "--receipt-id", receipt_id,
                     "--json",
-                ],
+                ),
                 output_json=False,
             )
             self.assertEqual(status, 0, stderr)
@@ -5342,49 +4878,23 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             # A failed attempt keeps its stage and refuses to become image evidence.
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "receipt",
-                    "--card-id",
-                    card_id,
-                    "--card-digest",
-                    card_digest,
-                    "--action-id",
-                    "act-2",
-                    "--attempt-id",
-                    "att-2",
-                    "--producer",
-                    "hermes-image-connector",
-                    "--outcome",
-                    "failed",
-                    "--failure-stage",
-                    "authorization",
-                    "--operation",
-                    "generate",
-                    "--summary",
-                    "producer reported no authorized path",
-                    "--json",
-                ],
+                base + _failed_image_receipt(
+                    card_id, card_digest,
+                    action="act-2",
+                    attempt="att-2",
+                    stage="authorization",
+                    summary="producer reported no authorized path",
+                ),
                 output_json=False,
             )
             self.assertEqual(status, 0, stderr)
             failed_id = json.loads(stdout)["receipt"]["receipt_id"]
 
             status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "observe",
-                    "--card-id",
-                    card_id,
-                    "--type",
-                    "generated-image",
-                    "--path",
-                    str(root / "card2.png"),
-                    "--summary",
-                    "should not become evidence",
-                    "--receipt-id",
-                    failed_id,
-                ],
+                base + _image_observation(
+                    card_id, root / "card2.png", "should not become evidence",
+                    "--receipt-id", failed_id,
+                ),
                 output_json=False,
             )
             self.assertEqual(status, 2)
@@ -5393,54 +4903,27 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             # A later report retracts the earlier one, so the earlier receipt id
             # can no longer mint image evidence for that attempt.
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "receipt",
-                    "--card-id",
-                    card_id,
-                    "--card-digest",
-                    card_digest,
-                    "--action-id",
-                    "act-1",
-                    "--attempt-id",
-                    "att-1",
-                    "--producer",
-                    "hermes-image-connector",
-                    "--outcome",
-                    "failed",
-                    "--failure-stage",
-                    "validation",
-                    "--operation",
-                    "generate",
-                    "--summary",
-                    "producer retracted the earlier report",
-                    "--json",
-                ],
+                base + _failed_image_receipt(
+                    card_id, card_digest,
+                    action="act-1",
+                    attempt="att-1",
+                    stage="validation",
+                    summary="producer retracted the earlier report",
+                ),
                 output_json=False,
             )
             self.assertEqual(status, 0, stderr)
             self.assertEqual(json.loads(stdout)["receipt"]["supersedes_receipt_ref"], receipt_id)
 
             status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "observe",
-                    "--card-id",
-                    card_id,
-                    "--type",
-                    "generated-image",
-                    "--path",
-                    str(root / "card3.png"),
-                    "--summary",
-                    "retracted attempt",
-                    "--receipt-id",
-                    receipt_id,
-                ],
+                base + _image_observation(
+                    card_id, root / "card3.png", "retracted attempt",
+                    "--receipt-id", receipt_id,
+                ),
                 output_json=False,
             )
             self.assertEqual(status, 2)
-            self.assertIn("names a superseded receipt", stderr)
-            self.assertIn("now reports failed", stderr)
+            assert_contains(self, stderr, "names a superseded receipt", "now reports failed")
 
             status, stdout, stderr = run_cli(
                 base + ["status", "--card-id", card_id, "--card-digest", card_digest],
@@ -5456,21 +4939,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             capture_path = root / "desktop.png"
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
+                base + _checkout_package(
                     "checkout-prepared",
-                    "--target",
-                    "Checkout page",
-                    "--criterion",
-                    "layout:Text fits:No overlap:blocking",
-                    "--risk-level",
-                    "medium",
-                    "--estimated-cost-tier",
-                    "none",
+                    "--criterion", "layout:Text fits:No overlap:blocking",
+                    "--risk-level", "medium",
+                    "--estimated-cost-tier", "none",
                     "--json",
-                ]
+                ),
             )
 
             self.assertEqual(status, 0, stderr)
@@ -5481,21 +4956,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(prepared_capture["attachment_projection"]["delivery_observed"])
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
+                base + _checkout_package(
                     "checkout-qa",
-                    "--target",
-                    "Checkout page",
-                    "--criterion",
-                    "layout:Text fits:No overlap:blocking",
-                    "--risk-level",
-                    "high",
-                    "--estimated-cost-tier",
-                    "low",
+                    "--criterion", "layout:Text fits:No overlap:blocking",
+                    "--risk-level", "high",
+                    "--estimated-cost-tier", "low",
                     "--json",
-                ]
+                ),
             )
 
             self.assertEqual(status, 0, stderr)
@@ -5559,8 +5026,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             verdict = json.loads(stdout)
             self.assertEqual(verdict["status"], "verdict_recorded")
             self.assertEqual(verdict["created_at"], prepared["created_at"])
-            self.assertEqual(verdict["updated_at"], "2026-07-07T00:00:45Z")
-            self.assertEqual(verdict["verdict"], "hold")
+            assert_fields(self, verdict, updated_at="2026-07-07T00:00:45Z", verdict="hold")
             self.assertEqual(verdict["criteria_results"][0]["status"], "hold")
             self.assertEqual(verdict["routing"]["route"], "request_operator_review")
             self.assertIn("multimodal_model_called_by_omh", verdict["does_not_prove"])
@@ -5644,9 +5110,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         message = "I want to safely add a feature to this repo"
         recommendations = self._cli_json(["recommend", message, "--limit", "2"])["recommendations"]
         top = recommendations[0]
-        self.assertEqual(top["skill"], "ralplan")
-        self.assertEqual(top["confidence"], "high")
-        self.assertEqual(top["next_action"], "present_plan")
+        assert_fields(self, top, skill="ralplan", confidence="high", next_action="present_plan")
         self.assertIn("not execution evidence", top["evidence_boundary"])
         self.assertIn("Accept plan", top["wrapper_guidance"])
 
@@ -5659,8 +5123,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_recommend_failure_signal_audit_beats_feedback_guard(self) -> None:
         recommendations = self._cli_json(["recommend", "실패 신호 감사 해줘", "--limit", "3"])["recommendations"]
         top = recommendations[0]
-        self.assertEqual(top["skill"], "failure-signal-audit")
-        self.assertEqual(top["next_action"], "prepare_failure_signal_audit")
+        assert_fields(self, top, skill="failure-signal-audit", next_action="prepare_failure_signal_audit")
         self.assertIn("direct:failure_signal_audit", top["matched"])
         self.assertNotEqual(top["skill"], "feedback-triage")
 
@@ -5674,8 +5137,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ]
         )["recommendations"]
         top = recommendations[0]
-        self.assertEqual(top["skill"], "accessibility-audit")
-        self.assertEqual(top["next_action"], "prepare_accessibility_audit")
+        assert_fields(self, top, skill="accessibility-audit", next_action="prepare_accessibility_audit")
         self.assertIn("direct:accessibility_audit", top["matched"])
         self.assertNotEqual(top["skill"], "frontend")
 
@@ -6229,8 +5691,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_recommend_direct_loop_routes_to_goal_loop_policy(self) -> None:
         top = self._cli_json(["recommend", "./loop", "build", "a", "10k", "star", "open", "source", "project", "--limit", "2"])["recommendations"][0]
-        self.assertEqual(top["skill"], "loop")
-        self.assertEqual(top["next_action"], "assess_loopability")
+        assert_fields(self, top, skill="loop", next_action="assess_loopability")
         self.assertIn("not implementation", top["evidence_boundary"])
         self.assertIn("assess whether", top["wrapper_guidance"].lower())
 
@@ -6247,8 +5708,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for message in cases:
             with self.subTest(message=message):
                 top = self._cli_json(["recommend", message, "--limit", "2"])["recommendations"][0]
-                self.assertEqual(top["skill"], "ultrawork")
-                self.assertEqual(top["next_action"], "prepare_coding_runtime_handoff")
+                assert_fields(self, top, skill="ultrawork", next_action="prepare_coding_runtime_handoff")
                 self.assertIn("prepared coding runtime handoff", top["evidence_boundary"])
 
     def test_recommend_build_failure_triage_beats_verification_gate(self) -> None:
@@ -6256,8 +5716,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         recommendations = self._cli_json(["recommend", message, "--limit", "3", "--json"])["recommendations"]
         top = recommendations[0]
-        self.assertEqual(top["skill"], "build-failure-triage")
-        self.assertEqual(top["next_action"], "prepare_build_failure_triage")
+        assert_fields(self, top, skill="build-failure-triage", next_action="prepare_build_failure_triage")
         self.assertIn("direct:build_failure_triage", top["matched"])
         self.assertIn("failure_log_digest/v1", top["wrapper_guidance"])
         self.assertIn("command rerun", top["evidence_boundary"])
@@ -6274,8 +5733,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             with self.subTest(message=message):
                 recommendations = self._cli_json(["recommend", message, "--limit", "3", "--json"])["recommendations"]
                 top = recommendations[0]
-                self.assertEqual(top["skill"], "verification-gate")
-                self.assertEqual(top["next_action"], "prepare_verification_gate")
+                assert_fields(self, top, skill="verification-gate", next_action="prepare_verification_gate")
                 self.assertIn("observed_check_results/v1", top["wrapper_guidance"])
                 self.assertIn("direct:fixed_or_pass_verification", top["matched"])
                 self.assertNotIn("build-failure-triage", {item["skill"] for item in recommendations})
@@ -6322,10 +5780,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     for item in recommendation["matched"]
                 }
                 self.assertFalse(any(item.endswith(":safe_feature") for item in matched))
-                self.assertNotIn("metadata:safe", matched)
-                self.assertNotIn("metadata:safely", matched)
-                self.assertNotIn("trigger:safe", matched)
-                self.assertNotIn("trigger:safely", matched)
+                assert_excludes(self, matched, "metadata:safe", "metadata:safely", "trigger:safe", "trigger:safely")
 
     def test_unsupported_multilingual_text_keeps_fallback_boundary(self) -> None:
         cases = (
@@ -6370,24 +5825,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         payload = self._cli_json(["playbook", "list"])
         self.assertEqual(payload["schema_version"], "playbook_catalog/v1")
         playbooks = {playbook["id"]: playbook for playbook in payload["playbooks"]}
-        self.assertIn("request-to-handoff", playbooks)
-        self.assertIn("safe-feature-change", playbooks)
-        self.assertIn("source-backed-research", playbooks)
-        self.assertIn("research-department", playbooks)
-        self.assertIn("research-to-strategy-brief", playbooks)
-        self.assertIn("meeting-prep-to-record", playbooks)
-        self.assertIn("feedback-triage", playbooks)
-        self.assertIn("weekly-ops-review", playbooks)
-        self.assertIn("scheduled-ops-blueprint", playbooks)
-        self.assertIn("operating-rhythm-history", playbooks)
-        self.assertIn("report-package", playbooks)
-        self.assertIn("materials-processing", playbooks)
-        self.assertIn("reliability-incident-review", playbooks)
-        self.assertIn("market-scan-to-strategy", playbooks)
-        self.assertIn("local-pipeline-buildout", playbooks)
-        self.assertIn("idea-to-deploy", playbooks)
-        self.assertIn("cto-loop", playbooks)
-        self.assertIn("deploy-and-monitor", playbooks)
+        assert_contains(self, playbooks,
+            "request-to-handoff", "safe-feature-change", "source-backed-research", "research-department",
+            "research-to-strategy-brief", "meeting-prep-to-record", "feedback-triage", "weekly-ops-review",
+            "scheduled-ops-blueprint", "operating-rhythm-history", "report-package", "materials-processing",
+            "reliability-incident-review", "market-scan-to-strategy", "local-pipeline-buildout", "idea-to-deploy",
+            "cto-loop", "deploy-and-monitor",
+        )
         self.assertIn("handoff_or_retain", playbooks["request-to-handoff"]["pipeline"])
         self.assertIn("status_card", playbooks["request-to-handoff"]["pipeline"])
         self.assertIn("deploy_monitor_status", playbooks["idea-to-deploy"]["pipeline"])
@@ -6439,15 +5883,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_playbook_recommend_routes_feature_and_research_situations(self) -> None:
         feature = self._cli_json(["playbook", "recommend", "I", "want", "to", "safely", "add", "a", "feature", "to", "this", "repo"])["recommendations"][0]
-        self.assertEqual(feature["id"], "request-to-handoff")
-        self.assertEqual(feature["confidence"], "high")
+        assert_fields(self, feature, id="request-to-handoff", confidence="high")
         self.assertIn("executor_dispatch", feature["not_evidence_until_observed"])
         self.assertEqual(feature["next_action"], "route_request")
         self.assertIn("not plan acceptance", feature["evidence_boundary"])
 
         research = self._cli_json(["playbook", "recommend", "research", "latest", "official", "sources"])["recommendations"][0]
-        self.assertEqual(research["id"], "source-backed-research")
-        self.assertEqual(research["delegated_to_executor"], [])
+        assert_fields(self, research, id="source-backed-research", delegated_to_executor=[])
         self.assertIn("source selection", " ".join(research["retained_by_hermes"]))
 
         research_department = self._cli_json(
@@ -6569,9 +6011,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for message in cases:
             with self.subTest(message=message):
                 top = self._cli_json(["playbook", "recommend", message, "--limit", "3"])["recommendations"][0]
-                self.assertEqual(top["id"], "img-summary")
-                self.assertEqual(top["confidence"], "high")
-                self.assertEqual(top["next_action"], "scope_visual_source")
+                assert_fields(self, top, id="img-summary", confidence="high", next_action="scope_visual_source")
                 self.assertIn("not generated image", top["evidence_boundary"])
 
     def test_playbook_recommend_routes_app_operation_loops(self) -> None:
@@ -6605,9 +6045,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertNotEqual(top["confidence"], "low")
 
     def test_chat_route_dispatches_plain_chat_message(self) -> None:
-        route = self._cli_json(["chat", "route", "--source", "discord", "risky", "refactor"])["route"]
-        self.assertEqual(route["action"], "dispatch")
-        self.assertEqual(route["selected_skill"], "ralplan")
+        route = self._cli_json(_discord_chat("route", "risky", "refactor"))["route"]
+        assert_fields(self, route, action="dispatch", selected_skill="ralplan")
         self.assertIn("guard:risky_refactor_before_cleanup", route["recommendations"][0]["matched"])
         self.assertIn("routing_prompt_template", route)
         self.assertIn("{message}", route["routing_prompt_template"])
@@ -6615,38 +6054,29 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_route_summary_renders_operator_readable_route(self) -> None:
         message = "I want to safely add a feature to this repo"
-        stdout = self._cli_stdout(["chat", "route", "--source", "discord", "--summary", message], output_json=False)
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
-        self.assertIn("OMH chat route", stdout)
-        self.assertIn("Source: discord", stdout)
-        self.assertIn("Workflow: ulw-plan", stdout)
-        self.assertIn("Harness: planning", stdout)
-        self.assertIn("Action: routing to a workflow", stdout)
-        self.assertIn("Next action: preparing a reviewed plan", stdout)
-        self.assertNotIn("(`dispatch`)", stdout)
-        self.assertNotIn("(`present_plan`)", stdout)
-        self.assertIn("Confidence: high (score 32)", stdout)
-        self.assertIn("Why:", stdout)
-        self.assertIn("Matched safe feature-change language", stdout)
-        self.assertIn("Reply:", stdout)
-        self.assertIn("I will use `ulw-plan` first and start by preparing a reviewed plan.", stdout)
-        self.assertIn("Action hint:", stdout)
-        self.assertIn("Route to `ulw-plan` and start by preparing a reviewed plan", stdout)
-        self.assertIn("Top recommendations:", stdout)
-        self.assertIn("- ulw-plan: preparing a reviewed plan (high, score 32)", stdout)
-        self.assertIn("Route plan:", stdout)
-        self.assertIn("- 1. triage: feedback-triage - not run", stdout)
+        stdout = self._cli_stdout(_discord_chat("route", "--summary", message), output_json=False)
+        self._assert_not_json(stdout)
+        assert_contains(self, stdout,
+            "OMH chat route", "Source: discord", "Workflow: ulw-plan", "Harness: planning",
+            "Action: routing to a workflow", "Next action: preparing a reviewed plan",
+        )
+        assert_excludes(self, stdout, "(`dispatch`)", "(`present_plan`)")
+        assert_contains(self, stdout,
+            "Confidence: high (score 32)", "Why:", "Matched safe feature-change language", "Reply:",
+            "I will use `ulw-plan` first and start by preparing a reviewed plan.", "Action hint:",
+            "Route to `ulw-plan` and start by preparing a reviewed plan", "Top recommendations:",
+            "- ulw-plan: preparing a reviewed plan (high, score 32)", "Route plan:",
+            "- 1. triage: feedback-triage - not run",
+        )
         # Positive twin for the negative pin below: the raw token must be gone
         # AND a readable label must have taken its place, or a renderer that
         # dropped the status entirely would pass both.
-        self.assertNotIn("prepared_not_observed", stdout)
-        self.assertNotIn("(`prepared_not_observed`)", stdout)
+        assert_excludes(self, stdout, "prepared_not_observed", "(`prepared_not_observed`)")
         self.assertIn("Boundary:", stdout)
         self.assertIn("A recommendation or draft plan is not execution evidence.", stdout)
         self.assertIn("Use --json for the full machine-readable route payload.", stdout)
 
-        route = self._cli_json(["chat", "route", "--source", "discord", "--json", message], output_json=False)["route"]
+        route = self._cli_json(_discord_chat("route", "--json", message), output_json=False)["route"]
         self.assertEqual(route["selected_skill"], "ralplan")
         self.assertEqual(route["route_explanation"]["next_action"], "present_plan")
         self.assertEqual(route["route_explanation"]["next_action_label"], "preparing a reviewed plan")
@@ -6655,15 +6085,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_route_defaults_to_operator_summary_for_terminal_users(self) -> None:
         message = "I want to safely add a feature to this repo"
-        stdout = self._cli_stdout(["chat", "route", "--source", "discord", message], output_json=False)
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
+        stdout = self._cli_stdout(_discord_chat("route", message), output_json=False)
+        self._assert_not_json(stdout)
         self.assertIn("OMH chat route", stdout)
         self.assertIn("Workflow: ulw-plan", stdout)
         self.assertIn("Next action: preparing a reviewed plan", stdout)
         self.assertIn("Use --json for the full machine-readable route payload.", stdout)
 
-        stdout = self._cli_stdout(["chat", "route", "--source", "discord", message])
+        stdout = self._cli_stdout(_discord_chat("route", message))
         self.assertEqual(json.loads(stdout)["route"]["selected_skill"], "ralplan")
 
     def test_chat_route_summary_shows_recorded_runtime_metadata_only(self) -> None:
@@ -6673,12 +6102,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 base + ["chat", "route", "--source", "discord", "--record", "--summary", "payment failures keep coming up"],
                 output_json=False,
             )
-            self.assertIn("Workflow: feedback-triage", stdout)
-            self.assertIn("Next action: triaging the feedback signal", stdout)
+            assert_contains(self, stdout, "Workflow: feedback-triage", "Next action: triaging the feedback signal")
             self.assertNotIn("(`triage_feedback`)", stdout)
-            self.assertIn("Runtime record:", stdout)
-            self.assertIn("run_id: ", stdout)
-            self.assertIn("status: recorded metadata only", stdout)
+            assert_contains(self, stdout, "Runtime record:", "run_id: ", "status: recorded metadata only")
 
     def test_chat_route_rejects_conflicting_output_modes(self) -> None:
         status, stdout, stderr = run_cli(
@@ -6708,7 +6134,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                route = self._cli_json(["chat", "route", "--source", "discord", message])["route"]
+                route = self._cli_json(_discord_chat("route", message))["route"]
                 self.assertEqual(route["action"], "dispatch")
                 self.assertEqual(route["selected_skill"], "img-summary")
                 self.assertEqual(route["selected_harness"], "img-summary")
@@ -6726,7 +6152,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message in cases:
             with self.subTest(message=message):
-                route = self._cli_json(["chat", "route", "--source", "discord", message])["route"]
+                route = self._cli_json(_discord_chat("route", message))["route"]
                 self.assertNotEqual(route["selected_skill"], "img-summary")
                 self.assertNotEqual(route["recommendations"][0]["skill"], "img-summary")
 
@@ -6741,7 +6167,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, selected_skill, next_action in cases:
             with self.subTest(message=message):
-                route = self._cli_json(["chat", "route", "--source", "discord", message])["route"]
+                route = self._cli_json(_discord_chat("route", message))["route"]
                 self.assertEqual(route["action"], "dispatch")
                 self.assertEqual(route["selected_skill"], selected_skill)
                 self.assertEqual(route["recommendations"][0]["skill"], selected_skill)
@@ -6750,7 +6176,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_route_hint_exposes_wrapper_card_without_recording_route(self) -> None:
         message = "make an image explaining the cron feature"
-        payload = self._cli_json(["chat", "route-hint", "--source", "discord", message])
+        payload = self._cli_json(_discord_chat("route-hint", message))
         self.assertEqual(payload["schema_version"], "chat_route_hint/v1")
         self.assertEqual(payload["route_hint"]["schema_version"], "omh_route_hint/v1")
         self.assertEqual(payload["route_hint"]["primary_workflow"], "img-summary")
@@ -6762,48 +6188,36 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotIn("generic_tool_checkpoint", payload["chat_response"]["state"])
         self.assertIn("prep/status/learning", payload["chat_response"]["messenger_rendering"]["checkpoint_text"])
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
-        self.assertIn("open_workflow", actions)
-        self.assertIn("route_for_me", actions)
-        self.assertIn("open_picker", actions)
+        assert_contains(self, actions, "open_workflow", "route_for_me", "open_picker")
         self.assertTrue(payload["wrapper_contract"]["safe_to_render_without_shell_approval"])
         self.assertTrue(payload["wrapper_contract"]["does_not_require_plugin_load"])
         self.assertNotIn(message, json.dumps(payload))
 
     def test_chat_route_hint_summary_renders_operator_readable_hint(self) -> None:
         message = "make an image explaining the cron feature"
-        stdout = self._cli_stdout(["chat", "route-hint", "--source", "discord", "--summary", message], output_json=False)
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
-        self.assertIn("OMH route hint", stdout)
-        self.assertIn("Source: discord", stdout)
-        self.assertIn("Status: hinted", stdout)
-        self.assertIn("Workflow: img-summary", stdout)
-        self.assertIn("Next action: preparing an image prompt card", stdout)
-        self.assertNotIn("(`prepare_visual_prompt_card`)", stdout)
-        self.assertIn("Hints: 2", stdout)
-        self.assertIn("Matched cues: image", stdout)
-        self.assertIn("Adjacent workflows: materials-package, report-package, research-department", stdout)
-        self.assertIn("[omh] omh-image-cards looks relevant.", stdout)
-        self.assertIn("Hint details:", stdout)
-        self.assertIn("- img-summary: preparing an image prompt card (materials_and_visuals)", stdout)
-        self.assertIn("  matched: image", stdout)
-        self.assertIn(
-            "- automation-blueprint: preparing a scheduled-ops blueprint (automation_and_status)",
-            stdout,
+        stdout = self._cli_stdout(_discord_chat("route-hint", "--summary", message), output_json=False)
+        self._assert_not_json(stdout)
+        assert_contains(self, stdout,
+            "OMH route hint", "Source: discord", "Status: hinted", "Workflow: img-summary",
+            "Next action: preparing an image prompt card",
         )
-        self.assertIn("  matched: cron", stdout)
-        self.assertIn("Actions:", stdout)
-        self.assertIn("- Open omh-image-cards - enabled", stdout)
+        self.assertNotIn("(`prepare_visual_prompt_card`)", stdout)
+        assert_contains(self, stdout,
+            "Hints: 2", "Matched cues: image",
+            "Adjacent workflows: materials-package, report-package, research-department",
+            "[omh] omh-image-cards looks relevant.", "Hint details:",
+            "- img-summary: preparing an image prompt card (materials_and_visuals)", "  matched: image",
+            "- automation-blueprint: preparing a scheduled-ops blueprint (automation_and_status)",
+            "  matched: cron", "Actions:", "- Open omh-image-cards - enabled",
+        )
         self.assertNotIn("(`open_workflow`)", stdout)
-        self.assertIn("Checkpoint:", stdout)
-        self.assertIn("Before generic tools, check OMH prep/status/learning", stdout)
-        self.assertIn("Not evidence yet:", stdout)
-        self.assertIn("- image generation", stdout)
-        self.assertIn("Boundary:", stdout)
-        self.assertIn("not workflow execution", stdout)
-        self.assertIn("Use --json for the full machine-readable route hint payload.", stdout)
+        assert_contains(self, stdout,
+            "Checkpoint:", "Before generic tools, check OMH prep/status/learning", "Not evidence yet:",
+            "- image generation", "Boundary:", "not workflow execution",
+            "Use --json for the full machine-readable route hint payload.",
+        )
 
-        payload = self._cli_json(["chat", "route-hint", "--source", "discord", "--json", message], output_json=False)
+        payload = self._cli_json(_discord_chat("route-hint", "--json", message), output_json=False)
         self.assertEqual(payload["schema_version"], "chat_route_hint/v1")
         self.assertEqual(payload["route_hint"]["primary_workflow"], "img-summary")
         self.assertEqual(payload["route_hint"]["primary_next_action"], "prepare_visual_prompt_card")
@@ -6815,14 +6229,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_route_hint_defaults_to_operator_summary_for_terminal_users(self) -> None:
         message = "what OMH workflows are available?"
-        stdout = self._cli_stdout(["chat", "route-hint", "--source", "discord", message], output_json=False)
+        stdout = self._cli_stdout(_discord_chat("route-hint", message), output_json=False)
         self.assertIn("OMH route hint", stdout)
         self.assertIn("Workflow: oh-my-hermes", stdout)
         self.assertIn("Next action: opening the workflow picker", stdout)
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
+        self._assert_not_json(stdout)
 
-        payload = self._cli_json(["chat", "route-hint", "--source", "discord", message])
+        payload = self._cli_json(_discord_chat("route-hint", message))
         self.assertEqual(payload["schema_version"], "chat_route_hint/v1")
         self.assertEqual(payload["route_hint"]["primary_workflow"], "oh-my-hermes")
 
@@ -6837,22 +6250,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("- ulw-loop: choosing the loop permission profile (intent_to_plan)", stdout)
         self.assertNotIn("(`assess_loopability`)", stdout)
 
-        stdout = self._cli_stdout(
-            ["chat", "route-hint", "--source", "discord", "--summary", "open the OMH picker"],
-            output_json=False,
+        stdout = self._cli_stdout(_discord_chat("route-hint", "--summary", "open the OMH picker"), output_json=False)
+        assert_contains(self, stdout,
+            "Status: hinted", "Workflow: oh-my-hermes", "Next action: opening the workflow picker",
+            "- oh-my-hermes: opening the workflow picker (intent_to_plan)", "- Open omh - enabled",
         )
-        self.assertIn("Status: hinted", stdout)
-        self.assertIn("Workflow: oh-my-hermes", stdout)
-        self.assertIn("Next action: opening the workflow picker", stdout)
-        self.assertIn("- oh-my-hermes: opening the workflow picker (intent_to_plan)", stdout)
-        self.assertIn("- Open omh - enabled", stdout)
         self.assertEqual(stdout.count("- Open omh - enabled"), 1)
         self.assertNotIn("(`choose_skill`)", stdout)
 
-        payload = self._cli_json(
-            ["chat", "route-hint", "--source", "discord", "--json", "open the OMH picker"],
-            output_json=False,
-        )
+        payload = self._cli_json(_discord_chat("route-hint", "--json", "open the OMH picker"), output_json=False)
         self.assertEqual(payload["chat_response"]["actions"][0]["submit_text"], "./omh")
         self.assertEqual(
             payload["wrapper_contract"]["next_backend_commands"][0]["command"],
@@ -6867,13 +6273,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ["chat", "route-hint", "--source", "discord", "--summary", "what OMH workflows are available?"],
             output_json=False,
         )
-        self.assertIn("Status: hinted", stdout)
-        self.assertIn("Workflow: oh-my-hermes", stdout)
-        self.assertIn("Next action: opening the workflow picker", stdout)
-        self.assertIn("[omh] workflow picker is ready.", stdout)
-        self.assertIn("instead of asking for shell approval", stdout)
-        self.assertIn("matched: catalog_question", stdout)
-        self.assertIn("- Open omh - enabled", stdout)
+        assert_contains(self, stdout,
+            "Status: hinted", "Workflow: oh-my-hermes", "Next action: opening the workflow picker",
+            "[omh] workflow picker is ready.", "instead of asking for shell approval", "matched: catalog_question",
+            "- Open omh - enabled",
+        )
         self.assertEqual(stdout.count("- Open omh - enabled"), 1)
 
         payload = self._cli_json(
@@ -6894,11 +6298,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_route_hint_summary_renders_no_hint_without_unknown_workflow(self) -> None:
         stdout = self._cli_stdout(["chat", "route-hint", "--source", "slack", "--summary", "zzzzzz"], output_json=False)
-        self.assertIn("OMH route hint", stdout)
-        self.assertIn("Source: slack", stdout)
-        self.assertIn("Status: no_hint", stdout)
-        self.assertIn("Workflow: none", stdout)
-        self.assertIn("Next action: opening the picker or asking one clarification", stdout)
+        assert_contains(self, stdout,
+            "OMH route hint", "Source: slack", "Status: no_hint", "Workflow: none",
+            "Next action: opening the picker or asking one clarification",
+        )
         self.assertNotIn("(`open_picker_or_clarify`)", stdout)
         self.assertIn("Hints: 0", stdout)
         self.assertNotIn("Workflow: unknown", stdout)
@@ -6907,9 +6310,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("- Clarify - enabled", stdout)
 
     def test_chat_route_hint_can_emit_manual_prompt_context(self) -> None:
-        payload = self._cli_json(
-            ["chat", "route-hint", "--source", "discord", "--prompt-context", "missed route: OMH was not used"]
-        )
+        payload = self._cli_json(_discord_chat("route-hint", "--prompt-context", "missed route: OMH was not used"))
         self.assertEqual(payload["route_hint"]["primary_workflow"], "workflow-learning")
         self.assertIn("[OMH Route Hint]", payload["prompt_context"])
         self.assertIn("selected=workflow-learning", payload["prompt_context"])
@@ -6919,10 +6320,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ["chat", "route-hint", "--source", "discord", "--summary", "--prompt-context", "missed route: OMH was not used"],
             output_json=False,
         )
-        self.assertIn("Workflow: workflow-learning", stdout)
-        self.assertIn(
-            "Next action: recording a missed-route improvement candidate",
-            stdout,
+        assert_contains(self, stdout,
+            "Workflow: workflow-learning", "Next action: recording a missed-route improvement candidate",
         )
         self.assertNotIn("(`record_missed_route`)", stdout)
         self.assertIn("Prompt context: included", stdout)
@@ -6938,10 +6337,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("--summary and --json cannot be used together", stderr)
 
     def test_chat_route_file_lookup_does_not_emit_workflow_clarification(self) -> None:
-        route = self._cli_json(["chat", "route", "--source", "discord", "README", "파일", "찾아줘"])["route"]
-        self.assertEqual(route["action"], "fallback")
-        self.assertEqual(route["selected_skill"], "oh-my-hermes")
-        self.assertEqual(route["confidence"], "low")
+        route = self._cli_json(_discord_chat("route", "README", "파일", "찾아줘"))["route"]
+        assert_fields(self, route, action="fallback", selected_skill="oh-my-hermes", confidence="low")
         self.assertIn("File or text lookup", route["reason"])
         self.assertIn("file or text lookup", route["clarification"])
         self.assertIn("file or text lookup", route["routing_instruction"])
@@ -6958,7 +6355,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotIn("workflow_route_plan", route)
 
     def test_chat_interact_file_lookup_fallback_uses_lookup_card(self) -> None:
-        payload = self._cli_json(["chat", "interact", "--source", "discord", "README", "파일", "찾아줘"])
+        payload = self._cli_json(_discord_chat("interact", "README", "파일", "찾아줘"))
         self.assertEqual(payload["mode"], "clarify")
         self.assertEqual(payload["route"]["action"], "fallback")
         self.assertEqual(payload["next_action"], "answer_file_lookup")
@@ -6976,14 +6373,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_chat_route_and_interact_guard_short_omh_maintenance_command(self) -> None:
         for command in ("update", "uninstall"):
             with self.subTest(command=command):
-                route = self._cli_json(["chat", "route", "--source", "discord", f"omh {command}"])["route"]
+                route = self._cli_json(_discord_chat("route", f"omh {command}"))["route"]
                 self.assertEqual(route["selected_skill"], "oh-my-hermes")
                 self.assertEqual(route["task_card"]["task_type"], "omh_cli_maintenance")
                 self.assertEqual(route["task_card"]["route_level"], "operator_maintenance_command")
                 self.assertEqual(route["task_card"]["recommended_next_action"], f"run_omh_{command}")
                 self.assertIn("avoid_repo_mutation", route["task_card"]["operation_primitives"])
 
-                payload = self._cli_json(["chat", "interact", "--source", "discord", f"omh {command}"])
+                payload = self._cli_json(_discord_chat("interact", f"omh {command}"))
                 self.assertEqual(payload["next_action"], f"run_omh_{command}")
                 self.assertEqual(payload["chat_response"]["kind"], "task_card")
                 self.assertIn(f"maintenance {command} path", payload["chat_response"]["body"])
@@ -6992,9 +6389,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_interact_safe_feature_presents_plan_and_disabled_handoff(self) -> None:
         message = "I want to safely add a feature to this repo"
-        payload = self._cli_json(["chat", "interact", "--source", "discord", message])
-        self.assertEqual(payload["mode"], "plan")
-        self.assertEqual(payload["next_action"], "present_plan")
+        payload = self._cli_json(_discord_chat("interact", message))
+        assert_fields(self, payload, mode="plan", next_action="present_plan")
         self.assertEqual(payload["route"]["selected_skill"], "ralplan")
         self.assertEqual(payload["plan"]["plan"]["recommended_workflow"], "ralplan")
         self.assertEqual(payload["plan"]["plan"]["planning_mode"], "review-gated")
@@ -7008,8 +6404,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("not execution evidence", response["claim_boundary"])
         explanation = response["state"]["workflow_explanation"]
         self.assertIn("safe feature-change language", explanation["why_this_workflow"])
-        self.assertEqual(explanation["next_action"], "accept_or_revise_plan")
-        self.assertEqual(explanation["route_next_action"], "present_plan")
+        assert_fields(self, explanation, next_action="accept_or_revise_plan", route_next_action="present_plan")
         self.assertIn("preparing a reviewed plan", explanation["route_recommended_reply"])
         self.assertIn("accept or revise plan", explanation["recommended_reply"])
         actions = {action["id"]: action for action in response["actions"]}
@@ -7021,9 +6416,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_interact_summary_renders_operator_readable_plan(self) -> None:
         message = "I want to safely add a feature to this repo"
-        stdout = self._cli_stdout(["chat", "interact", "--source", "discord", "--summary", message], output_json=False)
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
+        stdout = self._cli_stdout(_discord_chat("interact", "--summary", message), output_json=False)
+        self._assert_not_json(stdout)
         self.assertIn("OMH chat interaction", stdout)
         self.assertIn("Source: discord", stdout)
         self.assertIn("Workflow: ulw-plan", stdout)
@@ -7033,27 +6427,25 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("Actions:", stdout)
         self.assertIn("- Accept plan - enabled", stdout)
         self.assertIn("- Prepare handoff - disabled", stdout)
-        self.assertNotIn("(`accept_plan`)", stdout)
-        self.assertNotIn("(`prepare_handoff`)", stdout)
+        assert_excludes(self, stdout, "(`accept_plan`)", "(`prepare_handoff`)")
         self.assertIn("Boundary:", stdout)
         self.assertIn("A draft plan is not execution evidence.", stdout)
         self.assertIn("Use --json for the full machine-readable payload.", stdout)
 
-        payload = self._cli_json(["chat", "interact", "--source", "discord", "--json", message], output_json=False)
+        payload = self._cli_json(_discord_chat("interact", "--json", message), output_json=False)
         self.assertEqual(payload["schema_version"], "chat_interaction/v1")
         self.assertEqual(payload["route"]["selected_skill"], "ralplan")
 
     def test_chat_interact_defaults_to_operator_summary_for_terminal_users(self) -> None:
         message = "I want to safely add a feature to this repo"
-        stdout = self._cli_stdout(["chat", "interact", "--source", "discord", message], output_json=False)
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
+        stdout = self._cli_stdout(_discord_chat("interact", message), output_json=False)
+        self._assert_not_json(stdout)
         self.assertIn("OMH chat interaction", stdout)
         self.assertIn("Workflow: ulw-plan", stdout)
         self.assertIn("Next action: preparing a reviewed plan", stdout)
         self.assertIn("Use --json for the full machine-readable payload.", stdout)
 
-        payload = self._cli_json(["chat", "interact", "--source", "discord", message])
+        payload = self._cli_json(_discord_chat("interact", message))
         self.assertEqual(payload["schema_version"], "chat_interaction/v1")
         self.assertEqual(payload["route"]["selected_skill"], "ralplan")
 
@@ -7062,27 +6454,19 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ["chat", "interact", "--source", "discord", "--summary", "make an image explaining the cron feature"],
             output_json=False,
         )
-        self.assertIn("Workflow: img-summary", stdout)
-        self.assertIn("Actions:", stdout)
-        self.assertIn("- Show card - enabled", stdout)
-        self.assertIn("- Choose image tool - enabled", stdout)
-        self.assertIn("- Record delivery - enabled", stdout)
-        self.assertIn("- Show visual status - enabled", stdout)
+        assert_contains(self, stdout,
+            "Workflow: img-summary", "Actions:", "- Show card - enabled", "- Choose image tool - enabled",
+            "- Record delivery - enabled", "- Show visual status - enabled",
+        )
         self.assertNotIn("(`show_visual_prompt_card`)", stdout)
         self.assertNotIn("(`choose_image_generator`)", stdout)
         self.assertNotIn("more action(s) in --json", stdout)
-        self.assertIn("Not evidence yet:", stdout)
-        self.assertIn("- image generation", stdout)
+        assert_contains(self, stdout, "Not evidence yet:", "- image generation")
 
-        stdout = self._cli_stdout(
-            ["chat", "interact", "--source", "discord", "--summary", "이미지로 크론 기능 설명해줘"],
-            output_json=False,
-        )
-        self.assertIn("Workflow: img-summary", stdout)
-        self.assertIn("Next action: preparing an image prompt card", stdout)
+        stdout = self._cli_stdout(_discord_chat("interact", "--summary", "이미지로 크론 기능 설명해줘"), output_json=False)
+        assert_contains(self, stdout, "Workflow: img-summary", "Next action: preparing an image prompt card")
         self.assertNotIn("(`prepare_visual_prompt_card`)", stdout)
-        self.assertIn("- Choose image tool - enabled", stdout)
-        self.assertIn("- Record delivery - enabled", stdout)
+        assert_contains(self, stdout, "- Choose image tool - enabled", "- Record delivery - enabled")
         self.assertNotIn("more action(s) in --json", stdout)
 
     def test_chat_interact_summary_renders_catalog_picker_without_shell_json(self) -> None:
@@ -7092,10 +6476,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "show me the OMH commands",
         ):
             with self.subTest(message=message):
-                stdout = self._cli_stdout(
-                    ["chat", "interact", "--source", "discord", "--summary", message],
-                    output_json=False,
-                )
+                stdout = self._cli_stdout(_discord_chat("interact", "--summary", message), output_json=False)
                 self.assertIn("OMH chat interaction", stdout)
                 self.assertIn("Workflow: oh-my-hermes", stdout)
                 self.assertIn("Next action: opening the workflow picker", stdout)
@@ -7210,7 +6591,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = _home_args(root / ".omh")
             for message, selected_skill, response_kind, next_action in cases:
                 with self.subTest(message=message):
-                    payload = self._cli_json(base + ["chat", "interact", "--source", "discord", message])
+                    payload = self._cli_json(base + _discord_chat("interact", message))
                     self.assertEqual(payload["route"]["action"], "dispatch")
                     self.assertEqual(payload["route"]["selected_skill"], selected_skill)
                     self.assertEqual(payload["chat_response"]["kind"], response_kind)
@@ -7221,9 +6602,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_chat_interact_direct_picker_aliases(self) -> None:
         for message in ("./omh", "/omh", "./skills", "/skills"):
             with self.subTest(message=message):
-                payload = self._cli_json(["chat", "interact", "--source", "discord", message])
-                self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["next_action"], "choose_skill")
+                payload = self._cli_json(_discord_chat("interact", message))
+                assert_fields(self, payload, mode="route", next_action="choose_skill")
                 self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
                 self.assertEqual(payload["chat_response"]["kind"], "skill_picker")
                 picker = payload["chat_response"]["state"]["skill_picker"]
@@ -7249,8 +6629,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertIn("code-review", groups["coding_and_runtime"]["option_ids"])
                 action_payload = next(action for action in payload["chat_response"]["actions"] if action["id"] == "choose_skill")["payload"]
                 self.assertEqual(action_payload["featured_options"][0]["id"], "oh-my-hermes")
-                self.assertIn("capability_families", action_payload)
-                self.assertIn("groups", action_payload)
+                assert_contains(self, action_payload, "capability_families", "groups")
                 self.assertIn("choose_skill", {action["id"] for action in payload["chat_response"]["actions"]})
 
     def test_chat_interact_catalog_questions_open_picker_without_shell(self) -> None:
@@ -7289,9 +6668,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "Какие команды OMH доступны?",
         ):
             with self.subTest(message=message):
-                payload = self._cli_json(["chat", "interact", "--source", "discord", message])
-                self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["next_action"], "choose_skill")
+                payload = self._cli_json(_discord_chat("interact", message))
+                assert_fields(self, payload, mode="route", next_action="choose_skill")
                 self.assertEqual(payload["chat_response"]["kind"], "skill_picker")
                 self.assertTrue(payload["chat_response"]["state"]["catalog_question"])
                 copy_locale = detect_copy_locale(message)
@@ -7329,9 +6707,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertEqual(capability_summary["schema_version"], "omh_capability_summary/v1")
                 summary_families = {family["id"]: family for family in capability_summary["capability_families"]}
                 lanes = {lane["id"]: lane for lane in capability_summary["lanes"]}
-                self.assertIn("intent_to_plan", lanes)
-                self.assertIn("materials_and_visuals", lanes)
-                self.assertIn("coding_handoff", lanes)
+                assert_contains(self, lanes, "intent_to_plan", "materials_and_visuals", "coding_handoff")
                 self.assertIn("paper-learning", summary_families["learn_and_gather"]["primary_workflows"])
                 self.assertIn("Claude Code", summary_families["delegate_coding_and_ship"]["executor_choices"])
                 self.assertIn("img-summary", lanes["materials_and_visuals"]["primary_skills"])
@@ -7341,9 +6717,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_chat_interact_omh_intro_questions_use_context_brief(self) -> None:
         for message in ("OMH가 뭐야? 어떻게 써?", "OMH 사용법 소개해줘"):
             with self.subTest(message=message):
-                payload = self._cli_json(["chat", "interact", "--source", "discord", message])
-                self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["next_action"], "show_context_brief")
+                payload = self._cli_json(_discord_chat("interact", message))
+                assert_fields(self, payload, mode="route", next_action="show_context_brief")
                 self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
                 self.assertEqual(payload["chat_response"]["kind"], "context_brief")
                 self.assertTrue(payload["chat_response"]["headline"].startswith("[omh] context - "))
@@ -7359,11 +6734,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertNotIn(message, json.dumps(payload))
 
     def test_chat_interact_omh_self_documentation_uses_omh_docs(self) -> None:
-        payload = self._cli_json(
-            ["chat", "interact", "--source", "discord", "what is OMH and how do I use it?"]
-        )
-        self.assertEqual(payload["mode"], "route")
-        self.assertEqual(payload["next_action"], "run_hermes_research")
+        payload = self._cli_json(_discord_chat("interact", "what is OMH and how do I use it?"))
+        assert_fields(self, payload, mode="route", next_action="run_hermes_research")
         self.assertEqual(payload["route"]["selected_skill"], "product-docs")
         self.assertEqual(payload["chat_response"]["kind"], "web_research")
         explanation = payload["chat_response"]["state"]["workflow_explanation"]
@@ -7388,7 +6760,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "Welche Datei erwähnt command injection?",
         ):
             with self.subTest(message=message):
-                payload = self._cli_json(["chat", "interact", "--source", "discord", message])
+                payload = self._cli_json(_discord_chat("interact", message))
                 self.assertNotEqual(payload["chat_response"]["kind"], "skill_picker")
                 self.assertNotEqual(payload["next_action"], "choose_skill")
                 self.assertNotIn("catalog_question", payload["chat_response"]["state"])
@@ -7403,9 +6775,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         for message, insert_text in cases.items():
             with self.subTest(message=message):
-                payload = self._cli_json(["chat", "interact", "--source", "discord", message])
-                self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["next_action"], "show_command_preview")
+                payload = self._cli_json(_discord_chat("interact", message))
+                assert_fields(self, payload, mode="route", next_action="show_command_preview")
                 self.assertEqual(payload["chat_response"]["kind"], "command_preview")
                 preview = payload["chat_response"]["state"]["command_preview"]
                 self.assertEqual(preview["schema_version"], "omh_command_preview/v1")
@@ -7476,35 +6847,25 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(route_payload["route"]["recommendations"][0]["next_action"], "cancel")
 
         payload = self._cli_json(["chat", "interact", "cancel"])
-        self.assertEqual(payload["mode"], "route")
-        self.assertEqual(payload["next_action"], "cancel")
+        assert_fields(self, payload, mode="route", next_action="cancel")
         self.assertEqual(payload["chat_response"]["kind"], "cancellation")
         self.assertNotIn("plan", payload)
         action_ids = {action["id"] for action in payload["chat_response"]["actions"]}
         self.assertIn("cancel", action_ids)
-        self.assertNotIn("accept_plan", action_ids)
-        self.assertNotIn("revise_plan", action_ids)
+        assert_excludes(self, action_ids, "accept_plan", "revise_plan")
 
     def test_loop_cli_goal_driver_handoff_rejects_a_multiline_gate_command(self) -> None:
         with _temporary_root() as root:
             home = _home_args(root / ".omh")
 
             self._cli_stdout(
-                home
-                + [
-                    "loop",
-                    "start",
-                    "--loop-id",
+                home + _loop_start(
                     "loop-cli",
-                    "--goal-summary",
                     "Make OMH release-ready for ambitious teams",
-                    "--goal-reframe",
                     "Interview, research, plan, handoff, verify, and record release evidence without overclaiming.",
-                    "--criterion",
                     "Loop state exists",
-                    "--permission-profile",
-                    "handoff_only",
-                ]
+                    "--permission-profile", "handoff_only",
+                ),
             )
 
             status, stdout, stderr = run_cli(
@@ -7518,21 +6879,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             home = _home_args(root / ".omh")
             status, _, stderr = run_cli(
-                home
-                + [
-                    "loop",
-                    "start",
-                    "--loop-id",
+                home + _loop_start(
                     "loop-native-observed",
-                    "--goal-summary",
                     "Observe Hermes native goal continuation",
-                    "--goal-reframe",
                     "Record activation and two ordered turns without claiming completion.",
-                    "--criterion",
                     "Observed native continuation is stored",
-                    "--permission-profile",
-                    "full_loop",
-                ]
+                    "--permission-profile", "full_loop",
+                ),
             )
             self.assertEqual(status, 0, stderr)
             status, stdout, stderr = run_cli(
@@ -7542,59 +6895,47 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             goal_driver = json.loads(stdout)["goal_driver_handoff"]
             digest = hashlib.sha256(goal_driver["goal_command"].encode()).hexdigest()
             observation_path = root / "native-goal-observation.json"
-            observation_path.write_text(
-                json.dumps(
+            write_json_fixture(observation_path, {
+                "schema_version": "loop_goal_driver_observation/v1",
+                "observation_id": "native-goal-cli-turns-1-2",
+                "loop_id": "loop-native-observed",
+                "session_ref": "hermes-session-cli",
+                "goal_command_sha256": digest,
+                "observation_source": "operator",
+                "observed_at": "2026-08-24T12:00:00Z",
+                "activation": {
+                    "status": "observed",
+                    "evidence_refs": ["hermes:session-cli:goal-accepted"],
+                },
+                "turns": [
                     {
-                        "schema_version": "loop_goal_driver_observation/v1",
-                        "observation_id": "native-goal-cli-turns-1-2",
-                        "loop_id": "loop-native-observed",
+                        "turn_index": 1,
                         "session_ref": "hermes-session-cli",
-                        "goal_command_sha256": digest,
-                        "observation_source": "operator",
-                        "observed_at": "2026-08-24T12:00:00Z",
-                        "activation": {
-                            "status": "observed",
-                            "evidence_refs": ["hermes:session-cli:goal-accepted"],
-                        },
-                        "turns": [
-                            {
-                                "turn_index": 1,
-                                "session_ref": "hermes-session-cli",
-                                "from_phase": "interview",
-                                "to_phase": "plan",
-                                "phase_gate": "goal_contract_observed",
-                                "turn_ended_evidence_refs": ["hermes:session-cli:turn-1-ended"],
-                                "phase_gate_evidence_refs": ["wrapper:goal-contract:observed"],
-                            },
-                            {
-                                "turn_index": 2,
-                                "session_ref": "hermes-session-cli",
-                                "from_phase": "plan",
-                                "to_phase": "research",
-                                "phase_gate": "plan_observed",
-                                "turn_ended_evidence_refs": ["hermes:session-cli:turn-2-ended"],
-                                "phase_gate_evidence_refs": ["artifact:bounded-plan:sha256:abc123"],
-                            },
-                        ],
-                        "summary": "Hermes continued two observed turns.",
-                        "privacy": "metadata_only",
-                    }
-                ),
-                encoding="utf-8",
-            )
+                        "from_phase": "interview",
+                        "to_phase": "plan",
+                        "phase_gate": "goal_contract_observed",
+                        "turn_ended_evidence_refs": ["hermes:session-cli:turn-1-ended"],
+                        "phase_gate_evidence_refs": ["wrapper:goal-contract:observed"],
+                    },
+                    {
+                        "turn_index": 2,
+                        "session_ref": "hermes-session-cli",
+                        "from_phase": "plan",
+                        "to_phase": "research",
+                        "phase_gate": "plan_observed",
+                        "turn_ended_evidence_refs": ["hermes:session-cli:turn-2-ended"],
+                        "phase_gate_evidence_refs": ["artifact:bounded-plan:sha256:abc123"],
+                    },
+                ],
+                "summary": "Hermes continued two observed turns.",
+                "privacy": "metadata_only",
+            })
 
             status, stdout, stderr = run_cli(
-                home
-                + [
-                    "loop",
-                    "goal-driver-observe",
-                    "--loop",
-                    "loop-native-observed",
-                    "--observation-json",
-                    str(observation_path),
-                    "--mutation-id",
-                    "native-goal-cli-turns-1-2",
-                ]
+                home + _goal_observation(
+                    "loop-native-observed", str(observation_path),
+                    "--mutation-id", "native-goal-cli-turns-1-2",
+                ),
             )
 
             self.assertEqual(status, 0, stderr)
@@ -7621,63 +6962,25 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             symlink = root / "symlink.json"
             symlink.symlink_to(target)
 
-            status, stdout, stderr = run_cli(
-                home
-                + [
-                    "loop",
-                    "goal-driver-observe",
-                    "--loop",
-                    "bounded-observation",
-                    "--observation-json",
-                    str(oversized),
-                ]
-            )
+            status, stdout, stderr = run_cli(home + _goal_observation("bounded-observation", str(oversized)))
             self.assertNotEqual(status, 0)
             self.assertEqual(stdout, "")
             self.assertIn("exceeds 65536 bytes", stderr)
 
             status, stdout, stderr = run_cli(
-                home
-                + [
-                    "loop",
-                    "goal-driver-observe",
-                    "--loop",
-                    "bounded-observation",
-                    "--observation-json",
-                    "-",
-                ],
+                home + _goal_observation("bounded-observation", "-"),
                 stdin_text="{" + (" " * 65_536) + "}",
             )
             self.assertNotEqual(status, 0)
             self.assertEqual(stdout, "")
             self.assertIn("exceeds 65536 bytes", stderr)
 
-            status, stdout, stderr = run_cli(
-                home
-                + [
-                    "loop",
-                    "goal-driver-observe",
-                    "--loop",
-                    "bounded-observation",
-                    "--observation-json",
-                    str(duplicate),
-                ]
-            )
+            status, stdout, stderr = run_cli(home + _goal_observation("bounded-observation", str(duplicate)))
             self.assertNotEqual(status, 0)
             self.assertEqual(stdout, "")
             self.assertIn("duplicate JSON key", stderr)
 
-            status, stdout, stderr = run_cli(
-                home
-                + [
-                    "loop",
-                    "goal-driver-observe",
-                    "--loop",
-                    "bounded-observation",
-                    "--observation-json",
-                    str(symlink),
-                ]
-            )
+            status, stdout, stderr = run_cli(home + _goal_observation("bounded-observation", str(symlink)))
             self.assertNotEqual(status, 0)
             self.assertEqual(stdout, "")
             self.assertIn("stable regular file", stderr)
@@ -7721,44 +7024,27 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(assessment["recommended_next_action"], "route_direct_task")
 
             status, stdout, stderr = run_cli(
-                home
-                + [
-                    "loop",
-                    "start",
-                    "--loop-id",
+                home + _loop_start(
                     "direct-task-loop",
-                    "--goal-summary",
                     "./loop change the button color",
-                    "--goal-reframe",
                     "Change the button color.",
-                    "--criterion",
                     "Targeted UI check passes",
-                ]
+                ),
             )
             self.assertNotEqual(status, 0)
             self.assertEqual(stdout, "")
             self.assertIn("loop start rejected direct_task", stderr)
 
             started = self._cli_json(
-                home
-                + [
-                    "loop",
-                    "start",
-                    "--loop-id",
+                home + _loop_start(
                     "loop-cli",
-                    "--goal-summary",
                     "Make OMH release-ready for ambitious teams",
-                    "--goal-reframe",
                     "Interview, research, plan, handoff, verify, and record release evidence without overclaiming.",
-                    "--criterion",
                     "Loop state exists",
-                    "--criterion",
-                    "Permission profile is explicit",
-                    "--permission-profile",
-                    "handoff_only",
-                    "--allowed-executor",
-                    "codex",
-                ]
+                    "--criterion", "Permission profile is explicit",
+                    "--permission-profile", "handoff_only",
+                    "--allowed-executor", "codex",
+                ),
             )
             self.assertEqual(started["loop"]["schema_version"], "loop_cycle/v2")
             self.assertEqual(started["status_card"]["schema_version"], "loop_status_card/v1")
@@ -7813,8 +7099,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             queue_id = ticked["loop"]["runtime"]["queue"][0]["queue_id"]
 
             queue_list = self._cli_json(home + ["loop", "queue", "list", "--loop", "loop-cli"])["loop_queue"]
-            self.assertEqual(queue_list["schema_version"], "loop_queue_list/v1")
-            self.assertEqual(queue_list["pending_queue_count"], 1)
+            assert_fields(self, queue_list, schema_version="loop_queue_list/v1", pending_queue_count=1)
             self.assertEqual(queue_list["queue"][0]["queue_id"], queue_id)
             self.assertEqual(queue_list["queue"][0]["workflow_pattern"], "adversarial_verification")
 
@@ -7940,21 +7225,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(shown["status_card"]["completion_claim_allowed"])
 
             self._cli_stdout(
-                home
-                + [
-                    "loop",
-                    "start",
-                    "--loop-id",
+                home + _loop_start(
                     "loop-run-once",
-                    "--goal-summary",
                     "Prepare a safe one-tick loop",
-                    "--goal-reframe",
                     "Create one prepared queue item and wait for observed verification evidence.",
-                    "--criterion",
                     "Run-once prepares a single queue item",
-                    "--permission-profile",
-                    "handoff_only",
-                ]
+                    "--permission-profile", "handoff_only",
+                ),
             )
 
             run_once = self._cli_json(home + ["loop", "run-once", "--loop", "loop-run-once"])
@@ -7977,19 +7254,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(len(pending_run_once["loop"]["runtime"]["queue"]), 1)
 
             self._cli_stdout(
-                home
-                + [
-                    "loop",
-                    "start",
-                    "--loop-id",
+                home + _loop_start(
                     "loop-block",
-                    "--goal-summary",
                     "Block a queued step",
-                    "--goal-reframe",
                     "Prepare a queue item and record an explicit blocker.",
-                    "--criterion",
                     "Blocker is recorded",
-                ]
+                ),
             )
             block_queue_id = self._cli_json(home + ["loop", "tick", "--loop", "loop-block"])["loop"]["runtime"]["queue"][0]["queue_id"]
             blocked = self._cli_json(
@@ -8015,21 +7285,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             home = _home_args(root / ".omh")
 
             self._cli_stdout(
-                home
-                + [
-                    "loop",
-                    "start",
-                    "--loop-id",
+                home + _loop_start(
                     "loop-sticky",
-                    "--goal-summary",
                     "Keep a standing rule attached over CLI ticks",
-                    "--goal-reframe",
                     "Prepare bounded loop slices while a sticky rule stays re-attached under its policy.",
-                    "--criterion",
                     "The sticky rule re-attaches under its bounded policy",
-                    "--permission-profile",
-                    "handoff_only",
-                ]
+                    "--permission-profile", "handoff_only",
+                ),
             )
 
             declared = self._cli_json(
@@ -8072,10 +7334,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             home = _home_args(root / ".omh")
             bad_loop = root / ".omh" / "loops" / "bad-loop"
             bad_loop.mkdir(parents=True)
-            (bad_loop / "cycle.json").write_text(
-                json.dumps({"schema_version": "loop_cycle/v1", "loop_id": "bad-loop"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(bad_loop / "cycle.json", {"schema_version": "loop_cycle/v1", "loop_id": "bad-loop"})
 
             status, stdout, stderr = run_cli(home + ["loop", "status"])
 
@@ -8177,9 +7436,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertEqual(payload["chat_response"]["state"]["recommended_workflow"], workflow)
                 rendered_response = json.dumps(payload["chat_response"]).lower()
                 self.assertIn("hermes", rendered_response)
-                self.assertNotIn("codex", rendered_response)
-                self.assertNotIn("executor", rendered_response)
-                self.assertNotIn("handoff", rendered_response)
+                assert_excludes(self, rendered_response, "codex", "executor", "handoff")
 
     def test_playbook_recommend_routes_grounded_operator_examples(self) -> None:
         cases = (
@@ -8213,24 +7470,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         route = json.loads(stdout)["route"]
-        self.assertEqual(route["source"], "slack")
-        self.assertEqual(route["selected_skill"], "doctor")
+        assert_fields(self, route, source="slack", selected_skill="doctor")
 
     def test_chat_route_records_runtime_routing_artifact(self) -> None:
         with _temporary_root() as root:
             payload = self._cli_json(
-                [
-                    *_home_args(root / ".omh"),
-                    "chat",
+                _home_args(root / ".omh") + _discord_chat(
                     "route",
-                    "--source",
-                    "discord",
                     "--record",
-                    "--source-event-id",
-                    "m1",
+                    "--source-event-id", "m1",
                     "risky",
                     "refactor",
-                ]
+                ),
             )
             run_id = payload["runtime"]["run"]["run_id"]
             self.assertEqual(payload["runtime"]["routing"]["selected_skill"], "ralplan")
@@ -8309,21 +7560,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
         delegation = payload["delegation"]
-        self.assertEqual(payload["schema_version"], "coding_delegation/v1")
-        self.assertEqual(payload["source"], "discord")
-        self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(delegation["intent"], "cleanup")
-        self.assertEqual(delegation["recommended_workflow"], "ai-slop-cleaner")
-        self.assertEqual(delegation["recommended_harness"], "coding-handling")
-        self.assertEqual(delegation["executor_profile"], "coding-agent")
+        assert_fields(self, payload, schema_version="coding_delegation/v1", source="discord")
+        assert_fields(self, delegation,
+            action="delegate", intent="cleanup", recommended_workflow="ai-slop-cleaner",
+            recommended_harness="coding-handling", executor_profile="coding-agent",
+        )
         self.assertTrue(delegation["review_required"])
         self.assertIn("{message}", delegation["delegation_prompt_template"])
         self.assertEqual(payload["harness_quality"]["schema_version"], "harness_quality/v1")
         self.assertEqual(payload["harness_quality"]["harness"], "coding-handling")
         self.assertIn("coding_delegation_prepared", payload["harness_quality"]["evidence_ladder"])
         self.assertEqual(payload["harness_quality"]["wrapper_actions"], ["show_prompt_handoff", "copy_prompt_handoff", "choose_executor", "show_status"])
-        self.assertEqual(payload["work_owner_mode"], "prompt_only_handoff")
-        self.assertEqual(payload["selected_executor_profile"], "generic")
+        assert_fields(self, payload, work_owner_mode="prompt_only_handoff", selected_executor_profile="generic")
         self.assertFalse(payload["dispatchable"])
         self.assertEqual(payload["prompt_handoff"]["schema_version"], "coding_prompt_handoff/v1")
         self.assertNotIn("executor_handoff", payload)
@@ -8333,16 +7581,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_demo_orchestration_shows_recommend_chat_plan_handoff_status(self) -> None:
         message = "I want to safely add a feature to this repo"
         payload = self._cli_json(["demo", "orchestration"])
-        self.assertEqual(payload["schema_version"], "orchestration_demo/v1")
-        self.assertEqual(payload["executor_target"], "choose")
+        assert_fields(self, payload, schema_version="orchestration_demo/v1", executor_target="choose")
         self.assertEqual([step["id"] for step in payload["steps"]], ["recommend", "chat", "plan", "handoff", "status_card"])
         self.assertEqual(payload["steps"][0]["payload"]["recommendations"][0]["skill"], "ralplan")
         handoff_payload = payload["steps"][3]["payload"]
         self.assertEqual(handoff_payload["chat_response"]["state"]["next_action"], "choose_executor")
         self.assertEqual(handoff_payload["executor_handoff"], {})
         status_card = payload["steps"][4]["payload"]["status_card"]
-        self.assertEqual(status_card["schema_version"], "status_card/v1")
-        self.assertEqual(status_card["next_action"], "choose_executor")
+        assert_fields(self, status_card, schema_version="status_card/v1", next_action="choose_executor")
         self.assertIn("executor_result", payload["not_observed"])
         self.assertNotIn(message, json.dumps(payload))
 
@@ -8472,10 +7718,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_demo_grounded_score_summary_is_human_readable(self) -> None:
         stdout = self._cli_stdout(["demo", "grounded-score", "--summary"])
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
-        self.assertIn("OMH grounded score", stdout)
-        self.assertIn("Result: 50/50 scenarios at 10/10 (all passing)", stdout)
+        self._assert_not_json(stdout)
+        assert_contains(self, stdout, "OMH grounded score", "Result: 50/50 scenarios at 10/10 (all passing)")
         self.assertIn(
             "Startup SaaS product triage: 10/10 ok; "
             "feedback-triage -> triaging the feedback signal; handoff_absent",
@@ -8507,8 +7751,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_demo_chat_card_coverage_summary_is_human_readable(self) -> None:
         stdout = self._cli_stdout(["demo", "chat-card-coverage", "--summary"])
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
+        self._assert_not_json(stdout)
         self.assertIn("OMH chat card coverage", stdout)
         self.assertIn("Result: 90/90 workflow cards dedicated (all passing)", stdout)
         self.assertIn("Generic ack responses: 0", stdout)
@@ -8558,8 +7801,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_demo_route_hint_alignment_summary_is_human_readable(self) -> None:
         stdout = self._cli_stdout(["demo", "route-hint-alignment", "--summary"])
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(stdout)
+        self._assert_not_json(stdout)
         self.assertIn("OMH route hint alignment", stdout)
         self.assertIn("Result: 217/217 route hints aligned (all passing)", stdout)
         self.assertIn("Hints present: 217/217; missing hints: 0; mismatches: 0", stdout)
@@ -8576,8 +7818,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_coding_delegate_include_message_is_context_bounded_by_default(self) -> None:
         payload = self._cli_json(["coding", "delegate", "--include-message", "risky", "refactor"])
-        self.assertNotIn("message", payload)
-        self.assertNotIn("delegation_prompt", payload)
+        assert_excludes(self, payload, "message", "delegation_prompt")
         self.assertEqual(payload["message_preview"], "risky refactor")
         self.assertEqual(payload["message_context"]["mode"], "bounded")
         self.assertFalse(payload["message_context"]["raw_content_included"])
@@ -8627,21 +7868,16 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with TemporaryDirectory() as tmp:
             base = _home_args(Path(tmp) / ".omh")
             event = Path(tmp) / "event.json"
-            event.write_text(
-                json.dumps(
-                    {
-                        "id": "m7",
-                        "channel_id": "c1",
-                        "author": {"id": "u1"},
-                        "content": "implement the parser described in the attached spec with regression tests",
-                        "attachments": [
-                            {"id": "1", "filename": "parser-spec.pdf", "content_type": "application/pdf", "size": 4096, "url": "https://cdn.example/parser-spec.pdf"},
-                            {"id": "2", "filename": "notes.txt", "content_type": "text/plain"},
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(event, {
+                "id": "m7",
+                "channel_id": "c1",
+                "author": {"id": "u1"},
+                "content": "implement the parser described in the attached spec with regression tests",
+                "attachments": [
+                    {"id": "1", "filename": "parser-spec.pdf", "content_type": "application/pdf", "size": 4096, "url": "https://cdn.example/parser-spec.pdf"},
+                    {"id": "2", "filename": "notes.txt", "content_type": "text/plain"},
+                ],
+            })
 
             for executor in ("claude-code", "codex", "hermes"):
                 with self.subTest(executor=executor):
@@ -8665,14 +7901,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                         self.assertEqual(decision["required_representations"][0]["capability"], "input_modality_document")
                         self.assertEqual(decision["alternative_representations"], ["extracted_text", "ocr_output"])
                         self.assertIn("read_file", decision["remaining_user_action"])
-                    self.assertNotIn("parser-spec", stdout)
-                    self.assertNotIn("cdn.example", stdout)
-                    self.assertNotIn("notes.txt", stdout)
+                    assert_excludes(self, stdout, "parser-spec", "cdn.example", "notes.txt")
 
             text_only = Path(tmp) / "text-only.json"
-            text_only.write_text(
-                json.dumps({"id": "m8", "content": "implement the parser with regression tests", "attachments": [{"filename": "notes.txt", "content_type": "text/plain"}]}),
-                encoding="utf-8",
+            write_json_fixture(
+                text_only,
+                {"id": "m8", "content": "implement the parser with regression tests", "attachments": [{"filename": "notes.txt", "content_type": "text/plain"}]},
             )
             status, stdout, stderr = run_cli(base + ["coding", "delegate", "--executor", "codex", "--source", "discord", "--event-json", str(text_only)])
             self.assertEqual(status, 0, stderr)
@@ -8715,20 +7949,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with TemporaryDirectory() as tmp:
             base = _home_args(Path(tmp) / ".omh")
             event = Path(tmp) / "event.json"
-            event.write_text(
-                json.dumps(
-                    {
-                        "event": {
-                            "id": "s1",
-                            "text": "implement the parser described in the attached spec with regression tests",
-                            "channel": "c1",
-                            "user": "u1",
-                            "files": [{"name": "parser-spec.pdf", "mimetype": "application/pdf", "url_private": "https://files.slack/x"}],
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(event, {
+                "event": {
+                    "id": "s1",
+                    "text": "implement the parser described in the attached spec with regression tests",
+                    "channel": "c1",
+                    "user": "u1",
+                    "files": [{"name": "parser-spec.pdf", "mimetype": "application/pdf", "url_private": "https://files.slack/x"}],
+                }
+            })
 
             stdout = self._cli_stdout(
                 base + ["chat", "interact", "--mode", "delegate", "--source", "slack", "--executor", "codex", "--event-json", str(event), "--json"]
@@ -8739,8 +7968,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             decision = delegation["executor_handoff"]["executor_modality_decision"]
             self.assertEqual(decision["verdict"], "route_unresolved")
             self.assertEqual(decision["alternative_representations"], ["extracted_text", "ocr_output"])
-            self.assertNotIn("parser-spec", stdout)
-            self.assertNotIn("files.slack", stdout)
+            assert_excludes(self, stdout, "parser-spec", "files.slack")
 
     def test_declared_document_without_a_selected_owner_is_labelled_not_gated(self) -> None:
         """`chat interact --mode delegate` with the owner still to be chosen
@@ -8749,9 +7977,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with TemporaryDirectory() as tmp:
             base = _home_args(Path(tmp) / ".omh")
             event = Path(tmp) / "event.json"
-            event.write_text(
-                json.dumps({"id": "m12", "content": "implement the parser described in the attached spec with regression tests", "attachments": [{"filename": "parser-spec.pdf", "content_type": "application/pdf"}]}),
-                encoding="utf-8",
+            write_json_fixture(
+                event,
+                {"id": "m12", "content": "implement the parser described in the attached spec with regression tests", "attachments": [{"filename": "parser-spec.pdf", "content_type": "application/pdf"}]},
             )
 
             status, stdout, stderr = run_cli(base + ["chat", "interact", "--mode", "delegate", "--source", "discord", "--event-json", str(event), "--json"])
@@ -8778,18 +8006,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = _home_args(root / ".omh")
             runtime_config = root / RUNTIME_HOME / RUNTIME_CONFIG_FILES[0]
             runtime_config.parent.mkdir(parents=True)
-            runtime_config.write_text(json.dumps({"models": [{"provider": "anthropic", "model_id": "claude-opus-5-6"}]}), encoding="utf-8")
+            write_json_fixture(runtime_config, {"models": [{"provider": "anthropic", "model_id": "claude-opus-5-6"}]})
             event = root / "event.json"
-            event.write_text(
-                json.dumps(
-                    {
-                        "id": "m11",
-                        "content": "implement the parser described in the attached spec with regression tests",
-                        "attachments": [{"filename": "parser-spec.pdf", "content_type": "application/pdf", "url": "https://cdn.example/parser-spec.pdf"}],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(event, {
+                "id": "m11",
+                "content": "implement the parser described in the attached spec with regression tests",
+                "attachments": [{"filename": "parser-spec.pdf", "content_type": "application/pdf", "url": "https://cdn.example/parser-spec.pdf"}],
+            })
             delegate = base + ["coding", "delegate", "--executor", "hermes", "--source", "discord", "--event-json", str(event)]
 
             status, stdout, stderr = run_cli(delegate)
@@ -8806,9 +8029,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             stamp = utc_now()
             capabilities = root / "capabilities.json"
-            capabilities.write_text(
-                json.dumps({"input_modality_document": {"status": "host_observed", "scope": scope, "evidence_ref": "operator:reader-probe", "observed_at": stamp}}),
-                encoding="utf-8",
+            write_json_fixture(
+                capabilities,
+                {"input_modality_document": {"status": "host_observed", "scope": scope, "evidence_ref": "operator:reader-probe", "observed_at": stamp}},
             )
             status, stdout, stderr = run_cli(
                 base + ["coding", "capability-snapshot", "record", "--executor", "hermes", "--capabilities-json", str(capabilities), "--recorded-at", stamp]
@@ -8820,8 +8043,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             after = json.loads(stdout)["runtime_handoff"]["executor_modality_decision"]
             self.assertEqual(after["verdict"], "dispatch")
             self.assertEqual(after["route"], route)
-            self.assertEqual(after["evidence_ref"], "operator:reader-probe")
-            self.assertEqual(after["remaining_user_action"], "")
+            assert_fields(self, after, evidence_ref="operator:reader-probe", remaining_user_action="")
             self.assertNotIn("parser-spec", stdout)
 
     def test_coding_delegate_codex_executor_handoff_is_metadata_safe(self) -> None:
@@ -8832,12 +8054,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(payload["isolation_plan"]["schema_version"], "worktree_session_isolation/v1")
         self.assertEqual(payload["isolation_plan"]["strategy"], "worktree_recommended")
         self.assertEqual(payload["isolation_plan"]["status"], "prepared_not_observed")
-        self.assertEqual(handoff["schema_version"], "coding_executor_handoff/v1")
-        self.assertEqual(handoff["executor_target"], "codex")
+        assert_fields(self, handoff, schema_version="coding_executor_handoff/v1", executor_target="codex")
         self.assertEqual(handoff["isolation_plan"]["strategy"], "worktree_recommended")
         self.assertIn("prepare_worktree", handoff["isolation_plan"]["wrapper_actions"])
-        self.assertEqual(handoff["handoff_mode"], "instruction_payload")
-        self.assertEqual(handoff["codex_skill"], "$ai-slop-cleaner")
+        assert_fields(self, handoff, handoff_mode="instruction_payload", codex_skill="$ai-slop-cleaner")
         self.assertEqual(handoff["codex_invocation"]["syntax"], "$skill")
         self.assertEqual(handoff["codex_invocation"]["skill"], handoff["codex_skill"])
         self.assertEqual(handoff["codex_invocation"]["dispatch_text_template"], "{message}")
@@ -8863,8 +8083,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("$code-review", strategy["examples_if_available"]["codex"])
         self.assertIn("plain Codex", strategy["fallback"])
         self.assertIn("not evidence", strategy["claim_boundary"])
-        self.assertEqual(handoff["status"], "prepared_not_observed")
-        self.assertEqual(handoff["recording_contract"], "prepared_not_observed")
+        assert_fields(self, handoff, status="prepared_not_observed", recording_contract="prepared_not_observed")
         self.assertEqual(payload["executor_readiness"]["schema_version"], "executor_readiness/v1")
         self.assertEqual(payload["executor_readiness"]["profile"], "codex")
         self.assertEqual(payload["executor_readiness"]["probe"]["command"], "codex")
@@ -8945,19 +8164,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with TemporaryDirectory() as tmp:
             home = Path(tmp) / ".omh"
             source = Path(tmp) / "capabilities.json"
-            source.write_text(
-                json.dumps(
-                    {
-                        "parallel_agents": {
-                            "status": "host_observed",
-                            "scope": {"surface": "local"},
-                            "evidence_ref": "probe:subagents",
-                            "observed_at": "2026-07-15T00:00:00Z",
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(source, {
+                "parallel_agents": {
+                    "status": "host_observed",
+                    "scope": {"surface": "local"},
+                    "evidence_ref": "probe:subagents",
+                    "observed_at": "2026-07-15T00:00:00Z",
+                }
+            })
             status, _, stderr = run_cli(
                 ["--omh-home", str(home), "coding", "capability-snapshot", "record", "--executor", "codex", "--capabilities-json", str(source)]
             )
@@ -9017,38 +8231,26 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_coding_delegate_weak_query_falls_back(self) -> None:
         delegation = self._cli_json(["coding", "delegate", "zzzzunknownphrase"])["delegation"]
-        self.assertEqual(delegation["action"], "fallback")
-        self.assertEqual(delegation["intent"], "unknown")
-        self.assertEqual(delegation["recommended_workflow"], "oh-my-hermes")
+        assert_fields(self, delegation, action="fallback", intent="unknown", recommended_workflow="oh-my-hermes")
 
     def test_coding_delegate_records_metadata_only_artifact(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             payload = self._cli_json(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--source",
-                    "discord",
-                    "--source-event-id",
-                    "m1",
+                _home_args(omh_home, hermes_home) + _record_delegation(
+                    "--source", "discord",
+                    "--source-event-id", "m1",
                     "risky",
                     "refactor",
-                ]
+                ),
             )
             self.assertEqual(payload["runtime"]["recorded"], False)
             self.assertEqual(payload["runtime"]["reason"], "prompt_only_handoff_is_wrapper_session_only")
             self.assertEqual(payload["runtime"]["run_created"], False)
-            self.assertEqual(payload["work_owner_mode"], "prompt_only_handoff")
-            self.assertEqual(payload["selected_executor_profile"], "generic")
+            assert_fields(self, payload, work_owner_mode="prompt_only_handoff", selected_executor_profile="generic")
             self.assertEqual(payload["prompt_handoff"]["schema_version"], "coding_prompt_handoff/v1")
             strategy = payload["prompt_handoff"]["executor_local_capability_strategy"]
-            self.assertEqual(strategy["schema_version"], "executor_local_capability_strategy/v1")
-            self.assertEqual(strategy["profile"], "generic")
+            assert_fields(self, strategy, schema_version="executor_local_capability_strategy/v1", profile="generic")
             self.assertFalse(strategy["installation_observed"])
             self.assertFalse(strategy["execution_observed"])
             capability_report = payload["prompt_handoff"]["local_capability_report_contract"]
@@ -9109,29 +8311,20 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotIn("risky refactor", json.dumps(handoff))
 
     def test_coding_delegate_runtime_executor_prepares_runtime_contract_without_run(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             payload = self._cli_json(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "omx-runtime",
-                    "--source",
-                    "discord",
+                _home_args(omh_home, hermes_home) + _record_delegation(
+                    "--executor", "omx-runtime",
+                    "--source", "discord",
                     "risky",
                     "refactor",
-                ]
+                ),
             )
             self.assertEqual(payload["runtime"]["recorded"], False)
             self.assertEqual(payload["runtime"]["reason"], "runtime_handoff_is_wrapper_session_only")
             self.assertEqual(payload["runtime"]["run_created"], False)
-            self.assertEqual(payload["work_owner_mode"], "runtime_handoff")
-            self.assertEqual(payload["selected_executor_profile"], "omx-runtime")
+            assert_fields(self, payload, work_owner_mode="runtime_handoff", selected_executor_profile="omx-runtime")
             self.assertEqual(payload["executor_readiness"]["schema_version"], "executor_readiness/v1")
             self.assertEqual(payload["executor_readiness"]["profile"], "omx-runtime")
             self.assertEqual(payload["executor_readiness"]["probe"]["command"], "omx")
@@ -9180,8 +8373,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(payload["runtime_handoff"]["observation_contract"]["record_schema"], "runtime_observation/v1")
             self.assertIn("worker_result", payload["runtime_handoff"]["observation_contract"]["allowed_events"])
             self.assertIn("$ultragoal {message}", {item["command_template"] for item in payload["runtime_handoff"]["runtime_templates"]})
-            self.assertNotIn("prompt_handoff", payload)
-            self.assertNotIn("executor_handoff", payload)
+            assert_excludes(self, payload, "prompt_handoff", "executor_handoff")
             self.assertNotIn("risky refactor", json.dumps(payload["runtime_handoff"]["executor_local_capability_strategy"]))
 
             stdout = self._cli_stdout([*_home_args(omh_home, hermes_home), "runtime", "validate"])
@@ -9200,37 +8392,19 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(prepared["status"]["runtime_observation"]["next_action"], "record_runtime_observation:runtime_start")
 
             status, _, stderr = run_cli(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--session",
-                    session_id,
-                    "--runtime-profile",
-                    "hermes",
-                    "--event",
-                    "runtime_start",
-                    "--summary",
-                    "wrong runtime profile",
-                ]
+                home_args + _runtime_observation(
+                    "--session", session_id, "hermes", "runtime_start",
+                    "--summary", "wrong runtime profile",
+                ),
             )
             self.assertEqual(status, 2)
             self.assertIn("runtime observation profile mismatch", stderr)
 
             observed = self._cli_json(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--session",
-                    session_id,
-                    "--runtime-profile",
-                    "omx-runtime",
-                    "--event",
-                    "runtime_start",
-                    "--summary",
-                    "operator started OMX",
-                ]
+                home_args + _runtime_observation(
+                    "--session", session_id, "omx-runtime", "runtime_start",
+                    "--summary", "operator started OMX",
+                ),
             )
             self.assertEqual(observed["observation"]["schema_version"], "runtime_observation/v1")
             self.assertEqual(observed["observation"]["target_type"], "wrapper_session")
@@ -9240,21 +8414,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(session_status["runtime_observation"]["next_action"], "record_runtime_observation:worktree_creation")
 
             blocked = self._cli_json(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--session",
-                    session_id,
-                    "--runtime-profile",
-                    "omx-runtime",
-                    "--event",
-                    "worker_dispatch",
-                    "--status",
-                    "blocked",
-                    "--summary",
-                    "worker dispatch blocked before allocation",
-                ]
+                home_args + _runtime_observation(
+                    "--session", session_id, "omx-runtime", "worker_dispatch",
+                    "--status", "blocked",
+                    "--summary", "worker dispatch blocked before allocation",
+                ),
             )
             self.assertEqual(blocked["observation"]["status"], "blocked")
             self.assertEqual(blocked["observation"]["worker_ref"], "")
@@ -9272,93 +8436,49 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             home_args = _home_args(omh_home, root / ".hermes")
 
             run_id = self._cli_json(
-                home_args
-                + [
-                    "coding",
-                    "delegate",
-                    "--record",
+                home_args + _record_delegation(
                     "--force-record",
-                    "--executor",
-                    "codex",
+                    "--executor", "codex",
                     "implement safe runtime feature in src/omh/runtime/artifacts.py without overclaiming",
-                ]
+                ),
             )["runtime"]["run"]["run_id"]
 
             status, _, stderr = run_cli(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--run",
-                    run_id,
-                    "--runtime-profile",
-                    "hermes",
-                    "--event",
-                    "verification",
-                    "--summary",
-                    "local verification passed",
-                    "--evidence-ref",
-                    "tests/test_runtime_artifacts.py",
-                ]
+                home_args + _runtime_observation(
+                    "--run", run_id, "hermes", "verification",
+                    "--summary", "local verification passed",
+                    "--evidence-ref", "tests/test_runtime_artifacts.py",
+                ),
             )
             self.assertEqual(status, 2)
             self.assertIn("verification_result_observed requires executor_dispatch_observed and executor_result_observed", stderr)
 
             status, _, stderr = run_cli(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--run",
-                    run_id,
-                    "--runtime-profile",
-                    "hermes",
-                    "--event",
-                    "merge",
-                    "--summary",
-                    "merged without prerequisites",
-                ]
+                home_args + _runtime_observation(
+                    "--run", run_id, "hermes", "merge",
+                    "--summary", "merged without prerequisites",
+                ),
             )
             self.assertEqual(status, 2)
             self.assertIn("merge_observed requires executor_dispatch_observed", stderr)
 
             observed = self._cli_json(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--run",
-                    run_id,
-                    "--runtime-profile",
-                    "hermes",
-                    "--event",
-                    "worker_dispatch",
-                    "--summary",
-                    "executor dispatch observed",
-                    "--evidence-ref",
-                    "executor-session.json",
-                ]
+                home_args + _runtime_observation(
+                    "--run", run_id, "hermes", "worker_dispatch",
+                    "--summary", "executor dispatch observed",
+                    "--evidence-ref", "executor-session.json",
+                ),
             )
             self.assertEqual(observed["observation"], {})
             self.assertEqual(observed["journal_event"]["event"], "executor_dispatch_observed")
             self.assertTrue(observed["status"]["lifecycle"]["prompt_dispatched"])
 
             observed = self._cli_json(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--run",
-                    run_id,
-                    "--runtime-profile",
-                    "hermes",
-                    "--event",
-                    "worker_result",
-                    "--summary",
-                    "executor reported completion",
-                    "--evidence-ref",
-                    "executor-result.json",
-                ]
+                home_args + _runtime_observation(
+                    "--run", run_id, "hermes", "worker_result",
+                    "--summary", "executor reported completion",
+                    "--evidence-ref", "executor-result.json",
+                ),
             )
             self.assertEqual(observed["observation"], {})
             self.assertEqual(observed["journal_event"]["event"], "executor_result_observed")
@@ -9366,21 +8486,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(observed["status"]["next_action"], "record_verification_evidence")
 
             observed = self._cli_json(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--run",
-                    run_id,
-                    "--runtime-profile",
-                    "hermes",
-                    "--event",
-                    "verification",
-                    "--summary",
-                    "local verification passed",
-                    "--evidence-ref",
-                    "tests/test_runtime_artifacts.py",
-                ]
+                home_args + _runtime_observation(
+                    "--run", run_id, "hermes", "verification",
+                    "--summary", "local verification passed",
+                    "--evidence-ref", "tests/test_runtime_artifacts.py",
+                ),
             )
             self.assertEqual(observed["observation"], {})
             self.assertEqual(observed["journal_event"]["event"], "verification_result_observed")
@@ -9422,48 +8532,31 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("open_executor_session", card_action_ids)
 
             status, _stdout, stderr = run_cli(
-                home_args
-                + [
-                    "chat",
-                    "session",
-                    "open-executor",
-                    session_id,
-                    "--external-session-ref",
-                    "codex-thread-without-observation",
-                ]
+                home_args + _executor_session(
+                    "open-executor", session_id,
+                    "--external-session-ref", "codex-thread-without-observation",
+                ),
             )
             self.assertNotEqual(status, 0)
             self.assertIn("requires --observed", stderr)
 
             opened = self._cli_json(
-                home_args
-                + [
-                    "chat",
-                    "session",
-                    "open-executor",
-                    session_id,
+                home_args + _executor_session(
+                    "open-executor", session_id,
                     "--observed",
-                    "--external-session-ref",
-                    "codex-thread-1",
-                    "--evidence-ref",
-                    "discord-button",
-                ]
+                    "--external-session-ref", "codex-thread-1",
+                    "--evidence-ref", "discord-button",
+                ),
             )
             self.assertEqual(opened["status"]["coding_agent"], "running(codex)")
             self.assertEqual(opened["status"]["dispatch"], "observed")
 
             completed = self._cli_json(
-                home_args
-                + [
-                    "chat",
-                    "session",
-                    "record-executor",
-                    session_id,
-                    "--result",
-                    "completed",
-                    "--evidence-ref",
-                    "codex-summary",
-                ]
+                home_args + _executor_session(
+                    "record-executor", session_id,
+                    "--result", "completed",
+                    "--evidence-ref", "codex-summary",
+                ),
             )
             self.assertEqual(completed["status"]["coding_agent"], "completed(codex)")
             self.assertEqual(completed["status"]["result"], "completed")
@@ -9504,28 +8597,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(run_cli(home_args + ["chat", "session", "prepare-handoff", session_id, message])[0], 0)
 
             opened = self._cli_json(
-                home_args
-                + [
-                    "chat",
-                    "session",
-                    "open-executor",
-                    session_id,
+                home_args + _executor_session(
+                    "open-executor", session_id,
                     "--observed",
-                    "--external-session-ref",
-                    "codex-thread-1",
-                    "--codex-session-ref",
-                    "codex-session-1",
-                    "--codex-thread-ref",
-                    "codex-thread-1",
-                    "--codex-log-jsonl",
-                    str(log_path),
-                    "--codex-log-ref",
-                    "codex-jsonl",
-                ]
+                    "--external-session-ref", "codex-thread-1",
+                    "--codex-session-ref", "codex-session-1",
+                    "--codex-thread-ref", "codex-thread-1",
+                    "--codex-log-jsonl", str(log_path),
+                    "--codex-log-ref", "codex-jsonl",
+                ),
             )
             codex_session = opened["status"]["codex_session"]
-            self.assertEqual(codex_session["session_ref"], "codex-session-1")
-            self.assertEqual(codex_session["thread_ref"], "codex-thread-1")
+            assert_fields(self, codex_session, session_ref="codex-session-1", thread_ref="codex-thread-1")
             self.assertEqual(codex_session["resume"]["argv_template"], ["codex", "exec", "resume", "codex-session-1"])
             self.assertEqual(opened["status"]["codex_progress"]["event_count"], 4)
             self.assertIn("Codex changed files.", opened["status"]["codex_progress"]["observable_activity"])
@@ -9606,36 +8689,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             home_args = _home_args(root / ".omh")
 
-            run_id = self._cli_json(
-                home_args
-                + [
-                    "runtime",
-                    "record",
-                    "--skill",
-                    "oh-my-hermes",
-                    "--harness",
-                    "coding-handling",
-                    "--status",
-                    "started",
-                    "--trigger",
-                    "plain workflow",
-                ]
-            )["run"]["run_id"]
+            run_id = self._cli_json(home_args + _start_runtime("--trigger", "plain workflow"))["run"]["run_id"]
 
             status, _, stderr = run_cli(
-                home_args
-                + [
-                    "runtime",
-                    "observe",
-                    "--run",
-                    run_id,
-                    "--runtime-profile",
-                    "omx-runtime",
-                    "--event",
-                    "runtime_start",
-                    "--summary",
-                    "should not attach to plain workflow run",
-                ]
+                home_args + _runtime_observation(
+                    "--run", run_id, "omx-runtime", "runtime_start",
+                    "--summary", "should not attach to plain workflow run",
+                ),
             )
 
             self.assertEqual(status, 2)
@@ -9643,26 +8703,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_coding_delegate_record_after_default_setup_does_not_create_choice_run(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             stdout = self._cli_stdout(base + ["setup"])
             self.assertEqual(json.loads(stdout)["steps"]["profile"]["default_executor"], "choose")
 
-            payload = self._cli_json(
-                base
-                + [
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--source",
-                    "discord",
-                    "risky",
-                    "refactor",
-                ]
-            )
+            payload = self._cli_json(base + _record_delegation("--source", "discord", "risky", "refactor"))
             self.assertTrue(payload["executor_selection"]["choice_required"])
             self.assertEqual(payload["runtime"]["recorded"], False)
             self.assertEqual(payload["runtime"]["reason"], "executor_choice_required")
@@ -9682,9 +8729,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(json.loads(stdout)["ok"])
 
     def test_coding_executor_readiness_dry_run_is_first_use_contract(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             payload = self._cli_json(
                 [
                     *_home_args(omh_home, hermes_home),
@@ -9706,29 +8751,20 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse((omh_home / "runtime" / "executor-readiness.json").exists())
 
     def test_coding_delegate_records_codex_executor_handoff_without_raw_message(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             hostile = "implement cleanup of duplicated routing code in src/omh/routing/policy.py with secret-token-123"
 
             payload = self._cli_json(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "codex",
-                    "--source",
-                    "discord",
+                _home_args(omh_home, hermes_home) + _record_delegation(
+                    "--executor", "codex",
+                    "--source", "discord",
                     hostile,
-                ]
+                ),
             )
             run_id = payload["runtime"]["run"]["run_id"]
             record = payload["runtime"]["coding_delegation"]
             handoff = record["executor_handoff"]
-            self.assertEqual(handoff["executor_target"], "codex")
-            self.assertEqual(handoff["codex_skill"], "$ai-slop-cleaner")
+            assert_fields(self, handoff, executor_target="codex", codex_skill="$ai-slop-cleaner")
             self.assertEqual(handoff["codex_invocation"]["dispatch_text_template"], "{message}")
             self.assertEqual(handoff["executor_local_capability_strategy"]["profile"], "codex")
             self.assertFalse(handoff["executor_local_capability_strategy"]["installation_observed"])
@@ -9747,26 +8783,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn(hostile, json.dumps(shown["coding_delegation"]))
 
     def test_coding_delegate_record_blocks_meta_vocabulary_without_runtime_mutation(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             message = (
                 "OMH developer test: Codex coding handoff and ultraprocess one-cycle delivery "
                 "are vocabulary only; no requirements yet."
             )
 
             payload = self._cli_json(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "codex",
-                    "--source",
-                    "discord",
+                _home_args(omh_home, hermes_home) + _record_delegation(
+                    "--executor", "codex",
+                    "--source", "discord",
                     message,
-                ]
+                ),
             )
             self.assertEqual(payload["schema_version"], "coding_delegation/v1")
             self.assertEqual(payload["status"], "blocked_requirements_missing")
@@ -9786,18 +8814,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             forced_home = root / ".omh-forced"
             forced = self._cli_json(
-                [
-                    *_home_args(forced_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
+                _home_args(forced_home, hermes_home) + _record_delegation(
                     "--force-record",
-                    "--executor",
-                    "codex",
-                    "--source",
-                    "discord",
+                    "--executor", "codex",
+                    "--source", "discord",
                     message,
-                ]
+                ),
             )
             self.assertEqual(forced["status"], "blocked_requirements_missing")
             self.assertEqual(forced["runtime"]["reason"], "requirements_or_dispatch_intent_missing")
@@ -9805,17 +8827,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             vague_home = root / ".omh-vague"
             vague = self._cli_json(
-                [
-                    *_home_args(vague_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "codex",
-                    "--source",
-                    "discord",
+                _home_args(vague_home, hermes_home) + _record_delegation(
+                    "--executor", "codex",
+                    "--source", "discord",
                     "risky refactor",
-                ]
+                ),
             )
             self.assertEqual(vague["status"], "blocked_requirements_missing")
             self.assertEqual(vague["runtime"]["reason"], "requirements_or_dispatch_intent_missing")
@@ -9823,38 +8839,25 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             forced_vague_home = root / ".omh-vague-forced"
             vague = self._cli_json(
-                [
-                    *_home_args(forced_vague_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
+                _home_args(forced_vague_home, hermes_home) + _record_delegation(
                     "--force-record",
-                    "--executor",
-                    "codex",
-                    "--source",
-                    "discord",
+                    "--executor", "codex",
+                    "--source", "discord",
                     "risky refactor",
-                ]
+                ),
             )
             self.assertEqual(vague["status"], "blocked_requirements_missing")
             self.assertEqual(vague["runtime"]["reason"], "requirements_or_dispatch_intent_missing")
             self.assertFalse((forced_vague_home / "runtime" / "runs").exists())
 
     def test_runtime_delegation_status_summarizes_prepared_codex_handoff(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             run_id = self._cli_json(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "codex",
+                _home_args(omh_home, hermes_home) + _record_delegation(
+                    "--executor", "codex",
                     "implement risky status migration in src/omh/runtime/status.py",
-                ]
+                ),
             )["runtime"]["run"]["run_id"]
 
             summary = self._cli_json(
@@ -9874,14 +8877,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("not execution evidence", " ".join(summary["overclaim_guard"]))
 
     def test_runtime_delegation_status_does_not_dispatch_fallback_or_clarify(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             for message, action in (("zzzzunknownphrase", "fallback"), ("fix maybe", "clarify")):
                 with self.subTest(message=message):
-                    payload = self._cli_json(base + ["coding", "delegate", "--record", "--executor", "codex", message])
+                    payload = self._cli_json(base + _record_delegation("--executor", "codex", message))
                     self.assertNotIn("executor_handoff", payload)
                     self.assertEqual(payload["delegation"]["action"], action)
                     self.assertEqual(payload["runtime"]["recorded"], False)
@@ -9892,20 +8893,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(json.loads(stdout)["ok"])
 
     def test_runtime_delegation_status_reports_review_followup_after_observed_execution(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             status, stdout, _ = run_cli(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "codex",
+                _home_args(omh_home, hermes_home) + _record_delegation(
+                    "--executor", "codex",
                     "implement risky status migration in src/omh/runtime/status.py",
-                ]
+                ),
             )
             self.assertEqual(status, 0)
             run_id = json.loads(stdout)["runtime"]["run"]["run_id"]
@@ -9956,9 +8950,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("review evidence is still required", summary["safe_summary"])
 
     def test_runtime_review_ci_merge_commands_advance_status_ladder(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
@@ -9967,21 +8959,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "result", "--run", run_id, "--result", "completed"])[0], 0)
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "verify", "--run", run_id])[0], 0)
 
-            stdout = self._cli_stdout(
-                base
-                + [
-                    "runtime",
-                    "review",
-                    "--run",
-                    run_id,
-                    "--status",
-                    "passed",
-                    "--reviewer",
-                    "code-review",
-                    "--evidence-ref",
-                    "review-comment",
-                ]
-            )
+            stdout = self._cli_stdout(base + _runtime_review(run_id))
             self.assertEqual(json.loads(stdout)["status"]["next_action"], "record_ci_evidence")
 
             stdout = self._cli_stdout(
@@ -10035,9 +9013,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(shown["merge"]["merge_commit"], "abc123")
 
     def test_runtime_review_not_required_rejects_required_handoff(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
@@ -10051,9 +9027,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("cannot mark required review as not_required", stderr)
 
     def test_runtime_ci_not_required_rejects_required_ladder(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
@@ -10061,21 +9035,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "result", "--run", run_id, "--result", "completed"])[0], 0)
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "verify", "--run", run_id])[0], 0)
             self.assertEqual(
-                run_cli(
-                    base
-                    + [
-                        "runtime",
-                        "review",
-                        "--run",
-                        run_id,
-                        "--status",
-                        "passed",
-                        "--reviewer",
-                        "code-review",
-                        "--evidence-ref",
-                        "review-comment",
-                    ]
-                )[0],
+                run_cli(base + _runtime_review(run_id))[0],
                 0,
             )
 
@@ -10085,9 +9045,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("cannot mark required CI as not_required", stderr)
 
     def test_runtime_merge_ready_rejects_missing_upstream_evidence(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
@@ -10098,9 +9056,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("cannot record merge ready while next_action is dispatch_to_executor", stderr)
 
     def test_runtime_merge_rejects_conflicting_status_options(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             run_id = self._cli_json(base + ["runtime", "record", "--skill", "oh-my-hermes", "--harness", "coding-handling"])["run"]["run_id"]
@@ -10123,20 +9079,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 cmd_runtime_merge(args)
 
     def test_runtime_delegation_status_warns_on_missing_prepared_artifact(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             run_id = self._cli_json(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "codex",
+                _home_args(omh_home, hermes_home) + _record_delegation(
+                    "--executor", "codex",
                     "implement status badge in src/omh/runtime/status.py",
-                ]
+                ),
             )["runtime"]["run"]["run_id"]
             (omh_home / "runtime" / "runs" / run_id / "coding_delegation.json").unlink()
 
@@ -10149,10 +9098,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_chat_interact_returns_wrapper_native_plan_without_raw_message(self) -> None:
         message = "risky refactor with private-token-123"
 
-        stdout = self._cli_stdout(["chat", "interact", "--source", "discord", message])
+        stdout = self._cli_stdout(_discord_chat("interact", message))
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "chat_interaction/v1")
-        self.assertEqual(payload["mode"], "plan")
+        assert_fields(self, payload, schema_version="chat_interaction/v1", mode="plan")
         self.assertEqual(payload["chat_response"]["schema_version"], "chat_response/v1")
         self.assertEqual(payload["chat_response"]["kind"], "plan")
         self.assertNotIn(message, stdout)
@@ -10175,8 +9123,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         actions = {action["id"] for action in payload["chat_response"]["actions"] if action["enabled"]}
         self.assertEqual(payload["next_action"], "send_to_executor")
         self.assertEqual(payload["delegation"]["executor_handoff"]["executor_target"], "codex")
-        self.assertIn("send_to_executor", actions)
-        self.assertIn("send_to_codex", actions)
+        assert_contains(self, actions, "send_to_executor", "send_to_codex")
 
     def test_chat_interact_status_renders_prepared_codex_handoff(self) -> None:
         with _temporary_root() as root:
@@ -10205,16 +9152,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
         actions = {action["id"] for action in payload["chat_response"]["actions"] if action["enabled"]}
-        self.assertEqual(payload["mode"], "status")
-        self.assertEqual(payload["next_action"], "dispatch_to_executor")
-        self.assertEqual(payload["source"], "discord")
-        self.assertEqual(payload["thread_key"], "discord:c1:m1")
+        assert_fields(self, payload,
+            mode="status", next_action="dispatch_to_executor", source="discord", thread_key="discord:c1:m1",
+        )
         self.assertEqual(payload["status_card"]["schema_version"], "status_card/v1")
         self.assertEqual(payload["status_card"]["primary_action"], "send_to_executor")
         self.assertIn("status_card", payload["chat_response"])
         self.assertEqual(payload["chat_response"]["state"]["thread_key"], "discord:c1:m1")
-        self.assertIn("send_to_executor", actions)
-        self.assertIn("send_to_codex", actions)
+        assert_contains(self, actions, "send_to_executor", "send_to_codex")
 
     def test_coding_lifecycle_cli_rejects_result_before_dispatch(self) -> None:
         with _temporary_root() as root:
@@ -10275,10 +9220,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_hermes_plan_returns_review_gated_scaffold(self) -> None:
         payload = self._cli_json(["hermes", "plan", "risky", "refactor", "with", "review"])
         plan = payload["plan"]
-        self.assertEqual(payload["schema_version"], "hermes_plan/v1")
-        self.assertEqual(payload["source"], "generic")
-        self.assertEqual(plan["status"], "draft")
-        self.assertEqual(plan["recommended_workflow"], "ralplan")
+        assert_fields(self, payload, schema_version="hermes_plan/v1", source="generic")
+        assert_fields(self, plan, status="draft", recommended_workflow="ralplan")
         self.assertEqual(plan["review_gate"]["architect"], "not_observed")
         self.assertEqual(plan["review_gate"]["critic"], "not_observed")
         self.assertEqual(plan["quality_gate"]["schema_version"], "hermes_plan_quality/v1")
@@ -10362,8 +9305,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             artifact = payload["artifact"]
             plan_path = Path(artifact["path"])
-            self.assertEqual(artifact["kind"], "hermes_plan")
-            self.assertEqual(artifact["status"], "draft")
+            assert_fields(self, artifact, kind="hermes_plan", status="draft")
             contract_artifact = payload["wrapper_contract"]["plan_artifact"]
             self.assertTrue(contract_artifact["recorded"])
             self.assertEqual(contract_artifact["path"], artifact["path"])
@@ -10374,16 +9316,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(plan_path.exists())
             self.assertFalse((root / ("." + "om" + "x") / "plans").exists())
             text = plan_path.read_text(encoding="utf-8")
-            self.assertIn("schema_version: hermes_plan/v1", text)
-            self.assertIn("status: draft", text)
-            self.assertIn("review_gate:", text)
+            assert_contains(self, text, "schema_version: hermes_plan/v1", "status: draft", "review_gate:")
             self.assertIn("## Acceptance Criteria", text)
             self.assertIn("## Verification Plan", text)
 
     def test_accepted_plan_artifact_is_coding_delegate_context(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             stdout = self._cli_stdout(
@@ -10412,20 +9350,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 2)
             self.assertIn("requires an accepted plan", stderr)
 
-            draft_payload = self._cli_json(
-                base
-                + [
-                    "coding",
-                    "delegate",
-                    "--executor",
-                    "codex",
-                    "--from-plan",
-                    str(plan_path),
-                    "--record",
-                    "--allow-draft-plan",
-                    "--include-message",
-                ]
-            )
+            draft_payload = self._cli_json(base + _delegate_plan(plan_path, "--allow-draft-plan", "--include-message"))
             self.assertEqual(draft_payload["plan_artifact"]["status"], "draft")
             self.assertEqual(draft_payload["runtime"]["coding_delegation"]["plan_artifact"]["status"], "draft")
             self.assertEqual(
@@ -10473,19 +9398,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             context_pack_path = Path(json.loads(stdout)["context_pack"]["path"])
             self.assertTrue(context_pack_path.exists())
 
-            payload = self._cli_json(
-                base
-                + [
-                    "coding",
-                    "delegate",
-                    "--executor",
-                    "codex",
-                    "--from-plan",
-                    str(plan_path),
-                    "--record",
-                    "--include-message-full",
-                ]
-            )
+            payload = self._cli_json(base + _delegate_plan(plan_path, "--include-message-full"))
             self.assertIn("BEGIN ACCEPTED HERMES PLAN", payload["message"])
             self.assertIn("Discord or chat summary is not the executor plan", payload["message"])
             self.assertEqual(payload["selected_executor_profile"], "codex")
@@ -10551,7 +9464,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             plain = self._cli_json(base + ["coding", "delegate", *task])
 
-            from_plan = self._cli_json(base + ["coding", "delegate", "--record", "--from-plan", str(plan_path)])
+            from_plan = self._cli_json(base + _record_delegation("--from-plan", str(plan_path)))
             self.assertEqual(from_plan["selected_executor_profile"], plain["selected_executor_profile"])
             self.assertEqual(from_plan["selected_executor_profile"], "generic")
             self.assertEqual(from_plan["work_owner_mode"], plain["work_owner_mode"])
@@ -10583,8 +9496,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("outcome", payload["plan"]["deep_interview"]["question"].lower())
             self.assertIn("target outcome", payload["plan"]["deep_interview"]["missing_decisions"])
             contract = payload["wrapper_contract"]
-            self.assertEqual(contract["current_step"], "ask_clarification")
-            self.assertEqual(contract["next_action"], "ask_clarification")
+            assert_fields(self, contract, current_step="ask_clarification", next_action="ask_clarification")
             self.assertTrue(contract["deep_interview"]["required"])
             self.assertFalse(contract["coding_delegate"]["available"])
             self.assertEqual(contract["coding_delegate"]["unavailable_reason"], "plan is blocked")
@@ -10624,12 +9536,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         contract = payload["wrapper_contract"]
         argv = contract["coding_delegate"]["argv_template"]
         self.assertEqual(contract["source"], "slack")
-        self.assertIn("--source-event-id", argv)
-        self.assertIn("m1", argv)
-        self.assertIn("--channel-ref", argv)
-        self.assertIn("c1", argv)
-        self.assertIn("--user-ref", argv)
-        self.assertIn("u1", argv)
+        assert_contains(self, argv, "--source-event-id", "m1", "--channel-ref", "c1", "--user-ref", "u1")
 
     def test_hermes_plan_frontmatter_quotes_untrusted_metadata(self) -> None:
         with _temporary_root() as root:
@@ -10659,10 +9566,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             hermes_home = root / ".hermes"
             event = root / "event.json"
-            event.write_text(
-                json.dumps({"event": {"id": injected, "text": "risky review"}}),
-                encoding="utf-8",
-            )
+            write_json_fixture(event, {"event": {"id": injected, "text": "risky review"}})
 
             stdout = self._cli_stdout(
                 ["--hermes-home", str(hermes_home), "hermes", "plan", "--record", "--event-json", str(event)]
@@ -10690,9 +9594,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(second_path.exists())
 
     def test_install_apply_doctor_and_list(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 self.assertEqual(run_cli([*_home_args(omh_home, hermes_home), "install"])[0], 0)
@@ -10710,9 +9612,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             manifest = json.loads((omh_home / "manifest.json").read_text(encoding="utf-8"))
             names = {skill["name"] for skill in manifest["skills"]}
-            self.assertIn("oh-my-hermes", names)
-            self.assertIn("plan", names)
-            self.assertIn("doctor", names)
+            assert_contains(self, names, "oh-my-hermes", "plan", "doctor")
             self.assertIn((omh_home / "skills").resolve().as_posix(), (hermes_home / "config.yaml").read_text(encoding="utf-8"))
             state = json.loads((omh_home / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["installed_skills"], len(manifest["skills"]))
@@ -10737,14 +9637,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(checks["workflow_state"]["ok"])
             for check in checks.values():
                 self.assertIn(check["severity"], {"ok", "warning", "blocking"})
-                self.assertIn("remediation", check)
-                self.assertIn("next_action", check)
-                self.assertIn("observed", check)
+                assert_contains(self, check, "remediation", "next_action", "observed")
 
     def test_setup_runs_install_and_apply(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             payload = self._cli_json([*_home_args(omh_home, hermes_home), "setup"])
             self.assertTrue(payload["ok"])
@@ -10784,9 +9680,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(json.loads(doctor_stdout)["ok"])
 
     def test_uninstall_defaults_to_full_managed_cleanup_and_preserves_unrelated_hermes_files(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             status, _stdout, stderr = run_cli(base + ["setup", "--with-plugin", "--profile-pack", "cto-loop"])
@@ -10830,9 +9724,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_terminal_summary_explains_when_command_remains_on_path(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
@@ -10841,14 +9733,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("OMH uninstall complete.", stdout)
             self.assertIn("Command package: not removed", stdout)
             self.assertIn("If `omh` still runs after uninstall", stdout)
-            with self.assertRaises(json.JSONDecodeError):
-                json.loads(stdout)
+            self._assert_not_json(stdout)
 
     @small_release()
     def test_uninstall_registration_only_keeps_managed_files(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
@@ -10868,9 +9757,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_restores_the_config_bytes_that_were_there_before_setup(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             hermes_home.mkdir(parents=True, exist_ok=True)
             base = _home_args(omh_home, hermes_home)
             config_path = hermes_home / "config.yaml"
@@ -10916,9 +9803,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     @small_release()
     def test_uninstall_on_an_install_made_before_the_record_leaves_no_empty_section(self) -> None:
         """#1767. An install from before #1764 has no record, and still comes back clean."""
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             hermes_home.mkdir(parents=True, exist_ok=True)
             base = _home_args(omh_home, hermes_home)
             config_path = hermes_home / "config.yaml"
@@ -10953,16 +9838,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             # The two containers setup created for keys it can reverse without
             # a record go with them; `display:` stays because `interface: tui`
             # and the collapsed sections are the person's for all we know.
-            self.assertNotIn("skills:", remaining)
-            self.assertNotIn("plugins:", remaining)
-            self.assertNotIn("memory:", remaining)
+            assert_excludes(self, remaining, "skills:", "plugins:", "memory:")
             self.assertIn("  interface: tui", remaining)
 
     @small_release()
     def test_uninstall_keeps_a_managed_config_key_the_user_has_since_changed(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
             config_path = hermes_home / "config.yaml"
 
@@ -10978,9 +9859,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_registration_only_reverses_no_other_config_key(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
             config_path = hermes_home / "config.yaml"
 
@@ -10989,14 +9868,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             payload = self._cli_json(base + ["uninstall", "--registration-only"])
             self.assertEqual(payload["config_keys"], [])
             remaining = config_path.read_text(encoding="utf-8")
-            self.assertIn("  provider: omh", remaining)
-            self.assertIn("    - omh", remaining)
+            assert_contains(self, remaining, "  provider: omh", "    - omh")
 
     @small_release()
     def test_a_bot_profile_does_not_cost_the_primary_home_its_write_record(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             # Every profile shares the primary's OMH home, so each home's
             # record lands in the same runtime/state.json.
             (hermes_home / "profiles" / "bot").mkdir(parents=True, exist_ok=True)
@@ -11025,9 +9901,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_reverses_a_bot_profiles_config_the_way_it_does_the_primary(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             profile = hermes_home / "profiles" / "bot"
             profile.mkdir(parents=True, exist_ok=True)
             base = _home_args(omh_home, hermes_home)
@@ -11058,9 +9932,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_a_profile_that_kept_a_config_key_is_not_reported_as_cleared(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             profile = hermes_home / "profiles" / "bot"
             profile.mkdir(parents=True, exist_ok=True)
             # Seed genuine profile identity before expecting setup to configure it.
@@ -11077,15 +9949,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
 
             row = self._cli_json(base + ["uninstall"])["hermes_profiles"][0]
-            self.assertEqual(row["status"], "partially_cleared")
-            self.assertEqual(row["config_keys_kept"], ["memory.provider"])
+            assert_fields(self, row, status="partially_cleared", config_keys_kept=["memory.provider"])
             self.assertIn("  provider: honcho", config.read_text(encoding="utf-8"))
 
     @small_release()
     def test_uninstall_terminal_summary_names_a_partially_kept_display_section(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
             config = hermes_home / "config.yaml"
 
@@ -11106,9 +9975,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("    tools: expanded", config.read_text(encoding="utf-8"))
 
     def test_uninstall_terminal_summary_names_a_config_key_it_left_behind(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             hermes_home.mkdir(parents=True, exist_ok=True)
             base = _home_args(omh_home, hermes_home)
             config_path = hermes_home / "config.yaml"
@@ -11128,9 +9995,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_removes_install_sh_managed_command_package_when_detected(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             fake_venv = root / "venv"
             fake_venv_bin = fake_venv / "bin"
             fake_venv_bin.mkdir(parents=True)
@@ -11169,9 +10034,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_detects_managed_command_package_when_venv_python_resolves_outside(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             fake_venv = root / "venv"
             fake_venv_bin = fake_venv / "bin"
             fake_venv_bin.mkdir(parents=True)
@@ -11215,18 +10078,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(setup["hermes_native"]["target_topology"]["mode"], "single_agent_target")
 
             event_b = root / "event-b.json"
-            event_b.write_text(
-                json.dumps(
-                    {
-                        "message": {"id": "m1", "content": "risky refactor", "channel": "c1"},
-                        "agent": {"id": "agent-b"},
-                        "runtime": {"hermes_home": str(hermes_b), "agent_count": 2},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(event_b, {
+                "message": {"id": "m1", "content": "risky refactor", "channel": "c1"},
+                "agent": {"id": "agent-b"},
+                "runtime": {"hermes_home": str(hermes_b), "agent_count": 2},
+            })
 
-            pending = self._cli_json(base + ["chat", "interact", "--source", "discord", "--event-json", str(event_b)])
+            pending = self._cli_json(base + _discord_chat("interact", "--event-json", str(event_b)))
             self.assertEqual(pending["target_notice"]["action"], "ask_to_apply_target_change")
             self.assertEqual(pending["target_topology"]["transition"], "single_to_multi")
             self.assertIn("apply_target_change", {action["id"] for action in pending["chat_response"]["actions"]})
@@ -11240,16 +10098,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(len(registry["targets"]), 1)
 
             applied = self._cli_json(
-                base
-                + [
-                    "chat",
-                    "interact",
-                    "--source",
-                    "discord",
-                    "--event-json",
-                    str(event_b),
-                    "--auto-apply-target-change",
-                ]
+                base + _discord_chat("interact", "--event-json", str(event_b), "--auto-apply-target-change"),
             )
             self.assertEqual(applied["target_notice"]["action"], "target_change_applied")
             self.assertEqual(applied["target_notice"]["persistence"], "persisted")
@@ -11259,26 +10108,19 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(len(registry["targets"]), 2)
 
             event_a_single = root / "event-a-single.json"
-            event_a_single.write_text(
-                json.dumps(
-                    {
-                        "message": {"id": "m2", "content": "status", "channel": "c1"},
-                        "agent": {"id": "agent-a"},
-                        "runtime": {"hermes_home": str(hermes_a), "agent_count": 1},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(event_a_single, {
+                "message": {"id": "m2", "content": "status", "channel": "c1"},
+                "agent": {"id": "agent-a"},
+                "runtime": {"hermes_home": str(hermes_a), "agent_count": 1},
+            })
 
-            back_to_one = self._cli_json(base + ["chat", "interact", "--source", "discord", "--event-json", str(event_a_single)])
+            back_to_one = self._cli_json(base + _discord_chat("interact", "--event-json", str(event_a_single)))
             self.assertEqual(back_to_one["target_topology"]["transition"], "multi_to_single")
             self.assertEqual(back_to_one["target_topology"]["active_agent_count"], 1)
 
     @small_release()
     def test_setup_profile_can_set_prompt_only_runtime_default(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             setup = self._cli_json(base + ["setup", "--profile", "2", "--profile", "4"])
@@ -11297,9 +10139,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("prompt_handoff", payload["delegation"])
 
     def test_chat_interact_can_prepare_hermes_coding_team_path(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             payload = self._cli_json(
@@ -11337,9 +10177,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_records_operating_model_without_installing_profile_packs(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             setup = self._cli_json(base + ["setup", "--operating-model", "coding-runtime-team"])
@@ -11355,9 +10193,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_default_executor_records_human_executor_choice(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             setup = self._cli_json(base + ["setup", "--default-executor", "claude-code"])
@@ -11367,9 +10203,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_records_project_memory_mode_policy(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             setup = self._cli_json(base + ["setup", "--memory-mode", "auto-safe"])
@@ -11466,10 +10300,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
         rendered = "\n".join(lines)
 
-        self.assertIn("  > 2) Codex", rendered)
-        self.assertIn("  1) Ask every time (recommended)", rendered)
-        self.assertNotIn("[x]", rendered)
-        self.assertNotIn("[ ]", rendered)
+        assert_contains(self, rendered, "  > 2) Codex", "  1) Ask every time (recommended)")
+        assert_excludes(self, rendered, "[x]", "[ ]")
 
     def test_setup_choice_menu_counts_wrapped_terminal_rows(self) -> None:
         from omh.commands.setup import _rendered_terminal_rows, _visible_text_width
@@ -11539,8 +10371,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_optional_team_profile_packs_are_listed_and_installed_on_request(self) -> None:
         catalog = self._cli_json(["profile", "list"])
         packs = {pack["id"]: pack for pack in catalog["packs"]}
-        self.assertIn("cto-loop", packs)
-        self.assertIn("startup-delivery", packs)
+        assert_contains(self, packs, "cto-loop", "startup-delivery")
         self.assertEqual(catalog["default_install"], "none")
 
         profile = self._cli_json(["profile", "inspect", "cto-loop"])["pack"]
@@ -11549,9 +10380,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("pm", [role["id"] for role in profile["roles"]])
         self.assertIn("omh setup --profile-pack cto-loop", profile["install_command"])
 
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
             default_setup = self._cli_json(base + ["setup"])
@@ -11568,8 +10397,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             setup = self._cli_json(base + ["setup", "--profile-pack", "cto-loop"])
             installed = setup["team_profiles"][0]
-            self.assertEqual(installed["schema_version"], "omh_team_profile_pack/v1")
-            self.assertEqual(installed["pack_id"], "cto-loop")
+            assert_fields(self, installed, schema_version="omh_team_profile_pack/v1", pack_id="cto-loop")
             self.assertTrue(installed["observed"])
             self.assertTrue(installed["requires_hermes_profile_activation"])
             cto_file = hermes_home / "agents" / "omh-cto-loop-cto.md"
@@ -11594,9 +10422,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(checks["team_profile_packs"]["ok"])
 
     def test_setup_dry_run_marks_bootstrap_state_unobserved(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             payload = self._cli_json([*_home_args(omh_home, hermes_home), "setup", "--dry-run"])
             self.assertTrue(payload["dry_run"])
@@ -11608,9 +10434,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse((hermes_home / "config.yaml").exists())
 
     def test_install_is_idempotent_and_detects_local_modifications(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             self.assertEqual(run_cli([*_home_args(omh_home, hermes_home), "install", "--full"])[0], 0)
             self.assertEqual(run_cli([*_home_args(omh_home, hermes_home), "install", "--full"])[0], 0)
@@ -11693,8 +10517,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             omh_home = root / ".omh"
 
             dry_run = self._cli_json([*_home_args(omh_home), "install", "--dry-run", "--channel", "stable", "--version", "1.0.0"])
-            self.assertEqual(dry_run["release_channel"], "stable")
-            self.assertEqual(dry_run["release_source_ref"], "v1.0.0")
+            assert_fields(self, dry_run, release_channel="stable", release_source_ref="v1.0.0")
             # Stable resolves the published wheel asset, not the tag archive:
             # the archive is ~44 MB of assets/tests/site against ~2.7 MB for
             # the wheel, and downloading it is what made `omh update` slow.
@@ -11719,32 +10542,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             omh_home = root / ".omh"
 
             first = self._cli_json(
-                [
-                    *_home_args(omh_home),
-                    "install",
-                    "--channel",
-                    "preview",
-                    "--source-ref",
-                    "main@old",
-                    "--command-package-updated",
-                    "--json",
-                ],
+                _home_args(omh_home) + _preview_package("install", "main@old", "--json"),
                 output_json=False,
             )
             self.assertTrue(first["command_package"]["updated"])
             self.assertEqual(first["release_update"]["current"]["release_source_ref"], "main@old")
 
             preview = self._cli_json(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--channel",
-                    "preview",
-                    "--source-ref",
-                    "main@new",
-                    "--command-package-updated",
-                    "--json",
-                ],
+                _home_args(omh_home) + _preview_package("update", "main@new", "--json"),
                 output_json=False,
             )
             self.assertEqual(preview["command_package"]["status"], "updated")
@@ -11756,15 +10561,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(preview["release_update"]["display"]["source_ref_change"], "main@old -> main@new")
 
             stdout = self._cli_stdout(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--channel",
-                    "preview",
-                    "--source-ref",
-                    "main@human",
-                    "--command-package-updated",
-                ],
+                _home_args(omh_home) + _preview_package("update", "main@human"),
                 output_json=False,
             )
             self.assertIn("Source ref: main@new -> main@human", stdout)
@@ -11773,18 +10570,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("To update the `omh` command itself", stdout)
 
             stable = self._cli_json(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--channel",
-                    "stable",
-                    "--version",
-                    "1.0.1",
-                    "--source-ref",
-                    "v1.0.1",
-                    "--command-package-updated",
-                    "--json",
-                ],
+                _home_args(omh_home) + _stable_package("update", "1.0.1", "v1.0.1", "--json"),
                 output_json=False,
             )
             self.assertEqual(stable["release_update"]["status"], "updated")
@@ -11797,33 +10583,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stable["release_update"]["display"]["source_ref_change"], "main@human -> v1.0.1")
 
             self._cli_stdout(
-                [
-                    *_home_args(omh_home),
-                    "install",
-                    "--channel",
-                    "stable",
-                    "--version",
-                    "1.0.1",
-                    "--source-ref",
-                    "v1.0.1",
-                    "--command-package-updated",
-                    "--json",
-                ],
+                _home_args(omh_home) + _stable_package("install", "1.0.1", "v1.0.1", "--json"),
                 output_json=False,
             )
 
             stdout = self._cli_stdout(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--channel",
-                    "stable",
-                    "--version",
-                    "1.0.2",
-                    "--source-ref",
-                    "v1.0.2",
-                    "--command-package-updated",
-                ],
+                _home_args(omh_home) + _stable_package("update", "1.0.2", "v1.0.2"),
                 output_json=False,
             )
             self.assertIn("Release version: 1.0.1 -> 1.0.2", stdout)
@@ -11832,17 +10597,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("OMH command: 1.0.1 -> 1.0.2 (updated)", stdout)
 
             stdout = self._cli_stdout(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--channel",
-                    "stable",
-                    "--version",
-                    "1.0.2",
-                    "--source-ref",
-                    "v1.0.2@rerun",
-                    "--command-package-updated",
-                ],
+                _home_args(omh_home) + _stable_package("update", "1.0.2", "v1.0.2@rerun"),
                 output_json=False,
             )
             self.assertIn("Release version: 1.0.2 -> 1.0.2", stdout)
@@ -11851,17 +10606,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("OMH command: 1.0.2 (v1.0.2 -> v1.0.2@rerun) (updated)", stdout)
 
             stdout = self._cli_stdout(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--channel",
-                    "stable",
-                    "--version",
-                    "1.0.2",
-                    "--source-ref",
-                    "v1.0.2@rerun",
-                    "--command-package-updated",
-                ],
+                _home_args(omh_home) + _stable_package("update", "1.0.2", "v1.0.2@rerun"),
                 output_json=False,
             )
             self.assertIn("Release version: 1.0.2 -> 1.0.2", stdout)
@@ -11875,43 +10620,19 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             omh_home = root / ".omh"
 
             self.assertEqual(
-                run_cli(
-                    [
-                        *_home_args(omh_home),
-                        "install",
-                        "--channel",
-                        "stable",
-                        "--version",
-                        "1.0.1",
-                        "--source-ref",
-                        "v1.0.1",
-                        "--command-package-updated",
-                    ]
-                )[0],
+                run_cli(_home_args(omh_home) + _stable_package("install", "1.0.1", "v1.0.1"))[0],
                 0,
             )
 
             stdout = self._cli_stdout(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--channel",
-                    "stable",
-                    "--version",
-                    "1.0.2",
-                    "--source-ref",
-                    "v1.0.2",
-                    "--command-package-updated",
-                ],
+                _home_args(omh_home) + _stable_package("update", "1.0.2", "v1.0.2"),
                 output_json=False,
             )
-            self.assertIn("Oh-My-Hermes Update", stdout)
-            self.assertIn("Previous release: 1.0.1", stdout)
-            self.assertIn("Installed release: 1.0.2", stdout)
-            self.assertIn("Install method: installed command package (builtin)", stdout)
-            self.assertIn("Release notes:", stdout)
-            self.assertIn("- Workflows refreshed:", stdout)
-            self.assertIn("- Command package: updated", stdout)
+            assert_contains(self, stdout,
+                "Oh-My-Hermes Update", "Previous release: 1.0.1", "Installed release: 1.0.2",
+                "Install method: installed command package (builtin)", "Release notes:", "- Workflows refreshed:",
+                "- Command package: updated",
+            )
 
     def test_update_dry_run_release_card_does_not_claim_the_target_is_installed(self) -> None:
         with _temporary_root() as root:
@@ -11933,11 +10654,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Available release: 1.0.2", stdout)
-            self.assertIn("Release preview:", stdout)
-            self.assertIn("- Workflows to refresh:", stdout)
-            self.assertNotIn("Installed release:", stdout)
-            self.assertNotIn("- Workflows refreshed:", stdout)
+            assert_contains(self, stdout, "Available release: 1.0.2", "Release preview:", "- Workflows to refresh:")
+            assert_excludes(self, stdout, "Installed release:", "- Workflows refreshed:")
 
     @small_release()
     def test_update_release_card_localizes_its_title(self) -> None:
@@ -11974,15 +10692,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             hermes_home = root / ".hermes"
 
             self.assertEqual(
-                run_cli(
-                    [
-                        *_home_args(omh_home, hermes_home),
-                        "install",
-                        "--source-ref",
-                        "main@old",
-                        "--command-package-updated",
-                    ]
-                )[0],
+                run_cli(_home_args(omh_home, hermes_home) + _updated_package("install", "main@old"))[0],
                 0,
             )
 
@@ -12022,15 +10732,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self.assertEqual(run_cli([*_home_args(omh_home), "update", "--source-ref", "main@old"])[0], 0)
             self.assertEqual(
-                run_cli(
-                    [
-                        *_home_args(omh_home),
-                        "install",
-                        "--source-ref",
-                        "main@new",
-                        "--command-package-updated",
-                    ]
-                )[0],
+                run_cli(_home_args(omh_home) + _updated_package("install", "main@new"))[0],
                 0,
             )
 
@@ -12051,14 +10753,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             state_path.write_text("{bad-json", encoding="utf-8")
 
             payload = self._cli_json(
-                [
-                    *_home_args(omh_home),
-                    "update",
-                    "--source-ref",
-                    "main@repair",
-                    "--command-package-updated",
-                    "--json",
-                ],
+                _home_args(omh_home) + _updated_package("update", "main@repair", "--json"),
                 output_json=False,
             )
             self.assertEqual(payload["release_update"]["current"]["release_source_ref"], "main@repair")
@@ -12066,25 +10761,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("previous_state_error", repaired)
 
     def test_runtime_commands_record_show_and_delegate(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
 
             self.assertEqual(run_cli([*_home_args(omh_home, hermes_home), "runtime", "status"])[0], 0)
             status, stdout, _ = run_cli(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "runtime",
-                    "record",
-                    "--skill",
-                    "oh-my-hermes",
-                    "--harness",
-                    "coding-handling",
-                    "--status",
-                    "started",
-                    "--trigger",
-                    "coding request",
-                ]
+                _home_args(omh_home, hermes_home) + _start_runtime("--trigger", "coding request"),
             )
             self.assertEqual(status, 0)
             run = json.loads(stdout)["run"]
@@ -12094,19 +10775,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(json.loads(stdout)["runs"][0]["run_id"], run["run_id"])
 
             status, stdout, _ = run_cli(
-                [
-                    *_home_args(omh_home, hermes_home),
-                    "runtime",
-                    "record",
-                    "--skill",
-                    "oh-my-hermes",
-                    "--harness",
-                    "coding-handling",
-                    "--status",
-                    "started",
-                    "--trigger",
-                    "second coding request",
-                ]
+                _home_args(omh_home, hermes_home) + _start_runtime("--trigger", "second coding request"),
             )
             self.assertEqual(status, 0)
             second_run = json.loads(stdout)["run"]
@@ -12166,8 +10835,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             bound_status = self._cli_json(
                 [*_home_args(omh_home, hermes_home), "runtime", "progress-status"]
             )
-            self.assertEqual(bound_status["active_executors"], [])
-            self.assertEqual(bound_status["latest_progress_events"], [])
+            assert_fields(self, bound_status, active_executors=[], latest_progress_events=[])
 
             stdout = self._cli_stdout(
                 [
@@ -12218,26 +10886,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(exported["runs"][0]["wrapper"]["completion_status"], "completed")
 
     def test_runtime_progress_observe_codex_jsonl_reports_live_transitions_without_duplicates(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
-            run = self._cli_json(
-                base
-                + [
-                    "runtime",
-                    "record",
-                    "--skill",
-                    "oh-my-hermes",
-                    "--harness",
-                    "coding-handling",
-                    "--status",
-                    "started",
-                    "--trigger",
-                    "codex live progress",
-                ]
-            )["run"]
+            run = self._cli_json(base + _start_runtime("--trigger", "codex live progress"))["run"]
             codex_log = root / "codex-live.jsonl"
             codex_log.write_text(
                 "\n".join(
@@ -12289,8 +10941,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             repeated = self._cli_json(observe_args)
             self.assertFalse(repeated["reported"])
-            self.assertEqual(repeated["reporting_action"], "suppress")
-            self.assertEqual(repeated["suppressed_reason"], "duplicate_transition")
+            assert_fields(self, repeated, reporting_action="suppress", suppressed_reason="duplicate_transition")
 
             codex_log.write_text(
                 "\n".join(
@@ -12323,27 +10974,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(latest["event_type"], tests["event"]["event_type"])
             self.assertIn("latest_report", progress_status["active_executors"][0])
             rendered = json.dumps(progress_status) + json.dumps(tests)
-            self.assertNotIn("hidden private reasoning", rendered)
-            self.assertNotIn("analysis", rendered)
+            assert_excludes(self, rendered, "hidden private reasoning", "analysis")
 
     def test_runtime_progress_observe_reports_malformed_binding_without_traceback(self) -> None:
         with TemporaryDirectory() as tmp:
             omh_home = Path(tmp) / ".omh"
             hermes_home = Path(tmp) / ".hermes"
             base = _home_args(omh_home, hermes_home)
-            run = self._cli_json(
-                base
-                + [
-                    "runtime",
-                    "record",
-                    "--skill",
-                    "oh-my-hermes",
-                    "--harness",
-                    "coding-handling",
-                    "--status",
-                    "started",
-                ]
-            )["run"]
+            run = self._cli_json(base + _start_runtime())["run"]
             paths = resolve_paths(omh_home, hermes_home)
             progress_dir = paths.runtime_runs_dir / run["run_id"] / "executor_progress"
             progress_dir.mkdir(parents=True)
@@ -12430,8 +11068,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("deploy_monitor_observed_when_available", harnesses["app-delivery-loop"]["evidence_ladder"])
         self.assertIn("record_deploy", harnesses["app-delivery-loop"]["wrapper_actions"])
         quality = harnesses["coding-handling"]["harness_quality"]
-        self.assertEqual(quality["schema_version"], "harness_quality/v1")
-        self.assertEqual(quality["harness"], "coding-handling")
+        assert_fields(self, quality, schema_version="harness_quality/v1", harness="coding-handling")
         self.assertIn("send_to_codex", quality["wrapper_actions"])
 
         status, _, stderr = run_cli(["docs", "workflows", "--json", "--check"])
@@ -12495,10 +11132,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("stale", stderr)
             # The row and both strings, not just the file: a reader must not
             # have to diff the document to learn which chain moved.
-            self.assertIn("`ultrabrain`", stderr)
-            self.assertIn("Deepest thinking", stderr)
-            self.assertIn("Deepest reasoning", stderr)
-            self.assertIn("docs chain-table", stderr)
+            assert_contains(self, stderr,
+                "`ultrabrain`", "Deepest thinking", "Deepest reasoning", "docs chain-table",
+            )
 
             stdout = self._cli_stdout(["docs", "chain-table", "--path", str(stale_copy)])
             self.assertTrue(json.loads(stdout)["rewritten"])
@@ -12516,19 +11152,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(listed["schema_version"], "harness_list/v1")
         self.assertTrue(listed["validation"]["ok"])
         harnesses = {harness["name"]: harness for harness in listed["harnesses"]}
-        self.assertIn("deep-interview", harnesses)
-        self.assertIn("business-research", harnesses)
-        self.assertIn("strategy-synthesis", harnesses)
-        self.assertIn("meeting-facilitation", harnesses)
-        self.assertIn("customer-insight-triage", harnesses)
-        self.assertIn("ops-review", harnesses)
-        self.assertIn("operating-rhythm", harnesses)
-        self.assertIn("report-package", harnesses)
-        self.assertIn("materials-package", harnesses)
-        self.assertIn("scheduled-ops-blueprint", harnesses)
-        self.assertIn("research-department", harnesses)
-        self.assertIn("reliability-review", harnesses)
-        self.assertIn("app-delivery-loop", harnesses)
+        assert_contains(self, harnesses,
+            "deep-interview", "business-research", "strategy-synthesis", "meeting-facilitation",
+            "customer-insight-triage", "ops-review", "operating-rhythm", "report-package", "materials-package",
+            "scheduled-ops-blueprint", "research-department", "reliability-review", "app-delivery-loop",
+        )
         self.assertIn("blocking_question_asked", harnesses["deep-interview"]["evidence_ladder"])
         self.assertIn("ralplan", harnesses["planning"]["primary_skills"])
         planning_profiles = {profile["name"]: profile for profile in harnesses["planning"]["primary_skill_profiles"]}

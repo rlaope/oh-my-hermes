@@ -9,6 +9,7 @@ marker, the status widget and every skin file with their manifests.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import re
 from pathlib import Path, PurePath, PureWindowsPath
@@ -16,6 +17,9 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_excludes
+from _test_temp_root import temporary_root
+from _installed_home import InstalledHomeTests
 from _cli_harness import run_cli, turn_omh_on
 from _legacy_display import brand_legacy_home, seed_legacy_widget
 from _platform_support import requires_posix_permissions, requires_symlinks
@@ -54,14 +58,28 @@ class _Home:
         state = json.loads(self.state_path.read_text(encoding="utf-8"))
         return state[MANAGED_CONFIG_WRITES_STATE_KEY][str((config or self.config).resolve())]
 
+    def forget_config_writes(self) -> None:
+        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        del state[MANAGED_CONFIG_WRITES_STATE_KEY]
+        self.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
+
+    def create_bot(self) -> Path:
+        bot = self.hermes_home / "profiles" / "bot"
+        bot.mkdir(parents=True)
+        (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+        return bot
+
     def brand(self, config: Path, skin: str = "omh") -> None:
         brand_legacy_home(self.omh_home, config, skin)
 
-    def legacy_install(self, before: str = BEFORE, skin: str = "omh") -> None:
+    def install(self, before: str = BEFORE) -> None:
         self.config.write_text(before, encoding="utf-8", newline="")
         status, _stdout, stderr = self.run("setup", "--with-plugin")
         assert status == 0, stderr
         turn_omh_on(self.base)
+
+    def legacy_install(self, before: str = BEFORE, skin: str = "omh") -> None:
+        self.install(before)
         self.brand(self.config, skin)
 
 
@@ -120,8 +138,7 @@ class FreshInstallTests(unittest.TestCase):
     def test_a_dotfiles_symlinked_skins_and_widgets_directory_says_nothing(self) -> None:
         # Refusing a symlinked directory that holds nothing of OMH's printed
         # "left the skin files in place" under the stock-Hermes header.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = _Home(root)
             home.config.write_text(BEFORE, encoding="utf-8", newline="")
             for name, entry in (("skins", "ares.yaml"), ("tui-widgets", "personal.mjs")):
@@ -164,11 +181,17 @@ class FreshInstallTests(unittest.TestCase):
             self.assertNotIn("display:", home.config.read_text(encoding="utf-8"))
 
 
-class UpdateReleaseTests(unittest.TestCase):
+class UpdateReleaseTests(InstalledHomeTests):
+    @contextmanager
+    def legacy_home(self, skin: str = "omh"):
+        with self.fresh_root() as root:
+            self.restore_install(lambda: _Home(root).install())
+            home = _Home(root)
+            home.brand(home.config, skin)
+            yield home
+
     def test_update_returns_a_branded_install_to_stock_hermes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             self.assertIn("  interface: tui\n", home.config.read_text(encoding="utf-8"))
 
             status, _stdout, stderr = home.run("update")
@@ -189,9 +212,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertIn("display_released_at", record)
 
     def test_update_carries_a_chosen_theme_into_the_omh_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
+        with self.legacy_home("omh-crimson") as home:
 
             self.assertEqual(home.run("update")[0], 0)
 
@@ -202,9 +223,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["active_theme"], "crimson")
 
     def test_a_theme_saved_after_the_old_install_wins_over_the_config_skin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
+        with self.legacy_home("omh-crimson") as home:
             mono = theme_for_name("mono")
             assert mono is not None
             write_theme_choice(home.omh_home, mono)
@@ -216,9 +235,7 @@ class UpdateReleaseTests(unittest.TestCase):
     def test_a_theme_not_carried_is_said_once_on_the_recording_pass(self) -> None:
         # While the release stays refused, every update carries again; the
         # "kept the saved theme" line would repeat on each one.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
+        with self.legacy_home("omh-crimson") as home:
             mono = theme_for_name("mono")
             assert mono is not None
             write_theme_choice(home.omh_home, mono)
@@ -251,9 +268,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertNotIn("collapsed", config_text)
 
     def test_a_value_the_person_changed_after_omh_wrote_it_is_left_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             home.config.write_text(
                 home.config.read_text(encoding="utf-8")
                 .replace("  interface: tui\n", "  interface: cli\n")
@@ -265,18 +280,12 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(home.run("update")[0], 0)
 
             config_text = home.config.read_text(encoding="utf-8")
-            self.assertIn("  interface: cli\n", config_text)
-            self.assertIn("    tools: expanded\n", config_text)
-            self.assertNotIn("skin:", config_text)
-            self.assertNotIn("collapsed", config_text)
+            assert_contains(self, config_text, "  interface: cli\n", "    tools: expanded\n")
+            assert_excludes(self, config_text, "skin:", "collapsed")
 
     def test_an_install_from_before_the_record_loses_its_omh_skin_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-mono")
-            state = json.loads(home.state_path.read_text(encoding="utf-8"))
-            del state[MANAGED_CONFIG_WRITES_STATE_KEY]
-            home.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
+        with self.legacy_home("omh-mono") as home:
+            home.forget_config_writes()
 
             self.assertEqual(home.run("update")[0], 0)
 
@@ -287,8 +296,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(read_theme_choice(home.omh_home), theme_for_name("mono"))
             # `tui` and `collapsed` are values a person can hold; with no
             # record nothing says OMH wrote them, so they stay.
-            self.assertIn("  interface: tui\n", config_text)
-            self.assertIn("    thinking: collapsed\n", config_text)
+            assert_contains(self, config_text, "  interface: tui\n", "    thinking: collapsed\n")
 
     def test_a_persons_own_display_choices_survive_update(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -297,18 +305,14 @@ class UpdateReleaseTests(unittest.TestCase):
                 "version: 1\ndisplay:\n  interface: cli\n  skin: ares\n", encoding="utf-8", newline=""
             )
             self.assertEqual(home.run("setup", "--with-plugin")[0], 0)
-            state = json.loads(home.state_path.read_text(encoding="utf-8"))
-            del state[MANAGED_CONFIG_WRITES_STATE_KEY]
-            home.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
+            home.forget_config_writes()
 
             self.assertEqual(home.run("update")[0], 0)
 
             self.assertIn("display:\n  interface: cli\n  skin: ares\n", home.config.read_text(encoding="utf-8"))
 
     def test_a_skin_file_the_person_edited_stays_and_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             edited = home.hermes_home / "skins" / "omh-amber.yaml"
             edited.write_text(edited.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
 
@@ -328,9 +332,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertNotIn("Hermes display:", stdout)
 
     def test_a_widget_manifest_left_without_its_widget_goes_without_a_kept_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             widget = home.hermes_home / "tui-widgets" / "omh-status.mjs"
             widget.unlink()
 
@@ -342,9 +344,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertNotIn("the OMH status widget", stdout)
 
     def test_a_widget_of_the_persons_own_beside_ours_stays(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             personal = home.hermes_home / "tui-widgets" / "personal.mjs"
             personal.write_text("export default function register() {}\n", encoding="utf-8")
 
@@ -359,9 +359,7 @@ class UpdateReleaseTests(unittest.TestCase):
         # a file that will not unlink is reported, not raised: raising there
         # skipped the record write, and the next update read the released
         # keys as never released.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             widgets = home.hermes_home / "tui-widgets"
             widgets.chmod(0o555)
             try:
@@ -391,9 +389,7 @@ class UpdateReleaseTests(unittest.TestCase):
             ("quoted key", 'aliases:\n  "fast/model": glm-5.3\n'),
             ("anchor", "defaults: &defaults\n  retries: 1\n"),
         ):
-            with self.subTest(shape=name), TemporaryDirectory() as tmp:
-                home = _Home(Path(tmp))
-                home.legacy_install(skin="omh-crimson")
+            with self.subTest(shape=name), self.legacy_home("omh-crimson") as home:
                 shaped = home.config.read_text(encoding="utf-8") + extra
                 home.config.write_text(shaped, encoding="utf-8", newline="")
 
@@ -424,9 +420,7 @@ class UpdateReleaseTests(unittest.TestCase):
         # not, so a `display:` on the first line read as absent. The release
         # was recorded, the keys left the record, and omh-crimson.yaml went
         # while Hermes still resolved omh-crimson.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
+        with self.legacy_home("omh-crimson") as home:
             text = home.config.read_text(encoding="utf-8")
             start = text.index("display:")
             shaped = "\ufeff" + text[start:] + text[:start]
@@ -460,9 +454,7 @@ class UpdateReleaseTests(unittest.TestCase):
         # was read by a reader that did not: it came back empty, counted as
         # possibly OMH's, and held the release on every update with all
         # four OMH skin files kept.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
+        with self.legacy_home("omh-crimson") as home:
             text = (
                 home.config.read_text(encoding="utf-8")
                 .replace("  skin: omh-crimson\n", "  skin: ares\n")
@@ -492,13 +484,9 @@ class UpdateReleaseTests(unittest.TestCase):
             ("ares then omh-crimson, recorded", "display:\n  skin: ares\n  skin: omh-crimson\n", True, None),
             ("ares then omh-crimson, no record", "display:\n  skin: ares\n  skin: omh-crimson\n", False, None),
         ):
-            with self.subTest(case=name), TemporaryDirectory() as tmp:
-                home = _Home(Path(tmp))
-                home.legacy_install(skin="omh-crimson")
+            with self.subTest(case=name), self.legacy_home("omh-crimson") as home:
                 if not recorded:
-                    state = json.loads(home.state_path.read_text(encoding="utf-8"))
-                    del state[MANAGED_CONFIG_WRITES_STATE_KEY]
-                    home.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
+                    home.forget_config_writes()
                 text = home.config.read_text(encoding="utf-8")
                 shaped = "\ufeff" + block + text[: text.index("display:")]
                 home.config.write_text(shaped, encoding="utf-8", newline="")
@@ -522,9 +510,7 @@ class UpdateReleaseTests(unittest.TestCase):
             ("anchor", lambda text: text + "defaults: &defaults\n  retries: 1\n"),
             ("BOM", lambda text: "\ufeff" + text),
         ):
-            with self.subTest(shape=name), TemporaryDirectory() as tmp:
-                home = _Home(Path(tmp))
-                home.legacy_install(skin="omh-crimson")
+            with self.subTest(shape=name), self.legacy_home("omh-crimson") as home:
                 persons = (
                     home.config.read_text(encoding="utf-8")
                     .replace("  skin: omh-crimson\n", "  skin: ares\n")
@@ -553,9 +539,7 @@ class UpdateReleaseTests(unittest.TestCase):
             ("dotted key", lambda text: "display.skin: ares\n" + text),
             ("duplicate display", lambda text: "display:\n  skin: ares\n" + text),
         ):
-            with self.subTest(shape=name), TemporaryDirectory() as tmp:
-                home = _Home(Path(tmp))
-                home.legacy_install(skin="omh-crimson")
+            with self.subTest(shape=name), self.legacy_home("omh-crimson") as home:
                 home.config.write_text(reshape(home.config.read_text(encoding="utf-8")), encoding="utf-8", newline="")
 
                 for _ in range(2):
@@ -570,9 +554,7 @@ class UpdateReleaseTests(unittest.TestCase):
         # release was recorded with the second, omh-crimson, still in the
         # file. Hermes' YAML loader keeps the last, so Hermes went on
         # resolving omh-crimson and OMH never asked again.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
+        with self.legacy_home("omh-crimson") as home:
             twice = home.config.read_text(encoding="utf-8").replace(
                 "  skin: omh-crimson\n", "  skin: ares\n  skin: omh-crimson\n"
             )
@@ -605,12 +587,8 @@ class UpdateReleaseTests(unittest.TestCase):
         # first-wins, `ares` before `omh-crimson` passed for the person's,
         # the release was recorded, and OMH's omh-crimson, which Hermes
         # resolves, was the person's for good.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
-            state = json.loads(home.state_path.read_text(encoding="utf-8"))
-            del state[MANAGED_CONFIG_WRITES_STATE_KEY]
-            home.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
+        with self.legacy_home("omh-crimson") as home:
+            home.forget_config_writes()
             twice = home.config.read_text(encoding="utf-8").replace(
                 "  skin: omh-crimson\n", "  skin: ares\n  skin: omh-crimson\n"
             )
@@ -636,9 +614,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(read_theme_choice(home.omh_home), theme_for_name("crimson"))
 
     def test_a_second_update_changes_nothing_and_keeps_a_skin_chosen_since(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             self.assertEqual(home.run("update")[0], 0)
             # The person now picks an OMH palette for Hermes themselves.
             chosen = home.config.read_text(encoding="utf-8") + "display:\n  skin: omh-crimson\n"
@@ -656,9 +632,7 @@ class UpdateReleaseTests(unittest.TestCase):
         # row read as the person's, the release was recorded, and
         # omh-crimson.yaml went while Hermes still resolved omh-crimson.
         for prefix in ("!!str ", "&s "):
-            with self.subTest(prefix=prefix), TemporaryDirectory() as tmp:
-                home = _Home(Path(tmp))
-                home.legacy_install(skin="omh-crimson")
+            with self.subTest(prefix=prefix), self.legacy_home("omh-crimson") as home:
                 shaped = home.config.read_text(encoding="utf-8").replace(
                     "  skin: omh-crimson\n", f"  skin: {prefix}omh-crimson\n"
                 )
@@ -678,12 +652,8 @@ class UpdateReleaseTests(unittest.TestCase):
         # stays for it and no theme is carried. Hermes still resolves
         # omh-crimson, so the header must not say bare `hermes` is stock.
         for shape in ("display: {skin: omh-crimson}\n", "display:\n  skin: !!str omh-crimson\n"):
-            with self.subTest(shape=shape), TemporaryDirectory() as tmp:
-                home = _Home(Path(tmp))
-                home.legacy_install(skin="omh-crimson")
-                state = json.loads(home.state_path.read_text(encoding="utf-8"))
-                del state[MANAGED_CONFIG_WRITES_STATE_KEY]
-                home.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
+            with self.subTest(shape=shape), self.legacy_home("omh-crimson") as home:
+                home.forget_config_writes()
                 text = home.config.read_text(encoding="utf-8")
                 start = text.index("display:")
                 end = text.index("  interface: tui\n") + len("  interface: tui\n")
@@ -706,9 +676,7 @@ class UpdateReleaseTests(unittest.TestCase):
         # proved ownership before the release; after it, only a manifest
         # record does, so the person's copy stays whether or not
         # `display.skin` names it.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install()
+        with self.legacy_home() as home:
             self.assertEqual(home.run("update")[0], 0)
             self.assertEqual(_omh_skin_files(home.hermes_home), [])
             for theme in ("omh-crimson", "omh-amber"):
@@ -726,9 +694,7 @@ class UpdateReleaseTests(unittest.TestCase):
     def test_a_theme_store_it_cannot_write_holds_only_the_release(self) -> None:
         # The failure used to raise out of the whole registration pass, and
         # update swallowed it, so no other key was carried either.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-crimson")
+        with self.legacy_home("omh-crimson") as home:
             (home.omh_home / "tui").write_text("not a directory\n", encoding="utf-8")
             home.config.write_text(
                 re.sub(r"(?m)^        omh_home: .*\n", "", home.config.read_text(encoding="utf-8")),
@@ -741,8 +707,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             config_text = home.config.read_text(encoding="utf-8")
             _assert_every_managed_key_landed(self, home, config_text)
-            self.assertIn("  skin: omh-crimson\n", config_text)
-            self.assertIn("  interface: tui\n", config_text)
+            assert_contains(self, config_text, "  skin: omh-crimson\n", "  interface: tui\n")
             self.assertNotIn("display_released_at", home.record())
             self.assertEqual(len(_omh_skin_files(home.hermes_home)), len(SKIN_THEMES))
             self.assertTrue((home.hermes_home / "tui-widgets" / "omh-status.mjs").is_file())
@@ -757,9 +722,7 @@ class UpdateReleaseTests(unittest.TestCase):
             self.assertEqual(_omh_skin_files(home.hermes_home), [])
 
     def test_a_dry_run_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
-            home.legacy_install(skin="omh-amber")
+        with self.legacy_home("omh-amber") as home:
             config_before = home.config.read_text(encoding="utf-8")
             state_before = home.state_path.read_text(encoding="utf-8")
 
@@ -836,8 +799,7 @@ class UninstallTests(unittest.TestCase):
         # The refusal used to escape as a traceback after the config was
         # reversed and the plugin removed, skipping the profiles and the
         # command package. It is a kept path now, primary and profile alike.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = _Home(root)
             profile = home.hermes_home / "profiles" / "bot"
             profile.mkdir(parents=True)
@@ -885,8 +847,7 @@ class UninstallTests(unittest.TestCase):
 
 class ProfileReleaseTests(unittest.TestCase):
     def test_every_profile_is_released_and_its_theme_lands_in_its_own_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = _Home(root)
             shared = home.hermes_home / "profiles" / "shared"
             split = home.hermes_home / "profiles" / "split"
@@ -930,9 +891,7 @@ class ProfileReleaseTests(unittest.TestCase):
             (shared / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
             home.legacy_install()
             home.brand(shared / "config.yaml", skin="omh-amber")
-            state = json.loads(home.state_path.read_text(encoding="utf-8"))
-            del state[MANAGED_CONFIG_WRITES_STATE_KEY]
-            home.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
+            home.forget_config_writes()
 
             status, stdout, stderr = home.run("update", output_json=False)
 
@@ -961,12 +920,9 @@ class ProfileReleaseTests(unittest.TestCase):
         # OMH reads the names in a `.env`, never the values, so it cannot
         # tell where this profile's theme belongs; the primary's store would
         # be the wrong place, since the primary would then open with it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = _Home(root)
-            bot = home.hermes_home / "profiles" / "bot"
-            bot.mkdir(parents=True)
-            (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            bot = home.create_bot()
             (bot / ".env").write_text(f"OMH_HOME={(root / 'env-store').as_posix()}\n", encoding="utf-8")
             home.legacy_install()
             home.brand(bot / "config.yaml", skin="omh-amber")
@@ -981,12 +937,9 @@ class ProfileReleaseTests(unittest.TestCase):
     def test_a_theme_with_no_store_to_go_to_is_said_once_on_the_recording_pass(self) -> None:
         # While the profile's release stays refused, every update carries
         # again and gets `store_unknown`; its line would repeat on each one.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = _Home(root)
-            bot = home.hermes_home / "profiles" / "bot"
-            bot.mkdir(parents=True)
-            (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            bot = home.create_bot()
             (bot / ".env").write_text(f"OMH_HOME={(root / 'env-store').as_posix()}\n", encoding="utf-8")
             home.legacy_install()
             config = bot / "config.yaml"
@@ -1013,12 +966,9 @@ class ProfileReleaseTests(unittest.TestCase):
         # own afterwards. The theme was read from the setting the same pass
         # takes back, so the bot's amber landed in the primary's store and
         # the primary's OMH TUI opened with it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = _Home(root)
-            bot = home.hermes_home / "profiles" / "bot"
-            bot.mkdir(parents=True)
-            (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            bot = home.create_bot()
             home.legacy_install()
             config = bot / "config.yaml"
             self.assertEqual(Path(plugin_omh_home_setting(config.read_text(encoding="utf-8"))), home.omh_home)
@@ -1038,12 +988,9 @@ class ProfileReleaseTests(unittest.TestCase):
     def test_a_setting_of_the_persons_own_beside_an_env_store_takes_the_theme(self) -> None:
         # The setting outranks the `.env` in the plugin's resolver, and one
         # OMH never wrote is not taken back, so its store is the profile's.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = _Home(root)
-            bot = home.hermes_home / "profiles" / "bot"
-            bot.mkdir(parents=True)
-            (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            bot = home.create_bot()
             own_store = root / "own-store"
             config = bot / "config.yaml"
             config.write_text(
@@ -1069,9 +1016,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # a bot profile where OMH is off keeps every file it has.
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
-            bot = home.hermes_home / "profiles" / "bot"
-            bot.mkdir(parents=True)
-            (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            bot = home.create_bot()
             home.legacy_install(skin="omh-crimson")
             home.brand(bot / "config.yaml", skin="omh-amber")
             skills = (home.omh_home / "skills").resolve().as_posix()
@@ -1104,8 +1049,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # Removing the widget refuses a symlinked destination, as uninstall
         # does. The refusal is a line in the output: a bot OMH is turned on in
         # still gets its plugin and its skills, and its display keys still go.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = _Home(root)
             profile = home.hermes_home / "profiles" / "bot"
             profile.mkdir(parents=True)
@@ -1154,9 +1098,7 @@ class UnreadableProfileSettingTests(unittest.TestCase):
             with self.subTest(shape=name), TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
                 home = _Home(root)
-                bot = home.hermes_home / "profiles" / "bot"
-                bot.mkdir(parents=True)
-                (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+                bot = home.create_bot()
                 home.config.write_text(BEFORE, encoding="utf-8", newline="")
                 (bot / "config.yaml").write_text(
                     BEFORE + shape.format(store=(root / "bot-store").as_posix()), encoding="utf-8", newline=""
@@ -1191,12 +1133,9 @@ class UnreadableProfileSettingTests(unittest.TestCase):
             self.assertFalse((config.parent / "plugins").exists())
 
     def test_a_profile_rewritten_to_a_flow_setting_keeps_its_theme_out_of_the_primarys_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = _Home(root)
-            bot = home.hermes_home / "profiles" / "bot"
-            bot.mkdir(parents=True)
-            (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            bot = home.create_bot()
             home.legacy_install()
             home.brand(bot / "config.yaml", skin="omh-amber")
             config = bot / "config.yaml"
@@ -1315,8 +1254,7 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
         )
 
     def test_update_releases_every_home_keeps_omh_working_and_a_second_run_changes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             fixture = self._restore_v3_0_2(root)
             base = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
 
@@ -1366,8 +1304,7 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
             self.assertNotIn("Hermes display", stdout)
 
     def test_uninstall_after_the_upgrade_neither_refuses_nor_needs_force(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             fixture = self._restore_v3_0_2(root)
             base = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
             self.assertEqual(run_cli([*base, "update"])[0], 0)

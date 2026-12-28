@@ -36,6 +36,7 @@ Policy owner: issue #652.
 from __future__ import annotations
 
 import ast
+from functools import cache
 import tomllib
 import unittest
 from pathlib import Path
@@ -1296,27 +1297,24 @@ def _catches_blind_exception(handler: ast.ExceptHandler) -> bool:
     return any(isinstance(part, ast.Name) and part.id in BLIND_EXCEPTION_NAMES for part in parts)
 
 
-def _enclosing_function(tree: ast.Module, lineno: int) -> str:
-    innermost = ""
-    innermost_start = -1
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        end = node.end_lineno or node.lineno
-        if node.lineno <= lineno <= end and node.lineno > innermost_start:
-            innermost = node.name
-            innermost_start = node.lineno
-    return innermost or "<module>"
-
-
+@cache
 def _broad_except_sites() -> list[DerivedSite]:
+    """Index function spans once per file. Preserve the nearest enclosing start line."""
+    unittest.addModuleCleanup(_broad_except_sites.cache_clear)
     sites: list[DerivedSite] = []
     for path in sorted(SOURCE_ROOT.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        functions = []
+        lines = []
         for node in ast.walk(tree):
-            if isinstance(node, ast.ExceptHandler) and _catches_blind_exception(node):
-                relative = path.relative_to(REPO_ROOT).as_posix()
-                sites.append(DerivedSite(relative, _enclosing_function(tree, node.lineno)))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions.append(node)
+            elif isinstance(node, ast.ExceptHandler) and _catches_blind_exception(node):
+                lines.append(node.lineno)
+        for line in lines:
+            enclosing = (fn for fn in functions if fn.lineno <= line <= (fn.end_lineno or fn.lineno))
+            owner = max(enclosing, key=lambda fn: fn.lineno, default=None)
+            sites.append(DerivedSite(path.relative_to(REPO_ROOT).as_posix(), owner.name if owner else "<module>"))
     return sites
 
 

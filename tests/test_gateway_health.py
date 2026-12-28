@@ -18,6 +18,8 @@ gateway records are injected).
 
 from __future__ import annotations
 
+from _assertions import assert_contains
+from _test_temp_root import temporary_root
 from contextlib import redirect_stdout
 from datetime import UTC, datetime
 import hashlib
@@ -315,16 +317,14 @@ class GatewayLogRead(unittest.TestCase):
             self.assertEqual([event.profile for event in log.events], ["harbor"])
 
     def test_a_rotated_log_is_read_before_a_short_current_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.write(root, FIXTURE.read_bytes(), "gateway.log.1")
             path = self.write(root, b"2026-10-14 16:00:00,000 INFO gateway.run: Gateway running\n")
             states = latest(list(read_gateway_log(path).events))
             self.assertEqual(states[("harbor", "discord")].state, STATE_CONNECTED)
 
     def test_missing_and_unrecognized_logs_say_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.assertEqual(read_gateway_log(root / "logs" / "gateway.log").status, STATUS_MISSING)
             path = self.write(root, b"{\"event\": \"connected\"}\nsomething else\n")
             self.assertEqual(read_gateway_log(path).status, STATUS_UNRECOGNIZED)
@@ -335,8 +335,7 @@ class Reasons(unittest.TestCase):
         text = bounded_reason(f"channel 1234567890123456789 refused token {TOKEN} " + "y" * 400)
         self.assertNotIn("1234567890123456789", text)
         self.assertNotIn(TOKEN, text)
-        self.assertIn("<id>", text)
-        self.assertIn("<redacted>", text)
+        assert_contains(self, text, "<id>", "<redacted>")
         self.assertLessEqual(len(text), REASON_CHARS)
 
     def test_slack_telegram_ids_emails_and_queries_are_scrubbed(self) -> None:
@@ -363,8 +362,7 @@ class Reasons(unittest.TestCase):
 
 class BuildAndRestartRecords(unittest.TestCase):
     def test_build_stamp(self) -> None:
-        with TemporaryDirectory() as tmp:
-            install = Path(tmp)
+        with temporary_root() as install:
             self.assertEqual(read_build_stamp(install).status, STATUS_MISSING)
             (install / "install-stamp.json").write_text(json.dumps({"schemaVersion": 2, "commit": COMMIT, "builtAt": BUILT_AT}))
             stamp = read_build_stamp(install)
@@ -396,8 +394,7 @@ class BuildAndRestartRecords(unittest.TestCase):
             self.assertTrue(read_fleet_restart_state(root, install, {"XDG_STATE_HOME": str(xdg)}).obligation)
 
     def test_the_latest_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             environ = {"HERMES_GATEWAY_LOCK_DIR": str(root / "locks")}
             self.assertEqual(read_fleet_restart_state(root, root / "hermes-agent", environ).receipt_status, STATUS_MISSING)
             receipt = root / "logs" / "update_receipts" / "latest.json"
@@ -577,11 +574,10 @@ class Fleet(unittest.TestCase):
             root.mkdir()
             report = self.run_health(root, listed=(False, []))
             text = "\n".join(report.lines)
-            self.assertIn("Hermes install not found", text)
-            self.assertIn("no process listing is available on this platform", text)
-            self.assertIn("no running Hermes gateway", text)
-            self.assertIn("no Hermes update receipt", text)
-            self.assertIn("(no log)", text)
+            assert_contains(self, text,
+                "Hermes install not found", "no process listing is available on this platform",
+                "no running Hermes gateway", "no Hermes update receipt", "(no log)",
+            )
             self.assertEqual(report.findings, ())
             self.assertNotIn("healthy", text)
             self.assertEqual(report.process_listing, "not_available")
@@ -795,8 +791,7 @@ class GatewayProcessListing(unittest.TestCase):
         self.assertEqual(procargs2_argv(struct.pack("i", 0) + b"x\0"), [])
 
     def test_linux_proc_cmdline(self) -> None:
-        with TemporaryDirectory() as tmp:
-            proc = Path(tmp)
+        with temporary_root() as proc:
             (proc / "4100").mkdir()
             (proc / "4100" / "cmdline").write_bytes(b"python3\0-m\0hermes_cli.main\0gateway\0run\0")
             (proc / "self").mkdir()
@@ -940,10 +935,9 @@ class DoctorRow(unittest.TestCase):
                 rc_human = cmd_doctor(args)
             self.assertEqual(rc_human, 1)
             text = human_out.getvalue()
-            self.assertIn("Blocking issues\n", text)
-            self.assertIn("Warnings\n", text)
-            self.assertIn("Hermes gateways (read-only)\n", text)
-            self.assertIn("Prompt cache (read-only)\n", text)
+            assert_contains(self, text,
+                "Blocking issues\n", "Warnings\n", "Hermes gateways (read-only)\n", "Prompt cache (read-only)\n",
+            )
             blocking_section = text.split("Blocking issues\n", 1)[1].split("Warnings\n", 1)[0]
             warnings_section = text.split("Warnings\n", 1)[1].split("Hermes gateways (read-only)\n", 1)[0]
             prompt_cache_section = text.split("Prompt cache (read-only)\n", 1)[1].split("Advice (", 1)[0]
@@ -966,9 +960,7 @@ class DoctorRow(unittest.TestCase):
             self.assertEqual(rc_json, 1)
             payload = json.loads(json_out.getvalue())
             self.assertFalse(payload["ok"])
-            self.assertIn("checks", payload)
-            self.assertIn("summary", payload)
-            self.assertIn("recommended_next_action", payload)
+            assert_contains(self, payload, "checks", "summary", "recommended_next_action")
 
         # Configured-home shape: no blocking issues, one warning + prompt cache section.
         configured_payload = {
@@ -999,8 +991,7 @@ class DoctorRow(unittest.TestCase):
             _print_doctor_summary(configured_payload)
         cfg_text = cfg_out.getvalue()
         self.assertNotIn("Blocking issues\n", cfg_text)
-        self.assertIn("Warnings\n", cfg_text)
-        self.assertIn("Prompt cache (read-only)\n", cfg_text)
+        assert_contains(self, cfg_text, "Warnings\n", "Prompt cache (read-only)\n")
         self.assertIn("- omh_tui_runtime:", cfg_text.split("Warnings\n", 1)[1].split("Prompt cache (read-only)\n", 1)[0])
 
 

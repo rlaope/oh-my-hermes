@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -116,9 +117,9 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             paths = self._paths(Path(tmp))
             run_id = self._run(paths)
             run_dir = paths.runtime_runs_dir / run_id
-            (run_dir / "wrapper.json").write_text(
-                json.dumps({"schema_version": "runtime_record/v1", "summary": "everything shipped", "completion_status": "completed"}),
-                encoding="utf-8",
+            write_json_fixture(
+                run_dir / "wrapper.json",
+                {"schema_version": "runtime_record/v1", "summary": "everything shipped", "completion_status": "completed"},
             )
             recap = build_runtime_learning_recap(paths, run_id, operator_outcome="useful")
             self.assertEqual(recap["observed_completion"]["state"], "unknown")
@@ -751,16 +752,11 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
         """
         with TemporaryDirectory() as tmp:
             paths, run_id = self._prepared(Path(tmp))
-            (paths.runtime_runs_dir / run_id / "wrapper.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "runtime_record/v1",
-                        "summary": "Prepared handoff: the change is ready and should merge cleanly.",
-                        "completion_status": "completed",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(paths.runtime_runs_dir / run_id / "wrapper.json", {
+                "schema_version": "runtime_record/v1",
+                "summary": "Prepared handoff: the change is ready and should merge cleanly.",
+                "completion_status": "completed",
+            })
             record = build_runtime_run_learning_record(paths, run_id, outcome="useful")
             status = record["trace"]["status"]
             self.assertEqual(status["feedback_summary_authority"], "prepared_wrapper_summary")

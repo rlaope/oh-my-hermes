@@ -4,8 +4,8 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 
 from omh.commands.main import build_parser
@@ -76,8 +76,7 @@ class WorktreeParserTests(unittest.TestCase):
 
 class WorktreeObservationTests(unittest.TestCase):
     def test_worktree_list_returns_observed_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".omh"
             target = root / "worktrees" / "listed"
             _seed_observed_worktree(home, target)
@@ -94,8 +93,7 @@ class WorktreeObservationTests(unittest.TestCase):
             self.assertEqual(records[0]["worktree_path"], str(target.resolve()))
 
     def test_worktree_bind_builds_codex_launch_recipe_for_observed_worktree(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".omh"
             target = root / "worktrees" / "codex-bind"
             _seed_observed_worktree(home, target, branch="omh/codex-binding-test")
@@ -149,8 +147,7 @@ class WorktreeObservationTests(unittest.TestCase):
             self.assertIn("executor_dispatch", payload["not_evidence_until_observed"])
 
     def test_worktree_bind_blocks_missing_path_without_claiming_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             target = root / "missing" / "worktree"
 
             status, stdout, stderr = run_cli(
@@ -179,8 +176,7 @@ class WorktreeObservationTests(unittest.TestCase):
             self.assertIn("not proof of execution", payload["launch"]["claim_boundary"])
 
     def test_worktree_bind_runtime_profile_adds_runtime_observation_recipe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".omh"
             target = root / "worktrees" / "runtime-bind"
             _seed_observed_worktree(home, target, branch="omh/runtime-binding-test")
@@ -251,8 +247,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
         return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
 
     def test_happy_add_creates_worktree_and_records_observation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
@@ -274,8 +269,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertEqual(cleanup, [])
 
     def test_happy_add_leaves_an_uncommitted_source_file_untouched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             dirty = repo / "uncommitted.txt"
             dirty.write_text("work in progress\n", encoding="utf-8")
@@ -295,8 +289,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertIn("uncommitted.txt", _git(repo, "status", "--porcelain"))
 
     def test_base_sha_that_no_longer_matches_the_source_ref_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             (repo / "seed.txt").write_text("moved on\n", encoding="utf-8")
             _git(repo, "add", "seed.txt")
@@ -323,8 +316,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertIn("base_sha_drifted_from_source_ref", cleanup[0]["summary"])
 
     def test_unresolvable_source_ref_is_refused_before_worktree_add(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
@@ -341,8 +333,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_existing_branch_is_refused_before_worktree_add(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             _git(repo, "branch", "agent/core")
             paths = self._paths(root)
@@ -361,8 +352,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_branch_checked_out_in_another_registered_worktree_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
             # `main` is checked out in the primary worktree, so a unit that asks
@@ -381,8 +371,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_malformed_branch_name_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
@@ -399,8 +388,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
 
     def test_partial_failure_appends_a_cleanup_receipt_naming_what_was_left(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
@@ -429,8 +417,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             self.assertIn(str(repo.parent / "repo-fanout-core"), cleanup[0]["summary"])
 
     def test_existing_worktree_path_is_never_auto_deleted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             paths = self._paths(root)
             squatter = repo.parent / "repo-fanout-core"

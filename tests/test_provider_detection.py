@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -831,7 +831,7 @@ class SurfaceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             _write(root / "hermes" / "auth.json", _auth_store(providers={"openai-codex": {"access_token": TOKEN}}))
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertIn("Linked Hermes providers: openai-codex (login)", text)
@@ -848,7 +848,7 @@ class SurfaceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             _provider_plugin(root / "hermes" / "plugins" / "dsdk")
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
         self.assertEqual(status, 0)
         self.assertIn(f"Linked Hermes providers: {DIRECTSDK} (plugin)", text)
@@ -880,7 +880,7 @@ class SurfaceTests(unittest.TestCase):
             self.assertTrue(alias_is_served("gemini-4-carbon", entitlements))
             self.assertFalse(alias_is_served("gemini-4-argon", entitlements))
             self.assertFalse(alias_is_served("claude-opus-5-5", entitlements))
-            homes = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            homes = cli_homes(omh_home, hermes_home)
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertIn("Linked Hermes providers: antigravity-acp (plugin)", text)
@@ -961,7 +961,7 @@ class GoogleAiUltraTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             _write(root / "hermes" / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertIn("the sign-in lasts 7 days and does not renew on its own", text)
@@ -984,7 +984,7 @@ class GoogleAiUltraTests(unittest.TestCase):
             root = Path(tmp)
             _write(root / "hermes" / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
             _write(root / "hermes" / ".env", "GEMINI_API_KEY=abc\n")
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertIn("Both Google routes are linked", text)
             _status, out, _stderr = run_cli([*homes, "model-chains", "show", "--json"])
@@ -1054,7 +1054,7 @@ class GoogleAiUltraTests(unittest.TestCase):
             )
             entitlements, _status, _rows = effective_provider_entitlements(root / "omh", root / "hermes")
             self.assertEqual(entitlements["providers"], {"gemini": "gemini"})
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertIn("gemini_route ignored: 'apikey'", text)
             status, _text, _stderr = run_cli([*homes, "model-chains", "provider", "gemini-route", "clear"], output_json=False)
@@ -1077,7 +1077,7 @@ class GoogleAiUltraTests(unittest.TestCase):
                     "gemini_route": None,
                 }),
             )
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "nowhere")]
+            homes = cli_homes(root / "omh", root / "nowhere")
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
         self.assertIn("gemini_route ignored: None", text)
         self.assertIn("gemini-route plan|api-key|antigravity-acp|clear", text)

@@ -9,9 +9,10 @@ import stat
 import sys
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 
 
@@ -23,8 +24,7 @@ def _plan(base: list[str], *extra: str) -> dict:
 
 class PaperLearningCliTests(unittest.TestCase):
     def test_plan_records_card_hashes_local_source_and_keeps_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = root / "paper.pdf"
             source.write_bytes(b"%PDF-1.7 fake bytes")
             base = ["--omh-home", str(root / ".omh"), "paper"]
@@ -35,8 +35,7 @@ class PaperLearningCliTests(unittest.TestCase):
             record = payload["record"]
             self.assertEqual(record["schema_version"], "omh_paper_learning_record/v1")
             card = record["card"]
-            self.assertEqual(card["schema_version"], "paper_learning_card/v1")
-            self.assertEqual(card["level"], "very_easy")
+            assert_fields(self, card, schema_version="paper_learning_card/v1", level="very_easy")
             self.assertEqual(card["paper_identity"]["authors"], ["Vaswani et al."])
             self.assertEqual(card["source_state"]["state"], "metadata_only")
             self.assertEqual(len(card["coverage_ledger"]), 10)
@@ -62,8 +61,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertTrue(Path(store["index_path"]).is_file())
 
     def test_plan_accepts_url_reference_custom_sections_and_prints_text(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
 
             url = _plan(base, "--source", "https://arxiv.org/abs/1706.03762")
@@ -98,17 +96,15 @@ class PaperLearningCliTests(unittest.TestCase):
 
             status, stdout, stderr = run_cli(base + ["plan", "--title", "Text paper", "--source", ""], output_json=False)
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Paper: Text paper", stdout)
-            self.assertIn("source: not supplied (none)", stdout)
-            self.assertIn("reading: not_started (0/10 sections explained, 0 chunk(s) recorded)", stdout)
-            self.assertIn("next: Abstract", stdout)
-            self.assertIn("Card: ", stdout)
-            self.assertIn("Not observed: full_pdf_extraction", stdout)
+            assert_contains(self, stdout,
+                "Paper: Text paper", "source: not supplied (none)",
+                "reading: not_started (0/10 sections explained, 0 chunk(s) recorded)", "next: Abstract", "Card: ",
+                "Not observed: full_pdf_extraction",
+            )
             self.assertNotIn("{", stdout.splitlines()[0])
 
     def test_progress_moves_ledger_appends_entry_and_show_resumes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             paper_id = _plan(base, "--source", "arxiv:1706.03762", "--level", "expert")["record"]["paper_id"]
 
@@ -139,14 +135,12 @@ class PaperLearningCliTests(unittest.TestCase):
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_paper_learning_progress_result/v1")
             entry = payload["entry"]
-            self.assertEqual(entry["schema_version"], "omh_paper_learning_progress/v1")
-            self.assertEqual(entry["part_index"], 1)
-            self.assertEqual(entry["covered"], ["Abstract", "Introduction"])
-            self.assertEqual(entry["observed"], ["Abstract", "Introduction"])
-            self.assertEqual(entry["missing"], ["Figures, tables, and equations"])
-            self.assertEqual(entry["next"], "Related work / prior context")
-            self.assertEqual(entry["note"], "Stopped before the method section.")
-            self.assertEqual(entry["source_state"], "file_text_extraction_observed")
+            assert_fields(self, entry,
+                schema_version="omh_paper_learning_progress/v1", part_index=1, covered=["Abstract", "Introduction"],
+                observed=["Abstract", "Introduction"], missing=["Figures, tables, and equations"],
+                next="Related work / prior context", note="Stopped before the method section.",
+                source_state="file_text_extraction_observed",
+            )
             record = payload["record"]
             self.assertEqual(record["progress_count"], 1)
             self.assertEqual(record["reading"]["status"], "in_progress")
@@ -176,20 +170,18 @@ class PaperLearningCliTests(unittest.TestCase):
 
             status, stdout, stderr = run_cli(base + ["show", paper_id], output_json=False)
             self.assertEqual(status, 0, stderr)
-            self.assertIn("reading: in_progress (3/10 sections explained, 2 chunk(s) recorded)", stdout)
-            self.assertIn("covered: Abstract, Introduction, Related work / prior context", stdout)
-            self.assertIn("next: Results", stdout)
-            self.assertIn("missing: Figures, tables, and equations", stdout)
-            self.assertIn("last note: Stopped before the method section.", stdout)
-            self.assertIn("  - Abstract: observed / explained", stdout)
-            self.assertIn("  - Figures, tables, and equations: missing / pending", stdout)
+            assert_contains(self, stdout,
+                "reading: in_progress (3/10 sections explained, 2 chunk(s) recorded)",
+                "covered: Abstract, Introduction, Related work / prior context", "next: Results",
+                "missing: Figures, tables, and equations", "last note: Stopped before the method section.",
+                "  - Abstract: observed / explained", "  - Figures, tables, and equations: missing / pending",
+            )
             self.assertIn("part 1: covered Abstract, Introduction; next Related work / prior context; observed Abstract, Introduction; missing Figures, tables, and equations; note: Stopped before the method section.", stdout)
             self.assertIn("part 2: covered Related work / prior context; next Results", stdout)
             self.assertIn("not proof the explanation was correct or complete", stdout)
 
     def test_progress_completes_when_every_section_is_explained(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             paper_id = _plan(base, "--section", "Abstract", "--section", "Method")["record"]["paper_id"]
 
@@ -200,26 +192,21 @@ class PaperLearningCliTests(unittest.TestCase):
             status, stdout, stderr = run_cli(base + ["progress", paper_id, "--covered", "Method"])
             self.assertEqual(status, 0, stderr)
             reading = json.loads(stdout)["record"]["reading"]
-            self.assertEqual(reading["status"], "complete")
-            self.assertEqual(reading["next"], "")
-            self.assertEqual(reading["explained_count"], 2)
+            assert_fields(self, reading, status="complete", next="", explained_count=2)
 
             status, stdout, stderr = run_cli(base + ["list"], output_json=False)
             self.assertEqual(status, 0, stderr)
             self.assertIn("[complete, 2/2 explained, no next section]", stdout)
 
     def test_progress_waits_when_only_missing_sections_remain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             paper_id = _plan(base, "--section", "Abstract", "--section", "Appendix")["record"]["paper_id"]
 
             status, stdout, stderr = run_cli(base + ["progress", paper_id, "--covered", "Abstract", "--missing", "Appendix"])
             self.assertEqual(status, 0, stderr)
             reading = json.loads(stdout)["record"]["reading"]
-            self.assertEqual(reading["status"], "waiting_for_missing_sections")
-            self.assertEqual(reading["next"], "")
-            self.assertEqual(reading["missing"], ["Appendix"])
+            assert_fields(self, reading, status="waiting_for_missing_sections", next="", missing=["Appendix"])
 
             status, _, stderr = run_cli(base + ["progress", paper_id, "--covered", "Appendix"])
             self.assertEqual(status, 2)
@@ -240,8 +227,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(record["card"]["source_state"]["evidence_ref"], "host-extract-2")
 
     def test_progress_refuses_bad_input_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             paper_id = _plan(base)["record"]["paper_id"]
             ledger_path = root / ".omh" / "paper-learning" / paper_id / "ledger.jsonl"
@@ -277,14 +263,12 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["record"]["progress_count"], 0)
 
     def test_list_orders_limits_and_honors_json_flag_without_env(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
 
             status, stdout, stderr = run_cli(base + ["list"], output_json=False)
             self.assertEqual(status, 0, stderr)
-            self.assertIn("No paper learning records yet", stdout)
-            self.assertIn("omh paper plan --title", stdout)
+            assert_contains(self, stdout, "No paper learning records yet", "omh paper plan --title")
 
             first = _plan(base, "--source", "arxiv:1")["record"]["paper_id"]
             second = _plan(base, "--source", "arxiv:2")["record"]["paper_id"]
@@ -292,9 +276,7 @@ class PaperLearningCliTests(unittest.TestCase):
             status, stdout, stderr = run_cli(base + ["list"])
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
-            self.assertEqual(payload["schema_version"], "omh_paper_learning_list/v1")
-            self.assertEqual(payload["count"], 2)
-            self.assertEqual(payload["total_count"], 2)
+            assert_fields(self, payload, schema_version="omh_paper_learning_list/v1", count=2, total_count=2)
             self.assertTrue(payload["summary_only"])
             # Oldest first, newest last, by recorded creation instant: two
             # plans in one second still list in the order they were recorded.
@@ -332,8 +314,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertNotIn("Showing the latest", stdout)
 
     def test_validate_reports_ok_then_names_each_store_fault(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             store = root / ".omh" / "paper-learning"
 
@@ -350,8 +331,7 @@ class PaperLearningCliTests(unittest.TestCase):
             result = json.loads(stdout)
             self.assertEqual(result["schema_version"], "omh_paper_learning_validation/v1")
             self.assertTrue(result["ok"])
-            self.assertEqual(result["paper_count"], 1)
-            self.assertEqual(result["index_authority"], "cache_only")
+            assert_fields(self, result, paper_count=1, index_authority="cache_only")
 
             ledger_path = store / paper_id / "ledger.jsonl"
             with ledger_path.open("a", encoding="utf-8") as handle:
@@ -368,17 +348,14 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertIn("renamed-dir: record_corrupt: paper_id", joined)
             self.assertIn("does not match its directory", joined)
             self.assertIn("empty-dir: record_corrupt: missing card.json", joined)
-            self.assertEqual(result["unreadable_count"], 2)
-            self.assertEqual(result["paper_count"], 0)
+            assert_fields(self, result, unreadable_count=2, paper_count=0)
 
             status, stdout, stderr = run_cli(base + ["validate"], output_json=False)
             self.assertEqual(status, 1, stderr)
-            self.assertIn("paper-learning store has", stdout)
-            self.assertIn("  - ", stdout)
+            assert_contains(self, stdout, "paper-learning store has", "  - ")
 
     def test_covered_never_promotes_source_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             paper_id = _plan(base, "--source-state", "metadata_only")["record"]["paper_id"]
 
@@ -393,12 +370,10 @@ class PaperLearningCliTests(unittest.TestCase):
 
             status, stdout, stderr = run_cli(base + ["show", paper_id], output_json=False)
             self.assertEqual(status, 0, stderr)
-            self.assertIn("source state: metadata_only", stdout)
-            self.assertIn("  - Abstract: prepared / explained", stdout)
+            assert_contains(self, stdout, "source state: metadata_only", "  - Abstract: prepared / explained")
 
     def test_corrupt_card_is_named_not_hidden_and_never_a_traceback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             good_id = _plan(base, "--source", "arxiv:good")["record"]["paper_id"]
             broken_id = _plan(base, "--source", "arxiv:broken")["record"]["paper_id"]
@@ -408,8 +383,7 @@ class PaperLearningCliTests(unittest.TestCase):
             status, _, stderr = run_cli(base + ["show", broken_id])
             self.assertEqual(status, 2)
             self.assertIn(f"paper learning record is corrupt (record_corrupt): {broken_id}: ", stderr)
-            self.assertIn("card must be an object", stderr)
-            self.assertIn("run `omh paper validate`", stderr)
+            assert_contains(self, stderr, "card must be an object", "run `omh paper validate`")
             self.assertNotIn("Traceback", stderr)
 
             status, _, stderr = run_cli(base + ["progress", broken_id, "--covered", "Abstract"])
@@ -420,8 +394,7 @@ class PaperLearningCliTests(unittest.TestCase):
             status, stdout, stderr = run_cli(base + ["list"])
             self.assertEqual(status, 0, stderr)
             listed = json.loads(stdout)
-            self.assertEqual(listed["count"], 1)
-            self.assertEqual(listed["total_count"], 1)
+            assert_fields(self, listed, count=1, total_count=1)
             self.assertEqual([row["paper_id"] for row in listed["papers"]], [good_id])
             self.assertEqual(listed["unreadable_count"], 1)
             self.assertEqual(listed["unreadable_records"][0]["paper_id"], broken_id)
@@ -432,8 +405,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             self.assertIn("Unreadable records (1), not shown above:", stdout)
             self.assertIn(f"  {broken_id}: record_corrupt: ", stdout)
-            self.assertIn("card must be an object", stdout)
-            self.assertIn("Next: omh paper validate", stdout)
+            assert_contains(self, stdout, "card must be an object", "Next: omh paper validate")
 
             broken_card.write_text("{not json", encoding="utf-8")
             status, _, stderr = run_cli(base + ["show", broken_id])
@@ -451,8 +423,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["unreadable_records"][0]["reason_code"], "record_corrupt")
 
     def test_plan_refuses_bad_level_empty_section_and_unreadable_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
             store = root / ".omh" / "paper-learning"
 
@@ -489,9 +460,7 @@ class PaperLearningCliTests(unittest.TestCase):
                 status, stdout, stderr = run_cli(base + ["plan", "--title", "Big", "--source", str(source)])
             self.assertEqual(status, 0, stderr)
             source_block = json.loads(stdout)["record"]["source"]
-            self.assertEqual(source_block["hash_skipped"], "over_budget")
-            self.assertEqual(source_block["sha256"], "")
-            self.assertEqual(source_block["size_bytes"], 4)
+            assert_fields(self, source_block, hash_skipped="over_budget", sha256="", size_bytes=4)
             status, stdout, stderr = run_cli(base + ["list", "--json"], output_json=False)
             self.assertEqual(status, 0, stderr)
             paper_id = json.loads(stdout)["papers"][0]["paper_id"]

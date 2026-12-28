@@ -7,6 +7,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -158,8 +159,7 @@ class PortfolioTests(unittest.TestCase):
             self.assertTrue(row["decision"]["evidence_pointers"])
             self.assertFalse(row["recommendation_eligibility"])
             for evidence in row["evidence"].values():
-                self.assertEqual(evidence["state"], "unmeasured")
-                self.assertEqual(evidence["evidence_pointers"], [])
+                assert_fields(self, evidence, state="unmeasured", evidence_pointers=[])
         required = build_model_portfolio_qualification({"models": list(ids)}, required_models=ids)
         self.assertTrue(required["blocking"])
         self.assertEqual(set(required["comparison"]["summary"]["required_gaps"]), set(ids))
@@ -291,15 +291,10 @@ class PortfolioTests(unittest.TestCase):
     def test_every_full_retiree_is_out_of_both_lanes_recognized_and_priced(self):
         retirees = sorted(model for model, decision in RETIREMENT_DECISIONS.items()
                           if decision["scope"] == "all_shipped_chains")
-        self.assertIn("claude-opus-5", retirees)
-        self.assertIn("claude-opus-5-5", retirees)
-        self.assertIn("claude-sonnet-5-5", retirees)
-        self.assertIn("gpt-5.6-luna", retirees)
-        self.assertIn("gpt-5.6-sol", retirees)
-        self.assertIn("gpt-5.6-terra", retirees)
-        self.assertIn("claude-fable-5-1", retirees)
-        self.assertIn("gpt-6-astra", retirees)
-        self.assertIn("gpt-6.1-sol", retirees)
+        assert_contains(self, retirees,
+            "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+            "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
+        )
         hermes = {candidate["model_alias"].rsplit("/", 1)[-1].casefold()
                   for section in SECTIONS for chain in SHIPPED_MODEL_RECOMMENDATIONS[section].values()
                   for candidate in chain}

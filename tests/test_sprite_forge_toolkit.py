@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 from _toolkit_path_guard import assert_unsearchable_directory_is_refused
@@ -78,8 +79,7 @@ class OfflineCliTests(ForgeFixture):
                                         "--rows", "2", "--cols", "2",
                                         "--output", str(self.output)], block_pil=True)
         self.assertEqual(code, 2, err)
-        self.assertIn("dependency missing", err)
-        self.assertIn("Pillow", err)
+        assert_contains(self, err, "dependency missing", "Pillow")
         self.assertFalse(self.output.exists(), "a refused run created output")
 
     def test_existing_output_dir_refused_offline(self):
@@ -139,10 +139,7 @@ class PillowCliTests(ForgeFixture):
                                 capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         qc = json.loads((out / "qc.json").read_text())
-        self.assertEqual(qc["verdict"], "PASS")
-        self.assertEqual(qc["frame_count"], 4)
-        self.assertEqual(qc["rows"], 2)
-        self.assertEqual(qc["cols"], 2)
+        assert_fields(self, qc, verdict="PASS", frame_count=4, rows=2, cols=2)
 
     def lifted_sheet(self, name, lifts, key=(255, 0, 255), body=(230, 235, 240), rows=2, cols=2):
         from PIL import Image, ImageDraw
@@ -184,17 +181,14 @@ class PillowCliTests(ForgeFixture):
     def test_aligned_feet_pass(self):
         code, err, qc = self.process(self.lifted_sheet("flat.png", (0, 0, 0, 0)))
         self.assertEqual(code, 0, err)
-        self.assertEqual(qc["anchor_y_max_dev"], 0.0)
-        self.assertEqual(qc["free_frames"], [])
+        assert_fields(self, qc, anchor_y_max_dev=0.0, free_frames=[])
 
     def test_free_frames_free_only_the_named_frames(self):
         from PIL import Image
         path = self.lifted_sheet("jump.png", (0, 0, 40, 0))
         code, err, qc = self.process(path, "--free-frames", "2")
         self.assertEqual(code, 0, err)
-        self.assertEqual(qc["verdict"], "PASS_FREE_FRAMES")
-        self.assertEqual(qc["free_frames"], [2])
-        self.assertEqual(qc["gated_frames"], [0, 1, 3])
+        assert_fields(self, qc, verdict="PASS_FREE_FRAMES", free_frames=[2], gated_frames=[0, 1, 3])
         boxes = [Image.open(self.output / f"frame_{i:03d}.png").convert("RGBA").getchannel("A").getbbox()
                  for i in (0, 2)]
         self.assertEqual(boxes[0][3] - boxes[1][3], 40)
@@ -332,9 +326,7 @@ class PillowCliTests(ForgeFixture):
         path = self.block_sheet("slab.png", [None, None, (129, 90, 248, 200), None])
         code, err, qc = self.process(path)
         self.assertEqual(code, 3, err)
-        self.assertEqual(qc["verdict"], "REGENERATE")
-        self.assertEqual(qc["body_scale_cv"], 0.0)
-        self.assertEqual(qc["anchor_y_max_dev"], 0.0)
+        assert_fields(self, qc, verdict="REGENERATE", body_scale_cv=0.0, anchor_y_max_dev=0.0)
         self.assertGreater(qc["anchor_x_max_dev"], qc["thresholds"]["anchor_x_max_dev"])
         self.assertAlmostEqual(qc["frames"][2]["anchor_x_dev"], -60 / 161, places=2)
         feet = self.feet_centres()
@@ -420,8 +412,7 @@ class PillowCliTests(ForgeFixture):
                 self.assertEqual(entry["index"], 2)
                 self.assertGreater(abs(entry["core_height_change"] - entry["core_mass_change"]), 0.08)
                 printed = json.loads(self.stdout.getvalue())
-                self.assertEqual(printed["summary"], "PASS, review frames 2")
-                self.assertEqual(printed["status"], "ok_review")
+                assert_fields(self, printed, summary="PASS, review frames 2", status="ok_review")
 
     def test_a_clean_walk_has_nothing_to_review(self):
         # Legs that merge into one thick mass and part again must not count as a change
@@ -542,8 +533,7 @@ class PillowCliTests(ForgeFixture):
                                         "--rows", "2", "--cols", "2",
                                         "--output", str(self.output)])
         self.assertEqual(code, 2, err)
-        self.assertIn("bleed", err)
-        self.assertIn("cell 0", err)
+        assert_contains(self, err, "bleed", "cell 0")
         self.assertFalse(self.output.exists())
 
     def test_existing_output_refused(self):

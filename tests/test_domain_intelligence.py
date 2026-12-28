@@ -6,7 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _fixture_files import write_json_fixture
+from _test_temp_root import temporary_omh_paths, temporary_root
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -60,8 +62,7 @@ def _assert_no_raw_prompt_fields(testcase: unittest.TestCase, value: object) -> 
 class DomainIntelligenceTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_capture_review_approve_list_and_retire_lifecycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             captured = capture_domain_candidate(
@@ -124,8 +125,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_retired_profile_can_be_reactivated_by_a_reviewed_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             first = _capture_project_candidate(paths, "repo-reactivation", "capture")
             approve_domain_candidate(paths, str(first["candidate_id"]))
@@ -148,8 +148,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_reactivated_profile_rejects_tampered_retired_predecessor(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             first = _capture_project_candidate(paths, "repo-retired-chain", "capture")
             approve_domain_candidate(paths, str(first["candidate_id"]))
@@ -166,21 +165,20 @@ class DomainIntelligenceTests(unittest.TestCase):
             retired = json.loads(retired_path.read_text(encoding="utf-8"))
             retired["vocabulary_mappings"] = [{"phrase": "forged", "canonical": "forged"}]
             retired["payload_digest"] = canonical_profile_digest(retired)
-            retired_path.write_text(json.dumps(retired), encoding="utf-8")
+            write_json_fixture(retired_path, retired)
             review_path = next(
                 path for path in _json_files(root, "reviews") if path.stem.endswith("_r2")
             )
             review = json.loads(review_path.read_text(encoding="utf-8"))
             review["payload_digest"] = retired["payload_digest"]
-            review_path.write_text(json.dumps(review), encoding="utf-8")
+            write_json_fixture(review_path, review)
 
             self.assertEqual(list_domain_profiles(paths)["profiles"], [])
             self.assertEqual(build_domain_status(paths)["counts"]["active_profiles"], 0)
 
     @requires_domain_intelligence_store
     def test_profile_queries_read_each_artifact_at_most_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             for revision in range(1, 9):
                 candidate = _capture_project_candidate(
@@ -206,8 +204,7 @@ class DomainIntelligenceTests(unittest.TestCase):
                 self.assertLessEqual(bounded_read.call_count, artifact_count)
 
     def test_validation_blocks_bad_inputs_before_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             invalid_cases = [
                 {"scope_kind": "team", "scope_ref": "ok", "domain_id": "sales", "mappings": [("x", "y")]},
@@ -227,8 +224,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_stale_candidates_and_replacement_history(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             first = capture_domain_candidate(
                 paths,
@@ -264,8 +260,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_invalid_current_profile_blocks_capture_and_approve_without_archiving(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             first = capture_domain_candidate(
                 paths,
@@ -285,7 +280,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             profile_path = _json_files(root, "profiles")[0]
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             profile["payload_digest"] = "0" * 64
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            write_json_fixture(profile_path, profile)
 
             with self.assertRaisesRegex(ValueError, "payload_digest_mismatch|matching_review_required"):
                 capture_domain_candidate(
@@ -324,7 +319,7 @@ class DomainIntelligenceTests(unittest.TestCase):
                 review_path = _json_files(root, "reviews")[0]
                 review = json.loads(review_path.read_text(encoding="utf-8"))
                 review[field] = value
-                review_path.write_text(json.dumps(review), encoding="utf-8")
+                write_json_fixture(review_path, review)
                 before = _store_snapshot(root)
 
                 with self.assertRaisesRegex(ValueError, "matching_review_required"):
@@ -343,8 +338,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_boolean_candidate_base_revision_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -354,7 +348,7 @@ class DomainIntelligenceTests(unittest.TestCase):
                 mappings=[("qbr", "qbr")],
             )["candidate"]
             candidate_path = _json_files(root, "candidates")[0]
-            candidate_path.write_text(json.dumps({**candidate, "base_profile_revision": True}), encoding="utf-8")
+            write_json_fixture(candidate_path, {**candidate, "base_profile_revision": True})
 
             review = build_domain_review(paths)
             self.assertEqual(review["cards"], [])
@@ -364,8 +358,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_none_profile_base_revision_is_bounded_reader_diagnostic(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -376,10 +369,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             )["candidate"]
             approved = approve_domain_candidate(paths, str(candidate["candidate_id"]))
             profile_path = _json_files(root, "profiles")[0]
-            profile_path.write_text(
-                json.dumps({**approved["profile"], "base_profile_revision": None}),
-                encoding="utf-8",
-            )
+            write_json_fixture(profile_path, {**approved["profile"], "base_profile_revision": None})
 
             listing = list_domain_profiles(paths)
             self.assertEqual(listing["profiles"], [])
@@ -390,8 +380,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_malformed_nested_metadata_reports_diagnostics_without_traceback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -403,25 +392,24 @@ class DomainIntelligenceTests(unittest.TestCase):
             candidate_path = _json_files(root, "candidates")[0]
             malformed = dict(candidate)
             malformed["confidence"] = {**candidate["confidence"], "observation_count": None}
-            candidate_path.write_text(json.dumps(malformed), encoding="utf-8")
+            write_json_fixture(candidate_path, malformed)
 
             review = build_domain_review(paths)
             self.assertEqual(review["cards"], [])
             self.assertEqual(review["diagnostics"][0]["reason"], "invalid_confidence_observation_count")
 
-            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+            write_json_fixture(candidate_path, candidate)
             approved = approve_domain_candidate(paths, str(candidate["candidate_id"]))
             profile_path = _json_files(root, "profiles")[0]
             bad_profile = dict(approved["profile"])
             bad_profile["provenance"] = {**approved["profile"]["provenance"], "source_ref": None}
-            profile_path.write_text(json.dumps(bad_profile), encoding="utf-8")
+            write_json_fixture(profile_path, bad_profile)
             status = build_domain_status(paths)
             self.assertEqual(status["counts"]["active_profiles"], 0)
             self.assertEqual(status["diagnostics"][0]["reason"], "invalid_source_ref")
 
     def test_nan_and_infinite_confidence_are_rejected_without_writes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             for value in (float("nan"), float("inf"), float("-inf")):
                 with self.subTest(value=value):
@@ -438,10 +426,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
             status, _stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "--hermes-home",
-                    str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "memory",
                     "domain-capture",
                     "--scope-kind",
@@ -462,8 +447,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_fail_closed_for_malformed_and_review_mismatched_profiles(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -485,15 +469,15 @@ class DomainIntelligenceTests(unittest.TestCase):
             profile = dict(approved["profile"])
             profile["claim_boundary"] = "changed prose only"
             self.assertEqual(canonical_profile_digest(profile), approved["profile"]["payload_digest"])
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
-            review_path.write_text(json.dumps(approved["review"]), encoding="utf-8")
+            write_json_fixture(profile_path, profile)
+            write_json_fixture(review_path, approved["review"])
             changed_boundary = list_domain_profiles(paths)
             self.assertEqual(changed_boundary["counts"]["profiles"], 0)
             self.assertEqual(changed_boundary["diagnostics"][0]["reason"], "invalid_claim_boundary")
 
             profile["claim_boundary"] = approved["profile"]["claim_boundary"]
             profile["domain_id"] = "ads"
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            write_json_fixture(profile_path, profile)
             mismatched = list_domain_profiles(paths)
             self.assertEqual(mismatched["counts"]["profiles"], 0)
             self.assertIn("mismatch", mismatched["diagnostics"][0]["reason"])
@@ -505,8 +489,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_review_decision_must_match_profile_status(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -519,7 +502,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             review_path = _json_files(root, "reviews")[0]
             review = dict(approved["review"])
             review["decision"] = "retired"
-            review_path.write_text(json.dumps(review), encoding="utf-8")
+            write_json_fixture(review_path, review)
 
             listing = list_domain_profiles(paths)
             self.assertEqual(listing["profiles"], [])
@@ -527,8 +510,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_status_counts_only_valid_review_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -539,32 +521,22 @@ class DomainIntelligenceTests(unittest.TestCase):
             )["candidate"]
             approve_domain_candidate(paths, str(candidate["candidate_id"]))
             reviews_dir = root / ".omh" / "memory" / "domain-intelligence" / "reviews"
-            (reviews_dir / "bad_schema.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "other/v1",
-                        "review_id": "direview_dprof_fake_r1",
-                        "profile_id": "dprof_fake",
-                        "revision": 1,
-                        "decision": "approved",
-                        "payload_digest": "0" * 64,
-                    }
-                ),
-                encoding="utf-8",
-            )
-            (reviews_dir / "bad_digest.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "domain_intelligence_review_record/v1",
-                        "review_id": "direview_dprof_fake_r1",
-                        "profile_id": "dprof_fake",
-                        "revision": 1,
-                        "decision": "approved",
-                        "payload_digest": "not-a-digest",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(reviews_dir / "bad_schema.json", {
+                "schema_version": "other/v1",
+                "review_id": "direview_dprof_fake_r1",
+                "profile_id": "dprof_fake",
+                "revision": 1,
+                "decision": "approved",
+                "payload_digest": "0" * 64,
+            })
+            write_json_fixture(reviews_dir / "bad_digest.json", {
+                "schema_version": "domain_intelligence_review_record/v1",
+                "review_id": "direview_dprof_fake_r1",
+                "profile_id": "dprof_fake",
+                "revision": 1,
+                "decision": "approved",
+                "payload_digest": "not-a-digest",
+            })
 
             status = build_domain_status(paths)
             self.assertEqual(status["counts"]["reviews"], 1)
@@ -574,8 +546,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_noncanonical_confidence_and_provenance_tampering_fail_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -589,26 +560,25 @@ class DomainIntelligenceTests(unittest.TestCase):
             candidate_path = _json_files(root, "candidates")[0]
             tampered_candidate = dict(candidate)
             tampered_candidate["confidence"] = {**candidate["confidence"], "evidence_strength": "forged"}
-            candidate_path.write_text(json.dumps(tampered_candidate), encoding="utf-8")
+            write_json_fixture(candidate_path, tampered_candidate)
             review = build_domain_review(paths)
             self.assertEqual(review["cards"], [])
             self.assertEqual(review["diagnostics"][0]["reason"], "confidence_not_canonical")
 
-            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+            write_json_fixture(candidate_path, candidate)
             approved = approve_domain_candidate(paths, str(candidate["candidate_id"]))
             profile_path = _json_files(root, "profiles")[0]
             tampered_profile = dict(approved["profile"])
             tampered_profile["provenance"] = {**approved["profile"]["provenance"], "raw_persisted": True}
             tampered_profile["payload_digest"] = canonical_profile_digest(tampered_profile)
-            profile_path.write_text(json.dumps(tampered_profile), encoding="utf-8")
+            write_json_fixture(profile_path, tampered_profile)
             listing = list_domain_profiles(paths)
             self.assertEqual(listing["profiles"], [])
             self.assertEqual(listing["diagnostics"][0]["reason"], "provenance_not_canonical")
 
     @requires_domain_intelligence_store
     def test_tampered_candidate_profile_identity_cannot_approve(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate = capture_domain_candidate(
                 paths,
@@ -620,7 +590,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             candidate_path = _json_files(root, "candidates")[0]
             tampered = dict(candidate)
             tampered["profile_id"] = stable_profile_id(candidate["scope"], "ads")
-            candidate_path.write_text(json.dumps(tampered), encoding="utf-8")
+            write_json_fixture(candidate_path, tampered)
 
             review = build_domain_review(paths)
             self.assertEqual(review["cards"], [])
@@ -630,8 +600,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_rejection_and_already_decided_approval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             candidate = capture_domain_candidate(
                 paths,
                 scope_kind="user",
@@ -647,8 +616,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_reviewer_reason_and_source_refs_are_strict_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with self.assertRaisesRegex(ValueError, "unsafe_source_ref"):
                 capture_domain_candidate(
@@ -709,7 +677,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             self.assertEqual(approved["review"]["reviewer_claim"], "operator-1")
             self.assertEqual(retired["review"]["reason_code"], "superseded")
 
-            base = ["--omh-home", str(root / ".omh-cli"), "--hermes-home", str(root / ".hermes-cli")]
+            base = cli_homes(root / ".omh-cli", root / ".hermes-cli")
             status, _stdout, stderr = run_cli(
                 base
                 + [
@@ -764,9 +732,8 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_cli_capture_review_approve_list_retire_and_reject(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(
                 base
                 + [

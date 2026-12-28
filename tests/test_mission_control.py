@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import unittest
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -75,8 +74,7 @@ class MissionControlTests(unittest.TestCase):
                 )
 
     def test_quality_controls_are_additive_and_do_not_promote_coding_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "inspect checkout layout", source="discord")
             session_id = str(started["session"]["session_id"])
             link_adapter_quality_session(paths, session_id=session_id, subject_id="checkout", surface_kind="web", source_revision="build-42")
@@ -86,8 +84,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertEqual(mission_control["quality_evidence"]["claim_state"], "handoff_prepared")
 
     def test_prepared_handoff_reports_next_safe_action_without_execution_claim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "safely add a feature to this repo", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
@@ -107,8 +104,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertEqual(mission_control["merge_decision"]["status"], "not_ready")
 
     def test_observed_running_reports_wait_instead_of_resume(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id, run_id = _prepared_codex_session(paths)
             record_codex_dispatch(paths, run_id)
 
@@ -120,8 +116,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertEqual(mission_control["next_action"], "wait_for_executor_evidence")
 
     def test_blocked_executor_result_fails_closed_for_recovery(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id, run_id = _prepared_codex_session(paths)
             record_codex_dispatch(paths, run_id)
             record_codex_result(paths, run_id, result="blocked", evidence_refs=["local:blocked"])
@@ -134,8 +129,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertNotEqual(mission_control["next_action"], "resume_executor")
 
     def test_merge_readiness_without_source_binding_is_not_a_merge_decision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id, run_id = _prepared_codex_session(paths)
             run_dir = paths.runtime_runs_dir / run_id
             record_codex_dispatch(paths, run_id)
@@ -153,8 +147,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertEqual(mission_control["merge_decision"]["next_action"], "record_source_bound_quality_evidence")
 
     def test_runtime_handoff_uses_observed_session_ladder_without_run_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "coordinate a safe coding team for a risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
@@ -193,8 +186,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertEqual(mission_control["quality_evidence"]["claim_state"], "handoff_prepared")
 
     def test_invalid_unobserved_result_fails_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id, run_id = _prepared_codex_session(paths)
             delegation_path = paths.runtime_runs_dir / run_id / "delegation.json"
             delegation_path.write_text(
@@ -209,8 +201,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertEqual(mission_control["recovery"]["status"], "recovery_blocked")
 
     def test_runtime_worker_result_is_observed_without_merge_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             started = create_or_resume_wrapper_session(paths, "coordinate a safe coding team for a risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
@@ -239,8 +230,7 @@ class MissionControlTests(unittest.TestCase):
         self.assertEqual(mission_control["merge_decision"]["status"], "not_ready")
 
     def test_dangling_run_link_returns_conservative_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id, run_id = _prepared_codex_session(paths)
             (paths.runtime_runs_dir / run_id / "run.json").unlink()
 

@@ -21,6 +21,7 @@ import string
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _tui_lines import line_text, without_badge
 from test_tui_agent_view import agent_app
 from test_tui_cc_look import working_rows
@@ -1322,9 +1323,7 @@ class PendingDescriptorTests(unittest.TestCase):
         for ch in "2di":
             app._on_input(Key(CHAR, ch))
         line80 = line_text(app._info_line(80))
-        self.assertIn("NORMAL · 2di", line80)
-        self.assertIn("⏵⏵ accept", line80)
-        self.assertIn("50%", line80)
+        assert_contains(self, line80, "NORMAL · 2di", "⏵⏵ accept", "50%")
 
 
 class LeaderHintTests(unittest.TestCase):
@@ -1357,8 +1356,7 @@ class LeaderHintTests(unittest.TestCase):
                     },
                 )
                 info_str = line_text(app._info_line(cols))
-                self.assertIn("NORMAL · SPC", info_str)
-                self.assertIn("Esc cancel", info_str)
+                assert_contains(self, info_str, "NORMAL · SPC", "Esc cancel")
                 if cols >= 60:
                     self.assertIn("s sessions", info_str)
                 self.assertLessEqual(len(info_str), cols)
@@ -1376,8 +1374,7 @@ class LeaderHintTests(unittest.TestCase):
         app._on_input(ESC)
         app._on_input(Key(CHAR, " "))
         followers = dict(app._leader_followers())
-        self.assertEqual(followers["c"], "clear")
-        self.assertEqual(followers["Enter"], "send")
+        assert_fields(self, followers, c="clear", Enter="send")
         app._on_input(Key(CHAR, "z"))  # unmapped
         self.assertFalse(app._leader_armed())
 
@@ -1401,8 +1398,7 @@ class LeaderHintTests(unittest.TestCase):
         app._on_input(ESC)
         app._on_input(Key(CHAR, " "))
         followers = dict(app._leader_followers())
-        self.assertEqual(followers["c"], "interrupt")
-        self.assertEqual(followers["Enter"], "steer")
+        assert_fields(self, followers, c="interrupt", Enter="steer")
 
         # 5. Waiting SessionPicker omits `s sessions`.
         app, _client, _clock = vim_app(cols=80, rows=24)
@@ -1432,16 +1428,14 @@ class LeaderHintTests(unittest.TestCase):
         app_ctx._on_input(Key(CHAR, " "))
         ctx_followers = dict(app_ctx._leader_followers())
         self.assertEqual(ctx_followers["u"], "rewind")
-        self.assertNotIn("y", ctx_followers)
-        self.assertNotIn("d", ctx_followers)
+        assert_excludes(self, ctx_followers, "y", "d")
         app_ctx.turn_pending = True
         self.assertNotIn("u", dict(app_ctx._leader_followers()))
         app_ctx.turn_pending = False
         app_ctx.transcript.blocks.append(AssistantBlock("answer", done=True))
         app_ctx.session_cwd = "/tmp/repo"
         ctx_followers = dict(app_ctx._leader_followers())
-        self.assertEqual(ctx_followers["y"], "copy")
-        self.assertEqual(ctx_followers["d"], "diff")
+        assert_fields(self, ctx_followers, y="copy", d="diff")
 
         # 7. Plan mode and accept-all mode labels for `Tab` on main's normal -> accept -> plan -> normal cycle.
         app, _client, _clock = vim_app(cols=80, rows=24)
@@ -1465,8 +1459,7 @@ class LeaderHintTests(unittest.TestCase):
         with patch.object(app, "_menu_rows", return_value=[("/help", "Show commands")]):
             followers = dict(app._leader_followers())
             self.assertEqual(followers["m"], "model")
-            self.assertNotIn("Tab", followers)
-            self.assertNotIn("p", followers)
+            assert_excludes(self, followers, "Tab", "p")
 
         # 9. Narrow fallback yields to safety cues (ESCAPE_AGAIN) and preserves at least one draft row at 80x24.
         app, _client, clock = vim_app(cols=60, rows=24)
@@ -1578,8 +1571,7 @@ class LeaderHintTests(unittest.TestCase):
         app80._on_input(Key(CHAR, " "))
         info80 = line_text(app80._info_line(80))
         self.assertIn("gpt-5.4", info80)  # the effort label yields to the followers while armed
-        self.assertIn("NORMAL · SPC", info80)
-        self.assertIn("Esc cancel", info80)
+        assert_contains(self, info80, "NORMAL · SPC", "Esc cancel")
 
         # The largest follower set at 80 columns shortens by its omission ladder; Esc stays and the width holds.
         for cols in (80, 90, 100):

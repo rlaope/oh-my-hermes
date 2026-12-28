@@ -1,4 +1,5 @@
 """Pure synthetic search contract tests; no retrieval or filesystem fixtures."""
+from _assertions import assert_excludes, assert_fields
 from copy import deepcopy
 import importlib.util
 import sys
@@ -109,8 +110,7 @@ class SearchCoverageTests(unittest.TestCase):
             result = module.assess_search_coverage(plan, envelope(caps, [observation(evidence=[evidence()])]))
         self.assertEqual(result["requirements"][0]["status"], "supported")
         self.assertEqual(result["claim_boundary"], "attributed_assessments_do_not_authenticate_access_execution_or_truth")
-        self.assertNotIn("authenticated", result)
-        self.assertNotIn("truth_probability", result)
+        assert_excludes(self, result, "authenticated", "truth_probability")
 
     def test_optional_requirements_never_force_followup(self):
         spec, caps = fixture()
@@ -119,8 +119,7 @@ class SearchCoverageTests(unittest.TestCase):
         plan = api().build_search_plan(spec, caps)
         result = api().assess_search_coverage(plan, envelope(caps))
         self.assertEqual(result["requirements"][0]["status"], "unsearched")
-        self.assertEqual(result["follow_up"], "none")
-        self.assertEqual(result["follow_up_query_ids"], [])
+        assert_fields(self, result, follow_up="none", follow_up_query_ids=[])
 
     def test_historical_support_requires_exact_eligible_receipt(self):
         from omh.workflows.temporal_source_receipts import build_temporal_source_receipt
@@ -259,12 +258,10 @@ class SearchCoverageTests(unittest.TestCase):
         plan = api().build_search_plan(spec, caps)
         ledger = [observation("failed")]
         first = api().assess_search_coverage(plan, envelope(caps, ledger))
-        self.assertEqual(first["follow_up"], "search_once")
-        self.assertEqual(first["follow_up_query_ids"], ["q1"])
+        assert_fields(self, first, follow_up="search_once", follow_up_query_ids=["q1"])
         self.assertEqual(first["remaining_budget"], dict(queries=0, external_calls=3, follow_up_rounds=0))
         again = api().assess_search_coverage(plan, envelope(caps, ledger, first["state"]))
-        self.assertEqual(again["follow_up"], "partial_answer")
-        self.assertEqual(again["follow_up_query_ids"], [])
+        assert_fields(self, again, follow_up="partial_answer", follow_up_query_ids=[])
         self.assertEqual(again["state"]["revision"], 2)
         ledger.append(observation("failed", number=1, query="q1"))
         final = api().assess_search_coverage(plan, envelope(caps, ledger, again["state"]))
@@ -299,8 +296,7 @@ class SearchCoverageTests(unittest.TestCase):
         result = api().assess_search_coverage(plan, data)
         self.assertEqual(result["requirements"][0]["status"], "supported")
         self.assertEqual(result["requirements"][0]["gap_reasons"], ["failed"])
-        self.assertEqual(result["candidate_ids"], ["candidate0"])
-        self.assertEqual(result["follow_up"], "none")
+        assert_fields(self, result, candidate_ids=["candidate0"], follow_up="none")
         self.assertEqual(result["remaining_budget"]["external_calls"], 2)
         self.assertEqual((plan, data), original)
 
@@ -449,9 +445,7 @@ class SearchPlanTests(unittest.TestCase):
         spec, caps = fixture()
         caps["capabilities"][0]["availability"] = "unavailable"
         plan = api().build_search_plan(spec, caps)
-        self.assertEqual(plan["queries"], [])
-        self.assertEqual(plan["selected_capability_ids"], [])
-        self.assertEqual(plan["unavailable_grant_ids"], ["g"])
+        assert_fields(self, plan, queries=[], selected_capability_ids=[], unavailable_grant_ids=["g"])
         self.assertEqual(plan["spec"], spec)
         self.assertEqual(api().validate_search_plan(plan), [])
 

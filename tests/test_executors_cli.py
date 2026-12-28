@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from _fixture_files import write_json_fixture
 from _local_package import load_local_package
 
 load_local_package()
@@ -86,7 +87,7 @@ class ExecutorsCliTests(unittest.TestCase):
 
     def write_units(self, owner: str) -> Path:
         path = self.work / "units.json"
-        path.write_text(json.dumps([_unit(owner)]), encoding="utf-8")
+        write_json_fixture(path, [_unit(owner)])
         return path
 
     def test_add_devin_then_list_shows_it_unvalidated(self) -> None:
@@ -359,28 +360,23 @@ class ExecutorsCliTests(unittest.TestCase):
         fanout_id = "fanout-0123456789ab"
         directory = self.home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True)
-        (directory / "fanout_contract.json").write_text(
-            json.dumps(
+        write_json_fixture(directory / "fanout_contract.json", {
+            "fanout_id": fanout_id,
+            "units": [
                 {
-                    "fanout_id": fanout_id,
-                    "units": [
-                        {
-                            "unit_id": "alpha",
-                            "run_ref": f"{fanout_id}-alpha",
-                            "owner": "my-agent",
-                            "handoff": {
-                                "user_executor": {
-                                    "id": "my-agent",
-                                    "definition_sha256": "a" * 64,
-                                }
-                            },
+                    "unit_id": "alpha",
+                    "run_ref": f"{fanout_id}-alpha",
+                    "owner": "my-agent",
+                    "handoff": {
+                        "user_executor": {
+                            "id": "my-agent",
+                            "definition_sha256": "a" * 64,
                         }
-                    ],
-                    "merge_plan": {"merge_order": ["alpha"]},
+                    },
                 }
-            ),
-            encoding="utf-8",
-        )
+            ],
+            "merge_plan": {"merge_order": ["alpha"]},
+        })
 
         status, brief = self.cli("fanout", "brief", fanout_id, "--json")
 

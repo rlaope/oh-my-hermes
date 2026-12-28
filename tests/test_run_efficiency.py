@@ -6,7 +6,9 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _assertions import assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_root
+from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
 
@@ -106,8 +108,7 @@ class RunEfficiencyReportTests(unittest.TestCase):
             parse_run_efficiency_input(too_many_surfaces)
 
     def test_write_uses_a_deterministic_hash_id_under_the_runtime_efficiency_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             report = build_run_efficiency_report(parse_run_efficiency_input(_input_payload()))
 
             written = write_run_efficiency_report(paths, report)
@@ -118,8 +119,7 @@ class RunEfficiencyReportTests(unittest.TestCase):
             self.assertTrue(written["report_id"].startswith("efficiency_"))
 
     def test_write_rejects_storage_resolving_outside_omh_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             paths.omh_home.mkdir()
             outside = root / "outside"
@@ -131,8 +131,7 @@ class RunEfficiencyReportTests(unittest.TestCase):
                 write_run_efficiency_report(paths, report)
 
     def test_cli_writes_only_when_requested(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             input_path = root / "input.json"
             atomic_write_json(input_path, _input_payload())
@@ -209,10 +208,7 @@ class RunEfficiencyHostUsageTests(unittest.TestCase):
             atomic_write_json(input_path, _input_payload())
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "--hermes-home",
-                    str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "runtime",
                     "efficiency-report",
                     "--input",
@@ -228,12 +224,9 @@ class RunEfficiencyHostUsageTests(unittest.TestCase):
         report = self._report(MAIN)
 
         host_usage = report["host_usage"]
-        self.assertEqual(host_usage["status"], "observed")
-        self.assertEqual(host_usage["source"], "omh_cost_receipt/v1")
+        assert_fields(self, host_usage, status="observed", source="omh_cost_receipt/v1")
         self.assertEqual(host_usage["session_id"], MAIN)
-        self.assertEqual(host_usage["priced_tokens"], 1500)
-        self.assertEqual(host_usage["unpriced_tokens"], 0)
-        self.assertEqual(host_usage["observed_cost_usd"], 0.05)
+        assert_fields(self, host_usage, priced_tokens=1500, unpriced_tokens=0, observed_cost_usd=0.05)
         # The basis travels with the amount: this figure is Hermes' estimate,
         # not a billed charge.
         self.assertEqual(
@@ -277,16 +270,12 @@ class RunEfficiencyHostUsageTests(unittest.TestCase):
         self.assertEqual(report["not_observed"]["host"], {"status": "not_observed"})
 
     def test_a_hermes_home_without_state_db_says_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             input_path = root / "input.json"
             atomic_write_json(input_path, _input_payload())
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "--hermes-home",
-                    str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "runtime",
                     "efficiency-report",
                     "--input",
@@ -360,10 +349,9 @@ class RunEfficiencyHostUsageTests(unittest.TestCase):
             parse_run_efficiency_input(_input_payload()), cost_receipt=receipt
         )["host_usage"]
 
-        self.assertEqual(host_usage["status"], "observed")
-        self.assertEqual(host_usage["priced_tokens"], 1500)
-        self.assertEqual(host_usage["unpriced_tokens"], 200)
-        self.assertEqual(host_usage["observed_cost_usd"], 0.05)
+        assert_fields(self, host_usage,
+            status="observed", priced_tokens=1500, unpriced_tokens=200, observed_cost_usd=0.05,
+        )
         self.assertEqual(set(host_usage["sources"]), {"session", "delegated_children", "kanban_workers"})
         self.assertEqual(
             host_usage["missing"], [{"source": "delegated_children", "id": "child", "reason": "no usage recorded"}]

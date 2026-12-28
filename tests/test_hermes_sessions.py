@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -85,9 +86,7 @@ class HermesSessionObservationTests(unittest.TestCase):
             self.assertEqual(payload["reason"], "")
             # Two rows are open, but only the one touched within the live
             # window counts as live; the other is open and idle.
-            self.assertEqual(payload["live"], 1)
-            self.assertEqual(payload["open"], 2)
-            self.assertEqual(payload["stale"], 1)
+            assert_fields(self, payload, live=1, open=2, stale=1)
             self.assertEqual(payload["live_window_seconds"], LIVE_WINDOW_SECONDS)
             self.assertEqual(payload["total"], 3)
             self.assertEqual(
@@ -102,8 +101,7 @@ class HermesSessionObservationTests(unittest.TestCase):
             )
             self.assertNotIn("by_source", payload)
             self.assertNotIn("source", payload["current_model"])
-            self.assertNotIn("title", payload)
-            self.assertNotIn("token_count", payload)
+            assert_excludes(self, payload, "title", "token_count")
 
     def test_missing_database_degrades_without_creating_it(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -113,9 +111,7 @@ class HermesSessionObservationTests(unittest.TestCase):
             payload = observe_hermes_sessions(paths)
 
             self.assertFalse(payload["observed"])
-            self.assertEqual(payload["reason"], "state_db_missing")
-            self.assertEqual(payload["live"], 0)
-            self.assertEqual(payload["total"], 0)
+            assert_fields(self, payload, reason="state_db_missing", live=0, total=0)
             self.assertFalse(payload["current_model"]["observed"])
             self.assertFalse((paths.hermes_home / "state.db").exists())
 
@@ -163,9 +159,7 @@ class HermesSessionObservationTests(unittest.TestCase):
                 payload = observe_hermes_sessions(paths, now="2026-08-01T00:01:00Z")
 
                 self.assertTrue(payload["observed"])
-                self.assertEqual(payload["reason"], "")
-                self.assertEqual(payload["live"], 1)
-                self.assertEqual(payload["total"], 1)
+                assert_fields(self, payload, reason="", live=1, total=1)
 
     def test_missing_or_malformed_model_config_preserves_the_observed_model(self) -> None:
         for model_config in (None, "not-json", "[]", '{"reasoning_config": []}'):

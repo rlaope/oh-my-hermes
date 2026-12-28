@@ -30,6 +30,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -330,8 +331,7 @@ class FileExportReceiptTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_an_oversized_or_symlinked_file_is_not_a_session(self):
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp)
+        with temporary_root() as directory:
             big = directory / sessions.FILE_EXPORT_REF
             big.write_bytes(b"{" + b" " * (sessions.MAX_EXPORT_BYTES + 8) + b"}")
             self.assertEqual(sessions.observe_session_export(big).reason, "export_oversized")
@@ -347,8 +347,7 @@ class FileExportReceiptTests(unittest.TestCase):
     def test_cleanup_uses_the_original_directory_handle_after_rename(self):
         from omh.coding.fanout_dispatch import _prepare_executor_scratch, _remove_executor_scratch
 
-        with TemporaryDirectory() as tmp:
-            work = Path(tmp)
+        with temporary_root() as work:
             handle = _prepare_executor_scratch(work, ATTEMPT, "test prompt")
             self.assertIsNotNone(handle)
             directory = work / f".omh-executor-tmp-{ATTEMPT}"
@@ -364,8 +363,7 @@ class FileExportReceiptTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_export_refuses_a_linked_scratch_directory_without_opening_its_files(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             empty = root / "empty"
             empty.mkdir()
             directory = root / "scratch"
@@ -480,8 +478,7 @@ class SessionDispatchTests(unittest.TestCase):
             {"session_id": SID, "transcript": SENTINEL,
              "turns": [{"role": "user", "text": SENTINEL}]}
         ).encode("utf-8")
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, repo, sha, summary = _dispatch(root, mode="session")
             unit = summary["units"][0]
             worktree = _worktree(repo)
@@ -571,8 +568,7 @@ class SessionDispatchTests(unittest.TestCase):
             self.assertEqual(unit["status"], "completed")
 
     def test_a_repair_resumes_the_observed_id_in_the_same_worktree(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, repo, sha, summary = _dispatch(root, mode="repair", repair=True)
             unit = summary["units"][0]
             worktree = _worktree(repo)
@@ -607,8 +603,7 @@ class SessionDispatchTests(unittest.TestCase):
         self.assertNotIn(SENTINEL, journal)
 
     def test_a_second_repair_stays_on_the_same_single_predecessor_chain(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths, repo, _sha, summary = _dispatch(
                 root, mode="repair2", repair=True, repair_budget=2)
             unit = summary["units"][0]
@@ -629,8 +624,7 @@ class SessionDispatchTests(unittest.TestCase):
         self.assertEqual(chain[1]["predecessor_attempt_id"], chain[0]["attempt_id"])
 
     def test_a_repair_without_a_declared_resume_starts_fresh_and_says_so(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _paths, repo, _sha, summary = _dispatch(root, mode="repair", repair=True, resume=False)
             unit = summary["units"][0]
             worktree = _worktree(repo)
@@ -644,8 +638,7 @@ class SessionDispatchTests(unittest.TestCase):
 class SessionPlanTests(unittest.TestCase):
     @mock.patch("omh.coding.user_executors.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
     def test_a_dry_run_plans_the_export_flag_and_launches_nothing(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _paths, repo, _sha, summary = _dispatch(root, mode="session", dry_run=True)
             unit = summary["units"][0]
             allocated = _worktree(repo).exists()

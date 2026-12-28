@@ -87,9 +87,10 @@ class FastDispatchTableTests(unittest.TestCase):
             ["update-check", "status"],
             ["auto-resume", "shell", "install", "--shell", "bash", "--dry-run"],
         ]
+        parser = build_parser()
         for argv in cases:
             with self.subTest(argv=argv):
-                full = vars(build_parser().parse_args(argv))
+                full = vars(parser.parse_args(argv))
                 fast = vars(build_fast_parser(registrar_for(argv)).parse_args(argv))
                 self.assertEqual(fast, full)
 
@@ -141,14 +142,18 @@ for argv in ([], ["-h"], ["--help"], ["help"], ["--version"], ["-V"]):
         self.assertIn("command tree imported: False", done.stdout)
 
     def test_help_and_errors_print_what_the_full_parser_prints(self) -> None:
-        full = "import sys; from omh.commands.main import main; sys.exit(main(sys.argv[1:]))"
-        fast = "import sys; from omh.cli import main; sys.exit(main(sys.argv[1:]))"
-        env = {**os.environ, "COLUMNS": "100", "NO_COLOR": "1"}
-        for argv in (["--help"], ["--version"], ["--pretty", "hud", "--help"], ["--pretty", "hud", "--limit", "x"],
-                     ["hud", "--help"], ["runtime", "--help"], ["runtime", "nope"], ["hud", "--limit", "x"]):
+        from _cli_harness import cli_entry
+        from omh.commands.main import main as full_main
+
+        cases = (
+            ["--help"], ["--version"], ["--pretty", "hud", "--help"], ["--pretty", "hud", "--limit", "x"],
+            ["hud", "--help"], ["runtime", "--help"], ["runtime", "nope"], ["hud", "--limit", "x"],
+        )
+        env = {"COLUMNS": "100", "NO_COLOR": "1"}
+        for argv in cases:
             with self.subTest(argv=argv):
-                a = subprocess.run([sys.executable, "-c", full, *argv], capture_output=True, text=True, timeout=120, env=env)
-                b = subprocess.run([sys.executable, "-c", fast, *argv], capture_output=True, text=True, timeout=120, env=env)
+                a = cli_entry(argv, full_main, **env)
+                b = cli_entry(argv, **env)
                 self.assertEqual((b.returncode, b.stdout, b.stderr), (a.returncode, a.stdout, a.stderr))
 
 

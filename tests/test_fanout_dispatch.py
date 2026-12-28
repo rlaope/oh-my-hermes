@@ -16,12 +16,14 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import cli_homes, run_cli  # noqa: E402
 from _verification_python import verification_python, verification_python_path  # noqa: E402
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase  # noqa: E402
 
@@ -148,6 +150,13 @@ def _prompted_sidecar(argv: list[str]) -> Path:
     return Path(match[1])
 
 
+def _dispatch_sample(paths, contract, repo, sha, *, runner, **options):
+    return dispatch_fanout(
+        paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
+        **options, runner=runner, readiness=_ready,
+    )
+
+
 @dataclass
 class _ObservedScriptRunner:
     run: Callable[..., object]
@@ -261,16 +270,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
         return paths, repo, sha, contract, sidecar, script
 
     def _dispatch(self, paths, repo, sha, contract, runner):
-        return dispatch_fanout(
-            paths,
-            contract,
-            goal_text=_GOAL,
-            repo_root=repo,
-            base_sha=sha,
-            only_units=["core"],
-            runner=runner,
-            readiness=_ready,
-        )
+        return _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
 
     def test_valid_sidecar_is_validated_journaled_and_prompted_at_exact_path(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -290,8 +290,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             self.assertFalse(intake.is_relative_to(paths.omh_home))
             self.assertFalse(intake.exists())
             self.assertFalse(sidecar.exists())
-            self.assertIn("observed_by", prompt)
-            self.assertIn("observation_source", prompt)
+            assert_contains(self, prompt, "observed_by", "observation_source")
             events = [event["event"] for event in show_run(paths, core["run_ref"])["journal_events"]]
             self.assertIn("unit_result_validated", events)
             # The row names the blocks it sent and the digest of the exact
@@ -353,8 +352,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             self.assertNotIn("unit_result", core)
             events = show_run(paths, core["run_ref"])["journal_events"]
             missing = next(event for event in events if event["event"] == "unit_result_missing")
-            self.assertEqual(missing["status"], "observed")
-            self.assertEqual(missing["evidence_refs"], [])
+            assert_fields(self, missing, status="observed", evidence_refs=[])
             self.assertIn("missing", missing["summary"])
 
     def _stdout_block_runner(self, stdout: str, *, sidecar_payload: dict[str, object] | None = None, sidecar: Path | None = None):
@@ -397,8 +395,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             self.assertEqual(core["unit_result"]["schema_version"], "fanout_unit_result/v1")
             events = show_run(paths, core["run_ref"])["journal_events"]
             validated = next(event for event in events if event["event"] == "unit_result_validated")
-            self.assertEqual(validated["status"], "observed")
-            self.assertEqual(validated["evidence_refs"], [])
+            assert_fields(self, validated, status="observed", evidence_refs=[])
             self.assertIn("stdout fenced json block", validated["summary"])
 
     def test_stdout_block_faces_the_same_identity_validation(self) -> None:
@@ -469,8 +466,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             self.assertNotIn("unit_result", core)
             events = show_run(paths, core["run_ref"])["journal_events"]
             invalid = next(event for event in events if event["event"] == "unit_result_invalid")
-            self.assertEqual(invalid["status"], "observed")
-            self.assertEqual(invalid["evidence_refs"], [])
+            assert_fields(self, invalid, status="observed", evidence_refs=[])
             self.assertFalse(_prompted_sidecar(runner.spawned[0]).exists())
             self.assertIn("checks[0].status", invalid["summary"])
 
@@ -695,9 +691,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
                 fanout_dispatch_summary_path(paths, contract["fanout_id"]).read_text(encoding="utf-8")
             )
             serialized = json.dumps(stored)
-            self.assertNotIn("executor_secret", serialized)
-            self.assertNotIn("executor_note", serialized)
-            self.assertNotIn("must-not-persist", serialized)
+            assert_excludes(self, serialized, "executor_secret", "executor_note", "must-not-persist")
 
     def test_unit_result_path_is_contained_and_rejects_escaping_ids(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -810,8 +804,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             }
             for unit_id, role in (("review-a", "code-review"), ("review-b", "code-reviewer"))
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(goal, units))
@@ -858,8 +851,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             for role_index, aliases in enumerate(role_aliases)
             for alias_index, alias in enumerate(aliases)
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(
@@ -911,8 +903,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             }
             for unit_id in ("review-a", "review-b")
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(goal, units))
@@ -962,8 +953,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
                 "role": "review",
             },
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(goal, units))
@@ -1000,8 +990,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             }
             for index in range(2)
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(goal, units))
@@ -1035,8 +1024,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             }
             for index in range(2)
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(goal, units))
@@ -1122,8 +1110,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             {"unit_id": f"cx{index}", "title": f"Codex {index}", "owner": "codex", "file_scope": [f"src/cx{index}/"]}
             for index in range(3)
         ] + [{"unit_id": "cc", "title": "Claude work", "owner": "claude-code", "file_scope": ["docs/"]}]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(goal, units))
@@ -1171,16 +1158,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
 
             self.assertNotIn("concurrency", summary)
 
@@ -1188,16 +1166,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             self.assertTrue(core["process_succeeded"])
@@ -1210,16 +1179,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=_agent_runner(fail_units={"Core"}),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner(fail_units={"Core"}))
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             self.assertFalse(core["process_succeeded"])
@@ -1265,15 +1225,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
                         "selected_model": "",
                         "selected_reasoning_effort": "",
                     }
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["status"], "model_choice_required")
             self.assertFalse(by_unit["core"]["integration_ready"])
@@ -1289,15 +1241,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             paths, repo, sha, contract = self._setup(tmp)
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["status"], "completed")
@@ -1309,8 +1253,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             # observed evidence per unit run
             shown = show_run(paths, by_unit["core"]["run_ref"])
             events = [e["event"] for e in shown["journal_events"]]
-            self.assertIn("executor_dispatch_observed", events)
-            self.assertIn("executor_result_observed", events)
+            assert_contains(self, events, "executor_dispatch_observed", "executor_result_observed")
             # worktrees created per unit, never merged
             self.assertTrue((repo.parent / "repo-fanout-core").exists())
             self.assertNotIn(["git", "merge"], runner.spawned)
@@ -1319,15 +1262,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(fail_units={"Core"}),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner(fail_units={"Core"}))
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["status"], "failed")
@@ -1339,16 +1274,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                timeout=5,
-                runner=_agent_runner(timeout_units={"Docs"}),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, timeout=5, runner=_agent_runner(timeout_units={"Docs"}))
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["docs"]["status"], "failed")
@@ -1424,8 +1350,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             self.assertEqual(by_unit["core"]["status"], "executor_not_ready")
             self.assertEqual(by_unit["core"]["readiness_status"], "stale")
             card = by_unit["core"]["repair_card"]
-            self.assertEqual(card["changed_axes"], ["tool"])
-            self.assertEqual(card["status"], "prepared_not_observed")
+            assert_fields(self, card, changed_axes=["tool"], status="prepared_not_observed")
             self.assertFalse((paths.runtime_runs_dir / by_unit["core"]["run_ref"]).exists())
 
     def test_dry_run_plans_without_spawning_or_creating_runs(self) -> None:
@@ -1433,16 +1358,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             paths, repo, sha, contract = self._setup(tmp)
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                dry_run=True,
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, dry_run=True, runner=runner)
 
             self.assertTrue(all(entry["status"] == "dry_run_planned" for entry in summary["units"]))
             self.assertTrue(
@@ -1487,8 +1403,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             runner = _agent_runner()
             partial = dispatch_fanout(paths, contract, only_units=["tests"], runner=runner, **arguments)
             states = {entry["unit_id"]: entry["status"] for entry in partial["units"]}
-            self.assertEqual(states["core"], "not_selected")
-            self.assertEqual(states["tests"], "blocked_by_dependency")
+            assert_fields(self, states, core="not_selected", tests="blocked_by_dependency")
             for _ in range(2):
                 second = dispatch_fanout(paths, contract, only_units=["core", "tests"], runner=runner, **arguments)
                 by_id = {entry["unit_id"]: entry for entry in second["units"]}
@@ -1500,27 +1415,11 @@ class FanoutDispatchEngineTests(unittest.TestCase):
     def test_resume_skips_completed_units(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            first = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_completed_runner(contract, sha),
-                readiness=_ready,
-            )
+            first = _dispatch_sample(paths, contract, repo, sha, runner=_completed_runner(contract, sha))
             self.assertEqual(len({e["unit_id"] for e in first["units"] if e["status"] == "completed"}), 3)
 
             rerun_runner = _agent_runner()
-            second = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=rerun_runner,
-                readiness=_ready,
-            )
+            second = _dispatch_sample(paths, contract, repo, sha, runner=rerun_runner)
 
             self.assertTrue(all(entry["status"] == "already_completed" for entry in second["units"]))
             self.assertEqual(rerun_runner.spawned, [])
@@ -1528,16 +1427,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
     def test_atomic_refusal_preserves_previously_completed_units(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            first = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=_completed_runner(contract, sha),
-                readiness=_ready,
-            )
+            first = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_completed_runner(contract, sha))
             self.assertEqual(
                 {entry["unit_id"]: entry for entry in first["units"]}["core"]["status"],
                 "completed",
@@ -1574,15 +1464,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             paths, repo, sha, contract = self._setup(tmp)
             runner = _agent_runner()
 
-            dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=runner,
-                readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, runner=runner)
 
             heads = {tuple(argv[:2]) for argv in runner.spawned}
             self.assertIn(("codex", "exec"), heads)
@@ -1611,23 +1493,14 @@ class FanoutDispatchEngineTests(unittest.TestCase):
                     return subprocess.run(argv, **kwargs)
                 raise FileNotFoundError(argv[0])
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["status"], "failed")
             self.assertEqual(by_unit["core"]["exit_code"], 127)
 
     def test_unsupported_profile_falls_back_and_blocks_dependents_with_pointer(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             units = [
@@ -1636,15 +1509,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             ]
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["manual"]["status"], "unsupported_for_local_dispatch")
@@ -1655,28 +1520,10 @@ class FanoutDispatchEngineTests(unittest.TestCase):
     def test_partial_redispatch_consumes_previously_completed_dependency(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=_completed_runner(contract, sha),
-                readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_completed_runner(contract, sha))
 
             (repo.parent / "repo-fanout-tests").exists()
-            second = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["tests"],
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            second = _dispatch_sample(paths, contract, repo, sha, only_units=["tests"], runner=_agent_runner())
 
             by_unit = {entry["unit_id"]: entry for entry in second["units"]}
             self.assertEqual(by_unit["core"]["status"], "already_completed")
@@ -1705,15 +1552,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             paths, repo, sha, contract = self._setup(tmp)
             (repo.parent / "repo-fanout-core").mkdir()
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["status"], "worktree_failed")
@@ -1735,22 +1574,12 @@ class FanoutWorkspacePreflightTests(unittest.TestCase):
                 return _FakeCompleted(128, "")
             return root_runner(argv, **kwargs)
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             self.assertEqual(core["status"], "worktree_failed")
@@ -1759,8 +1588,7 @@ class FanoutWorkspacePreflightTests(unittest.TestCase):
             self.assertEqual(core["unit_state"], "data_missing")
             self.assertFalse(core["process_succeeded"])
             preflight = core["workspace_preflight"]
-            self.assertEqual(preflight["schema_version"], "workspace_preflight/v1")
-            self.assertEqual(preflight["blocking"], ["objects_present"])
+            assert_fields(self, preflight, schema_version="workspace_preflight/v1", blocking=["objects_present"])
             self.assertIn("is not a commit present in", core["reason"])
             # The point of the whole check: no agent CLI was started.
             self.assertEqual(root_runner.spawned, [])
@@ -1773,27 +1601,16 @@ class FanoutWorkspacePreflightTests(unittest.TestCase):
     def test_a_healthy_worktree_reports_a_passing_preflight_and_still_spawns(self) -> None:
         # The negative control for the test above: the same dispatch with git
         # answering normally must not acquire a new way to refuse.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
-            self.assertNotIn("workspace_preflight", core)
-            self.assertNotIn("failure_kind", core)
+            assert_excludes(self, core, "workspace_preflight", "failure_kind")
             self.assertTrue(core["process_succeeded"])
             self.assertEqual(len(runner.spawned), 1)
 
@@ -1809,15 +1626,7 @@ class FanoutUnitRecoveryTests(unittest.TestCase):
         return paths, repo, sha, contract
 
     def _dispatch(self, paths, repo, sha, contract, runner):
-        return dispatch_fanout(
-            paths,
-            contract,
-            goal_text=_GOAL,
-            repo_root=repo,
-            base_sha=sha,
-            runner=runner,
-            readiness=_ready,
-        )
+        return _dispatch_sample(paths, contract, repo, sha, runner=runner)
 
     def test_a_failed_unit_that_wrote_files_reports_recoverable_work(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -1936,8 +1745,7 @@ class FanoutUnitRecoveryTests(unittest.TestCase):
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             recovery = by_unit["docs"]["recovery"]
-            self.assertEqual(recovery["outcome"], "recovery_available")
-            self.assertEqual(recovery["paths"], ["docs_latin1.txt"])
+            assert_fields(self, recovery, outcome="recovery_available", paths=["docs_latin1.txt"])
             self.assertEqual(len(recovery["diff_sha256"]), 64)
             # Every other unit's telemetry survived, and the summary was written.
             self.assertEqual(by_unit["core"]["status"], "completed")
@@ -2009,8 +1817,7 @@ class FanoutUnitRecoveryTests(unittest.TestCase):
             )
 
             recovery = {entry["unit_id"]: entry for entry in summary["units"]}["docs"]["recovery"]
-            self.assertEqual(recovery["paths"], ["seed.txt", "seed_moved.txt"])
-            self.assertEqual(recovery["paths_changed"], 2)
+            assert_fields(self, recovery, paths=["seed.txt", "seed_moved.txt"], paths_changed=2)
 
     def test_numstat_parsing_handles_renames_binaries_and_awkward_paths(self) -> None:
         # `-z` framing: normal records end at NUL; a rename emits an empty path
@@ -2114,8 +1921,7 @@ class FanoutUnitRecoveryTests(unittest.TestCase):
             )
 
             recovery = {entry["unit_id"]: entry for entry in summary["units"]}["docs"]["recovery"]
-            self.assertEqual(recovery["outcome"], "recovery_available")
-            self.assertEqual(recovery["paths"], ["análisis_你好.py"])
+            assert_fields(self, recovery, outcome="recovery_available", paths=["análisis_你好.py"])
 
     def test_the_persisted_record_carries_the_same_keys_as_the_summary_copy(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -2219,8 +2025,7 @@ class FanoutUnitRecoveryTests(unittest.TestCase):
             self.assertEqual(by_unit["docs"]["status"], "failed")
 
     def test_recovery_paths_reject_ids_that_would_escape_the_fanout_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             for bad in ("../escape", "a/b", "", "UPPER", "-leading"):
                 with self.subTest(unit_id=bad):
@@ -2230,10 +2035,9 @@ class FanoutUnitRecoveryTests(unittest.TestCase):
 
 class FanoutDispatchCliTests(unittest.TestCase):
     def test_cli_dry_run_and_show_join(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, _sha = _make_repo(root)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             units_path = root / "units.json"
             units_path.write_text(json.dumps(_UNITS), encoding="utf-8")
             goal_path = root / "goal.txt"
@@ -2286,10 +2090,9 @@ class FanoutDispatchCliTests(unittest.TestCase):
                 self.assertEqual(unit["observed_run_status"], "not_observed")
 
     def test_cli_refuses_diverged_goal_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, _sha = _make_repo(root)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             units_path = root / "units.json"
             units_path.write_text(json.dumps(_UNITS), encoding="utf-8")
             wrong_goal = root / "wrong.txt"
@@ -2329,10 +2132,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
     def test_observed_units_record_timestamps_and_duration(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=_agent_runner(), readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             self.assertTrue(str(core["started_at"]).endswith("Z"))
             self.assertTrue(str(core["finished_at"]).endswith("Z"))
@@ -2341,19 +2141,14 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
     def test_dispatch_summary_is_persisted_metadata_only(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=_agent_runner(), readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
             stored_path = fanout_dispatch_summary_path(paths, str(contract["fanout_id"]))
             self.assertTrue(stored_path.is_file())
             stored = json.loads(stored_path.read_text(encoding="utf-8"))
             self.assertEqual(stored["schema_version"], "fanout_dispatch_summary/v1")
             # Persisted state stays metadata-only: no raw agent output fields.
             for entry in stored["units"]:
-                self.assertNotIn("stdout", entry)
-                self.assertNotIn("output_tail", entry)
-                self.assertNotIn("planned_argv", entry)
+                assert_excludes(self, entry, "stdout", "output_tail", "planned_argv")
 
     def test_units_a_hermes_session_dispatched_record_that_session(self) -> None:
         # The cost receipt attributes a unit to a conversation from this field
@@ -2361,10 +2156,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
             with mock.patch.dict(os.environ, {"HERMES_SESSION_ID": "20260926_101500_ab12cd"}):
-                dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    runner=_agent_runner(), readiness=_ready,
-                )
+                _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
             stored = json.loads(
                 fanout_dispatch_summary_path(paths, str(contract["fanout_id"])).read_text(encoding="utf-8")
             )
@@ -2379,10 +2171,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 paths, repo, sha, contract = self._setup(tmp)
                 cleared = {key: value for key, value in os.environ.items() if key != "HERMES_SESSION_ID"}
                 with mock.patch.dict(os.environ, {**cleared, **environ}, clear=True):
-                    dispatch_fanout(
-                        paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                        runner=_agent_runner(), readiness=_ready,
-                    )
+                    _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
                 stored = json.loads(
                     fanout_dispatch_summary_path(paths, str(contract["fanout_id"])).read_text(encoding="utf-8")
                 )
@@ -2414,10 +2203,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             )
             contract_core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
             contract_core["handoff"]["executor_capability_snapshot"] = expected
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=_agent_runner(), readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             projected = core["executor_capability_snapshot"]
             self.assertEqual(projected["recorded_at"], expected["recorded_at"])
@@ -2452,16 +2238,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 ),
             }
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
 
             result = summary["units"][0]
             self.assertEqual(result["status"], "capability_snapshot_invalid")
@@ -2496,8 +2273,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             self.assertIn("must be a mapping", result["reason"])
 
     def test_current_contract_refuses_a_deleted_frozen_snapshot(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             snapshots = {
@@ -2583,15 +2359,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 "transcript": "forbidden",
             }
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
 
             rendered = json.dumps(summary)
             self.assertLess(len(rendered), 10_000)
@@ -2604,16 +2372,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
         ]
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, units=units)
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                dry_run=True,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, dry_run=True, runner=_agent_runner())
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["status"], "dry_run_planned")
@@ -2634,16 +2393,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(ValueError, "merge_order"),
             ):
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    only_units=["core", "docs"],
-                    runner=_agent_runner(),
-                    readiness=_ready,
-                )
+                _dispatch_sample(paths, contract, repo, sha, only_units=["core", "docs"], runner=_agent_runner())
 
     def test_malformed_frozen_snapshot_policy_cannot_downgrade_to_legacy(self) -> None:
         for policy in ("frozen-requird", ["frozen_required"]):
@@ -2687,8 +2437,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 self.assertIn("policy", result["reason"])
 
     def test_dispatch_binds_declared_handoff_and_snapshot_owner_before_readiness(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             snapshots = {
@@ -2723,8 +2472,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             )
 
             result = summary["units"][0]
-            self.assertEqual(result["status"], "capability_snapshot_invalid")
-            self.assertEqual(result["owner"], "codex")
+            assert_fields(self, result, status="capability_snapshot_invalid", owner="codex")
             self.assertIn("owner", result["reason"])
 
     def test_invalid_snapshot_blocks_dependents_with_a_named_reason(self) -> None:
@@ -2733,15 +2481,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
             core["handoff"]["executor_capability_snapshot"] = "not-a-snapshot"
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=_agent_runner(),
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["status"], "capability_snapshot_invalid")
@@ -2797,16 +2537,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 unit["handoff"].pop("executor_capability_snapshot", None)
                 unit["handoff"].pop("executor_capability_snapshot_policy", None)
             with self.assertRaisesRegex(ValueError, "migrate-legacy"):
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    only_units=["core"],
-                    runner=_agent_runner(),
-                    readiness=_ready,
-                )
+                _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
 
     def test_relabelled_v2_contract_cannot_request_legacy_fallback(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -2817,23 +2548,12 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 unit["handoff"].pop("executor_capability_snapshot_policy", None)
 
             with self.assertRaisesRegex(ValueError, "migrate-legacy"):
-                dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    runner=_agent_runner(),
-                    readiness=_ready,
-                )
+                _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
 
     def test_dry_run_does_not_persist_a_summary(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                dry_run=True, runner=_agent_runner(), readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, dry_run=True, runner=_agent_runner())
             self.assertFalse(fanout_dispatch_summary_path(paths, str(contract["fanout_id"])).exists())
 
     def test_limit_shaped_failure_is_classified_and_recorded(self) -> None:
@@ -2853,10 +2573,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                     return _FakeCompleted(1, "Error: You have hit your usage limit. Try again later.")
                 return _FakeCompleted(0, "done")
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertTrue(by_unit["core"]["limit_shaped"])
             self.assertEqual(by_unit["core"]["limit_pattern"], "usage_limit")
@@ -2890,14 +2607,10 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                     )
                 return _FakeCompleted(0, "done")
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
             self.assertTrue(core["limit_shaped"])
-            self.assertEqual(core["limit_pattern"], "session_limit")
-            self.assertEqual(core["failure_kind"], "limit_shaped")
+            assert_fields(self, core, limit_pattern="session_limit", failure_kind="limit_shaped")
 
     def test_unrelated_429_and_disk_quota_text_are_not_limit_shaped(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -2916,10 +2629,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 completed.stderr = "error: disk quota check skipped"
                 return completed
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
             for entry in summary["units"]:
                 self.assertNotIn("limit_shaped", entry, entry["unit_id"])
             self.assertFalse(paths.executor_limit_signals_path.exists())
@@ -2940,10 +2650,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 },
                 private=True,
             )
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=_agent_runner(), readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
             stored = json.loads(paths.executor_limit_signals_path.read_text(encoding="utf-8"))
             self.assertNotIn("codex", stored.get("profiles", {}))
 
@@ -2959,10 +2666,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                     return subprocess.run(argv, **kwargs)
                 return _FakeCompleted(0, "quota discussion in output but exit 0")
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
             for entry in summary["units"]:
                 self.assertNotIn("limit_shaped", entry)
             self.assertFalse(paths.executor_limit_signals_path.exists())
@@ -2975,10 +2679,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             ]
             paths, repo, sha, contract = self._setup(tmp, units=units)
             runner = _agent_runner()
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
             spawned = {argv[0]: argv for argv in runner.spawned}
             self.assertIn("--config", spawned["codex"])
             self.assertIn("model_reasoning_effort=xhigh", spawned["codex"])
@@ -3212,8 +2913,7 @@ class FanoutMediaCapabilityDispatchTests(unittest.TestCase):
                 readiness=lambda *args, **kwargs: self.fail("a unit with no route must refuse before readiness"),
             )
             unit = summary["units"][0]
-            self.assertEqual(unit["status"], "route_unresolved")
-            self.assertEqual(unit["failure_kind"], "capability_gate")
+            assert_fields(self, unit, status="route_unresolved", failure_kind="capability_gate")
             self.assertIn("bind a confirmed-active model route", unit["reason"])
             self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
 
@@ -3282,10 +2982,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
             run_ref = core["run_ref"]
 
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=_agent_runner(), readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
 
             binding = read_progress_binding(paths, "run", run_ref)
             self.assertIsNotNone(binding)
@@ -3297,8 +2994,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             # finished process.
             self.assertEqual(binding["state"], "closed")
             events = [event["event_type"] for event in _progress_events(paths, run_ref)]
-            self.assertIn("executor_dispatched", events)
-            self.assertIn("executor_completed", events)
+            assert_contains(self, events, "executor_dispatched", "executor_completed")
 
     def test_single_unit_contract_dispatches_through_the_same_engine_and_hud_path(self) -> None:
         """`omh coding run`'s one-unit contract is not a parallel spawn path --
@@ -3322,10 +3018,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             paths, repo, sha, contract = self._setup(tmp, units=[unit])
             run_ref = contract["units"][0]["run_ref"]
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=_agent_runner(), readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
 
             self.assertEqual(len(summary["units"]), 1)
             self.assertTrue(summary["units"][0]["process_succeeded"])
@@ -3335,8 +3028,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             self.assertEqual(binding["delivery"]["source"], "fanout_dispatch")
             self.assertEqual(binding["state"], "closed")
             events = [event["event_type"] for event in _progress_events(paths, run_ref)]
-            self.assertIn("executor_dispatched", events)
-            self.assertIn("executor_completed", events)
+            assert_contains(self, events, "executor_dispatched", "executor_completed")
 
             # A closed binding drops out of the HUD's active-executor
             # projection on the next read -- the same behavior a multi-unit
@@ -3351,10 +3043,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
             run_ref = core["run_ref"]
 
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=_agent_runner(fail_units={"core"}), readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner(fail_units={"core"}))
 
             binding = read_progress_binding(paths, "run", run_ref)
             self.assertEqual(binding["state"], "closed")
@@ -3371,10 +3060,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
             run_ref = core["run_ref"]
 
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=_agent_runner(), readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
 
             dispatched = next(
                 event for event in _progress_events(paths, run_ref) if event["event_type"] == "executor_dispatched"
@@ -3396,10 +3082,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             run_ref = docs["run_ref"]
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["docs"], runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["docs"], runner=runner)
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["docs"]["model"], "")
@@ -3422,10 +3105,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             )
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["docs"], runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["docs"], runner=runner)
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["docs"]["model"], "claude-fable-5")
@@ -3443,10 +3123,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             )
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["docs"], runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["docs"], runner=runner)
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["docs"]["model"], "")
@@ -3466,10 +3143,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             }
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["docs"], runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["docs"], runner=runner)
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["docs"]["model"], "claude-sonnet-5")
@@ -3485,10 +3159,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
             paths, repo, sha, contract = self._setup(tmp)
             runner = _agent_runner()
 
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=runner, readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
 
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["core"]["model"], "")
@@ -3515,10 +3186,7 @@ class FanoutDispatchMaestroProgressRowTests(unittest.TestCase):
                     return subprocess.run(argv, **kwargs)
                 return _FakeCompleted(0, claude_result)
 
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["docs"], runner=runner, readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["docs"], runner=runner)
 
             completed = next(
                 event for event in _progress_events(paths, run_ref) if event["event_type"] == "executor_completed"
@@ -3549,8 +3217,7 @@ class FanoutDispatchSkillDiscoveryTests(unittest.TestCase):
         return paths, repo, sha, contract
 
     def test_owner_set_skips_non_spawnable_owners_and_threads_project_root(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / "home"
             home.mkdir()
             repo = root / "repo"
@@ -3586,10 +3253,7 @@ class FanoutDispatchSkillDiscoveryTests(unittest.TestCase):
             _write_skill(skills, "ultrawork", "Parallel implementation execution loop")
             _write_skill(skills, "code-reviewer", "Expert code review with severity-rated findings")
             with mock.patch("pathlib.Path.home", return_value=home):
-                summary = dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    dry_run=True, runner=_agent_runner(), readiness=_ready,
-                )
+                summary = _dispatch_sample(paths, contract, repo, sha, dry_run=True, runner=_agent_runner())
         by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
         auto = by_unit["auto"]
         self.assertEqual(auto["skill_sequence_source"], "auto_recommended")
@@ -3618,13 +3282,9 @@ class FanoutDispatchSkillDiscoveryTests(unittest.TestCase):
             home = Path(tmp) / "home"
             _write_skill(home / ".claude" / "skills", "ultrawork", "Parallel implementation execution loop")
             with mock.patch("pathlib.Path.home", return_value=home):
-                summary = dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    dry_run=True, runner=_agent_runner(), readiness=_ready,
-                )
+                summary = _dispatch_sample(paths, contract, repo, sha, dry_run=True, runner=_agent_runner())
         planned = {entry["unit_id"]: entry for entry in summary["units"]}["auto"]
-        self.assertEqual(planned["skill_sequence_source"], "auto")
-        self.assertEqual(planned["skill_sequence"], ["/ultrawork"])
+        assert_fields(self, planned, skill_sequence_source="auto", skill_sequence=["/ultrawork"])
         self.assertNotIn("skill_selection", planned)
 
     def test_dispatch_threads_discoveries_into_unit_prompts(self) -> None:
@@ -3639,26 +3299,21 @@ class FanoutDispatchSkillDiscoveryTests(unittest.TestCase):
             _write_skill(repo / ".claude" / "skills", "repo-helper", "Implement the local fix")
             runner = _agent_runner()
             with mock.patch("pathlib.Path.home", return_value=home):
-                summary = dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    runner=runner, readiness=_ready,
-                )
+                summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
         by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
         self.assertEqual(by_unit["work"]["status"], "completed")
         claude_argv = next(argv for argv in runner.spawned if argv[0] == "claude")
         prompt = claude_argv[2]
         self.assertIn("Suggested skill sequence", prompt)
         # Home-level and repo-local discoveries both ride the spawned prompt.
-        self.assertIn("`/omc-plan`", prompt)
-        self.assertIn("`/repo-helper`", prompt)
+        assert_contains(self, prompt, "`/omc-plan`", "`/repo-helper`")
 
 
 class FanoutBriefCliTests(unittest.TestCase):
     def test_brief_surfaces_a_declined_units_reason_distinctly_from_failed(self) -> None:
         # #H requirement (c): a reporting surface must render a
         # negative-conclusive outcome distinctly from an ordinary failure.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             units = [
@@ -3675,40 +3330,30 @@ class FanoutBriefCliTests(unittest.TestCase):
                 _prompted_sidecar(argv).write_text(json.dumps(payload), encoding="utf-8")
                 return _FakeCompleted(3, "refused")
 
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=runner, readiness=_ready,
-            )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            _dispatch_sample(paths, contract, repo, sha, runner=runner)
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
             self.assertEqual(status, 0, stderr)
             brief = json.loads(stdout)
             core = {entry["unit_id"]: entry for entry in brief["units"]}["core"]
-            self.assertEqual(core["status"], "failed")
-            self.assertEqual(core["decline_reason"], "refused_by_policy")
+            assert_fields(self, core, status="failed", decline_reason="refused_by_policy")
 
     def test_brief_leaves_decline_reason_empty_for_an_ordinary_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             units = [{"unit_id": "core", "title": "Core", "owner": "codex", "file_scope": ["src/core/"]}]
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=_agent_runner(fail_units={"core"}), readiness=_ready,
-            )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner(fail_units={"core"}))
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
             self.assertEqual(status, 0, stderr)
             brief = json.loads(stdout)
             core = {entry["unit_id"]: entry for entry in brief["units"]}["core"]
-            self.assertEqual(core["status"], "failed")
-            self.assertEqual(core["decline_reason"], "")
+            assert_fields(self, core, status="failed", decline_reason="")
 
     def test_brief_joins_contract_journal_and_dispatch_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             units = [
@@ -3716,35 +3361,29 @@ class FanoutBriefCliTests(unittest.TestCase):
                 {"unit_id": "manual", "title": "Manual", "owner": "hermes", "file_scope": ["notes/"]},
             ]
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                runner=_agent_runner(), readiness=_ready,
-            )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
             self.assertEqual(status, 0, stderr)
             brief = json.loads(stdout)
             self.assertEqual(brief["schema_version"], "fanout_briefing/v1")
             by_unit = {entry["unit_id"]: entry for entry in brief["units"]}
             core = by_unit["core"]
-            self.assertEqual(core["owner"], "codex")
-            self.assertEqual(core["model"], "gpt-6.3-astra")
-            self.assertEqual(core["status"], "completed")
-            self.assertEqual(core["session_ref"], "unknown")
-            self.assertEqual(core["tokens_total"], "unknown")
+            assert_fields(self, core,
+                owner="codex", model="gpt-6.3-astra", status="completed", session_ref="unknown",
+                tokens_total="unknown",
+            )
             self.assertGreaterEqual(float(core["elapsed_seconds"]), 0.0)
             # A never-dispatched unit keeps its prepared-vs-observed shape.
             manual = by_unit["manual"]
-            self.assertEqual(manual["status"], "unsupported_for_local_dispatch")
-            self.assertEqual(manual["observed_run_status"], "not_observed")
+            assert_fields(self, manual, status="unsupported_for_local_dispatch", observed_run_status="not_observed")
             self.assertIn("unknown fields stay", brief["claim_boundary"])
 
     def test_brief_surfaces_chain_alternative_additively(self) -> None:
         # The JSON model_label format is a stable part of fanout_briefing/v1;
         # the chain alternative ships only as the additive model_alternative
         # field, and the (alt: …) suffix appears in plain text alone.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             units = [
                 # The alternative is held on the Claude Code brain chain
@@ -3753,7 +3392,7 @@ class FanoutBriefCliTests(unittest.TestCase):
                 {"unit_id": "docs", "title": "Docs", "owner": "codex", "file_scope": ["docs/"], "role": "docs"},
             ]
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
             self.assertEqual(status, 0, stderr)
@@ -3778,15 +3417,13 @@ class FanoutBriefCliTests(unittest.TestCase):
             # bullet convention; a standalone "— (model)" field doubled the
             # separator around a parenthetical.
             self.assertIn("claude-code (claude-opus-5-6 xhigh, alt: claude-fable-5-2)", stdout)
-            self.assertNotIn(" — (", stdout)
-            self.assertNotIn("(gpt-6.2-sol, alt:", stdout)
+            assert_excludes(self, stdout, " — (", "(gpt-6.2-sol, alt:")
 
     def test_brief_degrades_silently_for_v1_routes(self) -> None:
         # A persisted v1 route carries no chain[]: the alternative must be
         # absent (empty field, no suffix), never "unknown" — a chain that does
         # not exist is not an unobserved value. The v1 payload is annotated.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             units = [
                 {"unit_id": "core", "title": "Core", "owner": "codex", "file_scope": ["src/core/"], "role": "brain"},
@@ -3804,7 +3441,7 @@ class FanoutBriefCliTests(unittest.TestCase):
                         "selected_reasoning_effort": "high",
                     }
             contract_path.write_text(json.dumps(stored), encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
             self.assertEqual(status, 0, stderr)
@@ -3827,8 +3464,7 @@ class FanoutBriefCliTests(unittest.TestCase):
         # `inventory_model_catalog`) carries a provider-prefixed model id like
         # "openrouter/qwen-3.5-coder"; the slash must survive into the
         # parenthesized label unchanged in both JSON and plain text.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             units = [
                 {"unit_id": "core", "title": "Core", "owner": "codex", "file_scope": ["src/core/"], "role": "brain"},
@@ -3849,29 +3485,26 @@ class FanoutBriefCliTests(unittest.TestCase):
                         "chain": [{"model_id": "openrouter/qwen-3.5-coder", "reasoning_effort": "high"}],
                     }
             contract_path.write_text(json.dumps(stored), encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
             self.assertEqual(status, 0, stderr)
             brief = json.loads(stdout)
             core = {entry["unit_id"]: entry for entry in brief["units"]}["core"]
-            self.assertEqual(core["model_label"], "openrouter/qwen-3.5-coder high")
-            self.assertEqual(core["model_alternative"], "")
+            assert_fields(self, core, model_label="openrouter/qwen-3.5-coder high", model_alternative="")
 
             status, stdout, stderr = run_cli(
                 base + ["coding", "fanout", "brief", str(contract["fanout_id"])], output_json=False
             )
             self.assertEqual(status, 0, stderr)
             self.assertIn("codex (openrouter/qwen-3.5-coder high)", stdout)
-            self.assertNotIn(" — (", stdout)
-            self.assertNotIn("[schema v1]", stdout)
+            assert_excludes(self, stdout, " — (", "[schema v1]")
 
     def test_brief_without_id_lists_known_fanouts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief"])
             self.assertEqual(status, 0, stderr)
             listing = json.loads(stdout)
@@ -3979,8 +3612,7 @@ def _verification_runner(script: Path, sidecar: Path, payload: dict[str, object]
 
 class FanoutUnitOutputSpillTests(unittest.TestCase):
     def test_a_flooding_success_keeps_no_raw_output_or_spill(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(
@@ -3995,23 +3627,12 @@ class FanoutUnitOutputSpillTests(unittest.TestCase):
                 _prompted_sidecar(argv).write_text(json.dumps(payload), encoding="utf-8")
                 return subprocess.CompletedProcess(argv, 0, flood, "")
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=runner,
-                readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
 
             self.assertTrue(core['process_succeeded'])
             self.assertTrue(core['result_schema_valid'])
-            self.assertNotIn('output_truncation', core)
-            self.assertNotIn('stderr_truncation', core)
-            self.assertNotIn('failure_diagnostic', core)
+            assert_excludes(self, core, 'output_truncation', 'stderr_truncation', 'failure_diagnostic')
             self.assertFalse(paths.runtime_output_spills_dir.exists())
             events = show_run(paths, core['run_ref'])['journal_events']
             worker = [event for event in events if event['event'] == 'executor_result_observed'][-1]
@@ -4115,8 +3736,7 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
             # The one state that means the work is done: a validated result
             # record AND an observed verification. Nothing below both rungs
             # reaches it -- see `FanoutDispatchUnitProgressTests`.
-            self.assertEqual(core["unit_state"], "verified")
-            self.assertEqual(core["unit_state_reason"], "")
+            assert_fields(self, core, unit_state="verified", unit_state_reason="")
             self.assertEqual(len(runner.verified), 2)
 
     def test_verification_receives_only_its_declared_capability_not_the_owner_capability(self) -> None:
@@ -4171,8 +3791,7 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
             core = self._dispatch(paths, repo, sha, contract, runner, run_verification=True)
 
             diagnostic = core['failure_diagnostic']
-            self.assertEqual(diagnostic['phase'], 'verification')
-            self.assertEqual(diagnostic['returncode'], 3)
+            assert_fields(self, diagnostic, phase='verification', returncode=3)
             self.assertFalse(diagnostic['streams'][0]['truncated'])
             self.assertIsNone(diagnostic['streams'][0]['original_bytes'])
             self.assertNotIn('verification_output_truncation', core)
@@ -4184,8 +3803,7 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
             core = self._dispatch(paths, repo, sha, contract, runner, run_verification=True)
 
             diagnostic = core['failure_diagnostic']
-            self.assertEqual(diagnostic['phase'], 'verification')
-            self.assertEqual(diagnostic['returncode'], 4)
+            assert_fields(self, diagnostic, phase='verification', returncode=4)
             record = diagnostic['streams'][0]
             self.assertTrue(record['truncated'])
             self.assertEqual(record['truncation_reason'], 'byte_limit')
@@ -4204,8 +3822,7 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
 
             core = self._dispatch(paths, repo, sha, contract, runner, run_verification=True)
 
-            self.assertEqual(core["verification_status"], "failed")
-            self.assertEqual(core["status"], "completed")
+            assert_fields(self, core, verification_status="failed", status="completed")
             self.assertIn("not found on PATH", core["verification_failures"][0])
 
     def test_nothing_runs_without_the_explicit_flag(self) -> None:
@@ -4214,8 +3831,7 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
 
             core = self._dispatch(paths, repo, sha, contract, runner)
 
-            self.assertNotIn("verification_status", core)
-            self.assertNotIn("verification_checks", core)
+            assert_excludes(self, core, "verification_status", "verification_checks")
             self.assertEqual(runner.verified, [])
             self.assertFalse(core["unit_verification_observed"])
             self.assertFalse(core["integration_ready"])
@@ -4308,12 +3924,10 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
                 env={"PATH": os.environ["PATH"], "API_TOKEN": "ambient-secret"},
             )
 
-            self.assertEqual(core["verification_status"], "passed")
-            self.assertEqual(core["verification_plan_schema"], "verification_plan/v1")
+            assert_fields(self, core, verification_status="passed", verification_plan_schema="verification_plan/v1")
             self.assertEqual(len(core["verification_checks"]), 2)
             for row in core["verification_checks"]:
-                self.assertEqual(row["status"], "passed")
-                self.assertEqual(row["tier"], "unit")
+                assert_fields(self, row, status="passed", tier="unit")
                 self.assertTrue(row["check_id"])
                 self.assertNotIn("reused", row)
             self.assertTrue(core["verification_receipts"])
@@ -4346,8 +3960,7 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
             self.assertFalse(core["integration_ready"])
 
     def test_a_metadata_free_contract_keeps_the_legacy_serial_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             units = [dict(unit) for unit in _UNITS]
@@ -4363,8 +3976,7 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
             self.assertEqual(core["verification_status"], "passed")
             self.assertNotIn("verification_plan_schema", core)
             for row in core["verification_checks"]:
-                self.assertNotIn("check_id", row)
-                self.assertNotIn("reused", row)
+                assert_excludes(self, row, "check_id", "reused")
             self.assertEqual(
                 [row["command"] for row in core["verification_checks"]],
                 [_PASSING_COMMAND, _ENV_COMMAND],
@@ -4472,9 +4084,8 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
             # gate ran once after fan-in against the explicit integrated tree.
             self.assertEqual(len(runner.verified), 2)
             integration_confinement = core["integration_filesystem_confinement"]
-            self.assertEqual(integration_confinement["status"], "prepared_not_observed")
-            self.assertEqual(
-                integration_confinement["reason_code"], "sandbox_not_applied_to_injected_runner"
+            assert_fields(self, integration_confinement,
+                status="prepared_not_observed", reason_code="sandbox_not_applied_to_injected_runner",
             )
             self.assertTrue(core["unit_verification_observed"])
             self.assertTrue(core["integration_ready"])
@@ -4859,10 +4470,9 @@ class FanoutDispatchVerificationCliTests(unittest.TestCase):
         return str(contract["fanout_id"])
 
     def test_flag_is_off_by_default_and_threaded_when_passed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, _sha = _make_repo(root)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             fanout_id = self._prepare(root, base)
             goal_path = root / "goal.txt"
             goal_path.write_text(_GOAL, encoding="utf-8")
@@ -4894,10 +4504,9 @@ class FanoutDispatchVerificationCliTests(unittest.TestCase):
             self.assertTrue(captured["run_verification"])
 
     def test_health_events_flag_is_threaded_to_dispatch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, _sha = _make_repo(root)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             fanout_id = self._prepare(root, base)
             goal_path = root / "goal.txt"
             goal_path.write_text(_GOAL, encoding="utf-8")
@@ -4922,10 +4531,9 @@ class FanoutDispatchVerificationCliTests(unittest.TestCase):
             self.assertTrue(captured["emit_health_events"])
 
     def test_integration_target_requires_verification_and_a_complete_pair(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, _sha = _make_repo(root)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             fanout_id = self._prepare(root, base)
             goal_path = root / "goal.txt"
             goal_path.write_text(_GOAL, encoding="utf-8")
@@ -5014,8 +4622,7 @@ class SpawnStaggerTests(unittest.TestCase):
             {"unit_id": "core", "title": "Core", "owner": "codex", "file_scope": ["src/core/"]},
             {"unit_id": "docs", "title": "Docs", "owner": "claude-code", "file_scope": ["docs/"]},
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
@@ -5027,15 +4634,7 @@ class SpawnStaggerTests(unittest.TestCase):
             # dispatch past a wall-clock ceiling with no stagger involved.
             with mock.patch.object(engine, "CACHE_WARM_SPAWN_STAGGER_SECONDS", 60.0), \
                 mock.patch.object(engine._SpawnStagger, "reserve") as reserve:
-                summary = dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    runner=_agent_runner(),
-                    readiness=_ready,
-                )
+                summary = _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
             statuses = {entry["unit_id"]: entry["status"] for entry in summary["units"]}
             self.assertEqual(statuses, {"core": "completed", "docs": "completed"})
             # Injected runners without accepts_on_spawn never wait: the
@@ -5060,21 +4659,12 @@ class SpawnStaggerTests(unittest.TestCase):
             return _FakeCompleted(0, "done")
 
         runner.accepts_on_spawn = True
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
             with mock.patch.object(engine, "CACHE_WARM_SPAWN_STAGGER_SECONDS", 0.3):
-                summary = dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
-                    runner=runner,
-                    readiness=_ready,
-                )
+                summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
             statuses = {entry["unit_id"]: entry["status"] for entry in summary["units"]}
             self.assertEqual(statuses, {"core": "completed", "docs": "completed"})
             self.assertEqual(len(spawn_times), 2)
@@ -5377,8 +4967,7 @@ class FanoutSpawnGuardTests(unittest.TestCase):
                 env={},
             )
             statuses = {entry["unit_id"]: entry["status"] for entry in summary["units"]}
-            self.assertEqual(statuses["core"], "completed")
-            self.assertEqual(statuses["docs"], "spawn_ceiling_reached")
+            assert_fields(self, statuses, core="completed", docs="spawn_ceiling_reached")
             self.assertEqual(len(runner.spawned), 1)
             self.assertEqual(summary["spawn_guard"]["spawns_claimed"], 1)
             refused = next(entry for entry in summary["units"] if entry["unit_id"] == "docs")
@@ -5437,10 +5026,7 @@ class FanoutSpawnGuardTests(unittest.TestCase):
             goal = Path(tmp) / "goal.txt"
             goal.write_text(_GOAL, encoding="utf-8")
             argv = [
-                "--omh-home",
-                str(paths.omh_home),
-                "--hermes-home",
-                str(paths.hermes_home),
+                *cli_homes(paths.omh_home, paths.hermes_home),
                 "coding",
                 "fanout",
                 "dispatch",
@@ -5725,10 +5311,7 @@ class FanoutDispatchLiveUnitTelemetryTests(unittest.TestCase):
             interval = dispatch_module.LIVE_UNIT_TELEMETRY_MIN_INTERVAL_SECONDS
             dispatch_module.LIVE_UNIT_TELEMETRY_MIN_INTERVAL_SECONDS = 0.0
             try:
-                dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    only_units=["core"], runner=runner, readiness=_ready,
-                )
+                _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
             finally:
                 dispatch_module.LIVE_UNIT_TELEMETRY_MIN_INTERVAL_SECONDS = interval
 
@@ -5754,10 +5337,7 @@ class FanoutDispatchLiveUnitTelemetryTests(unittest.TestCase):
             # lands and the moved count still arrives via the terminal close.
             runner = _live_output_runner({"core": [first, second]})
 
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=runner, readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
 
             events = _progress_events(paths, run_ref)
             running = [event for event in events if event["event_type"] == "running_no_diff_observed"]
@@ -5778,14 +5358,10 @@ class FanoutDispatchLiveUnitTelemetryTests(unittest.TestCase):
 
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=runner, readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
         self.assertTrue(seen_kwargs)
         for kwargs in seen_kwargs:
-            self.assertNotIn("on_output", kwargs)
-            self.assertNotIn("on_spawn", kwargs)
+            assert_excludes(self, kwargs, "on_output", "on_spawn")
 
     def test_claude_result_usage_sums_input_and_output_at_close(self) -> None:
         """Claude's result object states input and output but no total; the
@@ -5809,10 +5385,7 @@ class FanoutDispatchLiveUnitTelemetryTests(unittest.TestCase):
             paths, repo, sha, contract = self._setup(tmp)
             docs = {entry["unit_id"]: entry for entry in contract["units"]}["docs"]
             run_ref = docs["run_ref"]
-            dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["docs"], runner=runner, readiness=_ready,
-            )
+            _dispatch_sample(paths, contract, repo, sha, only_units=["docs"], runner=runner)
             completed = next(
                 event for event in _progress_events(paths, run_ref)
                 if event["event_type"] == "executor_completed"
@@ -5872,10 +5445,7 @@ class FanoutDispatchUnitProgressTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
             with mock.patch.object(dispatch_module, "_write_inflight", spy):
-                dispatch_fanout(
-                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                    only_units=["core"], runner=runner, readiness=_ready,
-                )
+                _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=runner)
 
         self.assertIn("progress_stalled", [fields.get("unit_state", "") for fields in recorded])
         stalled = next(fields for fields in recorded if fields.get("unit_state") == "progress_stalled")
@@ -5897,14 +5467,9 @@ class FanoutDispatchUnitProgressTests(unittest.TestCase):
         # verified because nothing was returned.
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
-            summary = dispatch_fanout(
-                paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-                only_units=["core"], runner=_agent_runner(), readiness=_ready,
-            )
+            summary = _dispatch_sample(paths, contract, repo, sha, only_units=["core"], runner=_agent_runner())
         entry = summary["units"][0]
-        self.assertEqual(entry["exit_code"], 0)
-        self.assertEqual(entry["unit_state"], "failed")
-        self.assertEqual(entry["unit_state_reason"], "result_missing")
+        assert_fields(self, entry, exit_code=0, unit_state="failed", unit_state_reason="result_missing")
         self.assertFalse(entry["result_schema_valid"])
         # The evidence rides along, so no reader has to re-derive it.
         self.assertEqual(entry["progress"]["schema_version"], "omh_unit_progress/v1")

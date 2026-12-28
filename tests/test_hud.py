@@ -8,7 +8,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_posix_permissions
 
 
@@ -184,15 +187,11 @@ class HudCliTests(unittest.TestCase):
             ],
         }
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             payload = json.loads(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(root / ".omh"),
-                        "--hermes-home",
-                        str(root / ".hermes"),
+                        *cli_homes(root / ".omh", root / ".hermes"),
                         "hud",
                         "--json",
                     ],
@@ -281,13 +280,9 @@ class HudCliTests(unittest.TestCase):
         )
         self.assertEqual(payload["maestro"], {"status": "idle", "rows": [], "scope": "global"})
         widget_text = "\n".join(payload["display"]["widget_lines"])
-        self.assertIn("[OMH]", widget_text)
-        self.assertIn("ULW model routing review", widget_text)
-        self.assertIn("active", widget_text)
-        self.assertIn("agents 3", widget_text)
-        self.assertIn("run 2", widget_text)
-        self.assertIn("block 1", widget_text)
-        self.assertIn("done 1", widget_text)
+        assert_contains(self, widget_text,
+            "[OMH]", "ULW model routing review", "active", "agents 3", "run 2", "block 1", "done 1",
+        )
         for duplicate in ("cwd", "branch", "context", "cost", "provider", "model:"):
             self.assertNotIn(duplicate, widget_text.casefold())
 
@@ -310,8 +305,7 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "INJECTED_RUNTIME_SENTINEL"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             runtime_dir = omh_home / "runtime"
             runtime_dir.mkdir(parents=True)
@@ -327,7 +321,7 @@ class HudCliTests(unittest.TestCase):
                 ),
                 "symlinked": external,
             }
-            external.write_text(json.dumps({"version": sentinel}), encoding="utf-8")
+            write_json_fixture(external, {"version": sentinel})
 
             for name, fixture in cases.items():
                 with self.subTest(name=name):
@@ -354,8 +348,7 @@ class HudCliTests(unittest.TestCase):
     def test_hud_reads_the_checked_descriptor_when_the_path_is_replaced(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import _read_hud_json
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             state_path = root / "state.json"
             external = root / "external.json"
             state_path.write_text('{"version": "safe"}', encoding="utf-8")
@@ -411,8 +404,7 @@ class HudCliTests(unittest.TestCase):
     def test_role_catalog_detection_falls_back_when_directory_open_is_unsupported(self) -> None:
         from omh.plugin_bundle.omh import runtime_reader
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             references = root / "plugins" / "omh" / "references"
             references.mkdir(parents=True)
             (references / "role-planner.md").write_text("# Planner\n", encoding="utf-8")
@@ -436,16 +428,12 @@ class HudCliTests(unittest.TestCase):
             _valid_progress_binding,
         )
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             runtime_dir = root / "runtime"
             (runtime_dir / "runs").mkdir(parents=True)
             outside = root / "outside"
             outside.mkdir()
-            (outside / "delegation.json").write_text(
-                json.dumps({"observed": True, "result": "completed"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(outside / "delegation.json", {"observed": True, "result": "completed"})
 
             self.assertFalse(
                 _target_has_terminal_result(
@@ -469,22 +457,16 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "EXTERNAL_SECRET_SENTINEL"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             runs = root / ".omh" / "runtime" / "runs"
             runs.mkdir(parents=True)
             external = root / "external-run"
             external.mkdir()
-            (external / "run.json").write_text(
-                json.dumps(
-                    {
-                        "run_id": "external",
-                        "skill": sentinel,
-                        "phase": "executing",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(external / "run.json", {
+                "run_id": "external",
+                "skill": sentinel,
+                "phase": "executing",
+            })
             (runs / "999").symlink_to(external, target_is_directory=True)
 
             payload = read_omh_hud(root / ".omh", root / ".hermes")
@@ -497,8 +479,7 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "EXTERNAL_HUD_SECRET"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             external_runtime = root / "external-runtime"
@@ -507,18 +488,12 @@ class HudCliTests(unittest.TestCase):
             external_runtime.mkdir()
             external_plugin.mkdir()
             external_achievements.mkdir()
-            (external_runtime / "state.json").write_text(
-                json.dumps({"version": sentinel}),
-                encoding="utf-8",
-            )
+            write_json_fixture(external_runtime / "state.json", {"version": sentinel})
             (external_plugin / "plugin.yaml").write_text(
                 f"version: {sentinel}\n",
                 encoding="utf-8",
             )
-            (external_achievements / "state.json").write_text(
-                json.dumps({"unlocked": [sentinel]}),
-                encoding="utf-8",
-            )
+            write_json_fixture(external_achievements / "state.json", {"unlocked": [sentinel]})
             omh_home.mkdir()
             (omh_home / "runtime").symlink_to(external_runtime, target_is_directory=True)
             (hermes_home / "plugins").mkdir(parents=True)
@@ -539,8 +514,7 @@ class HudCliTests(unittest.TestCase):
             _plugin_capabilities,
         )
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             plugin_dir = hermes_home / "plugins" / "omh"
             tools_dir = plugin_dir / "tools"
@@ -566,19 +540,12 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "AUXILIARY_METADATA_SECRET"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_dir = root / ".omh" / "runtime" / "runs" / "999"
             run_dir.mkdir(parents=True)
-            (run_dir / "run.json").write_text(
-                json.dumps({"run_id": "999", "skill": "safe workflow", "phase": "executing"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(run_dir / "run.json", {"run_id": "999", "skill": "safe workflow", "phase": "executing"})
             external = root / "coding.json"
-            external.write_text(
-                json.dumps({"recommended_workflow": sentinel}),
-                encoding="utf-8",
-            )
+            write_json_fixture(external, {"recommended_workflow": sentinel})
             (run_dir / "coding_delegation.json").symlink_to(external)
 
             payload = read_omh_hud(root / ".omh", root / ".hermes")
@@ -591,14 +558,10 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "INTERMEDIATE_SYMLINK_SECRET"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_dir = root / ".omh" / "runtime" / "runs" / "999"
             run_dir.mkdir(parents=True)
-            (run_dir / "run.json").write_text(
-                json.dumps({"run_id": "999", "skill": "safe", "phase": "executing"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(run_dir / "run.json", {"run_id": "999", "skill": "safe", "phase": "executing"})
             external = root / "external-progress"
             external.mkdir()
             binding = {
@@ -626,7 +589,7 @@ class HudCliTests(unittest.TestCase):
                     "review, CI, merge-readiness, or merge evidence."
                 ),
             }
-            (external / "binding.json").write_text(json.dumps(binding), encoding="utf-8")
+            write_json_fixture(external / "binding.json", binding)
             (external / "events.jsonl").write_text(
                 json.dumps(
                     {
@@ -743,9 +706,7 @@ class HudCliTests(unittest.TestCase):
         self.assertEqual(payload["maestro"]["rows"], [])
         self.assertEqual(len(payload["subagents"]["rows"]), 1)
         row = payload["subagents"]["rows"][0]
-        self.assertEqual(row["dispatch_lane"], "maestro")
-        self.assertEqual(row["executor_profile"], "claude_code")
-        self.assertEqual(row["model"], "opus")
+        assert_fields(self, row, dispatch_lane="maestro", executor_profile="claude_code", model="opus")
         # No live-cost claim for this lane: the spawned CLI reports cost only
         # in its terminal result object, so a still-running row never carries
         # a real `cost_usd` (the projection always pre-declares the key, but
@@ -780,8 +741,7 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
         from omh.runtime_artifacts import create_run
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
             opened_at = (datetime.now(timezone.utc) - timedelta(seconds=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -808,9 +768,7 @@ class HudCliTests(unittest.TestCase):
             self.assertEqual(payload["maestro"]["rows"], [])
             self.assertEqual(len(payload["subagents"]["rows"]), 1)
             row = payload["subagents"]["rows"][0]
-            self.assertEqual(row["dispatch_lane"], "maestro")
-            self.assertEqual(row["executor_profile"], "claude_code")
-            self.assertEqual(row["model"], "opus")
+            assert_fields(self, row, dispatch_lane="maestro", executor_profile="claude_code", model="opus")
             # Derived from the ~45s-old opened timestamp against wall-clock
             # now, not the widget's snapshot-age fallback (which would read 0
             # here since the binding was never re-observed after opening).
@@ -826,15 +784,11 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "BOUNDARY_WORKFLOW_SENTINEL"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_dir = root / ".omh" / "runtime" / "runs" / "999"
             run_dir.mkdir(parents=True)
             workflow = sentinel + ("x" * 240_000)
-            (run_dir / "run.json").write_text(
-                json.dumps({"run_id": "999", "skill": workflow, "phase": "executing"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(run_dir / "run.json", {"run_id": "999", "skill": workflow, "phase": "executing"})
 
             payload = read_omh_hud(root / ".omh", root / ".hermes")
             rendered = json.dumps(payload)
@@ -847,28 +801,19 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "OVERSIZED_HUD_SENTINEL"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             runtime = omh_home / "runtime"
             run_dir = runtime / "runs" / "999"
             progress_dir = run_dir / "executor_progress"
             progress_dir.mkdir(parents=True)
             state_path = runtime / "state.json"
-            state_path.write_text(
-                json.dumps({"version": sentinel, "padding": "x" * 300_000}),
-                encoding="utf-8",
-            )
-            (run_dir / "run.json").write_text(
-                json.dumps(
-                    {
-                        "run_id": "999",
-                        "skill": sentinel + ("y" * 300_000),
-                        "phase": "executing",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(state_path, {"version": sentinel, "padding": "x" * 300_000})
+            write_json_fixture(run_dir / "run.json", {
+                "run_id": "999",
+                "skill": sentinel + ("y" * 300_000),
+                "phase": "executing",
+            })
             (progress_dir / "events.jsonl").write_text(
                 (json.dumps({"summary": sentinel, "padding": "z" * 300_000}) + "\n") * 5,
                 encoding="utf-8",
@@ -888,10 +833,9 @@ class HudCliTests(unittest.TestCase):
             self.assertNotIn(sentinel, rendered)
 
     def test_status_alias_returns_hud_payload_for_operator_smoke_checks(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "status", "--json"],
+                [*cli_homes(root / ".omh", root / ".hermes"), "status", "--json"],
                 output_json=False,
             )
 
@@ -902,10 +846,9 @@ class HudCliTests(unittest.TestCase):
             self.assertEqual(payload["plugin"]["status"], "missing")
 
     def test_hud_prints_compact_line_without_runtime_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "hud"],
+                [*cli_homes(root / ".omh", root / ".hermes"), "hud"],
                 output_json=False,
             )
 
@@ -918,10 +861,7 @@ class HudCliTests(unittest.TestCase):
             # docs/INSTALLATION.md "Status model: no-run, prepared-handoff,
             # observed-run".
             self.assertIn("coding-agent:not-selected", stdout)
-            self.assertNotIn("coding-agent:idle(ask)", stdout)
-            self.assertNotIn("tokens:unobserved", stdout)
-            self.assertNotIn("executor:", stdout)
-            self.assertNotIn("handoff:", stdout)
+            assert_excludes(self, stdout, "coding-agent:idle(ask)", "tokens:unobserved", "executor:", "handoff:")
 
     def test_hud_version_is_the_installed_package_not_a_stale_record(self) -> None:
         # The 2.0.1 cut: the tag moved and npm `latest` moved, and the HUD
@@ -937,18 +877,17 @@ class HudCliTests(unittest.TestCase):
         # rewrites that record.
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             (omh_home / "runtime").mkdir(parents=True, exist_ok=True)
-            (omh_home / "runtime" / "state.json").write_text(
-                json.dumps({"schema_version": 1, "package": "oh-my-hermes", "version": "0.0.1"}),
-                encoding="utf-8",
+            write_json_fixture(
+                omh_home / "runtime" / "state.json",
+                {"schema_version": 1, "package": "oh-my-hermes", "version": "0.0.1"},
             )
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hud", "--json"]
+                [*cli_homes(omh_home, hermes_home), "hud", "--json"]
             )
 
             self.assertEqual(stderr, "")
@@ -960,17 +899,13 @@ class HudCliTests(unittest.TestCase):
             self.assertEqual(widget_payload["version"], "0.0.1")
 
     def test_hud_shows_recorded_executor_preference_without_a_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "setup",
                         "--default-executor",
                         "codex",
@@ -980,7 +915,7 @@ class HudCliTests(unittest.TestCase):
             )
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hud", "--json"]
+                [*cli_homes(omh_home, hermes_home), "hud", "--json"]
             )
 
             self.assertEqual(stderr, "")
@@ -994,17 +929,13 @@ class HudCliTests(unittest.TestCase):
             self.assertNotIn("coding-agent:not-selected", payload["display"]["line"])
 
     def test_hud_reports_setup_plugin_target_and_prepared_runtime_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "coding",
                     "delegate",
                     "--record",
@@ -1019,10 +950,7 @@ class HudCliTests(unittest.TestCase):
 
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "hud",
                     "--json",
                     "--preset",
@@ -1061,34 +989,22 @@ class HudCliTests(unittest.TestCase):
             self.assertIn("Prepared handoffs are not execution", payload["evidence_boundary"])
 
     def test_hud_does_not_treat_non_coding_runtime_as_busy_coding_agent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             run_dir = omh_home / "runtime" / "runs" / "20260630T000000Z-loop"
             run_dir.mkdir(parents=True)
-            (run_dir / "run.json").write_text(
-                json.dumps(
-                    {
-                        "run_id": "20260630T000000Z-loop",
-                        "skill": "loop",
-                        "phase": "runtime",
-                        "observation_status": "unknown",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            (run_dir / "delegation.json").write_text(
-                json.dumps({"observed": True, "result": "completed"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(run_dir / "run.json", {
+                "run_id": "20260630T000000Z-loop",
+                "skill": "loop",
+                "phase": "runtime",
+                "observation_status": "unknown",
+            })
+            write_json_fixture(run_dir / "delegation.json", {"observed": True, "result": "completed"})
 
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "hud",
                     "--json",
                     "--preset",
@@ -1112,8 +1028,7 @@ class HudCliTests(unittest.TestCase):
             self.assertNotIn("coding-agent:runtime(ask)", payload["display"]["line"])
 
     def test_hud_marks_older_plugin_bundle_as_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             plugin_dir = hermes_home / "plugins" / "omh"
@@ -1136,7 +1051,7 @@ class HudCliTests(unittest.TestCase):
             (tools_dir / "status_tool.py").write_text("OMH_STATUS_SCHEMA = {}\n", encoding="utf-8")
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hud", "--json"]
+                [*cli_homes(omh_home, hermes_home), "hud", "--json"]
             )
 
             self.assertEqual(stderr, "")
@@ -1149,8 +1064,7 @@ class HudCliTests(unittest.TestCase):
             self.assertIn("plugin:update-needed", payload["display"]["line"])
 
     def test_hud_marks_legacy_complete_plugin_without_capabilities_tool_as_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             plugin_dir = hermes_home / "plugins" / "omh"
@@ -1182,7 +1096,7 @@ class HudCliTests(unittest.TestCase):
             (refs_dir / "role-planner.md").write_text("# Planner\n", encoding="utf-8")
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hud", "--json"]
+                [*cli_homes(omh_home, hermes_home), "hud", "--json"]
             )
 
             self.assertEqual(stderr, "")
@@ -1198,7 +1112,7 @@ class TodoHudTests(unittest.TestCase):
         runtime_dir = omh_home / "runtime"
         runtime_dir.mkdir(parents=True, exist_ok=True)
         path = runtime_dir / "todo.json"
-        path.write_text(json.dumps(record), encoding="utf-8")
+        write_json_fixture(path, record)
         return path
 
     def _record(self, **overrides: object) -> dict:
@@ -1222,16 +1136,14 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_projects_established_todo_with_collapse_and_lines(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._write_todo(root / ".omh", self._record())
             payload = read_omh_hud(root / ".omh", root / ".hermes")
 
             todo = payload["todo"]
-            self.assertEqual(todo["status"], "established")
-            self.assertEqual(
-                todo["counts"],
-                {"total": 4, "done": 1, "active": 1, "pending": 2, "skipped": 0, "phases": 0},
+            assert_fields(self, todo,
+                status="established",
+                counts={"total": 4, "done": 1, "active": 1, "pending": 2, "skipped": 0, "phases": 0},
             )
             self.assertEqual(
                 [item["text"] for item in todo["display_items"]],
@@ -1265,8 +1177,7 @@ class TodoHudTests(unittest.TestCase):
 
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             stamp = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat().replace("+00:00", "Z")
             self._write_todo(root / ".omh", self._record(updated_at=stamp))
 
@@ -1282,8 +1193,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_indents_multiple_tasks_beneath_their_phase_header(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [
                 {"text": "Edit source", "state": "active", "phase": "Implementation"},
                 {"text": "Run tests", "state": "pending", "phase": "Implementation"},
@@ -1305,8 +1215,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_inherits_phase_for_unphased_nested_tasks(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [
                 {"text": "Verify", "state": "active", "phase": "Verification"},
                 {"text": "Usability", "state": "pending", "depth": 1},
@@ -1360,8 +1269,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_full_keeps_consecutive_root_tasks_under_their_phase(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [
                 {"text": "First phased", "state": "active", "phase": "Implementation"},
                 {"text": "Second phased", "state": "pending", "phase": "Implementation"},
@@ -1385,8 +1293,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_todo_lines_respect_minimal_and_full_presets(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._write_todo(root / ".omh", self._record())
             minimal = read_omh_hud(root / ".omh", root / ".hermes", preset="minimal")
             full = read_omh_hud(root / ".omh", root / ".hermes", preset="full")
@@ -1404,8 +1311,7 @@ class TodoHudTests(unittest.TestCase):
         # to have observed anything blocking.
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [
                 {"text": "Land the fix", "state": "done"},
                 {"text": "Open the PR", "state": "active", "blocked_reason": "owner approval"},
@@ -1431,8 +1337,7 @@ class TodoHudTests(unittest.TestCase):
         # came to be invisible, so the render is not gated on `active`.
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [
                 {"text": "Ship it", "state": "active"},
                 {"text": "Cut the release", "state": "pending", "blocked_reason": "SRE window"},
@@ -1462,8 +1367,7 @@ class TodoHudTests(unittest.TestCase):
 
         reason = "waiting on the owner to approve the migration plan before the cutover window opens"
         self.assertGreater(len(reason), TODO_BLOCKED_REASON_DISPLAY_CHARS)
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [{"text": "Cut over", "state": "active", "blocked_reason": reason}]
             self._write_todo(root / ".omh", self._record(items=items))
 
@@ -1480,8 +1384,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_collapses_all_done_todo_to_single_header_line(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [{"text": "Restore RED baseline", "state": "done"}, {"text": "Run byte gates", "state": "done"}]
             self._write_todo(root / ".omh", self._record(items=items))
             payload = read_omh_hud(root / ".omh", root / ".hermes")
@@ -1499,8 +1402,7 @@ class TodoHudTests(unittest.TestCase):
 
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             done_items = [{"text": "Ship", "state": "done"}]
             old_stamp = (
                 (datetime.now(timezone.utc) - timedelta(minutes=20))
@@ -1516,8 +1418,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_hides_stale_and_unparseable_todo_updates(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             for updated_at in ("2020-01-01T00:00:00Z", "not-a-timestamp"):
                 self._write_todo(root / ".omh", self._record(updated_at=updated_at))
                 payload = read_omh_hud(root / ".omh", root / ".hermes")
@@ -1528,8 +1429,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_ignores_invalid_todo_schema_and_malformed_items(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             invalid_records = [
                 self._record(schema_version="omh_todo/v0"),
                 self._record(items=[]),
@@ -1545,8 +1445,7 @@ class TodoHudTests(unittest.TestCase):
     def test_hud_rejects_symlinked_todo_file(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             outside = root / "outside-todo.json"
             outside.write_text(json.dumps(self._record()), encoding="utf-8")
             runtime_dir = root / ".omh" / "runtime"
@@ -1618,8 +1517,7 @@ class TodoHudTests(unittest.TestCase):
     def test_todo_more_count_ignores_hidden_done_items(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             items = [{"text": f"done {n}", "state": "done"} for n in range(4)]
             items.append({"text": "current", "state": "active"})
             self._write_todo(root / ".omh", self._record(items=items))
@@ -1654,8 +1552,7 @@ class TodoHudTests(unittest.TestCase):
             write_todo,
         )
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             record = build_todo_record("t", [{"text": "x"}], source="cli")
 
             with self.assertRaises(TodoValidationError):
@@ -1694,8 +1591,7 @@ class TodoHudTests(unittest.TestCase):
         self.assertEqual(record["title"], "Apwned")
         self.assertEqual(record["items"][0]["text"], "ok  done")
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._write_todo(
                 root / ".omh",
                 self._record(
@@ -1740,7 +1636,7 @@ class _TodoSessionFixture:
     def _write_todo(self, record: dict) -> None:
         runtime_dir = self.omh_home / "runtime"
         runtime_dir.mkdir(parents=True, exist_ok=True)
-        (runtime_dir / "todo.json").write_text(json.dumps(record), encoding="utf-8")
+        write_json_fixture(runtime_dir / "todo.json", record)
 
     def _record(self, **overrides: object) -> dict:
         record = {
@@ -1818,8 +1714,7 @@ class TodoSessionScopeTests(_TodoSessionFixture, unittest.TestCase):
 
         todo = self._todo()
 
-        self.assertEqual(todo["status"], "stale")
-        self.assertEqual(todo["display_items"], [])
+        assert_fields(self, todo, status="stale", display_items=[])
 
     def test_a_concurrently_live_foreign_writer_cannot_reach_this_tui(self) -> None:
         # The sharper half of the same bug: the plan is not merely leftover.
@@ -1969,8 +1864,7 @@ class TodoSessionScopeTests(_TodoSessionFixture, unittest.TestCase):
         record = json.loads(
             todo_path(self.omh_home, "20260831_153632_11fc69").read_text(encoding="utf-8")
         )
-        self.assertEqual(record["session_ref"], "20260831_153632_11fc69")
-        self.assertEqual(record["schema_version"], "omh_todo/v1")
+        assert_fields(self, record, session_ref="20260831_153632_11fc69", schema_version="omh_todo/v1")
         self.assertFalse(todo_path(self.omh_home, "someone-else").exists())
 
     def test_an_unstamped_write_stays_byte_identical_to_the_pre_field_record(self) -> None:
@@ -2040,9 +1934,7 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
             }
             for index, lease in enumerate(leases)
         ]
-        (runtime / "active_sessions.json").write_text(
-            json.dumps({"entries": entries}), encoding="utf-8"
-        )
+        write_json_fixture(runtime / "active_sessions.json", {"entries": entries})
 
     def _oversized_registry(self, transport_id: str) -> str:
         """A registry that would answer, past the size the reader will read.
@@ -2669,8 +2561,7 @@ class HudRepeatRowTests(unittest.TestCase):
         self.assertIn("repeat x6", line)
         # Watching, not yet refusing: the guard has noticed and has not
         # acted, so the line counts and claims nothing further.
-        self.assertNotIn("blocked", line)
-        self.assertNotIn("approval", line)
+        assert_excludes(self, line, "blocked", "approval")
 
     def test_the_line_names_the_stage_once_the_guard_acts(self) -> None:
         from omh.plugin_bundle.omh.tool_bursts import (
@@ -2756,12 +2647,11 @@ class HudRepeatRowTests(unittest.TestCase):
 
 class HudGraphInactiveExplanationTests(unittest.TestCase):
     def test_compact_default_unchanged_and_graph_explains_inactive_states(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             hermes_home.mkdir(parents=True, exist_ok=True)
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            base = cli_homes(omh_home, hermes_home)
 
             # 1. Default compact HUD has no graph note.
             code, compact_out, err = run_cli([*base, "hud"], output_json=False)

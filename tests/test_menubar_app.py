@@ -9,11 +9,11 @@ import struct
 import subprocess
 import sys
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -32,8 +32,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">II", icon_bytes[16:24]), (36, 36))
 
     def test_install_materializes_exact_icon_bytes_and_passes_icon_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             expected_icon = base64.b64decode(menubar_app_module.MENUBAR_ICON_BASE64, validate=True)
 
@@ -79,16 +78,12 @@ class MenubarAppTests(unittest.TestCase):
                     "/Users/example/.npm-global/bin",
                 ],
             )
-            self.assertIn("/usr/local/bin", launch_path)
-            self.assertIn("/opt/homebrew/bin", launch_path)
-            self.assertIn("/usr/bin", launch_path)
-            self.assertIn("/bin", launch_path)
-            self.assertIn("/usr/sbin", launch_path)
-            self.assertIn("/sbin", launch_path)
+            assert_contains(self, launch_path,
+                "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+            )
 
     def test_valid_launch_agent_repairs_a_missing_managed_copy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
@@ -115,8 +110,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertTrue(managed)
 
     def test_operator_owned_directory_without_launch_agent_is_not_managed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
@@ -129,8 +123,7 @@ class MenubarAppTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "symlink privileges vary on Windows")
     def test_symlinked_managed_paths_are_not_trusted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
@@ -162,8 +155,7 @@ class MenubarAppTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "symlink privileges vary on Windows")
     def test_broken_launch_agent_symlink_is_not_managed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
@@ -175,8 +167,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertFalse(managed)
 
     def test_global_launch_agent_must_match_target_homes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
@@ -206,8 +197,7 @@ class MenubarAppTests(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Darwin", "symlink resolution targets launchd")
     def test_launch_agent_path_resolves_node_shim_and_deduplicates_real_bin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             real_bin = root / "runtime" / "bin"
             shim_bin = root / "shims"
             real_bin.mkdir(parents=True)
@@ -228,8 +218,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertNotIn(str(shim_bin), path_entries)
 
     def test_setup_menubar_app_skips_unsupported_platform(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             payload = setup_menubar_app(paths, platform_name="Linux", dry_run=True)
@@ -240,8 +229,7 @@ class MenubarAppTests(unittest.TestCase):
             self.assertFalse((root / ".omh" / "menubar").exists())
 
     def test_setup_menubar_app_darwin_dry_run_reports_install_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             with patch("omh.menubar_app.shutil.which", return_value="/usr/bin/swiftc"):
@@ -256,13 +244,11 @@ class MenubarAppTests(unittest.TestCase):
             self.assertEqual(payload["status"], "dry_run")
             self.assertTrue(payload["supported"])
             self.assertFalse(payload["installed"])
-            self.assertEqual(payload["swiftc"], "/usr/bin/swiftc")
-            self.assertEqual(payload["omh_command"], "/usr/local/bin/omh")
+            assert_fields(self, payload, swiftc="/usr/bin/swiftc", omh_command="/usr/local/bin/omh")
             self.assertFalse((root / ".omh" / "menubar").exists())
 
     def test_menubar_install_cli_dry_run_uses_contract_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             with (
                 patch("omh.menubar_app.platform.system", return_value="Darwin"),
                 patch("omh.menubar_app.shutil.which", return_value="/usr/bin/swiftc"),
@@ -270,10 +256,7 @@ class MenubarAppTests(unittest.TestCase):
             ):
                 status, stdout, stderr = run_cli(
                     [
-                        "--omh-home",
-                        str(root / ".omh"),
-                        "--hermes-home",
-                        str(root / ".hermes"),
+                        *cli_homes(root / ".omh", root / ".hermes"),
                         "menubar",
                         "install",
                         "--dry-run",
@@ -284,8 +267,7 @@ class MenubarAppTests(unittest.TestCase):
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], MENUBAR_APP_SCHEMA_VERSION)
-            self.assertEqual(payload["status"], "dry_run")
-            self.assertEqual(payload["omh_command"], "/usr/local/bin/omh")
+            assert_fields(self, payload, status="dry_run", omh_command="/usr/local/bin/omh")
             self.assertFalse((root / ".omh" / "menubar").exists())
 
     def test_native_helper_requests_json_status_payload(self) -> None:
@@ -297,11 +279,10 @@ class MenubarAppTests(unittest.TestCase):
     def test_native_helper_renders_v2_table_rows_and_count_title(self) -> None:
         source = menubar_app_module._SWIFT_SOURCE
 
-        self.assertIn('== "table_row"', source)
-        self.assertIn('fixedWidth((row["left"] as? String) ?? "", 18)', source)
-        self.assertIn('(row["right"] as? String) ?? ""', source)
-        self.assertIn('rows.prefix(6)', source)
-        self.assertIn('display?["menu_bar_title"]', source)
+        assert_contains(self, source,
+            '== "table_row"', 'fixedWidth((row["left"] as? String) ?? "", 18)', '(row["right"] as? String) ?? ""',
+            'rows.prefix(6)', 'display?["menu_bar_title"]',
+        )
         self.assertNotIn('agent_status', source)
 
     def test_native_helper_refreshes_off_the_main_thread_and_updates_the_open_menu(self) -> None:
@@ -315,12 +296,10 @@ class MenubarAppTests(unittest.TestCase):
         # `menuWillOpen` are the fix; the footer stamps the reading's time.
         source = menubar_app_module._SWIFT_SOURCE
 
-        self.assertIn("NSMenuDelegate", source)
-        self.assertIn("func menuWillOpen(_ menu: NSMenu)", source)
-        self.assertIn("RunLoop.main.add(timer, forMode: .common)", source)
-        self.assertIn("refreshQueue.async { [weak self] in", source)
-        self.assertIn("DispatchQueue.main.async {", source)
-        self.assertIn("menu.removeAllItems()", source)
+        assert_contains(self, source,
+            "NSMenuDelegate", "func menuWillOpen(_ menu: NSMenu)", "RunLoop.main.add(timer, forMode: .common)",
+            "refreshQueue.async { [weak self] in", "DispatchQueue.main.async {", "menu.removeAllItems()",
+        )
         self.assertEqual(source.count("statusItem.menu = menu"), 1)
         self.assertNotIn("let menu = NSMenu()", source.split("private let menu = NSMenu()", 1)[1])
         self.assertIn('let stamp = "Updated \\(clock.string(from: refreshedAt))"', source)
@@ -330,8 +309,7 @@ class MenubarAppTests(unittest.TestCase):
         # Rows are information, not commands: enabled so they render in the
         # normal text color rather than the disabled gray that reads as
         # "still loading".
-        self.assertIn("menu.autoenablesItems = false", source)
-        self.assertIn("item.isEnabled = true", source)
+        assert_contains(self, source, "menu.autoenablesItems = false", "item.isEnabled = true")
         self.assertNotIn("item.isEnabled = false", source)
         # Drain stdout before waiting so a large payload cannot deadlock.
         self.assertLess(source.index("readDataToEndOfFile()"), source.index("process.waitUntilExit()"))
@@ -339,21 +317,17 @@ class MenubarAppTests(unittest.TestCase):
     def test_native_helper_loads_template_icon_at_18_points_with_accessible_label(self) -> None:
         source = menubar_app_module._SWIFT_SOURCE
 
-        self.assertIn('case "--icon":', source)
-        self.assertIn('NSImage(contentsOfFile: iconPath)', source)
-        self.assertIn('image.size = NSSize(width: 18, height: 18)', source)
-        self.assertIn('image.isTemplate = true', source)
-        self.assertIn('button.imagePosition = .imageLeading', source)
-        self.assertIn('button.setAccessibilityLabel(', source)
-        self.assertIn(r'"OMH — \(headline) — \(summary)"', source)
-        self.assertNotIn('statusItem.button?.title = "omh !"', source)
-        self.assertNotIn(r'? "\(title) \(mark)" : menuBarTitle', source)
+        assert_contains(self, source,
+            'case "--icon":', 'NSImage(contentsOfFile: iconPath)', 'image.size = NSSize(width: 18, height: 18)',
+            'image.isTemplate = true', 'button.imagePosition = .imageLeading', 'button.setAccessibilityLabel(',
+            r'"OMH — \(headline) — \(summary)"',
+        )
+        assert_excludes(self, source, 'statusItem.button?.title = "omh !"', r'? "\(title) \(mark)" : menuBarTitle')
 
     def test_native_helper_keeps_sessions_table_header_visible(self) -> None:
         source = menubar_app_module._SWIFT_SOURCE
 
-        self.assertIn('let line = tableHeaderTitle(columns)', source)
-        self.assertIn('return fixedWidth(value, 18)', source)
+        assert_contains(self, source, 'let line = tableHeaderTitle(columns)', 'return fixedWidth(value, 18)')
         self.assertNotIn('fixedWidth(value, 12)', source)
 
     def test_native_helper_bounds_table_values_without_truncating_tooltips(self) -> None:
@@ -385,8 +359,7 @@ class MenubarAppTests(unittest.TestCase):
         long_value = "abcdefghijklmnopqrstuvwxyz0123456789"
         expected = long_value[:23] + "…"
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             harness = root / "main.swift"
             executable = root / "fixed-width-test"
             harness.write_text(
@@ -413,8 +386,7 @@ class MenubarAppTests(unittest.TestCase):
         # Backing off while idle must not quietly redefine `--interval`: it
         # is still the cadence a live machine polls at, and the installer
         # still names it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with (
                 patch.object(menubar_app_module.Path, "home", return_value=root),
@@ -478,8 +450,7 @@ class MenubarAppTests(unittest.TestCase):
         # The timer fires on the watch tick and the tick decides whether to
         # pay for a reading; wiring it straight to refresh() would restore
         # the flat cost this change exists to remove.
-        self.assertIn("Timer(timeInterval: omhWatchTickSeconds, repeats: true)", source)
-        self.assertIn("self?.tick()", source)
+        assert_contains(self, source, "Timer(timeInterval: omhWatchTickSeconds, repeats: true)", "self?.tick()")
         self.assertNotIn("self?.refresh()", source)
 
     def test_native_helper_resets_the_ladder_when_the_menu_changes(self) -> None:
@@ -617,8 +588,7 @@ class MenubarAppTests(unittest.TestCase):
             for elapsed, active, step, moved in grid
         )
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             harness = root / "main.swift"
             executable = root / "read-parity"
             harness.write_text(f"import Foundation\n{mirrored}\n{calls}\n", encoding="utf-8")
@@ -638,8 +608,7 @@ class MenubarAppTests(unittest.TestCase):
         observed = [line == "true" for line in run_result.stdout.split()]
         self.assertEqual(len(observed), len(expected))
         self.assertEqual(observed, expected)
-        self.assertIn(True, expected)
-        self.assertIn(False, expected)
+        assert_contains(self, expected, True, False)
 
     def test_native_helper_backoff_matches_the_python_mirror(self) -> None:
         swiftc = shutil.which("swiftc")
@@ -654,8 +623,7 @@ class MenubarAppTests(unittest.TestCase):
         expected = [menubar_app_module.menubar_idle_interval(active, step) for active, step in grid]
         calls = "\n".join(f"print(omhIdleInterval({active}, {step}))" for active, step in grid)
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             harness = root / "main.swift"
             executable = root / "backoff-parity"
             harness.write_text(f"import Foundation\n{decision_source}\n{calls}\n", encoding="utf-8")
@@ -680,8 +648,7 @@ class MenubarAppTests(unittest.TestCase):
         if platform.system() != "Darwin" or swiftc is None:
             self.skipTest("Swift/AppKit compile coverage requires swiftc on Darwin")
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = root / "OMHMenuBar.swift"
             executable = root / "omh-menubar"
             source.write_text(menubar_app_module._SWIFT_SOURCE, encoding="utf-8")
@@ -711,9 +678,7 @@ class MenubarAppTests(unittest.TestCase):
 
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
-        self.assertIn("OMH menu bar start", stdout)
-        self.assertIn("Status: running", stdout)
-        self.assertIn("Result: helper started", stdout)
+        assert_contains(self, stdout, "OMH menu bar start", "Status: running", "Result: helper started")
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
 
@@ -748,18 +713,17 @@ class MenubarAppTests(unittest.TestCase):
             json.loads(stdout)
 
     def test_custom_path_uninstall_does_not_touch_user_launch_agent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
 
             with patch(
                 "omh.commands.setup.uninstall_menubar_app",
                 side_effect=AssertionError("custom path uninstall must not touch the user LaunchAgent"),
             ):
                 status, stdout, stderr = run_cli(
-                    ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "uninstall"]
+                    [*cli_homes(omh_home, hermes_home), "uninstall"]
                 )
 
             self.assertEqual(stderr, "")

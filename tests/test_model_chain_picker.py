@@ -20,6 +20,8 @@ from tempfile import TemporaryDirectory, TemporaryFile
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 
 from omh.catalogs.model_chain_table import CHAIN_SURFACE_PURPOSES, MODEL_DISPLAY_LABELS
@@ -176,8 +178,7 @@ class PickerModelTests(unittest.TestCase):
     """The bundle layer: rules a widget and the CLI both rely on."""
 
     def test_rows_cover_every_shipped_category_in_order_with_origins(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_overrides(root, {"quick": OVERRIDE_QUICK})
             payload = _payload(root)
         self.assertEqual(payload["schema_version"], PICKER_SCHEMA_VERSION)
@@ -211,8 +212,7 @@ class PickerModelTests(unittest.TestCase):
         process happens to carry, and a binding refusal on the save path is
         a sentence in the reply rather than a traceback.
         """
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
 
             def hermes_home(name: str) -> Path:
                 home = root / name
@@ -252,8 +252,7 @@ class PickerModelTests(unittest.TestCase):
     def test_rows_carry_the_stored_chain_not_the_entitlement_shaped_one(self) -> None:
         # `show` reorders a chain so served entries lead; the picker must not,
         # or a save would freeze that reordering into the override document.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_overrides(root, {"quick": (("gpt-6.2-astra", "low"), ("glm-5.3", "low"))})
             _write_entitlements(root, {"zai": "zai"})
             payload = _payload(root)
@@ -270,13 +269,10 @@ class PickerModelTests(unittest.TestCase):
         self.assertEqual(joined, tuple(sorted(joined)))
         # Recognition-only and superseded aliases sit in the price table, not
         # in a shipped chain, and must not be offered as a step.
-        self.assertNotIn("claude-mythos-5-1", joined)
-        self.assertNotIn("claude-mythos-5-2", joined)
-        self.assertNotIn("claude-fable-5-1", joined)
+        assert_excludes(self, joined, "claude-mythos-5-1", "claude-mythos-5-2", "claude-fable-5-1")
 
     def test_ring_puts_served_aliases_first_and_marks_unserved(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_entitlements(root, {"zai": "zai"})
             payload = _payload(root)
             entitlements = {"providers": {"zai": "zai"}, "subscription_clis": []}
@@ -379,8 +375,7 @@ class PickerModelTests(unittest.TestCase):
         self.assertEqual(step_effort((("m", "off"),), -1, ("low", "high")), (("m", "low"),))
 
     def test_compose_clears_a_default_and_preserves_untouched_overrides(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_overrides(root, {"quick": OVERRIDE_QUICK, "writing": (("qwen3-coder", "high"),)})
             document = read_override_document(_omh_home(root))
         composed = compose_override_document(
@@ -405,8 +400,7 @@ class PickerModelTests(unittest.TestCase):
             compose_override_document({"categories": {}}, {"quick": (("not a token", ""),)})
 
     def test_read_override_document_yields_the_empty_document_for_anything_unreadable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             empty = read_override_document(_omh_home(root))
             self.assertEqual(empty, {"schema_version": MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, "categories": {}})
             path = _omh_home(root) / "routing" / "model-chains.json"
@@ -416,8 +410,7 @@ class PickerModelTests(unittest.TestCase):
 
 
     def test_rows_include_custom_identities_with_type_and_activation_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_identities(
                 root,
                 {
@@ -441,8 +434,7 @@ class PickerModelTests(unittest.TestCase):
         self.assertIn("custom-model", {row["alias"] for row in payload["models"]})
 
     def test_custom_identity_picker_change_writes_chain_and_disabled_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_identities(
                 root,
                 {
@@ -886,8 +878,7 @@ class EffortPickerTests(unittest.TestCase):
         frame = _frame(payload, "swarm")
         row = _row_of(frame, "swarm")
         self.assertIn(" xhigh ", row)
-        self.assertNotIn("xhigh?", row)
-        self.assertNotIn("xhigh!", row)
+        assert_excludes(self, row, "xhigh?", "xhigh!")
 
     def test_max_on_the_ring_holds_on_plus_and_enters_xhigh_on_minus(self) -> None:
         _write_overrides(self.root, {"swarm": (("my-custom", "max"),)})
@@ -952,8 +943,7 @@ class EffortPickerTests(unittest.TestCase):
                 self.assertIn("fixed: this model's list is empty", frames[-1])
                 line = _row_of(frames[-1].splitlines(), "swarm")
                 self.assertIn("fixed", line)
-                self.assertNotIn("−", line)
-                self.assertNotIn("+", line)
+                assert_excludes(self, line, "−", "+")
 
     def test_a_user_entry_replaces_the_ladder_and_marks_a_stored_value_it_left_out(self) -> None:
         _write_efforts(self.root, {"claude-haiku-5-5": ["low", "max"], "my-custom": ["none", "max"]})
@@ -1529,8 +1519,7 @@ class EffortSaveTests(unittest.TestCase):
                     write=lambda _text: None,
                     width=140,
                 )
-                self.assertIn("/omh-model did not save", message)
-                self.assertIn("not selectable", message)
+                assert_contains(self, message, "/omh-model did not save", "not selectable")
                 self.assertEqual(document.read_bytes(), before)
 
     def test_a_malformed_document_at_save_warns_but_permits_enable_only_changes(self) -> None:
@@ -1591,8 +1580,7 @@ class EffortSaveTests(unittest.TestCase):
                 write=lambda _text: None,
                 width=100,
             )
-        self.assertIn("Saved 1 custom identity", message)
-        self.assertIn("Warning: model-efforts.json ignored", message)
+        assert_contains(self, message, "Saved 1 custom identity", "Warning: model-efforts.json ignored")
         self.assertFalse(
             json.loads((_omh_home(self.root) / "routing" / "identities.json").read_text(encoding="utf-8"))[
                 "identities"
@@ -1603,8 +1591,7 @@ class EffortSaveTests(unittest.TestCase):
 
 class PickerCommandTests(unittest.TestCase):
     def test_bare_form_off_a_terminal_prints_show(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(["--omh-home", str(_omh_home(root)), "model-chains"], output_json=False)
             self.assertEqual((status, stderr), (0, ""), stdout)
             self.assertIn("Current model chains", stdout)
@@ -1624,8 +1611,7 @@ class PickerCommandTests(unittest.TestCase):
             self.assertIn("quick: glm-5.3:low (override)", stdout)
 
     def test_bare_form_writes_what_the_picker_returns_through_the_set_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_overrides(root, {"writing": (("qwen3-coder", "high"),)})
             changes = PickerChanges({"quick": OVERRIDE_QUICK, "writing": HERMES_MIXTURE_CATEGORY_CHAINS["writing"]})
             with (
@@ -1663,8 +1649,7 @@ if __name__ == "__main__":
 class PickerSaveRegressionTests(unittest.TestCase):
 
     def test_cancel_and_round_trip_toggle_preserve_both_documents(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_overrides(root, {"quick": OVERRIDE_QUICK})
             _write_identities(root, {"review": {"prompt": "same", "enabled": True, "model_chain": [{"model_id": "deepseek-flash"}]}})
             paths = [_omh_home(root) / "routing" / filename for filename in ("model-chains.json", "identities.json")]
@@ -1677,8 +1662,7 @@ class PickerSaveRegressionTests(unittest.TestCase):
                 self.assertEqual([p.read_bytes() for p in paths], before)
 
     def test_an_enable_only_save_leaves_the_stored_chain_as_written(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             chain = [
                 {"model_id": "deepseek-flash", "reasoning_effort": "HIGH", "note": "kept"},
                 {"model_id": "glm-5.3", "reasoning_effort": ""},
@@ -1696,8 +1680,7 @@ class PickerSaveRegressionTests(unittest.TestCase):
                 self.assertEqual(stored.get("enabled", True), expected_enabled)
 
     def test_a_chain_edit_still_rewrites_the_stored_chain(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_identities(root, {"review": {"prompt": "same", "model_chain": [
                 {"model_id": "deepseek-flash", "reasoning_effort": "HIGH", "note": "kept"}]}})
             payload = _payload(root)
@@ -1710,8 +1693,7 @@ class PickerSaveRegressionTests(unittest.TestCase):
             self.assertEqual(set(head), {"model_id", "reasoning_effort"})
 
     def test_a_document_nested_too_deeply_at_save_is_refused_not_raised(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_identities(root, {"review": {"prompt": "same", "model_chain": [{"model_id": "deepseek-flash"}]}})
             payload = _payload(root)
             changes, _ = _drive(payload, [KEY_DOWN] * len(payload["categories"]) + [KEY_TOGGLE, KEY_ENTER])
@@ -1724,8 +1706,7 @@ class PickerSaveRegressionTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), deep)
 
     def test_identity_edit_preserves_invalid_sibling_and_category_bytes(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_overrides(root, {"quick": OVERRIDE_QUICK})
             invalid = {"prompt": "bad", "model_chain": [], "unknown": [1, 2]}
             _write_identities(root, {"review": {"prompt": "same", "model_chain": [{"model_id": "deepseek-flash"}]}, "invalid": invalid})
@@ -1739,8 +1720,7 @@ class PickerSaveRegressionTests(unittest.TestCase):
             self.assertEqual(categories.read_bytes(), before)
 
     def test_custom_effort_intent_survives_switch_and_round_trip(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_identities(root, {"review": {"prompt": "same", "model_chain": [{"model_id": "claude-opus-5-5", "reasoning_effort": "high"}]}})
             path = _omh_home(root) / "routing/identities.json"
             before = path.read_bytes()
@@ -1765,19 +1745,16 @@ class PickerSaveRegressionTests(unittest.TestCase):
                 self.assertFalse((_omh_home(root) / "routing/model-chains.json").exists())
 
     def test_second_write_failure_reports_saved_categories(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_identities(root, {"review": {"prompt": "review", "model_chain": [{"model_id": "deepseek-flash"}]}})
             with patch("omh.plugin_bundle.omh.model_chain_picker.write_identity_picker_document", side_effect=OSError("injected identity write failure")):
                 result = apply_picker_changes(_omh_home(root), PickerChanges({"quick": OVERRIDE_QUICK, "identity:review": {"chain": (("deepseek-flash", ""),), "enabled": False}}), contract_option=contract_effort_option)
             self.assertTrue((_omh_home(root) / "routing/model-chains.json").exists())
-            self.assertEqual(result["categories_changed"], ["quick"])
-            self.assertEqual(result["identities_changed"], [])
+            assert_fields(self, result, categories_changed=["quick"], identities_changed=[])
             self.assertIn("partially saved", result["error"])
 
     def test_colliding_review_rows_edit_independently(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_identities(root, {"review-deep": {"prompt": "review", "model_chain": [{"model_id": "deepseek-flash", "reasoning_effort": "low"}]}})
             payload = _payload(root)
             builtin_index = next(i for i, row in enumerate(payload["rows"]) if row["category"] == "review-deep" and row["type"] == "builtin")

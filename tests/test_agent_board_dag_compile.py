@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -96,8 +97,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
 
     def test_dkc1_zero_new_plugin_tools_and_schema_budget_preserved(self) -> None:
         self.assertEqual(OMH_AGENT_BOARD_SCHEMA["name"], "omh_agent_board")
-        self.assertNotIn("omh_dag_compile", BUILTIN_TOOL_NAMES)
-        self.assertNotIn("omh_kanban_verify", BUILTIN_TOOL_NAMES)
+        assert_excludes(self, BUILTIN_TOOL_NAMES, "omh_dag_compile", "omh_kanban_verify")
         schema_metric = next(m for m in budget_metrics() if m.name == "plugin_tool_schema_chars")
         self.assertLessEqual(schema_metric.live(), PLUGIN_TOOL_SCHEMA_CHAR_LIMIT)
 
@@ -332,12 +332,10 @@ class DagToKanbanCompileTests(unittest.TestCase):
         assert isinstance(actions, list)
         self.assertEqual(len(actions), 1)
         args = actions[0]["arguments"]
-        self.assertEqual(args["completion_contract"], "local-only")
-        self.assertEqual(args["body"], "Done means: unit tests pass.")
+        assert_fields(self, args, completion_contract="local-only", body="Done means: unit tests pass.")
         # Stock Hermes kanban_create rejects custom verification parameters;
         # OMH keeps them in node_bindings and registers them in its own ledger.
-        self.assertNotIn("verify_required", args)
-        self.assertNotIn("verify_commands", args)
+        assert_excludes(self, args, "verify_required", "verify_commands")
         bindings = plan["node_bindings"]
         assert isinstance(bindings, dict)
         binding = bindings["N1"]
@@ -403,10 +401,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
             ],
         }
         plan = compile_dag_plan(spec, board="default", profile="hermes")
-        self.assertEqual(plan["dag_id"], "plan-flow")
-        self.assertEqual(plan["board"], "default")
-        self.assertEqual(plan["profile"], "hermes")
-        self.assertEqual(plan["topo_order"], ["A", "B", "C"])
+        assert_fields(self, plan, dag_id="plan-flow", board="default", profile="hermes", topo_order=["A", "B", "C"])
         self.assertEqual(plan["claim_boundary"], CLAIM_BOUNDARY)
         self.assertEqual(plan["actions"], compile_dag_to_kanban(spec, board="default", profile="hermes"))
 
@@ -464,8 +459,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
             )
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
-            self.assertEqual(payload["dag_id"], "cli-flow")
-            self.assertEqual(payload["topo_order"], ["A", "B"])
+            assert_fields(self, payload, dag_id="cli-flow", topo_order=["A", "B"])
             self.assertEqual(payload["claim_boundary"], CLAIM_BOUNDARY)
 
             status_stdin, stdout_stdin, stderr_stdin = run_cli(

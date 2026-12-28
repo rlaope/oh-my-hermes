@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -79,8 +80,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
         )
 
     def test_no_backend_configured_expects_a_read_only_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "home" / ".codex" / "config.toml", 'sandbox_mode = "workspace-write"\n')
 
             signal = self._signal(root)
@@ -93,8 +93,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
             self.assertEqual(self._signal(Path(tmp))["write_capability"], "read_only_expected")
 
     def test_a_configured_backend_is_reported_but_not_claimed_to_start(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "home" / ".codex" / "config.toml", '[windows]\nsandbox = "mxc"\n')
 
             signal = self._signal(root)
@@ -104,8 +103,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
             self.assertEqual(signal["write_capability"], "not_observed")
 
     def test_codex_home_is_where_the_user_config_is_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "elsewhere" / "config.toml", '[windows]\nsandbox = "elevated"\n')
 
             signal = self._signal(root, environ={"CODEX_HOME": str(root / "elsewhere")})
@@ -113,8 +111,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
             self.assertEqual(signal["value"], "elevated")
 
     def test_project_config_overrides_the_user_config(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "home" / ".codex" / "config.toml", '[windows]\nsandbox = "elevated"\n')
             _write(root / "repo" / ".codex" / "config.toml", '[windows]\nsandbox = "unelevated"\n')
 
@@ -123,8 +120,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
             self.assertEqual((signal["value"], signal["source"]), ("unelevated", "project_config"))
 
     def test_an_unknown_value_is_unrecognized_without_echoing_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "home" / ".codex" / "config.toml", '[windows]\nsandbox = "C:/secret path!"\n')
 
             signal = self._signal(root)
@@ -133,8 +129,7 @@ class CodexWindowsSandboxSignalTests(unittest.TestCase):
             self.assertNotIn("secret", str(signal))
 
     def test_a_broken_config_is_unreadable_not_read_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root / "home" / ".codex" / "config.toml", "[windows\n")
 
             signal = self._signal(root)
@@ -235,8 +230,7 @@ class FanoutSettingsTests(unittest.TestCase):
             self.assertEqual(stored_codex_windows_sandbox(Path(tmp)), "")
 
     def test_stored_grants_join_the_command_grants(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _settings(home, {"environment_policy": {
                 "owner_capabilities": {"codex": ["STORED"]}, "project_variables": ["CI"]}})
 
@@ -251,8 +245,7 @@ class FanoutSettingsTests(unittest.TestCase):
             self.assertIs(merged["allow_broad_inheritance"], False)
 
     def test_a_stored_grant_reaches_the_child(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _settings(home, {"environment_policy": {"owner_capabilities": {"codex": ["TRACKER_TOKEN"]}}})
             decision = resolve_child_environment(
                 {"PATH": "/bin", "TRACKER_TOKEN": "granted"}, owner="codex", purpose="owner",

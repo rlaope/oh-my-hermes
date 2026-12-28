@@ -15,6 +15,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -112,15 +113,12 @@ class ResolverTests(unittest.TestCase):
             self.graph, ["pkg/lonely.py", "README.md"], "python -m unittest"
         )
 
-        self.assertEqual(record["status"], "no_reachable_tests")
-        self.assertEqual(record["selected_test_paths"], [])
-        self.assertEqual(record["command"], "")
+        assert_fields(self, record, status="no_reachable_tests", selected_test_paths=[], command="")
 
     def test_an_empty_change_set_adds_no_command(self) -> None:
         record = resolve_task_linked_postcondition(self.graph, [], "python -m unittest")
 
-        self.assertEqual(record["status"], "no_reachable_tests")
-        self.assertEqual(record["command"], "")
+        assert_fields(self, record, status="no_reachable_tests", command="")
 
     def test_excluded_tests_are_recorded_and_left_out_of_the_command(self) -> None:
         record = resolve_task_linked_postcondition(
@@ -300,8 +298,7 @@ class DispatcherTests(unittest.TestCase):
         )
 
         self.assertEqual(core["task_linked_postcondition"]["status"], "tests_selected")
-        self.assertEqual(core["verification_status"], "passed")
-        self.assertEqual(core["unit_state"], "verified")
+        assert_fields(self, core, verification_status="passed", unit_state="verified")
         self.assertTrue(core["integration_ready"])
         # Only the direct importer ran; the indirect test would have failed.
         self.assertEqual([argv[-1] for argv in checks], ["tests/test_mod.py"])
@@ -329,8 +326,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertTrue(core["scope_failed"])
         self.assertFalse(core["result_schema_valid"])
         self.assertEqual(checks, [])
-        self.assertEqual(core["verification_status"], "failed")
-        self.assertEqual(core["unit_state"], "failed")
+        assert_fields(self, core, verification_status="failed", unit_state="failed")
         self.assertFalse(_unit_verification_is_observed(paths, core["run_ref"]))
 
     def test_an_earlier_attempts_pass_does_not_outlive_a_failure_in_this_one(self) -> None:
@@ -343,8 +339,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertTrue(_unit_verification_is_observed(paths, core["run_ref"]))
         self.assertEqual(core["verification_status"], "failed")
         self.assertFalse(core["unit_verification_observed"])
-        self.assertEqual(core["unit_state"], "failed")
-        self.assertEqual(core["unit_state_reason"], "verification_failed")
+        assert_fields(self, core, unit_state="failed", unit_state_reason="verification_failed")
 
     def test_a_unit_without_a_runner_carries_no_task_linked_record(self) -> None:
         _paths, core, _checks = self._dispatch(

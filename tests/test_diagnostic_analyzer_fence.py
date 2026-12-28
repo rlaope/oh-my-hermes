@@ -20,6 +20,7 @@ from typing import Any
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -100,8 +101,7 @@ class AnalyzerFenceBehaviourTests(unittest.TestCase):
             self.assertFalse(connected, "snapshot code run by the analyzer reached the network")
 
     def test_the_analyzer_fence_is_enforced_and_denies_network(self) -> None:
-        with TemporaryDirectory() as temporary:
-            snapshot = Path(temporary).resolve()
+        with temporary_root(resolve=True) as snapshot:
             fence = fanout_confinement.prepare_diagnostic_analyzer_fence(
                 snapshot, sys.executable, {"PATH": os.environ.get("PATH", "")},
             )
@@ -152,8 +152,7 @@ class AnalyzerFenceWiringTests(unittest.TestCase):
                 self.assertEqual(keywords["env"], {**environment, "FENCED": "1"})
 
     def test_the_analyzer_fence_writes_only_the_snapshot_and_denies_network(self) -> None:
-        with TemporaryDirectory() as temporary:
-            snapshot = Path(temporary).resolve()
+        with temporary_root(resolve=True) as snapshot:
             with mock.patch.object(fanout_confinement, "_prepare_fanout_filesystem_confinement") as prepare:
                 prepare.return_value = fanout_confinement._unconfined(snapshot, "test", {}, "test")
                 fence = fanout_confinement.prepare_diagnostic_analyzer_fence(snapshot, sys.executable, {"PATH": "x"})
@@ -262,8 +261,7 @@ class OptInIsForHostCapabilityTests(unittest.TestCase):
 
     def test_the_opt_in_is_honoured_only_for_a_host_reason(self) -> None:
         reasons = {**fanout_confinement.UNCONFINED_REASON_SOURCES, "unclassified_reason": "content"}
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             for reason, source in reasons.items():
                 with self.subTest(reason=reason), mock.patch.object(
                     fanout_confinement, "_prepare_fanout_filesystem_confinement",
@@ -293,8 +291,7 @@ class OptInIsForHostCapabilityTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "sandbox-exec confinement is exercised on macOS")
     def test_a_committed_omh_file_refuses_dispatcher_git_despite_the_opt_in(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             (worktree / ".omh").write_text("unit\n", encoding="utf-8")
             fence = fanout_confinement.prepare_dispatcher_git_fence(worktree, allow_unconfined=True)
         self.assertEqual(fence.receipt["reason_code"], "sandbox_scratch_unsafe")
@@ -326,8 +323,7 @@ class OptInIsForHostCapabilityTests(unittest.TestCase):
         self.assertIsNone(fence.dispatcher_command(["git", "status"]))
 
     def test_a_preflight_that_passes_outside_the_tree_is_the_tree_s_failure(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             children: list[Any] = []
             for neutral_ready, reason, honoured in (
                 (True, "sandbox_preflight_failed_in_tree", False),
@@ -357,8 +353,7 @@ class OptInIsForHostCapabilityTests(unittest.TestCase):
         from omh.quality import cross_harness_adapter_sandbox
 
         # The child the retry passes (the test above): the tree as root, `/` as work.
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             child = cross_harness_adapter_sandbox.ChildContext(
                 worktree, worktree, Path("/"), worktree, worktree,
                 worktree / "request", worktree / "artifact", "digest",
@@ -372,8 +367,7 @@ class OptInIsForHostCapabilityTests(unittest.TestCase):
         self.assertIn(("--bind", str(worktree), str(worktree)), tuple(zip(argv, argv[1:], argv[2:])))
 
     def test_a_host_without_a_backend_keeps_the_opt_in(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             (worktree / ".omh").write_text("unit\n", encoding="utf-8")
             with mock.patch.object(fanout_confinement, "backend_available", return_value=False):
                 fence = fanout_confinement.prepare_diagnostic_analyzer_fence(

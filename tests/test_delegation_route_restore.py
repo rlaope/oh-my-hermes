@@ -23,6 +23,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_fields
 from _hermes_session_rows import compacted, row, within_seconds as _within_seconds, write_sessions
 
 from omh.plugin_bundle.omh.awareness_delivery import _awareness_delivery_lock
@@ -139,17 +141,14 @@ class BaselineCaptureTest(RouteRestoreTestCase):
     def test_a_route_over_an_empty_section_records_an_absent_key_baseline(self) -> None:
         result = self.route(session_id="s1")
 
-        self.assertEqual(result["status"], "routed")
-        self.assertEqual(result["route_restore"], "baseline_captured")
+        assert_fields(self, result, status="routed", route_restore="baseline_captured")
         record = self.record()
         # Absence IS the recorded value: an empty mapping says the file carried
         # none of the three keys, which is what a restore has to reproduce.
-        self.assertEqual(record["baseline"], {})
-        self.assertEqual(
-            record["written"],
-            {"model": "routed-model", "reasoning_effort": "high", "provider": "og"},
+        assert_fields(self, record,
+            baseline={}, written={"model": "routed-model", "reasoning_effort": "high", "provider": "og"},
+            writer_session_id="s1",
         )
-        self.assertEqual(record["writer_session_id"], "s1")
 
     def test_a_route_over_a_pinned_key_records_that_key_as_the_baseline(self) -> None:
         self.config.write_text(PINNED_CONFIG, encoding="utf-8")
@@ -321,9 +320,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
             trigger="session_start", require_writer_not_live=True, now=1100.0
         )
 
-        self.assertEqual(result["status"], "writer_live")
-        self.assertEqual(result["liveness"], "live")
-        self.assertEqual(result["writer_source"], "slack")
+        assert_fields(self, result, status="writer_live", liveness="live", writer_source="slack")
         self.assertEqual(self.current()["model"], "routed-model")
 
     def test_a_delegated_child_writer_is_asked_about_like_any_other(self) -> None:
@@ -353,8 +350,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
         )
 
         # The one observation that clears a restore: the host closed the row.
-        self.assertEqual(result["liveness"], "not_live")
-        self.assertEqual(result["status"], "cleared")
+        assert_fields(self, result, liveness="not_live", status="cleared")
         self.assertEqual(self.config.read_text(encoding="utf-8"), before)
 
     def test_a_row_the_host_never_closed_waits_out_the_age_bound(self) -> None:
@@ -373,8 +369,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
             trigger="session_start", require_writer_not_live=True, now=30_000.0
         )
 
-        self.assertEqual(held["liveness"], "unclosed_within_age_bound")
-        self.assertEqual(held["status"], "writer_live")
+        assert_fields(self, held, liveness="unclosed_within_age_bound", status="writer_live")
         self.assertEqual(self.current()["model"], "routed-model")
 
         released = self.restore(
@@ -383,8 +378,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
             now=written + LIVE_TUI_SESSION_FRESH_SECONDS + 1,
         )
 
-        self.assertEqual(released["liveness"], "unclosed_and_stale_by_age")
-        self.assertEqual(released["status"], "cleared")
+        assert_fields(self, released, liveness="unclosed_and_stale_by_age", status="cleared")
         self.assertEqual(self.current(), {})
 
     def test_an_id_with_no_row_is_unanswerable_not_absent(self) -> None:
@@ -451,8 +445,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
             trigger="session_start", require_writer_not_live=True, now=200.0
         )
 
-        self.assertEqual(result["status"], "writer_live")
-        self.assertEqual(result["liveness"], "unknown_within_age_bound")
+        assert_fields(self, result, status="writer_live", liveness="unknown_within_age_bound")
         self.assertEqual(self.current()["model"], "routed-model")
 
     def test_a_route_past_the_age_bound_is_restored_without_a_liveness_row(self) -> None:
@@ -464,8 +457,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
             now=100.0 + LIVE_TUI_SESSION_FRESH_SECONDS + 1,
         )
 
-        self.assertEqual(result["status"], "cleared")
-        self.assertEqual(result["liveness"], "not_live_by_age")
+        assert_fields(self, result, status="cleared", liveness="not_live_by_age")
         self.assertEqual(self.current(), {})
 
 
@@ -852,8 +844,7 @@ class LeakedRouteBaselineTest(RouteRestoreTestCase):
 
         result = self.route(session_id="s1", model="next-model")
 
-        self.assertEqual(result["route_restore"], "baseline_captured")
-        self.assertEqual(result["baseline_origin"], "person")
+        assert_fields(self, result, route_restore="baseline_captured", baseline_origin="person")
         self.assertEqual(self.record()["baseline"]["reasoning_effort"], "low")
 
     def test_a_value_no_provenance_describes_is_the_person_s(self) -> None:
@@ -863,10 +854,9 @@ class LeakedRouteBaselineTest(RouteRestoreTestCase):
 
         # No provenance at all, so the leftover check could not run. The note
         # says so instead of quietly reporting the person's own value.
-        self.assertEqual(
-            result["route_restore"], "baseline_captured_provenance_unavailable"
+        assert_fields(self, result,
+            route_restore="baseline_captured_provenance_unavailable", baseline_origin="person",
         )
-        self.assertEqual(result["baseline_origin"], "person")
         self.assertEqual(self.record()["baseline"]["model"], self.LEAK)
 
     def test_a_route_whose_record_write_failed_is_not_enshrined_next_time(self) -> None:
@@ -879,8 +869,7 @@ class LeakedRouteBaselineTest(RouteRestoreTestCase):
         ):
             first = self.route(session_id="s1", model="first-model", provenance=True)
 
-        self.assertEqual(first["status"], "routed")
-        self.assertEqual(first["route_restore"], "unrecorded: OSError")
+        assert_fields(self, first, status="routed", route_restore="unrecorded: OSError")
         self.assertEqual(self.record(), {})
 
         second = self.route(session_id="s1", model="second-model")
@@ -933,7 +922,7 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
         super().setUp()
         chains = self.omh_home / "routing" / "model-chains.json"
         chains.parent.mkdir(parents=True, exist_ok=True)
-        chains.write_text(json.dumps(self.CHAIN), encoding="utf-8")
+        write_json_fixture(chains, self.CHAIN)
 
     def call(self, **args) -> dict:
         args.setdefault("hermes_home", str(self.hermes_home))
@@ -973,8 +962,7 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
 
         advanced = self.call(action="fallback", category="quick")
 
-        self.assertEqual(advanced["status"], "fell_back")
-        self.assertEqual(advanced["position_source"], "provenance")
+        assert_fields(self, advanced, status="fell_back", position_source="provenance")
         self.assertEqual(advanced["from"], "head-model")
         self.assertEqual(self.current()["model"], "second-model")
 
@@ -984,8 +972,7 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
 
         advanced = self.call(action="fallback", category="quick")
 
-        self.assertEqual(advanced["status"], "fell_back")
-        self.assertEqual(advanced["position_source"], "provenance")
+        assert_fields(self, advanced, status="fell_back", position_source="provenance")
         self.assertEqual(self.current()["model"], "second-model")
 
     def test_a_pin_in_several_chains_does_not_become_ambiguous_origins(self) -> None:
@@ -994,22 +981,16 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
 
         advanced = self.call(action="fallback", category="quick")
 
-        self.assertEqual(advanced["status"], "fell_back")
-        self.assertEqual(advanced["position_source"], "provenance")
+        assert_fields(self, advanced, status="fell_back", position_source="provenance")
         self.assertEqual(self.current()["model"], "second-model")
 
     def test_exhaustion_never_deletes_a_value_omh_cannot_prove_it_wrote(self) -> None:
         # Same path, one chain entry. The clear at the end of an exhausted
         # chain used to remove whatever was in the file.
-        (self.omh_home / "routing" / "model-chains.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": "mixture_chain_overrides/v1",
-                    "categories": {"quick": [{"model": "head-model", "reasoning_effort": "low"}]},
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(self.omh_home / "routing" / "model-chains.json", {
+            "schema_version": "mixture_chain_overrides/v1",
+            "categories": {"quick": [{"model": "head-model", "reasoning_effort": "low"}]},
+        })
         self.pin("person-pin")
         self.route_then_end_turn()
         self.assertEqual(self.current(), {"model": "person-pin"})
@@ -1027,15 +1008,10 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
         # the model a status no description mentions, skipped the
         # `exhausted_to_inherit` rename, and skipped the superseding
         # provenance record.
-        (self.omh_home / "routing" / "model-chains.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": "mixture_chain_overrides/v1",
-                    "categories": {"quick": [{"model": "head-model", "reasoning_effort": "low"}]},
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(self.omh_home / "routing" / "model-chains.json", {
+            "schema_version": "mixture_chain_overrides/v1",
+            "categories": {"quick": [{"model": "head-model", "reasoning_effort": "low"}]},
+        })
         self.route_then_end_turn()
         self.assertEqual(self.current(), {})
         self.assertEqual(self.record(), {})
@@ -1280,10 +1256,7 @@ class ClearActionTest(RouteRestoreTestCase):
         # tests route through `og`, so record it as held.
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"schema_version": "provider_entitlements/v1", "providers": {"og": "gateway"}}),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {"schema_version": "provider_entitlements/v1", "providers": {"og": "gateway"}})
 
     def call(self, **args) -> dict:
         args.setdefault("hermes_home", str(self.hermes_home))
@@ -1331,8 +1304,7 @@ class ClearActionTest(RouteRestoreTestCase):
 
         cleared = self.call(action="clear")
 
-        self.assertEqual(cleared["status"], "cleared")
-        self.assertEqual(cleared["route_restore"], "no_baseline_recorded")
+        assert_fields(self, cleared, status="cleared", route_restore="no_baseline_recorded")
         self.assertEqual(self.current(), {})
 
     def test_an_exhausted_chain_restores_the_pinned_model_instead_of_inheriting(self) -> None:
@@ -1342,15 +1314,10 @@ class ClearActionTest(RouteRestoreTestCase):
         self.config.write_text(PINNED_CONFIG, encoding="utf-8")
         chains = self.omh_home / "routing" / "model-chains.json"
         chains.parent.mkdir(parents=True, exist_ok=True)
-        chains.write_text(
-            json.dumps(
-                {
-                    "schema_version": "mixture_chain_overrides/v1",
-                    "categories": {"quick": [{"model": "only-head", "reasoning_effort": "low"}]},
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(chains, {
+            "schema_version": "mixture_chain_overrides/v1",
+            "categories": {"quick": [{"model": "only-head", "reasoning_effort": "low"}]},
+        })
         self.assertEqual(self.call(action="set", category="quick")["status"], "routed")
 
         exhausted = self.call(action="fallback", category="quick")
@@ -1398,20 +1365,15 @@ class ClearActionTest(RouteRestoreTestCase):
         # provenance instead of from the live keys.
         chains = self.omh_home / "routing" / "model-chains.json"
         chains.parent.mkdir(parents=True, exist_ok=True)
-        chains.write_text(
-            json.dumps(
-                {
-                    "schema_version": "mixture_chain_overrides/v1",
-                    "categories": {
-                        "quick": [
-                            {"model": "head-model", "reasoning_effort": "low"},
-                            {"model": "second-model", "reasoning_effort": "low"},
-                        ]
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(chains, {
+            "schema_version": "mixture_chain_overrides/v1",
+            "categories": {
+                "quick": [
+                    {"model": "head-model", "reasoning_effort": "low"},
+                    {"model": "second-model", "reasoning_effort": "low"},
+                ]
+            },
+        })
         self.assertEqual(self.call(action="set", category="quick")["status"], "routed")
 
         ended = on_session_end(
@@ -1425,28 +1387,22 @@ class ClearActionTest(RouteRestoreTestCase):
 
         advanced = self.call(action="fallback", category="quick")
 
-        self.assertEqual(advanced["status"], "fell_back")
-        self.assertEqual(advanced["position_source"], "provenance")
+        assert_fields(self, advanced, status="fell_back", position_source="provenance")
         self.assertEqual(advanced["from"], "head-model")
         self.assertEqual(self.current()["model"], "second-model")
 
     def test_fallback_in_the_same_turn_still_reads_the_live_route(self) -> None:
         chains = self.omh_home / "routing" / "model-chains.json"
         chains.parent.mkdir(parents=True, exist_ok=True)
-        chains.write_text(
-            json.dumps(
-                {
-                    "schema_version": "mixture_chain_overrides/v1",
-                    "categories": {
-                        "quick": [
-                            {"model": "head-model", "reasoning_effort": "low"},
-                            {"model": "second-model", "reasoning_effort": "low"},
-                        ]
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(chains, {
+            "schema_version": "mixture_chain_overrides/v1",
+            "categories": {
+                "quick": [
+                    {"model": "head-model", "reasoning_effort": "low"},
+                    {"model": "second-model", "reasoning_effort": "low"},
+                ]
+            },
+        })
         self.call(action="set", category="quick")
 
         advanced = self.call(action="fallback", category="quick")

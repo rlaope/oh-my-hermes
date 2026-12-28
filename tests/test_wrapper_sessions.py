@@ -10,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -174,9 +176,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertTrue(second["resumed"])
             self.assertEqual(session["session_id"], second["session"]["session_id"])
             self.assertEqual(session["session_id"], session_id_for_thread_key("hermes:c1:m1"))
-            self.assertEqual(session["status"], "plan_presented")
-            self.assertEqual(session["decision"], "none")
-            self.assertEqual(session["current_run_id"], "")
+            assert_fields(self, session, status="plan_presented", decision="none", current_run_id="")
             self.assertEqual(session["record_provenance"]["producer"], "wrapper_backend")
             self.assertFalse(session["record_provenance"]["observed_by_host"])
             self.assertEqual(first["status"]["chat_response"]["messenger_rendering"]["render_profile"], "limited_markdown")
@@ -285,12 +285,9 @@ class WrapperSessionTests(unittest.TestCase):
             status = build_wrapper_session_status(paths, session_id)
             memory = status["chat_response"]["continuity_briefing"]["memory"]
 
-            self.assertEqual(memory["availability"], "not_included")
-            self.assertEqual(memory["included_count"], 0)
-            self.assertEqual(memory["excluded_count"], 0)
+            assert_fields(self, memory, availability="not_included", included_count=0, excluded_count=0)
             self.assertIsNone(memory["truncated"])
-            self.assertEqual(memory["freshness"], "not_available")
-            self.assertEqual(memory["freshness_warning_count"], 0)
+            assert_fields(self, memory, freshness="not_available", freshness_warning_count=0)
             self.assertNotIn("private-token-123", memory["claim_boundary"])
             self.assertEqual(
                 [line["domain"] for line in status["chat_response"]["continuity_briefing"]["lines"]],
@@ -505,8 +502,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(capability_report["profile"], "codex")
             self.assertIn("local_capabilities_used", capability_report["required_fields"])
             snapshot = prepared["handoff"]["coding_delegation"]["executor_handoff"]["executor_capability_snapshot"]
-            self.assertEqual(snapshot["schema_version"], "executor_capability_snapshot/v3")
-            self.assertEqual(snapshot["executor"], "codex")
+            assert_fields(self, snapshot, schema_version="executor_capability_snapshot/v3", executor="codex")
             self.assertEqual(snapshot["capabilities"]["worktree_isolation"]["status"], "prepared")
             self.assertFalse(any(capability["status"] == "host_observed" for capability in snapshot["capabilities"].values()))
             self.assertEqual(prepared["status"]["executor_session_status"]["executor_capability_snapshot"], snapshot)
@@ -555,8 +551,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(snapshot["executor"], "claude-code")
             self.assertEqual(snapshot["capabilities"]["worktree_isolation"]["status"], "prepared")
             self.assertEqual(prepared["status"]["executor_session_status"]["executor_capability_snapshot"], snapshot)
-            self.assertEqual(states["handoff"], "complete")
-            self.assertEqual(states["dispatch"], "pending")
+            assert_fields(self, states, handoff="complete", dispatch="pending")
             self.assertIn("dispatch", briefing["pending_gaps"])
             self.assertIn("prompt-only handoff", json.dumps(briefing["user_facing_lines"]))
 
@@ -909,7 +904,7 @@ class WrapperSessionTests(unittest.TestCase):
                 "iteration_id": "design-direction-iteration-1234567890abcdef",
                 "revision_digest": "a" * 64,
             }
-            session_path.write_text(json.dumps(on_disk), encoding="utf-8")
+            write_json_fixture(session_path, on_disk)
 
             self.assertEqual(validate_wrapper_session_record(on_disk), [])
             self.assertTrue(validate_runtime(paths)["ok"], validate_runtime(paths))
@@ -1083,21 +1078,15 @@ class WrapperSessionTests(unittest.TestCase):
             harness_stages = {item["id"]: item["state"] for item in harness["workflow_graph"]}
 
             self.assertEqual(status["coding_briefing"]["current_state"]["coding_agent"], "running(hermes)")
-            self.assertEqual(harness["status"], "in_progress")
-            self.assertEqual(harness["start_mode"], "team")
-            self.assertEqual(harness_stages["build"], "pending")
-            self.assertEqual(harness_stages["review"], "pending")
+            assert_fields(self, harness, status="in_progress", start_mode="team")
+            assert_fields(self, harness_stages, build="pending", review="pending")
             self.assertIn("runtime_observation:verification", harness["verification_matrix"]["missing_evidence"])
             lines = "\n".join(status["coding_briefing"]["user_facing_lines"])
             # The rendered words, not the event ids: the ids stay in
             # `runtime_milestones[]` below, which is what a parser reads.
-            self.assertIn("runtime start", lines)
-            self.assertIn("worker dispatch", lines)
-            self.assertIn("Hermes team path", lines)
-            self.assertIn("remaining:", lines)
+            assert_contains(self, lines, "runtime start", "worker dispatch", "Hermes team path", "remaining:")
             self.assertNotIn("runtime_start", lines)
-            self.assertEqual(milestones["runtime_start"], "complete")
-            self.assertEqual(milestones["worker_dispatch"], "complete")
+            assert_fields(self, milestones, runtime_start="complete", worker_dispatch="complete")
             for pending_event in (
                 "worktree_creation",
                 "worker_result",
@@ -1353,8 +1342,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(prepared_status["coding_agent"], "prepared(codex)")
             self.assertEqual(prepared_status["workspace_isolation"]["strategy"], "worktree_recommended")
             self.assertEqual(prepared_status["workspace_isolation"]["status"], "prepared_not_observed")
-            self.assertEqual(prepared_status["dispatch"], "not_observed")
-            self.assertEqual(prepared_status["result"], "not_observed")
+            assert_fields(self, prepared_status, dispatch="not_observed", result="not_observed")
             self.assertTrue(prepared_actions["prepare_worktree"]["enabled"])
             self.assertEqual(prepared_actions["prepare_worktree"]["label"], "Prepare worktree")
             self.assertEqual(prepared_actions["prepare_worktree"]["style"], "primary")
@@ -1362,11 +1350,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(prepared_actions["open_executor_session"]["label"], "Start Codex session")
             self.assertEqual(prepared_actions["open_executor_session"]["style"], "secondary")
             codex_launch = prepared_actions["open_executor_session"]["payload"]["launch"]
-            self.assertEqual(codex_launch["schema_version"], "executor_launch/v1")
-            self.assertEqual(codex_launch["session_start_owner"], "hermes_or_wrapper")
-            self.assertEqual(codex_launch["decision_owner"], "hermes_agent")
-            self.assertEqual(codex_launch["backend_action_owner"], "wrapper")
-            self.assertEqual(codex_launch["configured_executor_profile"], "codex")
+            assert_fields(self, codex_launch,
+                schema_version="executor_launch/v1", session_start_owner="hermes_or_wrapper",
+                decision_owner="hermes_agent", backend_action_owner="wrapper", configured_executor_profile="codex",
+            )
             self.assertTrue(codex_launch["ui_only"])
             self.assertTrue(codex_launch["terminal_launch_available"])
             self.assertEqual(codex_launch["execution_policy"], "copyable_instruction_only")
@@ -1473,8 +1460,7 @@ class WrapperSessionTests(unittest.TestCase):
             briefing = status_after_verify_request["coding_briefing"]
             self.assertEqual(status_after_verify_request["status_card"]["latest_progress_event"]["event_type"], "targeted_tests_passed")
             states = {step["id"]: step["state"] for step in briefing["progress"]}
-            self.assertEqual(states["executor_result"], "complete")
-            self.assertEqual(states["verification"], "in_progress")
+            assert_fields(self, states, executor_result="complete", verification="in_progress")
             self.assertIn("verification", briefing["pending_gaps"])
             self.assertIn("verification evidence is still needed", briefing["headline"])
             self.assertEqual(validate_runtime(paths)["ok"], True)
@@ -1599,10 +1585,9 @@ class WrapperSessionTests(unittest.TestCase):
             states = {step["id"]: step["state"] for step in briefing["progress"]}
 
             self.assertEqual(status["runtime_status"]["next_action"], "report_completion_with_evidence")
-            self.assertEqual(states["review"], "not_required")
-            self.assertEqual(states["ci"], "not_required")
-            self.assertEqual(states["merge_ready"], "not_required")
-            self.assertEqual(states["merged"], "not_required")
+            assert_fields(self, states,
+                review="not_required", ci="not_required", merge_ready="not_required", merged="not_required",
+            )
             self.assertNotIn("merge_ready", briefing["pending_gaps"])
             self.assertNotIn("merged", briefing["pending_gaps"])
 
@@ -1628,8 +1613,7 @@ class WrapperSessionTests(unittest.TestCase):
             ready_states = {step["id"]: step["state"] for step in ready_status["coding_briefing"]["progress"]}
 
             self.assertEqual(ready_status["runtime_status"]["next_action"], "report_merge_ready")
-            self.assertEqual(ready_states["merge_ready"], "complete")
-            self.assertEqual(ready_states["merged"], "pending")
+            assert_fields(self, ready_states, merge_ready="complete", merged="pending")
             self.assertIn("merged", ready_status["coding_briefing"]["pending_gaps"])
 
             write_merge_record(
@@ -1646,8 +1630,7 @@ class WrapperSessionTests(unittest.TestCase):
             merged_states = {step["id"]: step["state"] for step in merged_status["coding_briefing"]["progress"]}
 
             self.assertEqual(merged_status["runtime_status"]["next_action"], "report_merged")
-            self.assertEqual(merged_states["merge_ready"], "complete")
-            self.assertEqual(merged_states["merged"], "complete")
+            assert_fields(self, merged_states, merge_ready="complete", merged="complete")
             self.assertNotIn("merged", merged_status["coding_briefing"]["pending_gaps"])
 
     def test_codex_lifecycle_result_allows_executor_session_verification_request(self) -> None:
@@ -1713,10 +1696,7 @@ class WrapperSessionTests(unittest.TestCase):
             run_dir = paths.runtime_runs_dir / run_id
             progress_dir = run_dir / "executor_progress"
             progress_dir.mkdir(parents=True)
-            (progress_dir / "binding.json").write_text(
-                json.dumps({"schema_version": "broken", "binding_id": "not-valid"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(progress_dir / "binding.json", {"schema_version": "broken", "binding_id": "not-valid"})
 
             dispatched = record_codex_dispatch(paths, run_id)
             completed = record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-summary"])
@@ -1748,10 +1728,7 @@ class WrapperSessionTests(unittest.TestCase):
                 evidence_refs=["discord-button"],
             )
             progress_dir = paths.runtime_wrapper_sessions_dir / session_id / "executor_progress"
-            (progress_dir / "binding.json").write_text(
-                json.dumps({"schema_version": "broken", "binding_id": "not-valid"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(progress_dir / "binding.json", {"schema_version": "broken", "binding_id": "not-valid"})
 
             status = build_wrapper_session_status(paths, session_id)
             progress_status = status["executor_session_status"]["executor_progress"]
@@ -1803,31 +1780,26 @@ class WrapperSessionTests(unittest.TestCase):
             select_wrapper_session_executor(paths, session_id, "claude-code")
             prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
-            (session_dir / "executor_session.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "executor_session/v1",
-                        "record_type": "executor_session",
-                        "session_id": session_id,
-                        "updated_at": "2026-06-13T00:00:00Z",
-                        "selected_executor_profile": "claude-code",
-                        "session_kind": "prompt_only",
-                        "status": "completed",
-                        "open_action": "observed",
-                        "attached": True,
-                        "external_session_ref": "claude-secret-session",
-                        "dispatch_observed": True,
-                        "result": "completed",
-                        "result_observed": False,
-                        "verification": "not_requested",
-                        "verification_requested": False,
-                        "evidence_refs": ["private-ref"],
-                        "summary": "looks complete but is invalid",
-                        "claim_boundary": "Executor session records are metadata-only wrapper/operator observations.",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(session_dir / "executor_session.json", {
+                "schema_version": "executor_session/v1",
+                "record_type": "executor_session",
+                "session_id": session_id,
+                "updated_at": "2026-06-13T00:00:00Z",
+                "selected_executor_profile": "claude-code",
+                "session_kind": "prompt_only",
+                "status": "completed",
+                "open_action": "observed",
+                "attached": True,
+                "external_session_ref": "claude-secret-session",
+                "dispatch_observed": True,
+                "result": "completed",
+                "result_observed": False,
+                "verification": "not_requested",
+                "verification_requested": False,
+                "evidence_refs": ["private-ref"],
+                "summary": "looks complete but is invalid",
+                "claim_boundary": "Executor session records are metadata-only wrapper/operator observations.",
+            })
 
             wrapper_status = build_wrapper_session_status(paths, session_id)
             status = wrapper_status["executor_session_status"]
@@ -1859,8 +1831,7 @@ class WrapperSessionTests(unittest.TestCase):
             status = build_executor_session_status(paths, session)
             actions = {action["id"]: action for action in status["actions"]}
 
-            self.assertEqual(status["result"], "not_observed")
-            self.assertEqual(status["dispatch"], "not_observed")
+            assert_fields(self, status, result="not_observed", dispatch="not_observed")
             self.assertIn(f"linked runtime run not found: {run_id}", status["linked_lifecycle_error"])
             self.assertFalse(actions["ask_hermes_verify"]["enabled"])
             with self.assertRaisesRegex(ExecutorSessionError, "linked runtime run not found"):
@@ -2032,16 +2003,12 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(continuity["resume"]["status"], "conversation_safe")
             self.assertNotIn("worktree-1", json.dumps(continuity))
             self.assertNotIn("created", json.dumps(continuity).lower())
-            self.assertEqual(states["dispatch"], "complete")
-            self.assertEqual(states["executor_result"], "complete")
-            self.assertEqual(states["verification"], "complete")
-            self.assertEqual(states["review"], "complete")
-            self.assertEqual(states["ci"], "complete")
-            self.assertEqual(states["merge_ready"], "complete")
-            self.assertEqual(states["merged"], "complete")
+            assert_fields(self, states,
+                dispatch="complete", executor_result="complete", verification="complete", review="complete",
+                ci="complete", merge_ready="complete", merged="complete",
+            )
             self.assertEqual(briefing["current_state"]["coding_agent"], "completed(omx-runtime)")
-            self.assertEqual(briefing["headline"], "OMX runtime work is recorded as merged.")
-            self.assertEqual(briefing["pending_gaps"], [])
+            assert_fields(self, briefing, headline="OMX runtime work is recorded as merged.", pending_gaps=[])
 
     def test_malformed_runtime_observation_blocks_continuity_without_mutating_session(self) -> None:
         with temporary_memory_paths() as paths:

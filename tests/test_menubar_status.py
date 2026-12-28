@@ -7,10 +7,11 @@ import subprocess
 import time
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _fixture_files import write_json_fixture
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -78,11 +79,10 @@ class MenubarStatusTests(unittest.TestCase):
     def test_long_model_is_bounded_in_human_output_but_preserved_in_payload(self) -> None:
         long_model = "provider/" + "model-segment-" * 6
         expected_display = long_model[:45] + "..."
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self._seed_hermes_observers(hermes_home)
             connection = sqlite3.connect(hermes_home / "state.db")
             connection.execute(
@@ -93,7 +93,7 @@ class MenubarStatusTests(unittest.TestCase):
             connection.close()
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status"],
+                [*cli_homes(omh_home, hermes_home), "menubar", "status"],
                 output_json=False,
             )
 
@@ -112,7 +112,7 @@ class MenubarStatusTests(unittest.TestCase):
             )
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status", "--json"],
+                [*cli_homes(omh_home, hermes_home), "menubar", "status", "--json"],
                 output_json=False,
             )
 
@@ -232,17 +232,13 @@ class MenubarStatusTests(unittest.TestCase):
         )
 
     def test_menubar_status_keeps_hermes_agents_and_external_executors_separate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "coding",
                     "delegate",
                     "--record",
@@ -261,7 +257,7 @@ class MenubarStatusTests(unittest.TestCase):
             self._seed_hermes_observers(hermes_home)
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status"]
+                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
             )
 
             self.assertEqual(stderr, "")
@@ -363,14 +359,13 @@ class MenubarStatusTests(unittest.TestCase):
         # readiness and the next request route, not by an idle coding agent
         # named "choose"/"ask". See docs/INSTALLATION.md "Status model:
         # no-run, prepared-handoff, observed-run".
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status"]
+                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
             )
 
             self.assertEqual(stderr, "")
@@ -384,17 +379,13 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(footer["rows"], [{"label": "coding", "value": "Not selected", "detail": "metadata only"}])
 
     def test_menubar_status_shows_recorded_preference_without_a_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "setup",
                         "--default-executor",
                         "codex",
@@ -404,7 +395,7 @@ class MenubarStatusTests(unittest.TestCase):
             )
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status"]
+                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
             )
 
             self.assertEqual(stderr, "")
@@ -417,18 +408,14 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(footer["rows"], [{"label": "coding", "value": "Codex", "detail": "metadata only"}])
 
     def test_menubar_status_defaults_to_human_readable_output(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "coding",
                         "delegate",
                         "--record",
@@ -442,7 +429,7 @@ class MenubarStatusTests(unittest.TestCase):
             self._seed_hermes_observers(hermes_home)
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status"],
+                [*cli_homes(omh_home, hermes_home), "menubar", "status"],
                 output_json=False,
             )
 
@@ -467,7 +454,7 @@ class MenubarStatusTests(unittest.TestCase):
                 json.loads(stdout)
 
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status", "--json"],
+                [*cli_homes(omh_home, hermes_home), "menubar", "status", "--json"],
                 output_json=False,
             )
 
@@ -478,18 +465,14 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(payload["settings"]["coding_handoff"]["label"], "Coding agent: Codex")
 
     def test_process_overlay_applies_pid_status_and_model_only_when_fresh(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self.assertEqual(
                 run_cli(
                     [
-                        "--omh-home",
-                        str(omh_home),
-                        "--hermes-home",
-                        str(hermes_home),
+                        *cli_homes(omh_home, hermes_home),
                         "coding",
                         "delegate",
                         "--record",
@@ -505,50 +488,42 @@ class MenubarStatusTests(unittest.TestCase):
                 0,
             )
             base_status, base_stdout, _ = run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "menubar", "status"]
+                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
             )
             self.assertEqual(base_status, 0)
             base = json.loads(base_stdout)
             run_id = base["external_coding_executors"][0]["evidence"]["run_id"]
             target_id = base["hermes_agents"][0]["id"]
             overlay_path = root / "overlay.json"
-            overlay_path.write_text(
-                json.dumps(
+            write_json_fixture(overlay_path, {
+                "schema_version": "menubar_process_overlay/v1",
+                "observed_at": "2026-06-18T00:00:00Z",
+                "ttl_seconds": 10,
+                "restart_window_seconds": 20,
+                "agents": [
                     {
-                        "schema_version": "menubar_process_overlay/v1",
-                        "observed_at": "2026-06-18T00:00:00Z",
-                        "ttl_seconds": 10,
-                        "restart_window_seconds": 20,
-                        "agents": [
-                            {
-                                "id": target_id,
-                                "pid": 4312,
-                                "status": "running",
-                                "summary": "Hermes agent is serving Discord.",
-                                "model": "gpt-5.5",
-                            }
-                        ],
-                        "external_coding_executors": [
-                            {
-                                "executor_profile": "codex",
-                                "run_id": run_id,
-                                "pid": 9821,
-                                "status": "restarting",
-                                "summary": "Codex handoff window is reopening.",
-                                "model": "gpt-5.5",
-                            }
-                        ],
+                        "id": target_id,
+                        "pid": 4312,
+                        "status": "running",
+                        "summary": "Hermes agent is serving Discord.",
+                        "model": "gpt-5.5",
                     }
-                ),
-                encoding="utf-8",
-            )
+                ],
+                "external_coding_executors": [
+                    {
+                        "executor_profile": "codex",
+                        "run_id": run_id,
+                        "pid": 9821,
+                        "status": "restarting",
+                        "summary": "Codex handoff window is reopening.",
+                        "model": "gpt-5.5",
+                    }
+                ],
+            })
 
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "menubar",
                     "status",
                     "--overlay",
@@ -577,10 +552,7 @@ class MenubarStatusTests(unittest.TestCase):
 
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
+                    *cli_homes(omh_home, hermes_home),
                     "menubar",
                     "status",
                     "--overlay",
@@ -601,8 +573,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(expired["external_coding_executors"][0]["status"], "prepared")
 
     def test_restart_overlay_expires_independently_inside_ttl(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes-a")
             record_target_observation(paths, source="setup")
             target_id = build_menubar_status_payload(paths)["hermes_agents"][0]["id"]
@@ -627,8 +598,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(payload["hermes_agents"][0]["status"], "configured")
 
     def test_invalid_overlay_now_is_reported_without_applying_process_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes-a")
             record_target_observation(paths, source="setup")
             target_id = build_menubar_status_payload(paths)["hermes_agents"][0]["id"]
@@ -649,8 +619,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(payload["hermes_agents"][0]["status"], "configured")
 
     def test_direct_overlay_schema_is_validated_before_applying_process_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes-a")
             record_target_observation(paths, source="setup")
             target_id = build_menubar_status_payload(paths)["hermes_agents"][0]["id"]
@@ -671,11 +640,10 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(payload["hermes_agents"][0]["status"], "configured")
 
     def test_external_executor_overlay_requires_run_identity_when_multiple_runs_exist(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup"])[0], 0)
+            self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             for message in (
                 "implement first coding task in src/omh/runtime/first.py",
                 "implement second coding task in src/omh/runtime/second.py",
@@ -683,10 +651,7 @@ class MenubarStatusTests(unittest.TestCase):
                 self.assertEqual(
                     run_cli(
                         [
-                            "--omh-home",
-                            str(omh_home),
-                            "--hermes-home",
-                            str(hermes_home),
+                            *cli_homes(omh_home, hermes_home),
                             "coding",
                             "delegate",
                             "--record",
@@ -752,8 +717,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(exact["process_overlay"]["applied_count"], 1)
 
     def test_local_process_observation_applies_real_hermes_pid_without_false_path_matches(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes-a")
             record_target_observation(paths, source="setup")
 
@@ -790,8 +754,7 @@ class MenubarStatusTests(unittest.TestCase):
             run.assert_called_once()
 
     def test_empty_hermes_home_degrades_and_plain_status_never_scans_processes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             paths.hermes_home.mkdir()
             with patch("omh.surfaces.hermes_processes.subprocess.run") as run:
@@ -806,8 +769,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertFalse(any(row.get("kind") == "agent_status" for card in payload["display"]["menu_cards"] for row in card["rows"]))
 
     def test_menubar_status_reports_multi_target_source_icons_without_process_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes-a")
             record_target_observation(paths, source="setup")
             record_target_observation(
@@ -839,8 +801,7 @@ class MenubarStatusTests(unittest.TestCase):
         # lands in the sidecar and leaves the database's own mtime where it
         # was until a checkpoint. A poller that stats only the database is
         # blind for exactly the window it exists to cover.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             paths.hermes_home.mkdir(parents=True, exist_ok=True)
             connection = sqlite3.connect(paths.hermes_home / "state.db")
@@ -869,8 +830,7 @@ class MenubarStatusTests(unittest.TestCase):
         # Not a hand-kept list: the producer and the session reader call the
         # same expression, so renaming the store cannot leave a watcher
         # pointing at a path nothing reads.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             derived = menubar_watch_paths(paths)

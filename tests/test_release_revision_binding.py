@@ -17,7 +17,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 
 from omh.maintenance.release import release_evidence_bundle
 from omh.maintenance.release_identity import (
@@ -275,8 +276,7 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
 
 class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
     def test_cli_default_home_resolves_missing_relative_omh_verify_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / "home"
             repo = root / "repo"
             repo.mkdir()
@@ -346,12 +346,11 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                 os.chdir(previous_cwd)
 
     def test_cli_missing_relative_omh_path_does_not_fall_back_to_an_arbitrarily_named_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
             init_git_repo(repo)
-            base = ["--omh-home", str(root / "configured-omh-home"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / "configured-omh-home", root / ".hermes")
 
             status, _, stderr = run_cli(
                 base + ["release", "evidence-bundle", "--version", "0.0.0", "--write", "--repo-root", str(repo), "--json"],
@@ -373,13 +372,12 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["verification"], "missing")
 
     def test_cli_uses_version_filename_and_accepts_an_explicit_verify_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
             init_git_repo(repo)
             omh_home = root / ".omh"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(omh_home, root / ".hermes")
             previous_cwd = Path.cwd()
             try:
                 # Audit the source checkout; the README-only repo supplies the binding.
@@ -423,12 +421,11 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                 os.chdir(previous_cwd)
 
     def test_cli_write_then_verify_maps_verdicts_to_exit_codes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
             init_git_repo(repo)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(
                 base + ["release", "evidence-bundle", "--write", "--repo-root", str(repo), "--json"],
@@ -473,12 +470,11 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["verification"], "mismatched_revision")
 
     def test_cli_verify_reports_missing_and_legacy_verdicts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
             init_git_repo(repo)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, _ = run_cli(
                 base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo), "--json"],
@@ -504,9 +500,8 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["verification"], "legacy_schema")
 
     def test_cli_write_without_source_identity_is_not_publication_ready(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             previous_cwd = Path.cwd()
             try:
@@ -525,12 +520,11 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             self.assertTrue(payload["written"])
 
     def test_cli_verify_never_writes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo = root / "repo"
             repo.mkdir()
             init_git_repo(repo)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(
                 base + ["release", "evidence-bundle", "--write", "--repo-root", str(repo), "--json"],
                 output_json=False,

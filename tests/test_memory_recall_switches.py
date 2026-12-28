@@ -22,7 +22,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -434,7 +434,7 @@ class MemoryModeOffTests(_Switches):
 
 class RecallSettingCliTests(_Switches):
     def cli(self, *args: str) -> tuple[int, dict]:
-        status, stdout, stderr = run_cli(["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", *args])
+        status, stdout, stderr = run_cli([*cli_homes(self.home, self.hermes), "memory", *args])
         self.assertEqual(stderr, "")
         return status, json.loads(stdout)
 
@@ -477,7 +477,7 @@ class RecallSettingCliTests(_Switches):
 
     def test_an_invalid_value_is_rejected_by_the_parser(self) -> None:
         with self.assertRaises(SystemExit) as raised:
-            run_cli(["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-line", "discord"])
+            run_cli([*cli_homes(self.home, self.hermes), "memory", "recall-line", "discord"])
         self.assertEqual(raised.exception.code, 2)
         self.assertFalse((self.hermes / "config.yaml").exists())
 
@@ -583,7 +583,7 @@ class RecallSettingAdvisoryTests(_Switches):
 
 class RecallGlyphSettingsAndCliTests(_Switches):
     def cli(self, *args: str) -> tuple[int, dict]:
-        status, stdout, stderr = run_cli(["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", *args])
+        status, stdout, stderr = run_cli([*cli_homes(self.home, self.hermes), "memory", *args])
         self.assertEqual(stderr, "")
         return status, json.loads(stdout)
 
@@ -769,7 +769,7 @@ class RecallGlyphSettingsAndCliTests(_Switches):
         for bad in ("", "   ", "bad\x00dir"):
             with self.subTest(bad=bad):
                 status, _out, err = run_cli(
-                    ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", bad]
+                    [*cli_homes(self.home, self.hermes), "memory", "recall-glyph", "--export-icon", bad]
                 )
                 self.assertNotEqual(status, 0)
                 self.assertTrue(err.strip())
@@ -780,7 +780,7 @@ class RecallGlyphSettingsAndCliTests(_Switches):
         link_dir = self.home.parent / "link-export"
         link_dir.symlink_to(real_dir, target_is_directory=True)
         status, _out, err = run_cli(
-            ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", str(link_dir)]
+            [*cli_homes(self.home, self.hermes), "memory", "recall-glyph", "--export-icon", str(link_dir)]
         )
         self.assertNotEqual(status, 0)
         self.assertIn("symlink", err.lower())
@@ -791,7 +791,7 @@ class RecallGlyphSettingsAndCliTests(_Switches):
         victim.write_text("untouched", encoding="utf-8")
         (real_dir / "omh-memory-book.png").symlink_to(victim)
         status, _out, err = run_cli(
-            ["--omh-home", str(self.home), "--hermes-home", str(self.hermes), "memory", "recall-glyph", "--export-icon", str(real_dir)]
+            [*cli_homes(self.home, self.hermes), "memory", "recall-glyph", "--export-icon", str(real_dir)]
         )
         self.assertNotEqual(status, 0)
         self.assertIn("symlink", err.lower())

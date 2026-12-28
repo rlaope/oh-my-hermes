@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -108,8 +109,7 @@ class StopLadderOrderingTests(unittest.TestCase):
 
         ladder = stopped["runtime"]["stop_ladder"]
         self.assertTrue(ladder["stop"])
-        self.assertEqual(ladder["stop_reason"], "explicit_cancel")
-        self.assertEqual(ladder["stop_rung"], 1)
+        assert_fields(self, ladder, stop_reason="explicit_cancel", stop_rung=1)
         self.assertEqual(ladder["rungs"][0]["state"], "fired")
         # The rate-limit rung was real, but a higher rung already answered:
         # recording it as `clear` would claim a check that never ran.
@@ -168,9 +168,7 @@ class StopLadderRungTests(unittest.TestCase):
             stopped = tick_loop_runtime(paths, cycle["loop_id"])
 
         ladder = stopped["runtime"]["stop_ladder"]
-        self.assertEqual(ladder["stop_reason"], "rate_limit_signal")
-        self.assertEqual(ladder["stop_rung"], 2)
-        self.assertEqual(ladder["executor_profile"], "codex")
+        assert_fields(self, ladder, stop_reason="rate_limit_signal", stop_rung=2, executor_profile="codex")
         self.assertIn("http_429", ladder["detail"])
         self.assertEqual(stopped["next_action"], "wait_for_executor_limit_reset")
         self.assertEqual(stopped["runtime"]["heartbeat_count"], 0)
@@ -207,8 +205,7 @@ class StopLadderRungTests(unittest.TestCase):
         self.assertEqual(first["runtime"]["no_progress_ticks"], 1)
         self.assertEqual(first["runtime"]["last_stop_reason"], "none")
         ladder = second["runtime"]["stop_ladder"]
-        self.assertEqual(ladder["stop_reason"], "no_progress_cap")
-        self.assertEqual(ladder["stop_rung"], 4)
+        assert_fields(self, ladder, stop_reason="no_progress_cap", stop_rung=4)
         self.assertEqual(ladder["no_progress_ticks"], LOOP_NO_PROGRESS_TICK_CAP)
         marker = second["runtime"]["stuck_marker"]
         self.assertEqual(marker["reason"], "no_progress_cap")
@@ -259,9 +256,7 @@ class StrictSecurityPostureStopLadderTests(unittest.TestCase):
                 first = tick_loop_runtime(paths, cycle["loop_id"])
 
         ladder = first["runtime"]["stop_ladder"]
-        self.assertEqual(ladder["stop_reason"], "no_progress_cap")
-        self.assertEqual(ladder["no_progress_cap"], 1)
-        self.assertEqual(ladder["no_progress_ticks"], 1)
+        assert_fields(self, ladder, stop_reason="no_progress_cap", no_progress_cap=1, no_progress_ticks=1)
 
     def test_default_posture_still_needs_two_stalled_ticks(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -299,9 +294,7 @@ class StopLadderNegativeTests(unittest.TestCase):
 
         ladder = ticked["runtime"]["stop_ladder"]
         self.assertFalse(ladder["stop"])
-        self.assertEqual(ladder["stop_reason"], "none")
-        self.assertEqual(ladder["stop_rung"], 0)
-        self.assertEqual(ladder["next_action"], "")
+        assert_fields(self, ladder, stop_reason="none", stop_rung=0, next_action="")
         self.assertEqual([rung["state"] for rung in ladder["rungs"]], ["clear", "clear", "not_applicable", "clear"])
         self.assertEqual(ticked["runtime"]["heartbeat_count"], 1)
         self.assertEqual(len(ticked["runtime"]["queue"]), 1)
@@ -473,8 +466,7 @@ class StopLadderRunOnceTests(unittest.TestCase):
 
             result = run_loop_once_result(paths, cycle["loop_id"])["run_once"]
 
-        self.assertEqual(result["outcome"], "stopped_by_ladder")
-        self.assertEqual(result["stop_reason"], "rate_limit_signal")
+        assert_fields(self, result, outcome="stopped_by_ladder", stop_reason="rate_limit_signal")
         self.assertFalse(result["advanced"])
         self.assertEqual(result["created_queue_count"], 0)
 
@@ -485,8 +477,7 @@ class StopLadderRunOnceTests(unittest.TestCase):
 
             result = run_loop_once_result(paths, cycle["loop_id"])["run_once"]
 
-        self.assertEqual(result["outcome"], "created_tick")
-        self.assertEqual(result["stop_reason"], "none")
+        assert_fields(self, result, outcome="created_tick", stop_reason="none")
         self.assertTrue(result["advanced"])
 
 

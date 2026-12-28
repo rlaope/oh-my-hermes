@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 from domain_store_snapshot_support import (
@@ -86,8 +88,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
         )
 
     def test_windows_path_creates_opens_and_reenters_with_msvcrt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
@@ -111,8 +112,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             )
 
     def test_windows_nul_lock_is_neutral_to_store_snapshots(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
@@ -140,8 +140,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             self.assertEqual(list(domain_root.rglob(".*.tmp")), [])
 
     def test_windows_two_contenders_timeout_then_release_and_reacquire(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
@@ -173,8 +172,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
                     self.assertTrue(reacquired["locked"])
 
     def test_windows_path_refuses_lock_symlink_without_mutating_target(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
@@ -201,8 +199,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             self.assertEqual(fake.calls, [])
 
     def test_windows_path_refuses_domain_root_identity_replacement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
@@ -248,8 +245,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             self.assertFalse(lock_path.exists())
 
     def test_windows_path_refuses_lock_identity_replacement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
@@ -292,8 +288,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
         return SimpleNamespace(st_dev=3, st_ino=inode, st_mode=mode)
 
     def test_fallback_creates_a_missing_managed_json_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             with (
@@ -314,8 +309,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
             )
 
     def test_fallback_atomically_replaces_an_existing_regular_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             directory = paths.memory_dir / "domain-intelligence" / "operations"
             directory.mkdir(parents=True)
@@ -339,8 +333,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
             )
 
     def test_fallback_refuses_a_managed_target_symlink(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             linked = self._metadata(mode=stat.S_IFLNK | 0o777)
 
@@ -362,8 +355,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
             open_file.assert_not_called()
 
     def test_fallback_refuses_a_nonregular_managed_target(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             target = paths.memory_dir / "domain-intelligence" / "operations" / "portable.json"
             target.mkdir(parents=True)
@@ -428,8 +420,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                 self.assertEqual(list(directory.glob(".*.tmp")), [])
 
     def test_fallback_refuses_a_target_replaced_while_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             directory = paths.memory_dir / "domain-intelligence" / "operations"
             directory.mkdir(parents=True)
@@ -519,8 +510,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
         return SimpleNamespace(st_dev=3, st_ino=inode, st_mode=mode)
 
     def test_public_lock_fallback_creates_and_reenters_a_private_lock(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
             with (
@@ -539,8 +529,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self._assert_private_lock_mode(lock_path)
 
     def test_public_lock_fallback_opens_an_existing_regular_lock(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             lock_path = paths.memory_dir / "domain-intelligence" / ".store.lock"
             lock_path.parent.mkdir(parents=True)
@@ -558,8 +547,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self._assert_private_lock_mode(lock_path)
 
     def test_public_lock_fallback_refuses_a_lock_symlink(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             lock_path = paths.memory_dir / "domain-intelligence" / ".store.lock"
             lock_path.parent.mkdir(parents=True)
@@ -579,8 +567,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self.assertEqual(victim.read_text(encoding="utf-8"), "unchanged")
 
     def test_public_lock_fallback_refuses_domain_root_replacement_while_opening(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
@@ -617,8 +604,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self.assertFalse((displaced / ".store.lock").exists())
 
     def test_public_lock_fallback_refuses_a_lock_replaced_while_opening(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             lock_path = paths.memory_dir / "domain-intelligence" / ".store.lock"
             lock_path.parent.mkdir(parents=True)
@@ -708,8 +694,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
 @requires_domain_intelligence_store
 class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
     def test_domain_root_creation_stays_on_opened_parent_after_swap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             paths.memory_dir.mkdir(mode=0o700, parents=True)
             outside = root / "outside-root-parent"
@@ -738,8 +723,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             )
 
     def test_lock_stays_on_opened_domain_root_after_parent_swap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(mode=0o700, parents=True)
@@ -839,17 +823,14 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 self.assertEqual(outside.stat().st_mode & 0o777, before_mode)
 
     def test_bounded_read_stays_on_opened_parent_after_swap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             directory = store.candidates_dir(paths)
             target = directory / "candidate-read.json"
-            target.write_text(json.dumps({"source": "managed"}), encoding="utf-8")
+            write_json_fixture(target, {"source": "managed"})
             outside = root / "outside-read-parent"
             outside.mkdir(mode=0o755)
-            (outside / target.name).write_text(
-                json.dumps({"source": "outside"}), encoding="utf-8"
-            )
+            write_json_fixture(outside / target.name, {"source": "outside"})
             real_open = store_writer.os.open
             swapped = False
 
@@ -914,13 +895,8 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 paths = resolve_paths(root / ".omh", root / ".hermes")
                 directory = directory_fn(paths)
                 artifact = {identity_field: artifact_id}
-                (directory / f"{artifact_id}.json").write_text(
-                    json.dumps(artifact), encoding="utf-8"
-                )
-                (directory / "alias.json").write_text(
-                    json.dumps({**artifact, "messages": []}),
-                    encoding="utf-8",
-                )
+                write_json_fixture(directory / f"{artifact_id}.json", artifact)
+                write_json_fixture(directory / "alias.json", {**artifact, "messages": []})
 
                 if name == "review":
                     value, error = reader(paths, artifact_id)
@@ -931,8 +907,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                         reader(paths, artifact_id)
 
     def test_authoritative_reads_ignore_unrelated_malformed_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate_id = "dicand_unique"
             profile_id = "dprof_unique"
@@ -943,10 +918,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 (store.reviews_dir(paths), "review_id", review_id),
             )
             for directory, identity_field, artifact_id in cases:
-                (directory / f"{artifact_id}.json").write_text(
-                    json.dumps({identity_field: artifact_id}),
-                    encoding="utf-8",
-                )
+                write_json_fixture(directory / f"{artifact_id}.json", {identity_field: artifact_id})
                 (directory / "unrelated-broken.json").write_text("{", encoding="utf-8")
 
             self.assertEqual(
@@ -961,8 +933,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             self.assertEqual(review["review_id"], review_id)
 
     def test_pairing_readers_close_candidate_and_review_alias_bypass(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidate_id = "dicand_pairing"
             review_id = "direview_pairing"
@@ -972,12 +943,8 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 (store.reviews_dir(paths), "review_id", review_id),
             ):
                 artifact = {identity_field: artifact_id}
-                (directory / f"{artifact_id}.json").write_text(
-                    json.dumps(artifact), encoding="utf-8"
-                )
-                (directory / "alias.json").write_text(
-                    json.dumps(artifact), encoding="utf-8"
-                )
+                write_json_fixture(directory / f"{artifact_id}.json", artifact)
+                write_json_fixture(directory / "alias.json", artifact)
             store.write_profile(paths, profile_id, {"profile_id": profile_id})
             candidate_diagnostics: list[dict[str, str]] = []
             review_diagnostics: list[dict[str, str]] = []
@@ -996,8 +963,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
     def test_candidates_directory_symlink_escape_is_rejected_without_external_mutation(
         self,
     ) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             outside = root / "outside-candidates"
             outside.mkdir(mode=0o755)
@@ -1031,9 +997,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             candidate_id = "dicand_linked"
             candidate_dir = store.candidates_dir(paths)
             victim = root / "victim.json"
-            victim.write_text(
-                json.dumps({"candidate_id": candidate_id}), encoding="utf-8"
-            )
+            write_json_fixture(victim, {"candidate_id": candidate_id})
             (candidate_dir / f"{candidate_id}.json").symlink_to(victim)
             before = victim.read_bytes()
 
@@ -1043,8 +1007,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             self.assertEqual(victim.read_bytes(), before)
 
     def test_lock_symlink_does_not_chmod_or_mutate_victim(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
@@ -1063,8 +1026,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             )
 
     def test_safe_domain_lock_api_creates_private_regular_lock(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             with store.domain_store_lock(paths) as state:
                 self.assertTrue(state["locked"])
@@ -1087,9 +1049,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
                 directory = directory_fn(paths)
-                (directory / "expected.json").write_text(
-                    json.dumps({identity_field: "other"}), encoding="utf-8"
-                )
+                write_json_fixture(directory / "expected.json", {identity_field: "other"})
                 diagnostics: list[dict[str, str]] = []
                 self.assertEqual(reader(paths, diagnostics), [])
                 self.assertEqual(diagnostics[0]["reason"], "artifact_identity_mismatch")
@@ -1098,12 +1058,8 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
                 directory = directory_fn(paths)
-                (directory / "duplicate.json").write_text(
-                    json.dumps({identity_field: "duplicate"}), encoding="utf-8"
-                )
-                (directory / "alias.json").write_text(
-                    json.dumps({identity_field: "duplicate"}), encoding="utf-8"
-                )
+                write_json_fixture(directory / "duplicate.json", {identity_field: "duplicate"})
+                write_json_fixture(directory / "alias.json", {identity_field: "duplicate"})
                 diagnostics = []
                 self.assertEqual(reader(paths, diagnostics), [])
                 self.assertEqual(
@@ -1129,9 +1085,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 "candidate_id": "oversized",
                 "padding": "x" * store.MAX_DOMAIN_ARTIFACT_BYTES,
             }
-            (directory / "oversized.json").write_text(
-                json.dumps(oversized), encoding="utf-8"
-            )
+            write_json_fixture(directory / "oversized.json", oversized)
             diagnostics: list[dict[str, str]] = []
             self.assertEqual(store.read_candidates(paths, diagnostics), [])
             self.assertEqual(diagnostics[0]["reason"], "artifact_too_large")
@@ -1156,7 +1110,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 "candidate_id": "nodes",
                 "nodes": [0] * store.MAX_DOMAIN_JSON_NODES,
             }
-            (directory / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+            write_json_fixture(directory / "nodes.json", nodes)
             diagnostics = []
             self.assertEqual(store.read_candidates(paths, diagnostics), [])
             self.assertEqual(diagnostics[0]["reason"], "artifact_json_nodes_exceeded")
@@ -1167,9 +1121,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             directory = store.candidates_dir(paths)
             for index in range(store.MAX_DOMAIN_CANDIDATE_FILES):
                 artifact_id = f"candidate-{index}"
-                (directory / f"{artifact_id}.json").write_text(
-                    json.dumps({"candidate_id": artifact_id}), encoding="utf-8"
-                )
+                write_json_fixture(directory / f"{artifact_id}.json", {"candidate_id": artifact_id})
             (directory / "external-extra.json").write_text("{}", encoding="utf-8")
             diagnostics = []
             records = store.read_candidates(paths, diagnostics)
@@ -1191,16 +1143,12 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
         self.assertGreaterEqual(
             store.MAX_DOMAIN_ARTIFACT_FILES, store.MAX_DOMAIN_CANDIDATE_FILES * 4
         )
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             directory = store.candidates_dir(paths)
             for index in range(store.MAX_DOMAIN_CANDIDATE_FILES):
                 artifact_id = f"candidate-{index}"
-                (directory / f"{artifact_id}.json").write_text(
-                    json.dumps({"candidate_id": artifact_id}),
-                    encoding="utf-8",
-                )
+                write_json_fixture(directory / f"{artifact_id}.json", {"candidate_id": artifact_id})
             diagnostics: list[dict[str, str]] = []
             self.assertEqual(
                 len(store.read_candidates(paths, diagnostics)),
@@ -1320,18 +1268,10 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             profile_id = "dprof_history"
             for revision in (1, 2):
                 artifact = {"profile_id": profile_id, "revision": revision}
-                (directory / f"{profile_id}_r{revision}.json").write_text(
-                    json.dumps(artifact), encoding="utf-8"
-                )
-            (directory / "alias_r3.json").write_text(
-                json.dumps({"profile_id": profile_id, "revision": 3}),
-                encoding="utf-8",
-            )
+                write_json_fixture(directory / f"{profile_id}_r{revision}.json", artifact)
+            write_json_fixture(directory / "alias_r3.json", {"profile_id": profile_id, "revision": 3})
             victim = root / "history-victim.json"
-            victim.write_text(
-                json.dumps({"profile_id": "dprof_victim", "revision": 4}),
-                encoding="utf-8",
-            )
+            write_json_fixture(victim, {"profile_id": "dprof_victim", "revision": 4})
             (directory / "dprof_victim_r4.json").symlink_to(victim)
             before = victim.read_bytes()
             diagnostics: list[dict[str, str]] = []
@@ -1357,16 +1297,10 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             directory = store.history_dir(paths)
             profile_id = "dprof_duplicate_history"
             duplicate = {"profile_id": profile_id, "revision": 1}
-            (directory / f"{profile_id}_r1.json").write_text(
-                json.dumps(duplicate), encoding="utf-8"
-            )
-            (directory / "alias_r1.json").write_text(
-                json.dumps(duplicate), encoding="utf-8"
-            )
+            write_json_fixture(directory / f"{profile_id}_r1.json", duplicate)
+            write_json_fixture(directory / "alias_r1.json", duplicate)
             revision_two = {"profile_id": profile_id, "revision": 2}
-            (directory / f"{profile_id}_r2.json").write_text(
-                json.dumps(revision_two), encoding="utf-8"
-            )
+            write_json_fixture(directory / f"{profile_id}_r2.json", revision_two)
             diagnostics = []
 
             records = store.read_history_profiles(paths, diagnostics)

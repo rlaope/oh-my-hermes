@@ -17,6 +17,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _tui_lines import line_text
 
@@ -286,8 +287,7 @@ class KanbanLaneTests(unittest.TestCase):
             (result["running"], result["blocked"], result["completed"], result["queued"], result["active"]),
             (2, 1, 2, 3, 3),
         )
-        self.assertEqual(result["dispatcher_presence"], "observed")
-        self.assertEqual(result["scope"], "global")
+        assert_fields(self, result, dispatcher_presence="observed", scope="global")
         self.assertTrue(all(row["scope"] == "global" for row in result["rows"]))
         # Every key a native delegate row carries is present, so the widget's
         # row layout reads one shape for both lanes.
@@ -340,8 +340,7 @@ class KanbanLaneTests(unittest.TestCase):
         build_board(self.db, [task(f"t_{index:08d}", "ready", created_at=NOW - 1000 + index) for index in range(10)])
         result = self.lanes(limit=ACTIVITY_ROW_LIMIT)
         self.assertEqual(len(result["rows"]), ACTIVITY_ROW_LIMIT)
-        self.assertEqual(result["hidden"], 2)
-        self.assertEqual(result["queued"], 10)
+        assert_fields(self, result, hidden=2, queued=10)
         # The oldest queued rows are the ones next in line, so they stay.
         self.assertEqual(result["rows"][0]["task_id"], "00000000")
 
@@ -507,8 +506,7 @@ class KanbanWorkerUsageTests(unittest.TestCase):
         ])
         row = self.row()
         self.assertIsNone(row["tokens"])
-        self.assertNotIn("usage_match", row)
-        self.assertNotIn("turn_count", row)
+        assert_excludes(self, row, "usage_match", "turn_count")
         # The stamp is exact, so it still identifies one of them.
         self.db.unlink()
         self.board(runs=[run("t_run00001", metadata=json.dumps({"worker_session_id": "sess-a"}))])
@@ -605,8 +603,7 @@ class KanbanWorkerUsageTests(unittest.TestCase):
                 row = self.row()
                 self.assertIsNone(row["tokens"])
                 self.assertEqual((row["model"], row["effort"]), ("", ""))
-                self.assertNotIn("usage_match", row)
-                self.assertNotIn("cost_usd", row)
+                assert_excludes(self, row, "usage_match", "cost_usd")
 
     def test_a_board_without_task_runs_still_projects_and_still_matches(self) -> None:
         # An older board has no run table; the task's own claim time dates the
@@ -720,8 +717,7 @@ class KanbanHudMergeTests(unittest.TestCase):
         self.assertEqual(agents["rows"][0]["task_id"], "running1")
         self.assertEqual(agents["hidden_rows"], 2)
         self.assertEqual((agents["active"], agents["running"], agents["blocked"], agents["completed"]), (1, 1, 0, 0))
-        self.assertEqual(agents["scope"], "global")
-        self.assertEqual(agents["status"], "observed")
+        assert_fields(self, agents, scope="global", status="observed")
         self.assertEqual(payload["kanban"], {
             "board": "default", "dispatcher_presence": "observed", "rows_total": 10,
             "queued": 9, "running": 1, "blocked": 0, "done": 0,
@@ -768,9 +764,7 @@ class KanbanHudMergeTests(unittest.TestCase):
         self.assertEqual(len(lines), 4)
         self.assertIn("category:architect(claude-fable-5-1:xhigh)", lines[0])
         running = next(line for line in lines if "Ship the board lane" in line)
-        self.assertIn("kanban/mbot(gpt-5.6-sol:high)", running)
-        self.assertIn("running · 4m 40s", running)
-        self.assertIn("13.3k tokens", running)
+        assert_contains(self, running, "kanban/mbot(gpt-5.6-sol:high)", "running · 4m 40s", "13.3k tokens")
         wide_board = next(line for line in wide if "Ship the board lane" in line)
         wide_native = next(line for line in wide if "Review the router change" in line)
         self.assertIn("turn 9 (14 tools)", wide_board)
@@ -916,8 +910,7 @@ class VerificationReceiptProjection(unittest.TestCase):
             with self.subTest(fixture=fixture):
                 self._seed_task(event_payload=fixture)
                 row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
-                self.assertEqual(row["verification_status"], "failed")
-                self.assertEqual(row["verified_commit_sha"], "")
+                assert_fields(self, row, verification_status="failed", verified_commit_sha="")
 
     def test_stale_run_id_and_invalid_verified_at_project_unverified(self) -> None:
         for fixture in (
@@ -928,14 +921,12 @@ class VerificationReceiptProjection(unittest.TestCase):
             with self.subTest(fixture=fixture):
                 self._seed_task(event_payload=fixture)
                 row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
-                self.assertEqual(row["verification_status"], "unverified")
-                self.assertEqual(row["verified_commit_sha"], "")
+                assert_fields(self, row, verification_status="unverified", verified_commit_sha="")
 
     def test_spoofed_metadata_only_projects_none(self) -> None:
         self._seed_task(event_payload=None, run_metadata={"verification_receipt": self._receipt()})
         row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
-        self.assertEqual(row["verification_status"], "none")
-        self.assertEqual(row["verified_commit_sha"], "")
+        assert_fields(self, row, verification_status="none", verified_commit_sha="")
 
     def test_stale_commit_sha_against_run_head_sha_projects_unverified(self) -> None:
         stale_sha = "1111111111111111111111111111111111111111"
@@ -944,8 +935,7 @@ class VerificationReceiptProjection(unittest.TestCase):
             run_metadata={"head_sha": self._COMMIT_SHA},
         )
         row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
-        self.assertEqual(row["verification_status"], "unverified")
-        self.assertEqual(row["verified_commit_sha"], "")
+        assert_fields(self, row, verification_status="unverified", verified_commit_sha="")
 
     def test_deep_lifecycle_files_are_treated_as_unavailable(self) -> None:
         from omh.plugin_bundle.omh import kanban_receipt_store as store
@@ -967,8 +957,7 @@ class VerificationReceiptProjection(unittest.TestCase):
             with self.subTest(fixture=fixture):
                 self._seed_task(event_payload=fixture)
                 row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
-                self.assertEqual(row["verification_status"], "unverified")
-                self.assertEqual(row["verified_commit_sha"], "")
+                assert_fields(self, row, verification_status="unverified", verified_commit_sha="")
 
     def test_manual_review_approval_prefers_latest_head_sha_over_review_requested_head_sha(self) -> None:
         v1_sha = "1111111111111111111111111111111111111111"
@@ -1023,8 +1012,7 @@ class VerificationReceiptProjection(unittest.TestCase):
         finally:
             connection.close()
         stale_row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
-        self.assertEqual(stale_row["verification_status"], "unverified")
-        self.assertEqual(stale_row["verified_commit_sha"], "")
+        assert_fields(self, stale_row, verification_status="unverified", verified_commit_sha="")
 
 
 if __name__ == "__main__":

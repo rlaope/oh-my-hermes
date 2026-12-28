@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_st
 from io import StringIO
 import os
 from pathlib import Path
+from subprocess import CompletedProcess
 import sys
 from unittest.mock import patch
 
@@ -21,6 +22,11 @@ def _redirect_stdin(stream):
         yield
     finally:
         sys.stdin = previous
+
+
+def cli_homes(omh_home: Path | str, hermes_home: Path | str) -> list[str]:
+    """Keep both explicit home overrides in their original order."""
+    return ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
 
 
 def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "", agent="answered") -> tuple[int, str, str]:
@@ -44,6 +50,25 @@ def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "", 
             else:
                 os.environ["OMH_OUTPUT"] = previous_output
     return status, stdout.getvalue(), stderr.getvalue()
+
+
+def cli_entry(argv: list[str], entry=main, **env: str) -> CompletedProcess[str]:
+    """Capture an entry point's real return or argparse exit with its streams."""
+    stdout, stderr = StringIO(), StringIO()
+    with (
+        patch.dict(os.environ, env),
+        patch.object(sys, "argv", ["omh", *argv]),
+        patch("omh.commands.common._json_pretty_requested", False),
+        redirect_stdout(stdout),
+        redirect_stderr(stderr),
+    ):
+        try:
+            code = entry()
+        except SystemExit as exc:
+            if not isinstance(exc.code, int):
+                raise
+            code = exc.code
+    return CompletedProcess(argv, code, stdout.getvalue(), stderr.getvalue())
 
 
 def turn_omh_on(base: list[str]) -> None:

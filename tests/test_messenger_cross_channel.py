@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_excludes, assert_fields
 import hashlib
 import json
 import unittest
@@ -69,15 +70,13 @@ class EnvelopeRenderingTests(unittest.TestCase):
 
     def test_envelope_profile_overrides_the_legacy_argument(self) -> None:
         rendering = _render(render_profile="limited_markdown", body="| A | B |\n|---|---|\n| x | y |")
-        self.assertEqual(rendering["render_profile"], "rich_markdown")
-        self.assertEqual(rendering["body_format"], "rich_markdown")
+        assert_fields(self, rendering, render_profile="rich_markdown", body_format="rich_markdown")
         self.assertIn("|---|---|", rendering["body_text"])
 
     def test_platform_identity_format_and_capabilities_are_exposed(self) -> None:
         envelope = _envelope()
         rendering = _render(platform_envelope=envelope)
-        self.assertEqual(rendering["platform_id"], "whatsapp")
-        self.assertEqual(rendering["format_family"], "whatsapp/plain_text")
+        assert_fields(self, rendering, platform_id="whatsapp", format_family="whatsapp/plain_text")
         self.assertEqual(rendering["capabilities"], envelope["capabilities"])
         self.assertIsNot(rendering["capabilities"], envelope["capabilities"])
 
@@ -167,13 +166,9 @@ class AdapterPayloadTests(unittest.TestCase):
                 "caption_support": False,
             },
         )
-        self.assertEqual(
-            payload["reply"],
-            {"thread_ref": "thread-opaque", "reply_support": True, "threads_support": True},
-        )
-        self.assertEqual(
-            payload["reactions"],
-            {"items": [], "native_support": True, "custom_support": False},
+        assert_fields(self, payload,
+            reply={"thread_ref": "thread-opaque", "reply_support": True, "threads_support": True},
+            reactions={"items": [], "native_support": True, "custom_support": False},
         )
         self.assertEqual(
             payload["actions"],
@@ -221,9 +216,7 @@ class AdapterPayloadTests(unittest.TestCase):
     def test_no_raw_identity_refs_escape_except_validated_thread_ref(self) -> None:
         serialized = json.dumps(_render()["adapter_payload"], sort_keys=True)
         self.assertIn("thread-opaque", serialized)
-        self.assertNotIn("conv-opaque", serialized)
-        self.assertNotIn("user-opaque", serialized)
-        self.assertNotIn("identity", serialized)
+        assert_excludes(self, serialized, "conv-opaque", "user-opaque", "identity")
 
     def test_json_safe_and_mutation_isolated_without_mutating_inputs(self) -> None:
         envelope = _envelope()

@@ -35,12 +35,13 @@ may spawn a real process or reach a real socket.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_project
 import json
 import subprocess
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from omh.local_store import atomic_write_json, read_json_object
 from omh.maintenance.update_check import (
@@ -168,8 +169,7 @@ class CursorUnreachableRecoveryTests(unittest.TestCase):
         # `cursor_unreachable`, open a coverage gap, record the observed
         # default branch, and pin the stored cursor -- never report the
         # rewrite as a routine "behind".
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(paths, runner=_runner(compare_status=404))
@@ -183,8 +183,7 @@ class CursorUnreachableRecoveryTests(unittest.TestCase):
             self.assertEqual(state.get("release_source_commit"), "a" * 40)
 
     def test_unreachable_cursor_records_refs_interval_and_sources(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             # Anchor a clean cutoff first so the gap's interval starts there.
@@ -210,8 +209,7 @@ class CursorUnreachableRecoveryTests(unittest.TestCase):
             self.assertFalse(cursor_advance_allowed(paths))
 
     def test_branch_recreation_has_a_distinct_replayable_outcome(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             evaluate_update_check(
@@ -234,8 +232,7 @@ class CursorUnreachableRecoveryTests(unittest.TestCase):
             self.assertNotEqual(result["ancestry"], "cursor_unreachable")
             self.assertNotEqual(result["ancestry"], "unknown")
             gap = result["gap"]
-            self.assertEqual(gap["status"], "open")
-            self.assertEqual(gap["reason"], "branch_recreated")
+            assert_fields(self, gap, status="open", reason="branch_recreated")
             self.assertEqual(gap["since"], _T0.isoformat(timespec="seconds"))
             self.assertEqual(gap["until"], later.isoformat(timespec="seconds"))
             cache = read_update_check_cache(paths)
@@ -247,20 +244,16 @@ class CursorUnreachableRecoveryTests(unittest.TestCase):
             state = read_json_object(paths.runtime_state_path) or {}
             self.assertEqual(state.get("release_source_commit"), "a" * 40)
             notice = format_notice_line(result)
-            self.assertIn("ancestry: branch_recreated", notice)
-            self.assertIn("coverage gap", notice)
-            self.assertIn("re-anchor", notice)
+            assert_contains(self, notice, "ancestry: branch_recreated", "coverage gap", "re-anchor")
 
 
 class FastForwardContractTests(unittest.TestCase):
     def test_fast_forward_classifies_and_keeps_incremental_behavior(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="auto")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(paths, now=_T0, runner=_runner())
-            self.assertEqual(result["ancestry"], "fast_forward")
-            self.assertEqual(result["outcome"], "behind")
+            assert_fields(self, result, ancestry="fast_forward", outcome="behind")
             self.assertTrue(result["should_auto_update"])
             cache = read_update_check_cache(paths)
             self.assertEqual(cache["schema_version"], "omh_update_check_cache/v2")
@@ -273,8 +266,7 @@ class FastForwardContractTests(unittest.TestCase):
             self.assertTrue(cursor_advance_allowed(paths))
 
     def test_rewound_head_is_not_reported_as_update_available(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="auto")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(
@@ -286,14 +278,12 @@ class FastForwardContractTests(unittest.TestCase):
             self.assertNotIn("OMH update available", format_notice_line(result))
 
     def test_diverged_history_classifies_rewritten_and_dedupes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             diverged = _runner(compare_payload={"status": "diverged", "ahead_by": 1, "behind_by": 1})
             first = evaluate_update_check(paths, now=_T0, runner=diverged)
-            self.assertEqual(first["ancestry"], "rewritten")
-            self.assertEqual(first["outcome"], "inconclusive")
+            assert_fields(self, first, ancestry="rewritten", outcome="inconclusive")
             self.assertEqual(first["gap"]["status"], "open")
             second = evaluate_update_check(paths, now=_T0 + timedelta(hours=1), force=True, runner=diverged)
             self.assertTrue(second["checked"])
@@ -309,8 +299,7 @@ class FastForwardContractTests(unittest.TestCase):
 
 class DefaultBranchChangedTests(unittest.TestCase):
     def test_default_branch_change_classifies_distinctly_and_pins_the_cursor(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="auto")
             _write_local_commit(paths, "a" * 40)
             # Prime the persisted default branch with a clean observation.
@@ -323,8 +312,7 @@ class DefaultBranchChangedTests(unittest.TestCase):
             self.assertNotEqual(result["outcome"], "up_to_date")
             self.assertFalse(result["should_auto_update"])
             gap = result["gap"]
-            self.assertEqual(gap["status"], "open")
-            self.assertEqual(gap["reason"], "default_branch_changed")
+            assert_fields(self, gap, status="open", reason="default_branch_changed")
             self.assertIn("main", gap["note"])
             self.assertIn("trunk", gap["note"])
             cache = read_update_check_cache(paths)
@@ -342,20 +330,17 @@ class DefaultBranchChangedTests(unittest.TestCase):
     def test_first_metadata_read_never_fires_a_spurious_default_branch_changed(self) -> None:
         # A v1 cache carries no default_branch; the first observation only
         # persists it -- no migration write, no spurious classification.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(paths, runner=_runner(head_sha="a" * 40))
-            self.assertEqual(result["ancestry"], "fast_forward")
-            self.assertEqual(result["outcome"], "up_to_date")
+            assert_fields(self, result, ancestry="fast_forward", outcome="up_to_date")
             self.assertEqual(read_update_check_cache(paths)["default_branch"], "main")
 
 
 class ShallowOrDelayedVisibilityTests(unittest.TestCase):
     def test_missing_head_sha_is_unknown_with_an_open_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(paths, runner=_runner(head_sha=None))
@@ -367,8 +352,7 @@ class ShallowOrDelayedVisibilityTests(unittest.TestCase):
             self.assertFalse(cursor_advance_allowed(paths))
 
     def test_regressing_head_time_is_unknown_with_an_open_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40, head_time="2026-01-05T00:00:00Z"))
@@ -387,8 +371,7 @@ class ShallowOrDelayedVisibilityTests(unittest.TestCase):
 
 class ProbeBudgetTests(unittest.TestCase):
     def test_metadata_read_shares_the_probe_subprocess_and_budget(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             calls: list = []
@@ -412,22 +395,18 @@ class ProbeBudgetTests(unittest.TestCase):
             self.assertEqual(timeout, 2.0)
 
     def test_off_mode_spawns_zero_processes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             result = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertEqual(result["outcome"], "skipped_off")
-            self.assertEqual(result["ancestry"], "unknown")
+            assert_fields(self, result, outcome="skipped_off", ancestry="unknown")
             self.assertEqual((result.get("gap") or {}).get("status"), "none")
 
     def test_starved_metadata_read_is_a_recorded_partial_not_a_crash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             result = evaluate_update_check(paths, runner=_runner(metadata_missing=True))
             # The head classification proceeds normally...
-            self.assertEqual(result["ancestry"], "fast_forward")
-            self.assertEqual(result["outcome"], "behind")
+            assert_fields(self, result, ancestry="fast_forward", outcome="behind")
             # ...the default branch stays unobserved (never a false
             # default_branch_changed), and the partial read is recorded.
             self.assertEqual(result["default_branch"], "")
@@ -438,8 +417,7 @@ class ProbeBudgetTests(unittest.TestCase):
             self.assertEqual(partial[0]["result"], "error")
 
     def test_compare_and_recovery_sources_never_fire_on_the_equal_sha_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             calls: list = []
@@ -452,8 +430,7 @@ class ProbeBudgetTests(unittest.TestCase):
 
 class AncestryProbeFailureTests(unittest.TestCase):
     def test_compare_failure_is_unknown_and_keeps_the_previous_outcome(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             first = evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
@@ -465,8 +442,7 @@ class AncestryProbeFailureTests(unittest.TestCase):
                 force=True,
                 runner=_runner(compare_raises=subprocess.TimeoutExpired(cmd=["curl"], timeout=1.5)),
             )
-            self.assertEqual(second["ancestry"], "unknown")
-            self.assertEqual(second["outcome"], "up_to_date")
+            assert_fields(self, second, ancestry="unknown", outcome="up_to_date")
             cache = read_update_check_cache(paths)
             self.assertEqual(cache["last_successful_cutoff"], cutoff)
             self.assertEqual((cache.get("gap") or {}).get("status"), "none")
@@ -500,8 +476,7 @@ class RecoveryWindowTests(unittest.TestCase):
         self.assertEqual(result["gap"]["status"], "open")
 
     def test_rewrite_enumerates_tags_and_releases(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
@@ -522,8 +497,7 @@ class RecoveryWindowTests(unittest.TestCase):
             self.assertEqual(_ledger_entries(cache, source="releases")[0]["result"], "ok")
 
     def test_partial_recovery_source_failure_keeps_the_gap_open(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self._open_rewrite_gap(paths, tags_status=500)
             cache = read_update_check_cache(paths)
             tags = _ledger_entries(cache, source="tags")
@@ -546,8 +520,7 @@ class RecoveryWindowTests(unittest.TestCase):
             self.assertIn("coverage gap", format_notice_line(converged))
 
     def test_release_recovery_failure_keeps_the_gap_open(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self._open_rewrite_gap(paths, tags_status=200, releases_status=500)
             cache = read_update_check_cache(paths)
             releases = _ledger_entries(cache, source="releases")
@@ -567,8 +540,7 @@ class RecoveryWindowTests(unittest.TestCase):
             self.assertFalse(cursor_advance_allowed(paths))
 
     def test_successful_recovery_closes_the_gap_and_advances_the_generation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self._open_rewrite_gap(paths, tags_status=500)
             _write_local_commit(paths, "b" * 40)
             recovered = evaluate_update_check(
@@ -591,8 +563,7 @@ class RecoveryWindowTests(unittest.TestCase):
 
 class GapAcceptanceTests(unittest.TestCase):
     def test_accept_gap_marks_policy_acceptance_and_unblocks_advancement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             evaluate_update_check(paths, runner=_runner(compare_status=404))
@@ -603,8 +574,7 @@ class GapAcceptanceTests(unittest.TestCase):
             self.assertEqual(len(_ledger_entries(cache, source="maintainer")), 1)
 
     def test_accept_gap_is_idempotent_without_an_open_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             cache = accept_update_check_gap(paths)
             self.assertEqual(cache, {})
             self.assertFalse(update_check_cache_path(paths).exists())
@@ -612,8 +582,7 @@ class GapAcceptanceTests(unittest.TestCase):
 
 class V1CacheMigrationTests(unittest.TestCase):
     def test_v1_cursor_only_cache_reads_and_rewrites_as_v2(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_update_check_policy(paths, mode="notify")
             _write_local_commit(paths, "a" * 40)
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -628,8 +597,7 @@ class V1CacheMigrationTests(unittest.TestCase):
                 },
             )
             result = evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
-            self.assertEqual(result["ancestry"], "fast_forward")
-            self.assertEqual(result["branch_generation"], 0)
+            assert_fields(self, result, ancestry="fast_forward", branch_generation=0)
             self.assertEqual(result["gap"]["status"], "none")
             cache = read_update_check_cache(paths)
             self.assertEqual(cache["schema_version"], UPDATE_CHECK_CACHE_SCHEMA_VERSION)
@@ -637,9 +605,7 @@ class V1CacheMigrationTests(unittest.TestCase):
             # Every v1 field survives the first v2 write (the fresh 200
             # probe refreshes the ETag exactly as the v1 probe always did).
             self.assertEqual(cache["remote_commit"], "a" * 40)
-            self.assertEqual(cache["remote_etag"], '"fake"')
-            self.assertEqual(cache["outcome"], "up_to_date")
-            self.assertEqual(cache["branch_generation"], 0)
+            assert_fields(self, cache, remote_etag='"fake"', outcome="up_to_date", branch_generation=0)
 
 
 class DemoRewriteRecoveryTests(unittest.TestCase):
@@ -653,8 +619,7 @@ class DemoRewriteRecoveryTests(unittest.TestCase):
         self.assertEqual(scenarios["fast_forward"]["ancestry"], "fast_forward")
         self.assertEqual(scenarios["fast_forward"]["outcome"], "behind")
         rewritten = scenarios["cursor_unreachable"]
-        self.assertEqual(rewritten["ancestry"], "cursor_unreachable")
-        self.assertEqual(rewritten["gap_status"], "open")
+        assert_fields(self, rewritten, ancestry="cursor_unreachable", gap_status="open")
         self.assertEqual(rewritten["refs"]["old"], "a" * 40)
         self.assertEqual(rewritten["refs"]["new"], "c" * 40)
         self.assertTrue(rewritten["uncertain_interval"]["since"])

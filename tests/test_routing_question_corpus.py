@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -195,14 +196,10 @@ class RoutingQuestionCorpusTests(unittest.TestCase):
         self.assertEqual(score["schema_version"], ROUTING_QUESTION_SCORE_SCHEMA_VERSION)
         self.assertEqual(routing_question_score_errors(score), [])
         arm = score["arms"][DETERMINISTIC_ARM]
-        self.assertEqual(arm["overroute"], 0)
-        self.assertEqual(arm["missed"], 0)
-        self.assertEqual(arm["malformed"], 0)
-        self.assertEqual(arm["wrong_workflow"], 0)
+        assert_fields(self, arm, overroute=0, missed=0, malformed=0, wrong_workflow=0)
         self.assertEqual(arm["answered"], len(self.corpus["items"]))
         self.assertEqual(arm["unanswered"], 0)
-        self.assertEqual(score["malformed"], [])
-        self.assertEqual(score["unmatched"], [])
+        assert_fields(self, score, malformed=[], unmatched=[])
         # And: the pin can fail. A projection that scored the router's clarify
         # answers as dispatches would report exactly this instead.
         hijacked = json.loads(json.dumps(self.corpus))
@@ -453,8 +450,7 @@ class RoutingQuestionCorpusTests(unittest.TestCase):
         self.assertIn("Producer verdict", format_routing_question_score(broken))
         # And: neither mutation moves an over-route or a miss, so the derived
         # counts alone would still have called this report clean.
-        self.assertEqual(arm["overroute"], 0)
-        self.assertEqual(arm["missed"], 0)
+        assert_fields(self, arm, overroute=0, missed=0)
 
     def test_a_corpus_without_the_producers_verdict_cannot_be_scored(self) -> None:
         stripped = json.loads(json.dumps(self.corpus))
@@ -520,12 +516,7 @@ class RoutingQuestionScoringTests(unittest.TestCase):
         ]
         score = score_routing_question_answers(self.corpus, answer_records_from_rows(rows))
         arm = score["arms"]["model"]
-        self.assertEqual(arm["answered"], 5)
-        self.assertEqual(arm["unanswered"], 0)
-        self.assertEqual(arm["overroute"], 1)
-        self.assertEqual(arm["missed"], 1)
-        self.assertEqual(arm["wrong_workflow"], 2)
-        self.assertEqual(arm["band_mismatch"], 0)
+        assert_fields(self, arm, answered=5, unanswered=0, overroute=1, missed=1, wrong_workflow=2, band_mismatch=0)
         self.assertEqual(arm["overroute_rate"]["denominator"], 3)
         self.assertEqual(arm["missed_rate"]["denominator"], 2)
         self.assertEqual(arm["workflow_accuracy"]["denominator"], 2)
@@ -538,9 +529,7 @@ class RoutingQuestionScoringTests(unittest.TestCase):
             _answer_row("int-dispatch", "model", "plan", {"plan": 0.6}),
         ]
         arm = score_routing_question_answers(self.corpus, answer_records_from_rows(rows))["arms"]["model"]
-        self.assertEqual(arm["band_mismatch"], 2)
-        self.assertEqual(arm["missed"], 0)
-        self.assertEqual(arm["wrong_workflow"], 0)
+        assert_fields(self, arm, band_mismatch=2, missed=0, wrong_workflow=0)
         self.assertEqual(arm["workflow_accuracy"]["numerator"], 2)
         self.assertEqual(arm["unanswered"], 3)
 
@@ -564,18 +553,16 @@ class RoutingQuestionScoringTests(unittest.TestCase):
         refs = {entry["ref"] for entry in score["malformed"]}
         self.assertEqual(refs, {f"row:{index}" for index in (2, 3, 4, 5, 6)})
         reasons = " ".join(entry["reason"] for entry in score["malformed"])
-        self.assertIn("schema_version is not", reasons)
-        self.assertIn("names no arm", reasons)
-        self.assertIn("route_choice answer", reasons)
-        self.assertIn("fit_answer_out_of_range:plan", reasons)
-        self.assertIn("duplicate answer for neg-1", reasons)
+        assert_contains(self, reasons,
+            "schema_version is not", "names no arm", "route_choice answer", "fit_answer_out_of_range:plan",
+            "duplicate answer for neg-1",
+        )
 
     def test_an_arm_that_answered_nothing_reports_no_percentage(self) -> None:
         broken = dict(_answer_row("neg-1", "silent", NO_WORKFLOW_OPTION, {}), schema_version="wrong/v1")
         score = score_routing_question_answers(self.corpus, answer_records_from_rows([broken]))
         arm = score["arms"]["unknown"]
-        self.assertEqual(arm["answered"], 0)
-        self.assertEqual(arm["unanswered"], 5)
+        assert_fields(self, arm, answered=0, unanswered=5)
         for field in ("overroute_rate", "missed_rate", "workflow_accuracy"):
             self.assertEqual(reported_rate_shape_errors(arm[field]), (), field)
             self.assertIsNone(arm[field]["percent"])
@@ -654,9 +641,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
             )
             score = score_routing_question_answers(self.corpus, read_answer_source(path))
         arm = score["arms"]["model"]
-        self.assertEqual(arm["answered"], 2)
-        self.assertEqual(arm["overroute"], 0)
-        self.assertEqual(arm["missed"], 0)
+        assert_fields(self, arm, answered=2, overroute=0, missed=0)
         self.assertEqual(score["arms"]["unknown"]["malformed"], 1)
         self.assertEqual(score["malformed"][0]["ref"], "answers.jsonl:3")
 
@@ -718,8 +703,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
             (directory / "three.json").write_text("{not json", encoding="utf-8")
             score = score_routing_question_answers(self.corpus, read_answer_source(directory))
         arm = score["arms"]["main_model"]
-        self.assertEqual(arm["answered"], 1)
-        self.assertEqual(arm["missed"], 0)
+        assert_fields(self, arm, answered=1, missed=0)
         self.assertEqual(arm["workflow_accuracy"]["numerator"], 1)
         self.assertEqual([entry["ref"] for entry in score["unmatched"]], ["two.json"])
         self.assertEqual([entry["ref"] for entry in score["malformed"]], ["three.json"])
@@ -762,10 +746,8 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
             (directory / "one.json").write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
             score = score_routing_question_answers(corpus, read_answer_source(directory))
         arm = score["arms"]["live_route"]
-        self.assertEqual(arm["answered"], 1)
-        self.assertEqual(arm["digest_mismatch"], 1)
-        self.assertEqual(score["unmatched"], [])
-        self.assertEqual(score["ambiguous"], [])
+        assert_fields(self, arm, answered=1, digest_mismatch=1)
+        assert_fields(self, score, unmatched=[], ambiguous=[])
         joined = score["matched"][0]
         self.assertEqual(joined["case_id"], item["case_id"])
         self.assertEqual(joined["joined_by"], "message_sha256")
@@ -878,8 +860,7 @@ class RoutingQuestionUntrustedInputTests(unittest.TestCase):
         hijack = _answer_row("neg-1", DETERMINISTIC_ARM, "plan", {"plan": 0.95})
         score = score_routing_question_answers(self.corpus, answer_records_from_rows([hijack]))
         arm = score["arms"][DETERMINISTIC_ARM]
-        self.assertEqual(arm["overroute"], 0)
-        self.assertEqual(arm["malformed"], 0)
+        assert_fields(self, arm, overroute=0, malformed=0)
         self.assertEqual(score["arms"]["unknown"]["malformed"], 1)
         self.assertIn("reserved", score["malformed"][0]["reason"])
         self.assertEqual(score["malformed"][0]["arm"], "unknown")
@@ -904,8 +885,7 @@ class RoutingQuestionUntrustedInputTests(unittest.TestCase):
         rendered = format_routing_question_score(score)
         lines = rendered.splitlines()
         for line in lines:
-            self.assertNotIn("\x1b", line)
-            self.assertNotIn("\r", line)
+            assert_excludes(self, line, "\x1b", "\r")
         # The forged text survives as inert characters inside the line it was
         # read on; what it must not do is become a line of its own, because a
         # line is what a reader of this report counts.

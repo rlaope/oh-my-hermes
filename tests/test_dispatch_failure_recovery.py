@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 
@@ -299,8 +300,7 @@ class RepairCardTests(unittest.TestCase):
         # repo has not verified a login command for.
         command = auth_repair_command("pi-family-runtime")
         self.assertIn("pi-family-runtime", command)
-        self.assertNotIn("codex login", command)
-        self.assertNotIn("claude", command)
+        assert_excludes(self, command, "codex login", "claude")
 
     def test_auth_card_names_reauth_then_redispatch(self) -> None:
         card = build_repair_card(owner="codex", failure_kind=FAILURE_KIND_AUTH_SHAPED, detail="d")
@@ -681,8 +681,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             )
             journal = build_fanout_run_journal(summary)
             plan = plan_fanout_resume(journal, order=["core"], depends_on={"core": []})
-            self.assertEqual(plan["selected_units"], [])
-            self.assertEqual(plan["held_units"], ["core"])
+            assert_fields(self, plan, selected_units=[], held_units=["core"])
 
     def test_retarget_redispatches_under_the_chosen_owner_with_provenance(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -895,8 +894,7 @@ class HermesRecoverySettlementTests(unittest.TestCase):
             child = _editing_child()
             attempt = self._attempt(paths, repo, sha, contract, child)
         prompt = child.calls[0]["prompt"]
-        self.assertIn("Work unit: Core work", prompt)
-        self.assertIn("Done means, and only means:", prompt)
+        assert_contains(self, prompt, "Work unit: Core work", "Done means, and only means:")
         for sentence in ("run one full verification pass", "Commit your work",
                          "The work is committed on the unit branch", "fanout_unit_result/v1"):
             with self.subTest(sentence=sentence):
@@ -1001,8 +999,7 @@ class HermesRecoverySettlementTests(unittest.TestCase):
             elsewhere, _ = self._branch(repo, "elsewhere")
 
         self.assertEqual(child.calls, [])
-        self.assertEqual(attempt["status"], "hermes_child_refused")
-        self.assertEqual(attempt["reason_code"], "worktree_not_committable")
+        assert_fields(self, attempt, status="hermes_child_refused", reason_code="worktree_not_committable")
         self.assertEqual(attempt["pre_existing_commit"]["status"], "failed")
         self.assertEqual(attempt["pre_existing_commit"]["step"], "branch")
         self.assertEqual((unit_branch, elsewhere), (sha, sha))
@@ -1020,8 +1017,7 @@ class HermesRecoverySettlementTests(unittest.TestCase):
             still_there = [name for name in (".env", "dist/bundle.js") if (worktree / name).exists()]
 
         self.assertEqual(child.calls, [])
-        self.assertEqual(attempt["status"], "hermes_child_refused")
-        self.assertEqual(attempt["reason_code"], "untracked_leftovers")
+        assert_fields(self, attempt, status="hermes_child_refused", reason_code="untracked_leftovers")
         # Named, never committed, never deleted, and the ignored build output is not listed.
         self.assertEqual(attempt["pre_existing_commit"],
                          {"status": "refused", "paths": [], "left_uncommitted": [".env", "dist/bundle.js"]})
@@ -1163,8 +1159,7 @@ class HermesRecoverySettlementTests(unittest.TestCase):
                                     run_verification=True)
             head, _changed = self._branch(repo)
 
-        self.assertNotIn("recovery_commit", attempt)
-        self.assertNotIn("verification_status", attempt)
+        assert_excludes(self, attempt, "recovery_commit", "verification_status")
         self.assertEqual(head, sha)
         self.assertEqual(
             (attempt["unit_state"], attempt["unit_state_reason"]), ("failed", "process_not_completed")

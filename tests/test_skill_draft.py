@@ -3,9 +3,9 @@ from __future__ import annotations
 import copy
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -85,8 +85,7 @@ class SkillDraftExplicitRequestTests(unittest.TestCase):
                 self.assertTrue(str(draft["provenance"]["learning_signal"]["matched"]).strip())  # type: ignore[index]
 
     def test_cli_refuses_passive_activity_and_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
             status, stdout, stderr = run_cli(base + _new_command("we deployed the release and it worked"))
@@ -275,8 +274,7 @@ class SkillDraftActivationTests(unittest.TestCase):
         self.assertTrue(check_skill_draft_generated_output(draft)["ok"])
         self.assertEqual(draft["lifecycle"]["state"], SKILL_DRAFT_INACTIVE_STATE)  # type: ignore[index]
         self.assertFalse(skill_draft_is_active(draft))
-        self.assertNotIn("activation", draft)
-        self.assertNotIn("proposal", draft)
+        assert_excludes(self, draft, "activation", "proposal")
 
     def test_passing_checks_plus_explicit_approval_activate_the_draft(self) -> None:
         draft = build_draft()
@@ -324,8 +322,7 @@ class SkillDraftActivationTests(unittest.TestCase):
         reverted = review_skill_draft(activated, decision="reject", reviewer_ref="maintainer", reviewed_at="t2")
 
         self.assertFalse(skill_draft_is_active(reverted))
-        self.assertNotIn("activation", reverted)
-        self.assertNotIn("proposal", reverted)
+        assert_excludes(self, reverted, "activation", "proposal")
 
     def test_review_needs_an_explicit_reviewer_and_a_known_decision(self) -> None:
         draft = build_draft()
@@ -348,8 +345,7 @@ class SkillDraftInactiveByConstructionTests(unittest.TestCase):
     """Guards: a draft is never written under skills/ and never reads as an installed capability."""
 
     def test_draft_storage_never_lands_under_skills(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(str(root / ".omh"), str(root / ".hermes"))
             draft = build_draft()
             assert draft is not None
@@ -370,8 +366,7 @@ class SkillDraftInactiveByConstructionTests(unittest.TestCase):
             self.assertEqual(sorted(item.name for item in paths.learning_dir.iterdir()), ["skill-drafts"])
 
     def test_write_refuses_a_path_inside_a_skills_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(str(root / ".omh" / "skills"), str(root / ".hermes"))
             draft = build_draft()
             assert draft is not None
@@ -395,8 +390,7 @@ class SkillDraftInactiveByConstructionTests(unittest.TestCase):
         for record in (draft, activated):
             with self.subTest(state=record["lifecycle"]["state"]):
                 self.assertNotIn("name", record)
-                self.assertEqual(record["record_type"], "skill_draft")
-                self.assertEqual(record["status"], "prepared_not_observed")
+                assert_fields(self, record, record_type="skill_draft", status="prepared_not_observed")
                 self.assertFalse(record["lifecycle"]["installed"])
                 self.assertFalse(record["lifecycle"]["catalog_registered"])
                 self.assertEqual(record["lifecycle"]["generated_skill_path"], "")
@@ -442,8 +436,7 @@ class SkillDraftInactiveByConstructionTests(unittest.TestCase):
 
 class SkillDraftCliTests(unittest.TestCase):
     def test_cli_drafts_reviews_and_activates_one_workflow(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             paths = resolve_paths(str(root / ".omh"), str(root / ".hermes"))
 
@@ -483,8 +476,7 @@ class SkillDraftCliTests(unittest.TestCase):
             self.assertEqual(stored["provenance"]["review"]["reviewer_ref"], "maintainer")
 
     def test_cli_dry_run_records_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
             status, stdout, stderr = run_cli(base + _new_command(EXPLICIT_TEACH_REQUEST) + ["--dry-run"])
@@ -494,8 +486,7 @@ class SkillDraftCliTests(unittest.TestCase):
             self.assertEqual(list_skill_drafts(resolve_paths(str(root / ".omh"), str(root / ".hermes"))), [])
 
     def test_cli_rejects_a_malformed_declared_input(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             command = _new_command(EXPLICIT_TEACH_REQUEST)
             command[command.index("--input") + 1] = "release_tag"

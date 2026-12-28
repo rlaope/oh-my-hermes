@@ -11,6 +11,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture, write_sorted_json_fixture
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix, requires_posix_permissions
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -65,8 +68,8 @@ def _write_v2_record_with_matching_review(paths, record_path, record) -> None:
         review = paths.memory_dir / "reviews" / f"{admission['review_id']}.json"
         review_payload = json.loads(review.read_text(encoding="utf-8"))
         review_payload["payload_digest"] = digest
-        review.write_text(json.dumps(review_payload), encoding="utf-8")
-    record_path.write_text(json.dumps(record), encoding="utf-8")
+        write_json_fixture(review, review_payload)
+    write_json_fixture(record_path, record)
 
 
 class MemoryContractTests(unittest.TestCase):
@@ -83,8 +86,7 @@ class MemoryContractTests(unittest.TestCase):
 
             candidate = captured["candidate"]
             candidate_id = candidate["candidate_id"]
-            self.assertEqual(candidate["schema_version"], "project_memory_candidate/v1")
-            self.assertEqual(candidate["status"], "pending_review")
+            assert_fields(self, candidate, schema_version="project_memory_candidate/v1", status="pending_review")
             self.assertTrue((paths.memory_dir / "candidates" / f"{candidate_id}.json").exists())
             self.assertFalse((paths.memory_dir / "records").exists())
 
@@ -100,8 +102,7 @@ class MemoryContractTests(unittest.TestCase):
             self.assertTrue((paths.memory_dir / "records" / f"{record['record_id']}.json").exists())
 
             recall = build_project_memory_recall_pack(paths, "release tests", executor_target="codex")
-            self.assertEqual(recall["schema_version"], "project_memory_recall_pack/v1")
-            self.assertEqual(recall["record_count"], 1)
+            assert_fields(self, recall, schema_version="project_memory_recall_pack/v1", record_count=1)
             self.assertEqual(recall["included_records"][0]["record_id"], record["record_id"])
             self.assertIn("prepared context", recall["claim_boundary"])
 
@@ -191,8 +192,7 @@ class MemoryContractTests(unittest.TestCase):
 
             self.assertEqual(candidate["safety"]["status"], "needs_review")
             self.assertFalse(captured["auto_approved"])
-            self.assertEqual(candidate["summary"], "[redacted]")
-            self.assertEqual(candidate["tags"], ["[redacted]"])
+            assert_fields(self, candidate, summary="[redacted]", tags=["[redacted]"])
             self.assertNotIn(opaque_summary, json.dumps(captured, sort_keys=True))
             self.assertNotIn(opaque_tag.lower(), json.dumps(captured, sort_keys=True).lower())
             self.assertNotIn(opaque_summary, json.dumps(review, sort_keys=True))
@@ -296,7 +296,7 @@ class MemoryContractTests(unittest.TestCase):
             record["record_id"] = credential
             records_dir = paths.memory_dir / "records"
             credential_path = records_dir / f"{credential}.json"
-            credential_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(credential_path, record)
             corrupt_path = records_dir / f"{credential}-corrupt.json"
             corrupt_path.write_text("{", encoding="utf-8")
 
@@ -308,10 +308,7 @@ class MemoryContractTests(unittest.TestCase):
             compact = retired_at.replace("-", "").replace(":", "")
             archive_dir = paths.memory_dir / "archive"
             archive_dir.mkdir(parents=True, exist_ok=True)
-            (archive_dir / f"{credential}.{compact}.json").write_text(
-                json.dumps(record, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
+            write_sorted_json_fixture(archive_dir / f"{credential}.{compact}.json", record)
 
             applied = apply_memory_retirement(paths, now=expires_at + timedelta(days=1))
             journal = archive_dir / "retirements.jsonl"
@@ -332,7 +329,7 @@ class MemoryContractTests(unittest.TestCase):
             record_path = paths.memory_dir / "records" / f"{record_id}.json"
             record = json.loads(record_path.read_text(encoding="utf-8"))
             record["source"] = credential
-            record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(record_path, record)
             legacy_bytes = record_path.read_bytes()
 
             recall = build_project_memory_recall_pack(paths, "legacy source metadata")
@@ -456,7 +453,7 @@ class MemoryContractTests(unittest.TestCase):
             }
             candidate["safety"]["detail"] = credential
             candidate[credential] = credential
-            candidate_path.write_text(json.dumps(candidate, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(candidate_path, candidate)
 
             review = build_project_memory_review(paths, candidate_id=candidate_id)
             rejected = reject_project_memory_candidate(paths, candidate_id, reason=credential)
@@ -473,7 +470,7 @@ class MemoryContractTests(unittest.TestCase):
             candidate_path = paths.memory_dir / "candidates" / f"{candidate_id}.json"
             candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
             candidate["time_sensitivity"] = {"reason": credential}
-            candidate_path.write_text(json.dumps(candidate, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(candidate_path, candidate)
 
             with self.assertRaises(ValueError) as caught:
                 approve_project_memory_candidate(paths, candidate_id)
@@ -488,7 +485,7 @@ class MemoryContractTests(unittest.TestCase):
             candidate = dict(captured["candidate"])
             candidate["candidate_id"] = credential
             unsafe_path = paths.memory_dir / "candidates" / f"{credential}.json"
-            unsafe_path.write_text(json.dumps(candidate, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(unsafe_path, candidate)
 
             with self.assertRaises(ValueError) as caught:
                 reject_project_memory_candidate(paths, credential)
@@ -507,7 +504,7 @@ class MemoryContractTests(unittest.TestCase):
             record["scope"]["ref"] = credential
             record["approved_at"] = credential
             record["ttl"]["expires_at"] = credential
-            record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(record_path, record)
             legacy_bytes = record_path.read_bytes()
 
             recall = build_project_memory_recall_pack(paths, "scope replay fixture")
@@ -526,7 +523,7 @@ class MemoryContractTests(unittest.TestCase):
             record = json.loads(record_path.read_text(encoding="utf-8"))
             record["record_id"] = credential
             record["attention"] = {"tier": "archive"}
-            record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(record_path, record)
 
             recall = build_project_memory_recall_pack(paths, "archived identity fixture")
 
@@ -548,30 +545,22 @@ class MemoryContractTests(unittest.TestCase):
             record["scope"]["ref"] = credential
             record["derived_from"] = [credential]
             record["perspective"] = {"observer": "hermes", "observed": credential}
-            record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(record_path, record)
             scope_path = paths.memory_dir / "scopes" / "project.json"
             scope_path.parent.mkdir(parents=True, exist_ok=True)
-            scope_path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": memory_governance.MEMORY_SCOPE_SCHEMA_VERSION,
-                        "scope": {"kind": "project", "ref": credential},
-                        "items": {
-                            "safe-item": {
-                                "item_id": "safe-item",
-                                "revision": 1,
-                                "key": "safe_item",
-                                "summary": "Safe legacy scope item",
-                                "value": "safe value",
-                            }
-                        },
-                    },
-                    indent=2,
-                    sort_keys=True,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+            write_sorted_json_fixture(scope_path, {
+                "schema_version": memory_governance.MEMORY_SCOPE_SCHEMA_VERSION,
+                "scope": {"kind": "project", "ref": credential},
+                "items": {
+                    "safe-item": {
+                        "item_id": "safe-item",
+                        "revision": 1,
+                        "key": "safe_item",
+                        "summary": "Safe legacy scope item",
+                        "value": "safe value",
+                    }
+                },
+            })
 
             lineage = memory_workflow.build_memory_lineage(paths, record_id)
             perspectives = memory_workflow.build_memory_perspectives(paths)
@@ -718,7 +707,7 @@ class MemoryContractTests(unittest.TestCase):
             candidate_path = paths.memory_dir / "candidates" / f"{candidate['candidate_id']}.json"
             legacy = json.loads(candidate_path.read_text(encoding="utf-8"))
             legacy["status"] = credential
-            candidate_path.write_text(json.dumps(legacy, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            write_sorted_json_fixture(candidate_path, legacy)
 
             status = build_project_memory_status(paths)
 
@@ -856,22 +845,22 @@ class MemoryContractTests(unittest.TestCase):
 
             (records_dir / "mem_corrupt.json").write_text("{", encoding="utf-8")
             (records_dir / "mem_link.json").symlink_to("/etc/hosts")
-            (records_dir / "mem_other.json").write_text(json.dumps({"schema_version": "other/v1"}), encoding="utf-8")
+            write_json_fixture(records_dir / "mem_other.json", {"schema_version": "other/v1"})
             rejected = dict(by_ttl[5])
             rejected["record_id"] = "mem_rejfix"
             rejected["review_status"] = "rejected"
-            (records_dir / "mem_rejfix.json").write_text(json.dumps(rejected), encoding="utf-8")
+            write_json_fixture(records_dir / "mem_rejfix.json", rejected)
             mismatch = dict(by_ttl[5])
             mismatch["record_id"] = "mem_realid"
-            (records_dir / "mem_wrongname.json").write_text(json.dumps(mismatch), encoding="utf-8")
+            write_json_fixture(records_dir / "mem_wrongname.json", mismatch)
             malformed = dict(by_ttl[5])
             malformed["record_id"] = "mem_badttl"
             malformed["ttl"] = {"ttl_days": 1, "expires_at": "garbage"}
-            (records_dir / "mem_badttl.json").write_text(json.dumps(malformed), encoding="utf-8")
+            write_json_fixture(records_dir / "mem_badttl.json", malformed)
             no_ttl = dict(by_ttl[5])
             no_ttl["record_id"] = "mem_nottl"
             no_ttl["ttl"] = {"ttl_days": None, "expires_at": ""}
-            (records_dir / "mem_nottl.json").write_text(json.dumps(no_ttl), encoding="utf-8")
+            write_json_fixture(records_dir / "mem_nottl.json", no_ttl)
 
             names_before = sorted(p.name for p in records_dir.glob("*.json"))
             mtimes_before = {p.name: p.lstat().st_mtime_ns for p in records_dir.glob("*.json")}
@@ -1182,8 +1171,7 @@ class MemoryContractTests(unittest.TestCase):
             self.assertIn("not execution", persisted_pack["claim_boundary"])
 
     def test_inspection_separates_sources_and_detects_stale_conflicts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             write_setup_profile(paths, ["prompt-only-coding"])
             record_target_observation(
@@ -1232,9 +1220,7 @@ class MemoryContractTests(unittest.TestCase):
             self.assertEqual(source_levels["target_topology"], "setup_evidence")
             self.assertEqual(source_levels["wrapper_snapshot"], "supplied_hint")
             conflict_keys = {conflict["key"] for conflict in inspection["conflicts"]}
-            self.assertIn("default_executor", conflict_keys)
-            self.assertIn("target_mode", conflict_keys)
-            self.assertIn("verification_status", conflict_keys)
+            assert_contains(self, conflict_keys, "default_executor", "target_mode", "verification_status")
             self.assertNotIn("raw-secret-token-123", json.dumps(inspection))
 
     def test_wrapper_snapshot_cannot_claim_runtime_evidence(self) -> None:
@@ -1270,11 +1256,9 @@ class MemoryContractTests(unittest.TestCase):
             self.assertEqual(card["schema_version"], "memory_review_card/v1")
             self.assertNotEqual(card["schema_version"], "status_card/v1")
             action_ids = {action["id"] for action in card["actions"]}
-            self.assertIn("keep_memory", action_ids)
-            self.assertIn("forget_memory", action_ids)
-            self.assertIn("update_memory", action_ids)
-            self.assertIn("change_memory_scope", action_ids)
-            self.assertIn("apply_memory_updates", action_ids)
+            assert_contains(self, action_ids,
+                "keep_memory", "forget_memory", "update_memory", "change_memory_scope", "apply_memory_updates",
+            )
             self.assertIn("Memory review is not runtime execution evidence", card["claim_boundary"])
 
     def test_direct_batch_apply_requires_review_and_staging_enforces_safety(self) -> None:
@@ -1334,20 +1318,14 @@ class MemoryContractTests(unittest.TestCase):
             self.assertFalse(paths.memory_dir.exists())
 
     def test_memory_inspection_ignores_symlink_scope_escapes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             outside = root / "outside.json"
-            outside.write_text(
-                json.dumps(
-                    {
-                        "schema_version": "omh_memory_scope/v1",
-                        "scope": {"kind": "project", "ref": "default"},
-                        "items": {"outside": {"item_id": "outside", "key": "note", "value": "outside-secret-token"}},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(outside, {
+                "schema_version": "omh_memory_scope/v1",
+                "scope": {"kind": "project", "ref": "default"},
+                "items": {"outside": {"item_id": "outside", "key": "note", "value": "outside-secret-token"}},
+            })
             scopes = paths.memory_dir / "scopes"
             scopes.mkdir(parents=True)
             (scopes / "escape.json").symlink_to(outside)
@@ -1424,8 +1402,7 @@ class MemoryContractTests(unittest.TestCase):
                 context_pack=pack,
             )
 
-            self.assertEqual(pack["schema_version"], "handoff_context_pack/v1")
-            self.assertEqual(pack["blocked_by_conflicts"], [])
+            assert_fields(self, pack, schema_version="handoff_context_pack/v1", blocked_by_conflicts=[])
             self.assertIn("context_pack", payload["executor_handoff"])
             self.assertEqual(payload["executor_handoff"]["context_pack"]["schema_version"], "handoff_context_pack/v1")
             self.assertNotIn("token-secret-123", json.dumps(payload["executor_handoff"]["context_pack"]))
@@ -1456,15 +1433,14 @@ class MemoryContractTests(unittest.TestCase):
             self.assertIn("context_pack_blocked", payload["executor_handoff"])
 
     def test_malformed_context_pack_is_rejected_before_attachment(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             malformed = build_handoff_context_pack(paths, executor_target="codex")
             malformed["blocked_by_conflicts"] = "none"
             malformed["redaction_policy"] = "raw"
             malformed["included_context"] = [{"item_id": "bad", "key": "note", "value": "raw-secret-token"}]
             pack_path = root / "pack.json"
-            pack_path.write_text(json.dumps(malformed), encoding="utf-8")
+            write_json_fixture(pack_path, malformed)
 
             with self.assertRaises(ValueError):
                 read_handoff_context_pack_file(pack_path)
@@ -1518,7 +1494,7 @@ class MemoryContractTests(unittest.TestCase):
             record_path = paths.memory_dir / "records" / f"{record['record_id']}.json"
             tampered = json.loads(record_path.read_text(encoding="utf-8"))
             tampered["summary"] = "Run a different release process"
-            record_path.write_text(json.dumps(tampered), encoding="utf-8")
+            write_json_fixture(record_path, tampered)
 
             recall = build_project_memory_recall_pack(paths, "release")
             snapshots = memory_workflow._memory_snapshots(paths)
@@ -1586,8 +1562,7 @@ class MemoryContractTests(unittest.TestCase):
             pack = build_project_memory_recall_pack(paths, "release", limit=1, now=datetime(2026, 7, 30, tzinfo=timezone.utc))
             reasons = {item["reason"] for item in pack["excluded_records"]}
 
-            self.assertIn("expired_standard", reasons)
-            self.assertIn("over_budget", reasons)
+            assert_contains(self, reasons, "expired_standard", "over_budget")
 
     def test_expired_record_is_never_packable_through_memory_snapshots(self) -> None:
         """Regression: the old snapshot path bypassed recall's TTL exclusion."""
@@ -1612,8 +1587,8 @@ class MemoryContractTests(unittest.TestCase):
                 review_path = paths.memory_dir / "reviews" / f"{stored['admission']['review_id']}.json"
                 review = json.loads(review_path.read_text(encoding="utf-8"))
                 review["payload_digest"] = digest
-                review_path.write_text(json.dumps(review), encoding="utf-8")
-            record_path.write_text(json.dumps(stored), encoding="utf-8")
+                write_json_fixture(review_path, review)
+            write_json_fixture(record_path, stored)
 
             recall = build_project_memory_recall_pack(paths, "release", now=expired_at)
             snapshots = memory_workflow._memory_snapshots(paths, now=expired_at)
@@ -1689,9 +1664,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
         superseded = capture_project_memory_candidate(paths, summary, record_type="procedure")["candidate"]
         (paths.memory_dir / "candidates" / f"{superseded['candidate_id']}.json").unlink()
         replacement = {**superseded, "candidate_id": candidate_id}
-        (paths.memory_dir / "candidates" / f"{candidate_id}.json").write_text(
-            json.dumps(replacement), encoding="utf-8"
-        )
+        write_json_fixture(paths.memory_dir / "candidates" / f"{candidate_id}.json", replacement)
         return replacement
 
     def test_explicit_review_of_a_decided_candidate_shows_its_disposition_and_no_decision(self) -> None:
@@ -1728,8 +1701,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
             pending = build_project_memory_review(paths, candidate_id=waiting_id)
             self.assertEqual(pending["pending_count"], 1)
             card = pending["cards"][0]
-            self.assertEqual(card["status"], "pending_review")
-            self.assertEqual(card["recommended_action"], "approve_or_reject")
+            assert_fields(self, card, status="pending_review", recommended_action="approve_or_reject")
             enabled = {action["id"]: action["enabled"] for action in card["actions"]}
             self.assertTrue(enabled["approve_memory"])
             self.assertTrue(enabled["reject_memory"])
@@ -1745,14 +1717,13 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
             candidate_id = str(captured["candidate_id"])
             path = paths.memory_dir / "candidates" / f"{candidate_id}.json"
             stored = json.loads(path.read_text(encoding="utf-8"))
-            path.write_text(json.dumps({**stored, "status": "superseded"}), encoding="utf-8")
+            write_json_fixture(path, {**stored, "status": "superseded"})
 
             review = build_project_memory_review(paths, candidate_id=candidate_id)
 
             self.assertEqual(review["pending_count"], 0)
             card = review["cards"][0]
-            self.assertEqual(card["status"], "superseded")
-            self.assertEqual(card["recommended_action"], "none")
+            assert_fields(self, card, status="superseded", recommended_action="none")
             self.assertFalse(any(a["enabled"] for a in card["actions"] if a["id"] != "show_memory_status"))
 
     def test_stale_review_card_is_rejected_without_writes(self) -> None:
@@ -1871,7 +1842,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
                 try:
                     self.assertTrue(approval_reached_lock.wait(timeout=10))
                     with file_lock(paths.memory_index_path, private=True):
-                        candidate_path.write_text(json.dumps(replacement), encoding="utf-8")
+                        write_json_fixture(candidate_path, replacement)
                 except BaseException as error:  # surfaced in the main thread
                     failures.append(error)
                 finally:
@@ -1931,7 +1902,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
                 "detail": "Superseded guidance: this deadline already passed and the fact now reads wrong.",
                 "next_action": "Reject this candidate; do not approve it as-is.",
             }
-            candidate_path.write_text(json.dumps(stored), encoding="utf-8")
+            write_json_fixture(candidate_path, stored)
             after_card = self._card(paths, candidate_id)
 
             # Then: the card shows different guidance, so the revision that
@@ -2084,7 +2055,7 @@ class RetirementApplyTests(unittest.TestCase):
             candidate_path = next(iter((paths.memory_dir / "candidates").glob("*.json")))
             partial = json.loads(candidate_path.read_text(encoding="utf-8"))
             partial["status"] = "approved"
-            candidate_path.write_text(json.dumps(partial), encoding="utf-8")
+            write_json_fixture(candidate_path, partial)
             payload2 = apply_memory_retirement(paths, now=probe_now)
             self.assertEqual(len(payload2["reconciled"]), 1)
             self.assertEqual(len(self._journal_lines(paths)), 1)
@@ -2146,9 +2117,9 @@ class RetirementApplyTests(unittest.TestCase):
             ]
             for brief_path in briefs:
                 brief_path.parent.mkdir(parents=True, exist_ok=True)
-                brief_path.write_text(
-                    json.dumps({"schema_version": "omh_memory_consolidation_handoff/v1", "due": True, "reasons": ["expiring_records:1"]}),
-                    encoding="utf-8",
+                write_json_fixture(
+                    brief_path,
+                    {"schema_version": "omh_memory_consolidation_handoff/v1", "due": True, "reasons": ["expiring_records:1"]},
                 )
             apply_memory_retirement(paths, now=probe_now)
             for brief_path in briefs:
@@ -2158,16 +2129,11 @@ class RetirementApplyTests(unittest.TestCase):
 
             brief_path = briefs[0]
 
-            brief_path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": "omh_memory_consolidation_handoff/v1",
-                        "due": True,
-                        "reasons": ["expiring_records:1", "context_compaction_observed"],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(brief_path, {
+                "schema_version": "omh_memory_consolidation_handoff/v1",
+                "due": True,
+                "reasons": ["expiring_records:1", "context_compaction_observed"],
+            })
             apply_memory_retirement(paths, now=probe_now)
             mixed = json.loads(brief_path.read_text(encoding="utf-8"))
             self.assertTrue(mixed["due"])
@@ -2230,7 +2196,7 @@ class UnreadableRecordVisibilityTests(unittest.TestCase):
             ("mem_futurev3", {"schema_version": "project_memory_record/v3"}),
         ):
             payload = {**base, **extra, "record_id": record_id, "summary": f"{record_id} fact"}
-            (records_dir / f"{record_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+            write_json_fixture(records_dir / f"{record_id}.json", payload)
         (records_dir / "mem_corrupt.json").write_text("{", encoding="utf-8")
         return paths
 
@@ -2271,10 +2237,7 @@ class UnreadableRecordVisibilityTests(unittest.TestCase):
         with temporary_memory_paths() as paths:
             records_dir = paths.memory_dir / "records"
             records_dir.mkdir(parents=True, exist_ok=True)
-            (records_dir / "future.json").write_text(
-                json.dumps({"schema_version": credential}),
-                encoding="utf-8",
-            )
+            write_json_fixture(records_dir / "future.json", {"schema_version": credential})
 
             status = build_project_memory_status(paths)
 
