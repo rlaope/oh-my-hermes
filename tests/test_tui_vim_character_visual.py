@@ -18,6 +18,7 @@ from test_tui_vim_mode import (
 )
 from test_tui_modes import SID, RecordingClient, answer, type_text
 from typing import cast
+from _vim_input import assert_text_after, type_and_escape
 from omh.tui.composer import Composer, SUBMIT, VIM_INSERT, VIM_NORMAL
 from omh.tui.gateway import ServerRequest
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, Key, Paste
@@ -94,11 +95,9 @@ class TestCV(unittest.TestCase):
                         self.assertEqual(c.vim_label, VIM_INSERT)
                         keys(c, "Z")
                         c.handle(ESC)
-                        keys(c, "u")
-                        self.assertEqual(c.text, text)
+                        assert_text_after(self, c, "u", text)
         for c in (Composer(), Composer(vim=True), Composer(vim=True, masked=True)):
-            keys(c, "v")
-            self.assertEqual(c.text, "v")
+            assert_text_after(self, c, "v", "v")
             self.assertFalse(c.visual)
 
     def test_motion(self):
@@ -198,67 +197,56 @@ class TestCV(unittest.TestCase):
                         elif operator == "d":
                             self.assertEqual(state(c), ("def", 0, VIM_NORMAL))
                             self.assertEqual(len(c._undo), undo + 1)
-                            keys(c, "u")
-                            self.assertEqual(c.text, "abcdef")
+                            assert_text_after(self, c, "u", "abcdef")
                         else:
                             self.assertEqual(state(c), ("def", 0, VIM_INSERT))
                             keys(c, "XY")
                             c.handle(ESC)
                             self.assertEqual(c.text, "XYdef")
                             self.assertEqual(len(c._undo), undo + 1)
-                            keys(c, "u")
-                            self.assertEqual(c.text, "abcdef")
+                            assert_text_after(self, c, "u", "abcdef")
                             c.handle(Key(CHAR, "r", ctrl=True))
                             self.assertEqual(c.text, "XYdef")
-        c = normal("abcdef", 0)
-        keys(c, "x")
+        c = normal("abcdef", 0, command="x")
         repeat, undo = c._repeat_change, list(c._undo)
         keys(c, "vly")
         self.assertIs(c._repeat_change, repeat)
         self.assertEqual(c._undo, undo)
-        keys(c, ".")
-        self.assertEqual(c.text, "cdef")
+        assert_text_after(self, c, ".", "cdef")
 
     def test_render(self):
         """CV-4: exact highlight, whitespace/newline/sentinel, head caret."""
         for width, height in VIEWPORTS:
             with self.subTest(size=(width, height)):
-                c = normal("a b\nc", 0)
-                keys(c, "v3l")  # l is hard-line local: selects a, space, b
+                c = normal("a b\nc", 0, command="v3l")  # l is hard-line local: selects a, space, b
                 lines, caret = c.render(width, height, prompt="> ")
                 self.assertEqual(selected_text(lines), "a b")
                 self.assertEqual(caret, (0, 4))
                 self.assertTrue(all(line_width(line) <= width for line in lines))
-                c = normal("a\nb", 0)
-                keys(c, "vj")  # crosses the newline as well as both letters
+                c = normal("a\nb", 0, command="vj")  # crosses the newline as well as both letters
                 lines, caret = c.render(width, height, prompt="> ")
                 self.assertEqual(selected_text(lines), "a␊b")
                 self.assertEqual(caret, (1, 2))
                 self.assertEqual(c.text, "a\nb")
                 keys(c, "y")
                 self.assertEqual(c._register.text, "a\nb")
-                c = normal("", 0)
-                keys(c, "v")
+                c = normal("", 0, command="v")
                 lines, caret = c.render(width, height, prompt="> ")
                 self.assertEqual(selected_text(lines), " ")
                 self.assertEqual(caret, (0, 2))
                 self.assertEqual(c.text, "")
-                c = normal("a b", 2)
-                keys(c, "v2h")
+                c = normal("a b", 2, command="v2h")
                 lines, caret = c.render(width, height, prompt="> ")
                 self.assertEqual(selected_text(lines), "a b")
                 self.assertEqual(caret, (0, 2))
                 self.assert_selection(c, 2, 0, (0, 3))
-        c = normal("a\tb", 0)
-        keys(c, "v2l")
+        c = normal("a\tb", 0, command="v2l")
         lines, _ = c.render(100, 30)
         self.assertIn("a", selected_text(lines))
         self.assertIn("b", selected_text(lines))
         self.assertTrue(selected_text(lines)[1:-1].isspace())
         app, _client, _clock = vim_app()
-        type_text(app, "abc")
-        app._on_input(ESC)
-        type_text(app, "v")
+        type_and_escape(app, "abc", then="v")
         app._render()
         self.assertEqual(app.terminal.cursor_shape, CURSOR_SHAPE_BLOCK)
         self.assertIn("VISUAL", "".join(app.terminal.writes))
@@ -294,28 +282,19 @@ class TestCV(unittest.TestCase):
         for command in ("v2ld", "2lv2hd"):
             with self.subTest(command=command):
                 c = normal("abcdefghijkl", 0)
-                keys(c, command)
-                self.assertEqual(c.text, "defghijkl")
-                keys(c, "l2.")
-                self.assertEqual(c.text, "dkl")
-                keys(c, "u")
-                self.assertEqual(c.text, "defghijkl")
-                keys(c, "G$.")
-                self.assertEqual(c.text, "defghijk")
-        c = normal("abcdefghijkl", 0)
-        keys(c, "2lv2hcXY")
+                assert_text_after(self, c, command, "defghijkl")
+                assert_text_after(self, c, "l2.", "dkl")
+                assert_text_after(self, c, "u", "defghijkl")
+                assert_text_after(self, c, "G$.", "defghijk")
+        c = normal("abcdefghijkl", 0, command="2lv2hcXY")
         c.handle(ESC)
         self.assertEqual(c.text, "XYdefghijkl")
         c.caret = 4
-        keys(c, ".")
-        self.assertEqual(c.text, "XYdeXYijkl")
-        keys(c, "u")
-        self.assertEqual(c.text, "XYdefghijkl")
+        assert_text_after(self, c, ".", "XYdeXYijkl")
+        assert_text_after(self, c, "u", "XYdefghijkl")
         c = normal("a\nbcdef", 0)
-        keys(c, "vjd.")
-        self.assertEqual(c.text, "f")  # N=3 includes the newline, twice
-        c = normal("abc", 0)
-        keys(c, "v$d")
+        assert_text_after(self, c, "vjd.", "f")  # N=3 includes the newline, twice
+        c = normal("abc", 0, command="v$d")
         before = snapshot(c)
         keys(c, ".")
         self.assertEqual(snapshot(c), before)  # empty replay is not an edit
@@ -354,8 +333,7 @@ class TestCV(unittest.TestCase):
                 c.render(width, height)
                 keys(c, "vl")
                 self.assert_selection(c, 0, 1, (0, 8))  # NFC é + seven-codepoint ZWJ atom
-                keys(c, "d")
-                self.assertEqual(c.text, "界z")
+                assert_text_after(self, c, "d", "界z")
                 self.assertEqual(c._register.text, "é" + FAMILY)
                 keys(c, "u")
                 self.assertEqual(c.text, "é" + FAMILY + "界z")
@@ -385,9 +363,7 @@ class TestCV(unittest.TestCase):
             for escape in (ESC, Key(ESCAPE, alt=True, protocol=True)):
                 with self.subTest(busy=busy, escape=escape):
                     app, client, _clock = vim_app(busy=busy)
-                    type_text(app, "abc")
-                    app._on_input(ESC)
-                    type_text(app, "0vlg")
+                    type_and_escape(app, "abc", then="0vlg")
                     app._on_input(escape)
                     self.assert_selection(app.composer, 0, 1, (0, 2))
                     self.assertFalse(app.composer.pending)
@@ -398,9 +374,7 @@ class TestCV(unittest.TestCase):
                     self.assertIsNone(app.escape_armed)
                     self.assertEqual(client.calls, [])
         app, client, _clock = vim_app()
-        type_text(app, "abc")
-        app._on_input(ESC)
-        type_text(app, "0v s")
+        type_and_escape(app, "abc", then="0v s")
         self.assertFalse(app.composer.leader)
         self.assertEqual(client.calls, [])
         self.assert_selection(app.composer, 0, 0, (0, 1))
@@ -412,18 +386,14 @@ class TestCV(unittest.TestCase):
         self.assertEqual(app.picker.query, "e")
         self.assertEqual(app.composer.text, "abc")
         app, client, _clock = vim_app()
-        type_text(app, "abc")
-        app._on_input(ESC)
-        type_text(app, "0v")
+        type_and_escape(app, "abc", then="0v")
         app.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)],
                                   current=app.stored_id, waiting=True)
         app._on_input(Key(DOWN))
         self.assertFalse(app.picker.waiting)
         self.assertEqual(app.composer.text, "abc")
         app, _client, clock = vim_app()
-        type_text(app, "draft")
-        app._on_input(ESC)
-        type_text(app, "v")
+        type_and_escape(app, "draft", then="v")
         app._on_server_request(ServerRequest("cv-question", "clarify", CLARIFY))
         clock.now += 1
         type_text(app, "v")
@@ -433,9 +403,7 @@ class TestCV(unittest.TestCase):
     def test_routing_clipboard_and_enter(self):
         """CV-7: Ctrl+V once at head; Enter/steer send the untouched draft."""
         app, client, _clock = vim_app(environ={"NO_COLOR": "1"})
-        type_text(app, "abc")
-        app._on_input(ESC)
-        type_text(app, "0vl")
+        type_and_escape(app, "abc", then="0vl")
         app._on_input(Key(CHAR, "v", ctrl=True))
         self.assert_clear(app.composer)
         self.assertEqual(client.calls, [("clipboard.paste", {"session_id": SID})])
@@ -450,9 +418,7 @@ class TestCV(unittest.TestCase):
                             (True, Key(ENTER, ctrl=True))):
             with self.subTest(busy=busy, enter=enter):
                 app, client, _clock = vim_app(busy=busy)
-                type_text(app, "send unmodified")
-                app._on_input(ESC)
-                type_text(app, "0v2l")
+                type_and_escape(app, "send unmodified", then="0v2l")
                 app._on_input(enter)
                 self.assert_clear(app.composer)
                 self.assertEqual(app.composer.text, "")
@@ -468,8 +434,7 @@ class TestCV(unittest.TestCase):
         for busy in (False, True):
             for command in ("0v", "0vg", "0vf"):
                 app, client, _clock = vim_app(busy=busy)
-                type_text(app, "abc")
-                app._on_input(ESC)
+                type_and_escape(app, "abc")
                 type_text(app, command)
                 before = snapshot(app.composer), selection(app.composer)
                 app._on_input(Key(CHAR, "t", ctrl=True))
@@ -480,9 +445,7 @@ class TestCV(unittest.TestCase):
                 for command in ("l", " ", "y", "v", "g", "f"):
                     with self.subTest(busy=busy, armed=armed, command=command):
                         app, client, clock = vim_app(busy=busy)
-                        type_text(app, "abc")
-                        app._on_input(ESC)
-                        type_text(app, "0v")
+                        type_and_escape(app, "abc", then="0v")
                         app.escape_armed = (armed, clock.now)
                         app._on_input(Key(CHAR, command))
                         self.assertIsNone(app.escape_armed)
@@ -490,8 +453,7 @@ class TestCV(unittest.TestCase):
                         self.assertEqual(client.calls, [])
         for prefix in ("", "g", "f"):
             app, client, _clock = vim_app()
-            type_text(app, "abc")
-            app._on_input(ESC)
+            type_and_escape(app, "abc")
             type_text(app, "0v" + prefix)
             with mock.patch.object(app, "_display_key") as display:
                 app._on_input(Key(CHAR, "o", ctrl=True))
@@ -511,8 +473,7 @@ class TestCV(unittest.TestCase):
             for busy in (False, True):
                 with self.subTest(prefix=prefix, busy=busy):
                     app, client, clock = vim_app(busy=busy, environ={"NO_COLOR": "1"})
-                    type_text(app, "abc")
-                    app._on_input(ESC)
+                    type_and_escape(app, "abc")
                     type_text(app, "0vl" + prefix)
                     app.escape_armed = ("exit", clock.now)
                     app._on_input(Key(CHAR, "v", ctrl=True))
@@ -528,8 +489,7 @@ class TestCV(unittest.TestCase):
             for busy, enter in ((False, Key(ENTER)), (True, Key(ENTER)),
                                 (True, Key(ENTER, ctrl=True))):
                 app, client, _clock = vim_app(busy=busy)
-                type_text(app, "abc")
-                app._on_input(ESC)
+                type_and_escape(app, "abc")
                 type_text(app, "0vl" + prefix)
                 app._on_input(enter)
                 self.assert_clear(app.composer)
@@ -560,8 +520,7 @@ class TestCV(unittest.TestCase):
                 keys(c, "vlg")
                 reset(c)
                 self.assert_clear(c)
-        c = normal("abc", 0)
-        keys(c, "xvlg")
+        c = normal("abc", 0, command="xvlg")
         c.handle(ESC)  # discard g first; undo is then a standalone visual command
         keys(c, "u")
         self.assert_clear(c)
@@ -570,31 +529,26 @@ class TestCV(unittest.TestCase):
         c.handle(Key(CHAR, "r", ctrl=True))
         self.assert_clear(c)
         self.assertEqual(c.text, "bc")
-        c = normal("abc", 0)
-        keys(c, "vl")
+        c = normal("abc", 0, command="vl")
         action = c.handle(Key(ENTER))
         self.assertEqual((action.kind, action.text), (SUBMIT, "abc"))
         self.assert_clear(c)
-        c = normal("abcdef", 0)
-        keys(c, "xvlcZ")
+        c = normal("abcdef", 0, command="xvlcZ")
         c.handle(Paste("Q"))
         c.handle(ESC)
-        keys(c, "u0.")
-        self.assertEqual(c.text, "cdef")  # external paste disqualifies visual c, retains x
+        assert_text_after(self, c, "u0.", "cdef")  # external paste disqualifies visual c, retains x
 
     def test_visual_grammar_regressions(self):
         """CV-2: unsupported controls cannot edit; find-target u is not undo."""
         for control in ("u", "w", "k", "d", "a", "e"):
-            c = normal("abcdef", 5)
-            keys(c, "v")
+            c = normal("abcdef", 5, command="v")
             before = snapshot(c), selection(c)
             c.handle(Key(CHAR, control, ctrl=True))
             self.assertEqual((snapshot(c), selection(c)), before)
             c.render(20, 8)
         for motion, caret, head in (("f", 0, 1), ("t", 0, 0),
                                     ("F", 4, 3), ("T", 4, 4)):
-            c = normal("abucud", 0)
-            keys(c, "x")
+            c = normal("abucud", 0, command="x")
             c.caret = caret
             depth = len(c._undo)
             keys(c, "v" + motion + "u")

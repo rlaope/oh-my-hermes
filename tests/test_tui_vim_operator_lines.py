@@ -13,6 +13,7 @@ from _test_temp_root import make_test_tempdir
 from _vim_operator_pty import assert_operator_pty
 from test_tui_modes import SID, answer, type_text
 from test_tui_vim_word_motions import make_normal, send_keys, state, vim_app
+from _vim_input import assert_state_after, assert_text_after, type_and_escape
 from omh.tui.app import DOUBLE_ESCAPE_SECONDS, STEER_FALLBACK_KEY
 from omh.tui.composer import Composer, VIM_INSERT, VIM_NORMAL, _Register
 from omh.tui.gateway import ServerRequest
@@ -94,8 +95,7 @@ class TestOL(unittest.TestCase):
                 if operator == "y":
                     c = make_normal("a\n  bb\nc", 4)
                     before = immutable_state(c)
-                    send_keys(c, "yy")
-                    self.assertEqual(state(c), ("a\n  bb\nc", 4, VIM_NORMAL))
+                    assert_state_after(self, c, "yy", ("a\n  bb\nc", 4, VIM_NORMAL))
                     self.assertEqual((c._register.text, c._register.linewise), ("  bb", True))
                     self.assertEqual((c._undo, c._repeat_change), (before[2], before[4]))
                 else:
@@ -140,8 +140,7 @@ class TestOL(unittest.TestCase):
                                            ("\n", 0, "", 0)):
             with self.subTest(empty_line=text):
                 self.assert_edit(text, origin, "dd", after, final, "", True)
-                c = make_normal(text, origin)
-                send_keys(c, "yy")
+                c = make_normal(text, origin, command="yy")
                 self.assertEqual((c._register.text, c._register.linewise), ("", True))
                 self.assertEqual((c.text, c.caret), (text, origin))
         for op in "dcy":
@@ -196,8 +195,7 @@ class TestOL(unittest.TestCase):
         self.assert_edit(words, 0, "2d3w", "g h i j", 0, "a b c d e f ")
         self.assert_edit(words, 0, "d6w", "g h i j", 0, "a b c d e f ")
         self.assert_edit(words, 0, "2c3w", "X g h i j", 0, "a b c d e f", insert="X")
-        c = make_normal(words, 0)
-        send_keys(c, "2y3w")
+        c = make_normal(words, 0, command="2y3w")
         self.assertEqual((c.text, c._register.text, c._register.linewise),
                          (words, "a b c d e f ", False))
         lines = "a\nb\nc\nd\ne\nf\ng\nh"
@@ -216,11 +214,9 @@ class TestOL(unittest.TestCase):
                 self.assertEqual(c._register.text, "a " * 9999)
                 self.assertFalse(c._register.linewise)
                 self.assertEqual(c.caret, 0)
-                send_keys(c, "u")
-                self.assertEqual(c.text, many)
+                assert_text_after(self, c, "u", many)
         many_lines = "a\n" * 10004 + "END"
-        c = make_normal(many_lines, 0)
-        send_keys(c, "999999d999999G")
+        c = make_normal(many_lines, 0, command="999999d999999G")
         self.assertEqual(c.text, "a\n" * 5 + "END")
         self.assertEqual((c._register.text, c._register.linewise), ("\n".join(["a"] * 9999), True))
 
@@ -228,8 +224,7 @@ class TestOL(unittest.TestCase):
         """OL-5: invalid/cancelled/no-op retains every mutation-visible resource."""
         for command in ("d?", "c?", "y?", "2d3gx", "cgx", "ygx", "dh", "yh", "d0", "y0"):
             with self.subTest(command=command):
-                c = make_normal("zabc", 0)
-                send_keys(c, "x")
+                c = make_normal("zabc", 0, command="x")
                 before = immutable_state(c)
                 send_keys(c, command)
                 self.assertEqual(immutable_state(c), before)
@@ -239,8 +234,7 @@ class TestOL(unittest.TestCase):
         for prefix in ("d", "2d3", "cg", "2y3g"):
             for event in (ESC, Key(ENTER), Key(ESCAPE, alt=True, protocol=True)):
                 with self.subTest(prefix=prefix, event=event):
-                    c = make_normal("zabc", 0)
-                    send_keys(c, "x")
+                    c = make_normal("zabc", 0, command="x")
                     before = immutable_state(c)
                     send_keys(c, prefix)
                     self.assertTrue(c.pending)
@@ -249,87 +243,70 @@ class TestOL(unittest.TestCase):
                     self.assertFalse(c.pending)
         for command in ("ch", "c0", "c^"):
             with self.subTest(empty_change=command):
-                c = make_normal("zabc", 0)
-                send_keys(c, "x")
+                c = make_normal("zabc", 0, command="x")
                 before = immutable_state(c)
                 send_keys(c, command)
                 self.assertEqual(c.vim_label, VIM_INSERT)
                 c.handle(ESC)
                 self.assertEqual(immutable_state(c), before)
-                send_keys(c, ".")
-                self.assertEqual(c.text, "bc")
+                assert_text_after(self, c, ".", "bc")
         for command in ("dw", "yw", "db", "yb"):
             c = make_normal("", 0)
             c._register = _Register("SEED", {}, {}, False)
             before = immutable_state(c)
             send_keys(c, command)
             self.assertEqual(immutable_state(c), before)
-        c = make_normal("", 0)
-        send_keys(c, "cwX")
+        c = make_normal("", 0, command="cwX")
         c.handle(ESC)
         self.assertEqual(state(c), ("X", 0, VIM_NORMAL))
-        send_keys(c, "u")
-        self.assertEqual(state(c), ("", 0, VIM_NORMAL))
+        assert_state_after(self, c, "u", ("", 0, VIM_NORMAL))
         for command in ("cc", "cj", "ck", "cgg", "cG"):
             with self.subTest(empty_line_change=command):
-                c = make_normal("z", 0)
-                send_keys(c, "x")
+                c = make_normal("z", 0, command="x")
                 before = immutable_state(c)
                 send_keys(c, command)
                 self.assertFalse(c.normal)
                 c.handle(ESC)
                 self.assertEqual(immutable_state(c), before)
         # Invalid replay is atomic and keeps an older successful descriptor.
-        c = make_normal("a\nb", 0)
-        send_keys(c, "dj")
+        c = make_normal("a\nb", 0, command="dj")
         before = immutable_state(c)
         send_keys(c, ".")
         self.assertEqual(immutable_state(c), before)
 
     def test_repeat(self):
         """OL-6: replay semantic words/lines; overrides are execution-local."""
-        c = make_normal("one two enormous tail end", 0)
-        send_keys(c, "dw")
+        c = make_normal("one two enormous tail end", 0, command="dw")
         saved = c._repeat_change
         c.caret = 4
         before, depth = visible(c), len(c._undo)
-        send_keys(c, ".")
-        self.assertEqual(state(c), ("two tail end", 4, VIM_NORMAL))
+        assert_state_after(self, c, ".", ("two tail end", 4, VIM_NORMAL))
         self.assertEqual(c._register.text, "enormous ")
         self.assertEqual(c._repeat_change, saved)
         self.assertEqual(len(c._undo), depth + 1)
         send_keys(c, "u")
         self.assertEqual(visible(c), before)
-        c = make_normal("a b c d e f g h i j k l", 0)
-        send_keys(c, "2d3w")
+        c = make_normal("a b c d e f g h i j k l", 0, command="2d3w")
         saved = c._repeat_change
-        send_keys(c, "2.")
-        self.assertEqual(c.text, "i j k l")
+        assert_text_after(self, c, "2.", "i j k l")
         self.assertEqual(c._repeat_change, saved)
-        send_keys(c, ".")
-        self.assertEqual(c.text, "")
+        assert_text_after(self, c, ".", "")
         # dj selects two logical lines; not two stored lengths or wrapped rows.
-        c = make_normal("a\nb\nlong different line\nq\nlast", 0)
-        send_keys(c, "dj")
+        c = make_normal("a\nb\nlong different line\nq\nlast", 0, command="dj")
         saved = c._repeat_change
-        send_keys(c, ".")
-        self.assertEqual(state(c), ("last", 0, VIM_NORMAL))
+        assert_state_after(self, c, ".", ("last", 0, VIM_NORMAL))
         self.assertEqual((c._register.text, c._register.linewise), ("long different line\nq", True))
         self.assertEqual(c._repeat_change, saved)
-        send_keys(c, "u")
-        self.assertEqual(c.text, "long different line\nq\nlast")
+        assert_text_after(self, c, "u", "long different line\nq\nlast")
         for command in ("2d3G", "2d3gg"):
             with self.subTest(absolute_repeat=command):
                 c = make_normal("a\nb\nc\nd\ne\nf\ng\nh\ni\nj", 2)
-                send_keys(c, command)
-                self.assertEqual(c.text, "a\ng\nh\ni\nj")
+                assert_text_after(self, c, command, "a\ng\nh\ni\nj")
                 saved = c._repeat_change
                 c.caret = 6  # i, absolute target 2 => g/h/i inclusive
-                send_keys(c, "2.")
-                self.assertEqual(c.text, "a\nj")
+                assert_text_after(self, c, "2.", "a\nj")
                 self.assertEqual(c._repeat_change, saved)
-                send_keys(c, ".")  # saved destination six, clamped => removes j
-                self.assertEqual(c.text, "a")
+                assert_text_after(self, c, ".", "a")  # saved destination six, clamped => removes j
         for command, initial, after in (("cw", "one two enormous", "X two enormous"),
                                          ("cj", "one\ntwo\nthree\nfour", "X\nthree\nfour")):
             with self.subTest(change=command):
@@ -346,24 +323,19 @@ class TestOL(unittest.TestCase):
                 self.assertEqual(c._repeat_change, saved)
                 send_keys(c, "u")
                 self.assertEqual(visible(c), before)
-                send_keys(c, "u")
-                self.assertEqual(state(c), (initial, 0, VIM_NORMAL))
-        c = make_normal("a\nb\nc\nd\ne", 0)
-        send_keys(c, "dj")
+                assert_state_after(self, c, "u", (initial, 0, VIM_NORMAL))
+        c = make_normal("a\nb\nc\nd\ne", 0, command="dj")
         saved = c._repeat_change
         send_keys(c, "yG")
         self.assertEqual(c._repeat_change, saved)
-        send_keys(c, ".")
-        self.assertEqual(c.text, "e")
+        assert_text_after(self, c, ".", "e")
 
     def test_metadata(self):
         """OL-7: whole multiline chips/images, fresh puts, objects/find regressions."""
-        c = make_normal("a\n", 2)
-        send_keys(c, "yGP")
+        c = make_normal("a\n", 2, command="yGP")
         self.assertEqual((c.text, c._register.text, c._register.linewise), ("a\n\n", "", True))
         saved, before, depth = c._repeat_change, visible(c), len(c._undo)
-        send_keys(c, ".")
-        self.assertEqual(c.text, "a\n\n\n")
+        assert_text_after(self, c, ".", "a\n\n\n")
         self.assertEqual((c._repeat_change, len(c._undo)), (saved, depth + 1))
         send_keys(c, "u")
         self.assertEqual(visible(c), before)
@@ -436,8 +408,7 @@ class TestOL(unittest.TestCase):
                 for escape in (ESC, Key(ESCAPE, alt=True, protocol=True)):
                     with self.subTest(busy=busy, prefix=prefix, escape=escape):
                         app, client, clock = vim_app(busy=busy)
-                        type_text(app, "alpha beta")
-                        app._on_input(ESC)
+                        type_and_escape(app, "alpha beta")
                         app.escape_armed = ("clear", clock.now)
                         type_text(app, prefix)
                         self.assertTrue(app.composer.pending)
@@ -446,9 +417,7 @@ class TestOL(unittest.TestCase):
                         self.assertIsNone(app.escape_armed)
                         self.assertEqual(client.calls, [])
         app, client, clock = vim_app(busy=True)
-        type_text(app, "draft")
-        app._on_input(ESC)
-        type_text(app, "d")
+        type_and_escape(app, "draft", then="d")
         app._on_input(ESC)
         app._on_input(ESC)
         self.assertEqual(app.escape_armed, ("clear", clock.now))
@@ -462,9 +431,7 @@ class TestOL(unittest.TestCase):
         self.assertEqual([name for name, _ in client.calls], ["session.interrupt"])
         # Space while operator-pending is consumed, not a global leader.
         app, client, _ = vim_app()
-        type_text(app, "alpha beta")
-        app._on_input(ESC)
-        type_text(app, "d s")
+        type_and_escape(app, "alpha beta", then="d s")
         self.assertEqual(client.calls, [])
         self.assertFalse(app.composer.pending)
         app._on_input(ESC)
@@ -472,9 +439,7 @@ class TestOL(unittest.TestCase):
         self.assertEqual([name for name, _ in client.calls], ["session.list"])
         for waiting in (False, True):
             app, client, _ = vim_app()
-            type_text(app, "a\nb\nc")
-            app._on_input(ESC)
-            type_text(app, "ggd")
+            type_and_escape(app, "a\nb\nc", then="ggd")
             app.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)],
                                        current=app.stored_id, waiting=waiting)
             app._on_input(Key(CHAR, "j"))
@@ -483,17 +448,13 @@ class TestOL(unittest.TestCase):
             self.assertEqual((app.picker.waiting, app.picker.query, client.calls),
                              (waiting, "" if waiting else "j", []))
         app, client, clock = vim_app()
-        type_text(app, "draft")
-        app._on_input(ESC)
-        type_text(app, "d")
+        type_and_escape(app, "draft", then="d")
         app._on_server_request(ServerRequest("srq-1", "clarify", {"questions": [{"qid": "q0", "question": "Why?"}]}))
         clock.now += 1.0
         type_text(app, "dj")
         self.assertEqual(app.composer.text, "dj")
         app, client, _ = vim_app(environ={"NO_COLOR": "1"})
-        type_text(app, "ab")
-        app._on_input(ESC)
-        type_text(app, "d")
+        type_and_escape(app, "ab", then="d")
         app._on_input(Key(CHAR, "v", ctrl=True))
         self.assertEqual(client.calls, [("clipboard.paste", {"session_id": SID})])
         with make_test_tempdir("omh-operator-image-") as home:
@@ -508,9 +469,7 @@ class TestOL(unittest.TestCase):
         for busy in (False, True):
             for send_now in (Key(ENTER, ctrl=True), STEER_FALLBACK_KEY):
                 app, client, _ = vim_app(busy=busy)
-                type_text(app, "send now")
-                app._on_input(ESC)
-                type_text(app, "2d3g")
+                type_and_escape(app, "send now", then="2d3g")
                 app._on_input(Key(ENTER))
                 self.assertEqual(state(app.composer), ("send now", 7, VIM_NORMAL))
                 self.assertEqual((client.calls, list(app.queued)), ([], []))
@@ -527,14 +486,12 @@ class TestOL(unittest.TestCase):
                     answer(app, client, error={"code": 4010, "message": "agent does not support active-turn redirect"})
                     self.assertEqual(client.calls[-1], ("session.steer", {"session_id": SID, "text": "send now"}))
         # Public replacement/history and submit retire half-written grammar.
-        c = make_normal("abc", 0)
-        send_keys(c, "2d3g")
+        c = make_normal("abc", 0, command="2d3g")
         c.restore("new", [])
         self.assertFalse(c.pending)
         if not c.normal:
             c.handle(ESC)
-        send_keys(c, "w")
-        self.assertEqual(c.text, "newabc")  # restore inserts at the caret; it does not replace.
+        assert_text_after(self, c, "w", "newabc")  # restore inserts at the caret; it does not replace.
 
     def test_pty(self):
         """OL-9: real OS PTY, production TUI, 20×8 and 100×30."""

@@ -3,13 +3,14 @@ from pathlib import Path
 import unittest
 
 from test_tui_vim_mode import (
-    CHIP, CHIP_TEXT, ESC, FAMILY, Composer, keys, normal, state,
+    CHIP, CHIP_TEXT, ESC, FAMILY, Composer, keys, normal,
     VIM_INSERT, VIM_NORMAL,
 )
 from test_tui_vim_character_visual import (
     VIEWPORTS, selected_text, snapshot, vim_app,
 )
 from test_tui_modes import SID, type_text
+from _vim_input import assert_state_after, assert_text_after, type_and_escape
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key, Paste
 from omh.tui.screen import CURSOR_SHAPE_BLOCK
 
@@ -45,8 +46,7 @@ class TestLV(unittest.TestCase):
             self.assertEqual(c.caret, 1)
             self.assertEqual(snapshot(c)[:1] + snapshot(c)[2:], before[:1] + before[2:])
         for c in (Composer(), Composer(vim=True), Composer(vim=True, masked=True)):
-            keys(c, "V")
-            self.assertEqual(c.text, "V")
+            assert_text_after(self, c, "V", "V")
             self.assertFalse(c.visual)
 
     def test_boundaries(self):
@@ -56,8 +56,7 @@ class TestLV(unittest.TestCase):
             ("only", 2, (0, 4), "only"), ("a\nb\nc", 0, (0, 2), "a"),
         ):
             with self.subTest(text=text, caret=caret):
-                c = normal(text, caret)
-                keys(c, "V")
+                c = normal(text, caret, command="V")
                 self.assert_line(c, caret, caret, span)
                 keys(c, "y")
                 self.assert_clear(c)
@@ -103,49 +102,39 @@ class TestLV(unittest.TestCase):
         ):
             c = normal("a\n  b\n  c", 4)
             depth = len(c._undo)
-            keys(c, command)
-            self.assertEqual(state(c), (expected, caret, VIM_NORMAL))
+            assert_state_after(self, c, command, (expected, caret, VIM_NORMAL))
             self.assertEqual((c._register.text, c._register.linewise), (register, True))
             self.assert_clear(c)
             self.assertEqual(len(c._undo), depth + 1)
-            keys(c, "u")
-            self.assertEqual(c.text, "a\n  b\n  c")
+            assert_text_after(self, c, "u", "a\n  b\n  c")
         for text, caret, expected in (("a\nb", 2, "a"), ("only", 0, ""), ("a\n", 2, "a")):
             c = normal(text, caret)
-            keys(c, "Vd")
-            self.assertEqual(c.text, expected)
+            assert_text_after(self, c, "Vd", expected)
         c = normal("a\nb\nc", 2)
         depth = len(c._undo)
-        keys(c, "V9c")
-        self.assertEqual(state(c), ("a\n\nc", 2, VIM_INSERT))
+        assert_state_after(self, c, "V9c", ("a\n\nc", 2, VIM_INSERT))
         keys(c, "XY")
         c.handle(ESC)
         self.assertEqual(c.text, "a\nXY\nc")
         self.assertEqual(len(c._undo), depth + 1)
-        keys(c, "u")
-        self.assertEqual(c.text, "a\nb\nc")
+        assert_text_after(self, c, "u", "a\nb\nc")
         c.handle(Key(CHAR, "r", ctrl=True))
         self.assertEqual(c.text, "a\nXY\nc")
-        c = normal("abc\n  def", 0)
-        keys(c, "x")
+        c = normal("abc\n  def", 0, command="x")
         repeat, undo = c._repeat_change, list(c._undo)
-        keys(c, "GVy")
-        self.assertEqual(state(c), ("bc\n  def", 5, VIM_NORMAL))
+        assert_state_after(self, c, "GVy", ("bc\n  def", 5, VIM_NORMAL))
         self.assertIs(c._repeat_change, repeat)
         self.assertEqual(c._undo, undo)
 
     def test_render(self):
         for width, height in VIEWPORTS:
             for text, at, highlight in (("a\n\nb", 2, "␊"), ("a\n", 0, "a␊"), ("a\nb", 2, "b "), ("", 0, " "), ("a\n", 2, " ")):
-                c = normal(text, at)
-                keys(c, "V")
+                c = normal(text, at, command="V")
                 lines, _ = c.render(width, height, prompt="> ")
                 self.assertEqual(selected_text(lines), highlight)
                 self.assertEqual(c.text, text)
         app, client, _ = vim_app()
-        type_text(app, "abc")
-        app._on_input(ESC)
-        type_text(app, "V")
+        type_and_escape(app, "abc", then="V")
         app._render()
         self.assertEqual(app.terminal.cursor_shape, CURSOR_SHAPE_BLOCK)
         self.assertIn("VISUAL LINE", "".join(app.terminal.writes))
@@ -155,23 +144,16 @@ class TestLV(unittest.TestCase):
         for width, height in VIEWPORTS:
             c = normal("a\nb\nc\nd\ne\nf\ng\nh\ni", 2)
             c.render(width, height)
-            keys(c, "Vkd")
-            self.assertEqual(c.text, "c\nd\ne\nf\ng\nh\ni")
+            assert_text_after(self, c, "Vkd", "c\nd\ne\nf\ng\nh\ni")
             saved = c._repeat_change
-            keys(c, "2gg2.")
-            self.assertEqual(c.text, "c\nh\ni")
+            assert_text_after(self, c, "2gg2.", "c\nh\ni")
             self.assertEqual(c._repeat_change, saved)
-            keys(c, ".")
-            self.assertEqual(c.text, "c")
-            keys(c, "u")
-            self.assertEqual(c.text, "c\nh\ni")
-        c = normal("a\nb\nc\nd", 2)
-        keys(c, "VcXY")
+            assert_text_after(self, c, ".", "c")
+            assert_text_after(self, c, "u", "c\nh\ni")
+        c = normal("a\nb\nc\nd", 2, command="VcXY")
         c.handle(ESC)
-        keys(c, "G.")
-        self.assertEqual(c.text, "a\nXY\nc\nXY")
-        keys(c, "u")
-        self.assertEqual(c.text, "a\nXY\nc\nd")
+        assert_text_after(self, c, "G.", "a\nXY\nc\nXY")
+        assert_text_after(self, c, "u", "a\nXY\nc\nd")
 
     def test_atoms(self):
         c = Composer(vim=True)
@@ -203,8 +185,7 @@ class TestLV(unittest.TestCase):
             keys(c, "VvVg")
             reset(c)
             self.assert_clear(c)
-        c = normal("abc", 0)
-        keys(c, "xV")
+        c = normal("abc", 0, command="xV")
         keys(c, "u")
         self.assert_clear(c)
         self.assertEqual(c.text, "abc")
@@ -217,8 +198,7 @@ class TestLV(unittest.TestCase):
         for busy in (False, True):
             for prefix in ("", "g", "f"):
                 app, client, clock = vim_app(busy=busy)
-                type_text(app, "abc")
-                app._on_input(ESC)
+                type_and_escape(app, "abc")
                 type_text(app, "0V" + prefix)
                 app.escape_armed = ("exit", clock.now)
                 app._on_input(Key(ENTER))
@@ -230,9 +210,7 @@ class TestLV(unittest.TestCase):
                 else:
                     self.assertEqual(client.named("prompt.submit")[-1]["text"], "abc")
             app, client, _ = vim_app(busy=busy)
-            type_text(app, "abc")
-            app._on_input(ESC)
-            type_text(app, "0Vg")
+            type_and_escape(app, "abc", then="0Vg")
             escape = Key(ESCAPE, alt=True, protocol=True)
             app._on_input(escape)
             self.assertTrue(app.composer.visual_line)
@@ -244,8 +222,7 @@ class TestLV(unittest.TestCase):
     def test_routing_clipboard(self):
         for prefix in ("", "g", "f", "F", "t", "T"):
             app, client, _ = vim_app(environ={"NO_COLOR": "1"})
-            type_text(app, "abc")
-            app._on_input(ESC)
+            type_and_escape(app, "abc")
             type_text(app, "0Vl" + prefix)
             app._on_input(Key(CHAR, "v", ctrl=True))
             self.assert_clear(app.composer)
