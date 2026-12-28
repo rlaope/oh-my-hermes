@@ -213,7 +213,11 @@ class ReviewLineTest(_Card):
         self.child("review", GPT, goal=REVIEW, status="")
         dispatched(self.home, ["sa-review"], now=time.time())
         self.home.delegation("deleg-1", [REVIEW])
-        for told in (False, True):  # first only Hermes' stored result says how it ended, then its notice came
+        # First only Hermes' stored result says how it ended, then its notice came, then Hermes resumed it by itself: no call names that run.
+        for told in ("", "notice", "resumed"):
+            if told == "resumed":
+                start(self.home, "review", "sa-review", REVIEW, turn="", now=time.time())
+                dag_tests.resumable_table(self.home, [("sa-review", "done", {"unit_id": "deleg-1", "task_index": 0})])
             if told:
                 self.stopped("review")
             for ended, clean in (({"exit_reason": "completed"}, True), ({"exit_reason": "max_iterations", "truncated": True}, False),

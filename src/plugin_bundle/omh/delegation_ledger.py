@@ -1071,20 +1071,26 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     names the child outranks a completed notice, which names no run. Read-only; a store this cannot read, or a row Hermes pruned, adds nothing."""
     newest = {child["subagent_id"]: child for child in sorted(children, key=_run_order)}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
-    unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
+    # An older OMH's index can be another helper's: it says how an end came, never that there was one.
+    units = {child["subagent_id"]: (child["delegation_id"], child.get("place", child.get("task_index") if has_own_stop(child) else None))
+             for child in current if child.get("delegation_id")}
+    # A resume by Hermes itself has no call that names its unit: Hermes' own record of the child does.
+    if resumed := [child["subagent_id"] for child in current if "resumed_at" in child and child["subagent_id"] not in units]:
+        units |= {sid: (unit, place) for sid, unit, place in read_rows(state_db, """SELECT subagent_id, json_extract(record_json, '$.unit_id'), json_extract(record_json, '$.task_index')
+            FROM resumable_subagents WHERE json_valid(record_json) AND subagent_id IN (SELECT value FROM json_each(?))""", (json.dumps(resumed),)) or () if unit}
+    unread = [child for child in current if child["subagent_id"] in units and "waiting_resume" not in child and (
         not has_own_stop(child) or "exit" not in child)]
-    ids = sorted({child["delegation_id"] for child in unread})
+    ids = sorted({units[child["subagent_id"]][0] for child in unread})
     columns = {str(row[1]) for row in ids and read_rows(state_db, 'PRAGMA table_info("async_delegations")') or ()}
     asked = ", ".join(key if key in columns else "NULL" for key in ("completed_at", "result_json"))
     rows = {row[0]: row[1:] for row in columns and read_rows(
         state_db, f"SELECT delegation_id, state, {asked} "
         "FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)) or ()}
     for child in unread:
-        state, completed, stored = rows.get(child["delegation_id"], ("unknown", None, None))
+        unit, place = units[child["subagent_id"]]
+        state, completed, stored = rows.get(unit, ("unknown", None, None))
         # A finished unit may keep no entry: then its state is all it says.
         entries = result_entries(stored)
-        # An older OMH's index can be another helper's: it says how an end came, never that there was one.
-        place = child.get("place", child.get("task_index") if has_own_stop(child) else None)
         told = next((entry for entry in entries.values() if entry.get("subagent_id") == child["subagent_id"]), entries.get(place))
         entry = told or {"status": state}
         if (ended := exit_of(entry)) and ("unsure" not in child or cut_short({"exit": ended})):
@@ -1104,17 +1110,10 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
 def with_unjoined_stop(
     child: dict[str, Any], stops: Sequence[dict[str, Any]], later: Sequence[str] = ()
 ) -> dict[str, Any]:
-    """``child`` with the newest unjoined stop naming it, or one of ``later`` (its continuations), if it has no stop of its own.
-
-    Hermes names the sessions as they are when a child stops: a parent its
-    rotating compaction moved since the start files the stop under the new
-    segment, whose record holds no start for the child, and a child rotated
-    since then is named by its continuation. ``stops`` are the
-    ``unjoined_stops`` of every segment of the conversation; the delegation
-    graph and `omh_dag` read a child's stop through this one rule. A child
-    Hermes resumed (``resumed_at``) takes only a stop observed since then;
-    one a call continued (`current_children`) only once Hermes said that it is
-    not running, or its process is gone: then the newest stop is its last run's.
+    """``child`` with the newest of ``stops`` (the ``unjoined_stops`` of every segment of the conversation) naming it, or one
+    of ``later`` (its continuations), if it has no stop of its own: Hermes names both sessions as they are when a child
+    stops, and its rotating compaction can have moved either. A child Hermes resumed (``resumed_at``) takes only a stop
+    observed since then; one a call continued (`current_children`) only once it is known not to run any more.
     """
     if has_own_notice(child) or was_continued(child) and "stop" not in child and "lost" not in child:
         return child

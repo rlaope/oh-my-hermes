@@ -3460,6 +3460,30 @@ class AutoResumeTests(unittest.TestCase):
                 settled = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual(settled["nodes"][0]["state"], "accepted")
 
+    def test_a_run_hermes_resumed_by_itself_ends_as_its_own_result_says(self) -> None:
+        """Its notice says `completed` of a spent budget and a wrong answer too. Mutation: read no unit from Hermes' record."""
+        moment = time.time()
+        for ended, state in (({"exit_reason": "max_iterations", "truncated": True}, "refused"), ({"schema_valid": False}, "refused"),
+                             ({"exit_reason": "completed", "schema_valid": True}, "ok")):
+            with self.subTest(ended=ended), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                for column in ("completed_at REAL", "result_json TEXT"):
+                    home.execute(f"ALTER TABLE async_delegations ADD COLUMN {column}")
+                dispatched(home, ["sa-api", "sa-other"], now=moment + 2)
+                with patch_modules(hermes_process(1000)):
+                    start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn="", now=moment + 40)
+                record = {"session_id": "child-api", "run_origin": "auto", "unit_id": "deleg-resumed", "task_index": 0}
+                resumable_table(home, [("sa-api", "running", record)])
+                stop(home, "child-api", "error", now=moment + 50)  # the batch reports its first run late
+                resumable_table(home, [("sa-api", "done", record)])
+                home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, completed_at, result_json) VALUES ('deleg-resumed', ?, 'completed', ?, ?)",
+                             (PARENT, moment + 90, json.dumps({"results": [{"task_index": 0, "subagent_id": "sa-api", "status": "completed", **ended}]})))
+                stop(home, "child-api", "completed", now=moment + 90)
+                handoff(home, "feat", "api")
+                with patch.object(dag_tool.time, "time", return_value=moment + 100), patch_modules(hermes_process(1000)):
+                    settled = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(settled["status"], state, settled)
+
     def test_no_promise_keeps_the_old_rules(self) -> None:
         """A child Hermes gave up on, never promised, or whose record expired: lost after a restart, failed stop."""
         moment = time.time()
