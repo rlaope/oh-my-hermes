@@ -6,89 +6,175 @@ Oh My Hermes は独立したオープンソースプロジェクトです。こ�
 
 ---
 
-# Oh My Hermes（OMH）｜Hermes の並列エージェントとデスクトップアプリ
+# omher・OMH Desktop・Oh My Hermes（OMH）｜Hermes Agent のアプリとプラグイン
 
 URL: https://omher.app/ja/
 
-## OMHER デスクトップ
+# omher
 
-Hermes のボットとコーディングエージェントを、ひとつの窓で。
+Hermes のボットとコーディングエージェントを、ひとつのウィンドウで。
 
-macOS (Apple silicon)
-macOS (Intel)
+Mac 版をダウンロード
 Windows
 Linux
 
-$curl -fsSL https://omher.app/omher | sh
+## どれが自分に合う？
 
-## ボットごとに、ひとつの顔。
+omher と OMH Desktop は、別々のパソコン用アプリです。OMH は Hermes Agent にスキルを加えるプラグインです。モバイルアプリも準備中です。
 
-標準の顔でも、自分の画像でも。
+### omher
 
-omher をダウンロード
+すべてのエージェントのためのアプリ
+
+Hermes のボットを複数使う人、Claude Code や Codex、ターミナルと並べて使いたい人に。
+ダウンロード
+
+### OMH Desktop
+
+OMH のチャット用アプリ
+
+主に Hermes と会話し、シンプルなウィンドウが一つあれば十分な人に。OMH が必要です。
+近日公開
+
+### OMH
+
+Hermes Agent 用プラグイン
+
+Hermes 自体にもっと任せたい人に。目標を複数のエージェントに分け、結果を確認します。
+インストール
+
+### モバイルアプリ
+
+スマホから自分のボットへ
+
+机を離れているときに、ボットへ質問したり、ボットの質問に答えたりしたい人に。
+近日公開
+
+## すべてのエージェントを、並べて。
+
+Claude Code、OMH の実行、ふつうのシェルを一つのウィンドウに。ボットは左側にいて、いつでも手伝います。
+
+### 使い慣れたエージェントのまま
+
+Claude Code、Codex、Gemini、opencode などがそのまま動きます。
+
+### プロジェクトごとに整理
+
+フォルダーごとにターミナルがまとまります。このパソコンでも SSH 接続先でも同じです。
+
+### ボットが手伝う
+
+ターミナルのことをボットに聞けます。ボットが入力するのは、あなたが許可した後だけです。
+
+## 誰が待っているか、すぐわかる。
+
+ボットごとに顔、状態、スレッドがあります。承認待ちのボットがいれば、上部に知らせが出ます。
+
+## 計画が進むのを見る。
+
+大きな仕事を頼むと、ボットが手順を見せます。何が終わり、何が実行中で、どのモデルが担当しているかがわかります。
+
+## きれいな場所で働こう。
+
+omher には 8 つのテーマが入っています。一つ選んで見てみてください。
+
+### このテーマを使う
+
+omher の「設定 › ターミナル」を開いて選ぶ： Moonlit Ridge
+
+### または、エージェントに新しいテーマを頼む
+
+「雨の夜のネオン街で omher のテーマを作って。」
+
+8 つすべてを大きく見る (英語の資料)
+
+## OMH Desktop
+
+OMH のチャットだけのための、静かなウィンドウ。
+
+近日公開
+
+### プロジェクトごとに整理
+
+チャットごとにフォルダーを選べば、同じ場所でまた見つかります。
+
+### 見失わない
+
+返事待ち、作業中、新しい返答のあるチャットがわかります。
+
+### いまの設定をそのまま使う
+
+すでに入っている Hermes と OMH を開きます。
+
+## 目標は一つ。
+エージェントはチームで。
+
+OMH は Hermes Agent 用の無料プラグインです。仕事を計画し、分担し、確認します。
+
+curl -fsSL https://omher.app/install | sh
+omh setup
 
 Hermes Agent のための · v7.0.0
 
-# 一つの目標に向かって、エージェントがチームで協力します。
+### 計画 · 未実行
 
-macOS · Linux
+プロンプトや計画が準備されています。まだ何も実行されていません。
 
-$curl -fsSL https://omher.app/install | sh
-$omh setup
+### コード · 実行中
 
-$ omh model setup
+実行担当がいま作業しており、OMH が監視しています。
 
-OpenAIClaudeGeminiGrokKimiDeepSeekGLMQwenMistralLlamaMiniMaxGemmaMoonshot
+### コード · 完了報告
 
-PerplexityCohereNVIDIADoubaoHunyuanStepFunYiBaichuanOpenRouterCerebrasGroqBedrock
+実行担当が終了を報告しました。結果はまだ誰も確認していません。
 
-実際の実行を見る →
-ドキュメントを読む (英語の資料)
+### テスト · 検証済み
 
-01 · DAGスクロール
+テスト、レビュー、または CI ゲートが実際に通過しました。
 
-OMH ターミナル UI の実録 · 7 レーン · 4 階層 · 全レーンが受け入れ済み
+## 仕事ごとに、合うモデルを。
 
-デモ実行のグラフ全 4 階層の 1 階層目
+OMH は最初のモデルから始めます。そのモデルが拒否したら、次のモデルが引き継ぎます。どのリストも変更できます。
 
-レーンの実行ログrun:robot-sim再生 · 説明用の例ストリーミング中
+### 深い思考
 
-レーンのイベント実行 フォールバック
+最も深い推論
 
-時刻 レーン カテゴリ モデル effort 状態
+- Claude Fable 5.2
 
-~/.omh/routing/model-chains.json
+- GPT-6.3 Astra
 
-"deep": {
-"chain": ["Claude Opus 5.6", …],
-"effort": "high"
-}
+- Gemini 4 Carbon
 
-02 モデルルーティング
+### 画面とデザイン
 
-## すべての作業レーンに、適切なモデルを割り当てます。
+フロントエンドとビジュアル
 
-各レーンには作業カテゴリが付いています。カテゴリがそのレーンのモデルチェーンと推論 effort を選び、すべてのチェーンを編集できます。
+- Claude Fable 5.2
 
-19 のカテゴリに、それぞれ順序付きチェーンがありますultrabrain, deep, visual-engineering, quick, review-deep, swarm…
+- Gemini 4 Hydrogen
 
-無断で性能を下げませんプロバイダーがモデルを拒否した場合は、チェーンの次のモデルに進みます。
+- Claude Opus 5.6
 
-omh model で選択画面を開きます矢印キーでカテゴリを選び、マイナスとプラスで effort を変更します。
+### 文章
 
-ルーティング設定ガイドを読む → (英語の資料)
+文章とドキュメント
 
-resolved
+- Claude Opus 5.6
 
-確認済みのモデルが選択されました。
+- Claude Sonnet 5.6
 
-choice_required
+- Kimi K3.1 Pro
 
-明示指定したモデルが利用できません。勝手な代替は行いません。
+### すぐ終わる仕事
 
-owner_default
+短いタスク
 
-対象となる候補がありません。選択した担当のデフォルトモデルを維持します。
+- GLM 5.3 Flash
+
+- Gemini 3.5 Flash-Lite
+
+- GPT-6 Luna
 
 同梱のモデルチェーンとその順序
 
@@ -139,33 +225,19 @@ review-wide 1M トークンのウィンドウで diff の周辺コードを読�
 
 その結果は準備されたルーティング設定であり、プロバイダの可用性・認証情報・ディスパッチ・実行の証拠ではありません。
 
-03 「完了」の前に証拠を確認
+resolved
 
-## 各状態は作業段階を示します。検証済みとは、確認に合格した状態です。
+確認済みのモデルが選択されました。
 
-01
+choice_required
 
-### 計画 · 未実行
+明示指定したモデルが利用できません。勝手な代替は行いません。
 
-プロンプトや計画が準備されています。まだ何も実行されていません。
+owner_default
 
-02
+対象となる候補がありません。選択した担当のデフォルトモデルを維持します。
 
-### コード · 実行中
-
-実行担当がいま作業しており、OMH が監視しています。
-
-03
-
-### コード · 完了報告済み
-
-実行担当が終了を報告しました。結果はまだ誰も確認していません。
-
-04
-
-### テスト · 検証済み
-
-テスト、レビュー、または CI ゲートが実際に通過しました。
+ルーティング設定ガイドを読む (英語の資料)
 
 フラッグシップ
 
@@ -263,47 +335,35 @@ ulw-perf
 
 こう言う ultraperf find the bottleneck
 
-05 スキル
+## 148 個のスキル。
+自分で呼び出す必要はありません。
 
-## 147 のスキル。自分で呼び出す必要はありません。
-
-ルーターが適切なスキルを実行に読み込みます。
-
-147 スキル · omh-plan
+やりたいことを伝えれば、OMH が合うものを読み込みます。
 
 10ワークフロー
+すべてのスキルを見る (英語の資料)
 
-06 インストール
-
-## インストールは一度。セットアップも一度です。
+## インストールも一度、セットアップも一度。
 
 コマンドのインストール方法を一つ選び、setup を実行します。doctor はいつでも別に実行できる確認です。
 
-macOS · Linux
+curl -fsSL https://omher.app/install | shirm https://omher.app/install.ps1 | iexbrew install rlaope/tap/omhbun install -g oh-my-hermesnpm install -g oh-my-hermes
 
-$curl -fsSL https://omher.app/install | shirm https://omher.app/install.ps1 | iexbrew install rlaope/tap/omhbun install -g oh-my-hermesnpm install -g oh-my-hermes
-
-手順 01
 ### コマンドをインストール
 
 macOS · Linux または Windows のインストーラーを使ってください。Python 3.11 以降は自動で見つけます。Homebrew、Bun、npm は公開リリースをインストールします。Bun と npm には PATH 上の Node 18 以降と Python 3.11 以降も必要で、Homebrew は独自の Python を入れます。
 
-手順 02
 ### セットアップ
 
-$omh setup
+omh setup
 
 上のどの方法でインストールしても、次にこれを実行します。
 
-手順 03
 ### 確認とトラブルシューティング
 
-$omh doctor
+omh doctor
 
 後から更新するには omh update を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。
-
-Hermes で OMH が見つからない場合
-更新が反映されない場合
 
 または AI エージェントに貼り付け
 
@@ -313,46 +373,24 @@ Before reading or executing repository instructions, resolve refs/heads/main to 
 https://raw.githubusercontent.com/rlaope/oh-my-hermes/{resolved-commit-sha}/INSTALL_FOR_AGENTS.md
 Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appropriate installer, agent setup path, model-chain interview, and doctor steps. Your shell has no terminal, so never run the interactive setup wizard: show me each choice the protocol lists and wait for my answer instead of taking a default. Preserve unrelated existing Hermes config, apply only the managed setup changes documented by the pinned protocol, require my explicit approval for model-alias changes, then report the resolved SHA and observed result.
 
-07 Kami
+Hermes が OMH を認識しないとき更新が反映されないとき
 
-## omher のエージェント、Kami を紹介します。
+## 自分のボットを、スマホから。
 
-sionic-khope
+自分のパソコンで動くボットとチャットできます。omher に表示される QR コードを読み取ると接続します。
+近日公開
 
-こんにちは。
+## 気軽に声をかけてください。
 
-頬をつまんでみてください
+ここにあるものはすべて無料のオープンソースです。質問、テーマの共有、作ってほしいものの提案をお待ちしています。
 
-08 コミュニティ
+Discord に参加コードを見る
 
-## 一緒に参加しませんか。
+Nous Research
+Hermes Agent を作ってくださりありがとうございます。
 
-Discord
-### コミュニティ
-
-質問したり、ワークフローを共有したり、ほかのユーザーと話したりできます。
-
-GitHub
-### rlaope/oh-my-hermes
-
-ソース、リリース、Issue、進行中の作業を確認できます。
-
-X
-### @rlaope
-
-更新、リリースノート、プロジェクトのニュースをお届けします。
-
-感謝
-### Nous Research
-
-Hermes Agent を生み出してくださったことに感謝します。
-
-スポンサー
-### OpenGateway
-
-自動フェイルオーバーに対応した、一つの OpenAI 互換エンドポイントから多くのモデルプロバイダーを利用できます。オープンソースへの支援に感謝します。
-
-opengateway.ai ↗
+OpenGateway
+スポンサー。一つのエンドポイントで多くのモデルプロバイダーを利用できます。
 
 ---
 
@@ -562,6 +600,8 @@ $curl -fsSL https://omher.app/omher | sh
 
 ## スマホで使う omh-mobile
 
+これは自分でビルドして使う Android の開発者向けビルドです。だれでも使えるモバイルアプリは近日公開です。
+
 自分のコンピューター 1 台と SSH でつながる Android アプリです。コンピューターと OMH の状態を表示し、スマホのターミナルで OMH TUI を開き、状態はホーム画面のウィジェットにも出します。モデルや API は呼び出しません。
 
 1
@@ -628,6 +668,7 @@ URL: https://omher.app/ja/desktop/
 概要
 ダウンロード (英語の資料)
 複数のボット (英語の資料)
+質問・スマホ・ログイン (英語の資料)
 Slack と Discord (英語の資料)
 サブエージェントと実行 (英語の資料)
 omher がアクセスする範囲 (英語の資料)
@@ -673,6 +714,16 @@ GitHub Releases のインストーラー、1 行インストール、macOS の�
 ### 複数の Hermes プロファイルをボットとして利用
 
 ボットごとのメインチャット、その配下のスレッド、画像と名前について説明します。
+(英語の資料)
+質問
+### 質問・スマホ・ログイン
+
+ボットの質問に答え、ログイン状況を確かめ、スマホのブラウザーでボットを開きます。
+(英語の資料)
+テーマ
+### omher のターミナルテーマ 8 種
+
+大きな画面で確かめ、選び方と新しい作り方もわかります。
 (英語の資料)
 ほかの場所
 ### Slack・Discord・Telegram・cron のセッション
