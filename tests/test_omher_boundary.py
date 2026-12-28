@@ -490,7 +490,7 @@ RULES = (
     " attached the same way, without the person opening it,",
     "the bridge reads that chat's own history (`session.history`) after the turn and nothing else.",
     "omher talks only to the person's own Hermes gateway on this machine, over loopback,",
-    "omher makes no LLM call itself, calls no provider's API and keeps no API key: one typed in Settings › Connections goes to Hermes and nowhere else (rule 126). Every model call is Hermes'.",
+    "omher makes no LLM call itself, calls no provider's API and keeps no API key: one typed in Settings › Connections goes to Hermes and nowhere else (rules 126 and 127). Every model call is Hermes'.",
     "Its one HTTP request is rule 54's, to the person's own Hermes gateway on this machine over loopback;",
     "and for voice through one HTTP request to that same gateway (rule 54).",
     "When the gateway requests a method the bridge does not support, the bridge replies once on the same connection"
@@ -602,7 +602,7 @@ RULES = (
     " <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
     " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
     " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
-    " default machines list --json` and `hermes -p default machines add|allow|deny`), rule 126's one read of a bot's settings with Hermes' own Python (a fixed script), and the read-only `omh` of rules"
+    " default machines list --json` and `hermes -p default machines add|allow|deny`), rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each), and the read-only `omh` of rules"
     " 43, 44 and 77, the only"
     " program the bridge runs is `git`, for reads"
     " (`worktree list`,"
@@ -1135,7 +1135,8 @@ RULES = (
     " never opens.",
     "A state omher cannot read is shown as unknown, never as connected.",
     "omher never runs another `hermes mcp` verb (`add`, `configure`, `test`, `reauth`, `catalog`), never passes Hermes a"
-    " value an install asks for, never reads, writes or shows a key or a token, never edits `config.yaml`, `.env` or"
+    " value an install asks for, never reads, writes or shows a key or a token (a key typed in Settings › Connections"
+    " goes to Hermes under rule 127), never edits `config.yaml`, `.env` or"
     " `mcp-tokens/` itself, and never reloads or restarts anything after a change:",
     "to connect Linear the page opens the Apps page for that bot (rule 41); it lists nothing from Linear itself.",
     "\"Hand to <bot>\" (a TERMINALS row's menu and a split card cell's, a Worktrees row's menu) adds no read: its git"
@@ -1553,6 +1554,17 @@ def _flat(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+def _mcp_writers(src: str) -> dict[str, set[str]]:
+    """The bridge's functions that name one of Hermes' MCP write calls, outside their docstrings."""
+    out: dict[str, set[str]] = {"mcp.servers.add": set(), "mcp.servers.set_api_key": set()}
+    for fn in ast.walk(ast.parse(src)):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Constant) and n.value in out:
+                    out[n.value].add(fn.name)
+    return out
+
+
 class SubagentEvents(unittest.TestCase):
     def test_the_bridge_calls_no_subagent_or_delegation_control_method(self) -> None:
         # Rules 86 & 91 allow only subagent.{list,tail,steer,interrupt,roster} and delegation.{status,pause};
@@ -1857,9 +1869,10 @@ class DocPins(unittest.TestCase):
         # 123: picked answers of a question card are saved one by one, never submitted, and reach the bot when time runs out.
         # 124: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
         # 126: model keys, one read of the settings and two fixed Hermes calls for this computer's own secure page.
+        # 127: an app is added by its address and gets a key, one read and two fixed Hermes calls for the same page.
         # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
         numbers = [int(n) for n in rules]
-        self.assertEqual(numbers, [n for n in range(1, 127) if n != 125 or 125 in numbers])
+        self.assertEqual(numbers, [n for n in range(1, 128) if n != 125 or 125 in numbers])
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")
@@ -5231,7 +5244,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
         # rule 71: a bot's backup models are set on the computer it runs on, rule 123: and its waiting time; rule 73: its credential pool is read there;
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
-        # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there; rule 126: its model keys too
+        # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there; rule 126: its model keys too; rule 127: and its apps' keys
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
                           "voice.info", "voice.transcribe", "voice.speak",
@@ -5241,7 +5254,8 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "fallback.get", "fallback.set", "clarify.limit", "clarify.limit_set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
                           "bots.routes_set", "secure.respond", "secure.hold", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
-                          "managers.set", "managers.unlock", "managers.lock", "keys.models", "keys.model_set", "keys.model_remove"])
+                          "managers.set", "managers.unlock", "managers.lock", "keys.models", "keys.model_set", "keys.model_remove",
+                          "apps.keys", "apps.add", "apps.key_set"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -6845,9 +6859,9 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set, rule 73's auth list
         # and rule 76's profile delete share: it takes only an argv one of the checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
+                         ["run_apps_probe", "run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
                           "run_hermes_pool_list", "run_hermes_profile_create", "run_hermes_profile_delete",
-                          "run_hermes_routes_get", "run_hermes_routes_set", "run_keys_probe"])  # run_hermes_machines: rule 105; run_keys_probe: 126
+                          "run_hermes_routes_get", "run_hermes_routes_set", "run_keys_probe"])  # run_hermes_machines: rule 105; run_keys_probe: 126; run_apps_probe: 127
         body = self._body("_run_hermes_argv")
         self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env, **kw)", body)
         self.assertIn("k not in _GATEWAY_MARKERS and k != 'HERMES_TUI_GATEWAY_URL'", body)
@@ -6904,10 +6918,11 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         self.assertIn("out.append({'name': name, 'description': _clip(desc, 200), 'auth': kind, 'asks': asks, 'terminal': terminal})",
                       catalog)
         self.assertIn("if child.is_symlink() or manifest.is_symlink()", catalog)
-        # Hermes' gateway MCP write/credential calls are never used: no server writes or API key setting from omher
+        # Hermes' gateway MCP write/credential calls are used by rule 127's two ops alone, one each
         # (read-only status/test and explicit reload are governed separately by rule 90)
-        for rpc in ("mcp.servers.set_api_key", "mcp.servers.add", "mcp.servers.remove", '"mcp.catalog"', "reload_mcp("):
+        for rpc in ("mcp.servers.remove", '"mcp.catalog"', "reload_mcp("):
             self.assertNotIn(rpc, self.src, rpc)
+        self.assertEqual(_mcp_writers(self.src), {"mcp.servers.add": {"op_apps_add", "_app_change", "change"}, "mcp.servers.set_api_key": {"op_apps_key_set"}})
         run = self._body("_apps_run")
         for word in ("restart", "reload", "_call(", "_conn("):
             self.assertNotIn(word, run, word)
@@ -8086,7 +8101,7 @@ class DeleteBotThroughHermesOwnDelete(unittest.TestCase):
                          " list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
                          " gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
-                         " default machines list --json` and `hermes -p default machines add|allow|deny`), rule 126's one read of a bot's settings with Hermes' own Python (a fixed script), and the"
+                         " default machines list --json` and `hermes -p default machines add|allow|deny`), rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each), and the"
                          " read-only `omh` of rules 43, 44 and 77")  # 105: Hermes named machines
         argv = ast.unparse(self.fns["profile_delete_argv"])
         self.assertIn("[hermes, '-p', 'default', 'profile', 'delete', '-y', name]", argv)
@@ -8241,10 +8256,10 @@ class RouteAssignThroughHermesOwnConfig(unittest.TestCase):
         runners = {"run_hermes_clarify_limit": "123", "run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
                    "run_hermes_pool_list": "73", "run_hermes_profile_create": "44", "run_hermes_profile_delete": "76",
                    "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105"}
-        self.assertIn("rule 126's one read of a bot's settings with Hermes' own Python (a fixed script)", rule10)
+        self.assertIn("rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each)", rule10)
         self.assertEqual(ast.unparse(self.fns["keys_probe_argv"].body[-1]),
                          "return [sys.executable, '-c', KEYS_PROBE, str(Path(hermes_cli.__file__).resolve().parent.parent)]")
-        self.assertEqual(sorted(n for n, f in self.fns.items() if n not in ("_run_hermes_argv", "run_keys_probe")
+        self.assertEqual(sorted(n for n, f in self.fns.items() if n not in ("_run_hermes_argv", "run_keys_probe", "run_apps_probe")
                                 and any(isinstance(c, ast.Name) and c.id == "_run_hermes_argv" for c in ast.walk(f))),
                          sorted(runners))
         for rule in set(runners.values()):
@@ -9987,7 +10002,7 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn('"chat.reset"', src.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
         self.assertIn('"chat.reset"', src.split("PEER_SESSION_OPS = frozenset({", 1)[1].split("})", 1)[0])
         self.assertIn("SLASH_CONFIRM_REPLIES = frozenset({", src)
-        self.assertNotIn("mcp.servers.set_api_key", src)
+        self.assertEqual(_mcp_writers(src)["mcp.servers.set_api_key"], {"op_apps_key_set"})  # rule 127 alone
 
         audit_src = src[src.index("async def op_plugins_audit("):src.index("async def op_skills_detail(")]
         self.assertIn("_ensure_omh_importable()", audit_src)
@@ -10076,12 +10091,12 @@ class HermesV1CloudRoomsMcpBoundary(unittest.TestCase):
         self.assertIn("2 <= len(clean_members) <= 6", rm_src)
         self.assertIn('"groups.members.update"', rm_src)
 
-        # Rule 90: live MCP management never exposes mcp.servers.set_api_key.
+        # Rule 90: live MCP management never uses mcp.servers.set_api_key; rule 127's op alone does.
         mcp_src = src[src.index("async def op_mcp_status("):src.index("async def _apps_run(")]
         self.assertIn('"mcp.servers.status"', mcp_src)
         self.assertIn('"mcp.servers.test"', mcp_src)
         self.assertIn('"reload.mcp"', mcp_src)
-        self.assertNotIn("mcp.servers.set_api_key", src)
+        self.assertEqual(_mcp_writers(src)["mcp.servers.set_api_key"], {"op_apps_key_set"})
         self.assertNotIn("set_api_key", mcp_src)
 
 
@@ -11019,6 +11034,56 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertEqual(view.count("field.current?.value"), 1)
         for never in ("localStorage", "sessionStorage", "setKey(", "console."):
             self.assertNotIn(never, view)
+
+    def test_rule_127_app_keys(self) -> None:
+        """App keys: a read that never carries a key or a path, and two ops with one fixed call each."""
+        doc = DOC.read_text(encoding="utf-8")
+        for pin in ("127. Settings › Connections › app keys adds an app (an MCP server) to a bot's own Hermes by its address",
+                    "never a key, and never the path of an address, which can hold one",
+                    "never a preset, a header, a program or an environment", "never the name of a variable",
+                    "An address with `$`, `{` or `}` is refused before anything is sent",
+                    "Hermes' answers, which repeat the address filled in, are dropped", "never a link-local or unspecified one in any number form",
+                    "A host name is looked up once, right before the change", "what it stands for can change afterwards",
+                    "opens the form again with the name and address, never the key", "its old key stays in the bot's `.env`",
+                    "the bridge reads the file again and refuses when it differs", "only when the bot's `.env` was written",
+                    "none forwards a method or a parameter the page names, and none starts a bot. A phone gets none of them, and a bot of another computer is refused. Adding"):
+            self.assertIn(pin, doc)
+        tree = ast.parse(BRIDGE.read_text(encoding="utf-8"))
+        names = ("op_apps_keys", "op_apps_add", "op_apps_key_set", "_apps_read", "_app_change", "_app_key")
+        fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names}
+        self.assertEqual(set(fns), set(names))
+        calls = [n for f in fns.values() for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertFalse({n.func.attr for n in calls} & {"_conn", "_eager_connect", "_call", "_broadcast", "warning", "info", "exception"})
+        # what goes to Hermes: these fields and no other, whatever the page sent
+        sent = {n.args[2].value: {k.arg for k in n.keywords} for n in calls if n.func.attr == "_app_change"}
+        self.assertEqual(sent, {"mcp.servers.add": {"name", "config", None}, "mcp.servers.set_api_key": {"name", "value"}})
+        add = ast.unparse(fns["op_apps_add"])
+        self.assertIn("config={'url': site['url']}, **{} if key is None else {'bearer_token': key}", add)
+        for op in ("op_apps_add", "op_apps_key_set"):
+            self.assertIn("self._login_conn(p, ws, secret=True)", ast.unparse(fns[op]))
+            self.assertNotIn("env_var", ast.unparse(fns[op]))
+        self.assertIn("_is_phone_ws", ast.unparse(fns["op_apps_keys"]))
+        change = ast.unparse(fns["_app_change"])
+        self.assertEqual(change.count("_login_rpc"), 1)
+        self.assertLess(change.index("await check()"), change.index("_login_rpc"))
+        self.assertIn("return {}", change)  # never Hermes' answer
+        address = next(ast.unparse(n) for n in ast.walk(tree) if getattr(n, "name", "") == "app_address")
+        self.assertLess(address.index("set(text) & set('${}"), address.index("login_site(text)"))
+        ops = {"apps.keys", "apps.add", "apps.key_set"}
+        sets = {getattr(n.targets[0], "id", ""): n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)}
+        self.assertEqual(set(ast.literal_eval(sets["APP_KEY_OPS"].args[0])), ops)  # they alone of apps.* are given the page
+        self.assertFalse(ops & set(ast.literal_eval(sets["PHONE_OPS"].args[0])))
+        allowed = (self.omher / "remote" / "phone-allow.json").read_text(encoding="utf-8")
+        for op in ops:
+            self.assertNotIn(f'"{op}"', allowed)
+        # the page keeps the key in its input alone: no state, storage or draft of it
+        keys = self.omher / "src" / "connections" / "keys"
+        view = (keys / "AppKeysView.tsx").read_text(encoding="utf-8")
+        self.assertEqual(view.count("field.current?.value"), 1)
+        self.assertIn('const NONE = { name: "", address: "" };', view)
+        for text in (view, (keys / "useKeyList.ts").read_text(encoding="utf-8")):
+            for never in ("localStorage", "sessionStorage", "setKey(", "console."):
+                self.assertNotIn(never, text)
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))

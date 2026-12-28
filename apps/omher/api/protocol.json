@@ -2126,6 +2126,27 @@
       },
       "result": "Record<string, never>"
     },
+    "apps.add": {
+      "params": {
+        "address": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": true,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
     "apps.install": {
       "params": {
         "bot": {
@@ -2138,6 +2159,36 @@
         }
       },
       "result": "AppRun"
+    },
+    "apps.key_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "apps.keys": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: AppKey[] }"
     },
     "apps.list": {
       "params": {

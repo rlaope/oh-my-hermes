@@ -3,7 +3,7 @@
 // it was read, and the way to the page that connects it.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Bot } from "../lib/protocol";
-import { locale, t } from "../i18n";
+import { locale, t, type Key } from "../i18n";
 import { useStore } from "../state/store";
 import { ago } from "../tasks/TasksPage";
 import { markOf } from "../apps/tiers";
@@ -14,7 +14,8 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { activeLogin, found, groups, KIND_WORD, services, SOURCES, stateText, readKey, type Reads, type Service } from "./list";
 import { decide, type Verdict } from "./status";
 import { readConnections, useConnections } from "./useConnections";
-import { late, useLate } from "./vault/late";
+import { late, useLate, type About } from "./vault/late";
+import { AppKeysView } from "./keys/AppKeysView";
 import { KeysView } from "./keys/KeysView";
 import { VaultView } from "./vault/VaultView";
 import { matchesSearch } from "../lib/textMatch";
@@ -217,6 +218,12 @@ export function ServiceView({ s, botName, link, busy, onAgain, onBack }: {
 const anyBusy = (r: Reads, bots: readonly string[]) =>
   r.github.busy || r.gitlab.busy || bots.some((b) => SOURCES.some((src) => r.bots[readKey(b, src)]?.busy));
 
+const VIEWS: readonly { id: string; about?: About; title: Key; sub: Key }[] = [
+  { id: "logins", title: "vl.logins", sub: "vl.rowSub" },
+  { id: "keys", about: "keys", title: "kv.keys", sub: "kv.rowSub" },
+  { id: "app-keys", about: "apps", title: "ak.keys", sub: "ak.rowSub" },
+];
+
 export function ConnectionsPage() {
   const s = useStore();
   // a bot on another computer (`<peer>:<name>`) is that computer's to read
@@ -227,13 +234,11 @@ export function ConnectionsPage() {
   const accounts = useAccounts();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const [vault, setVault] = useState<string | null>(null); // the bot whose site logins are open
-  const [keys, setKeys] = useState<string | null>(null); // the bot whose model keys are open
+  const [view, setView] = useState<{ bot: string; about?: About } | null>(null); // a bot's site logins, model keys or app keys
   const { show } = useLate();
   useEffect(() => {
     if (!show) return;
-    setVault(show.about ? null : show.bot);
-    setKeys(show.about ? show.bot : null);
+    setView(show);
     late.show(null);
   }, [show]);
   const field = useRef<HTMLInputElement>(null);
@@ -242,17 +247,18 @@ export function ConnectionsPage() {
   const botName = (name: string) => local.find((b) => b.name === name)?.display_name ?? name;
   const all = services(reads, names);
   const busy = anyBusy(reads, names);
-  const vaults = names.filter((n) => matchesSearch(q, t("vl.logins"), t("vl.rowSub"), botName(n)));
-  const keyed = names.filter((n) => matchesSearch(q, t("kv.keys"), t("kv.rowSub"), botName(n)));
+  // the views of a bot that change something, each with a row for every bot
+  const views = VIEWS.map((v) => ({ ...v, bots: names.filter((n) => matchesSearch(q, t(v.title), t(v.sub), botName(n))) })).filter((v) => v.bots.length);
+  const View = view?.about === "apps" ? AppKeysView : view?.about ? KeysView : VaultView;
   const one = open ? all.find((x) => x.key === open) : undefined;
 
   // back from a service: the row it was opened from has the focus again
   useEffect(() => {
-    if (one || vault || keys || !back.current) return;
+    if (one || view || !back.current) return;
     const row = [...(root.current?.querySelectorAll<HTMLElement>("[data-service]") ?? [])].find((el) => el.dataset.service === back.current);
     back.current = null;
     (row ?? field.current)?.focus();
-  }, [one, vault, keys]);
+  }, [one, view]);
 
   // "/" goes to the search from anywhere in Settings, but never out of a field someone types in
   useEffect(() => {
@@ -299,21 +305,27 @@ export function ConnectionsPage() {
       </button>
     );
     if (x.group === "messengers") return go(t("cn.go.bot", { bot: botName(user) }), () => s.openSettings(`bot:${user}`));
-    if (x.group === "apps") return go(t("cn.go.apps"), () => s.openApps(user));
+    if (x.group === "apps")
+      return (
+        <>
+          {go(t("cn.go.apps"), () => s.openApps(user))}
+          {go(t("ak.title", { bot: botName(user) }), () => setView({ bot: user, about: "apps" }))}
+        </>
+      );
     if (x.group === "plugins") return go(t("cn.go.plugins"), () => s.openPlugins(user));
     if (x.group === "models")
       return isOauthProvider(x.id) ? (
         go(t("cn.go.accounts"), () => s.openSettings("accounts"))
       ) : (
         <>
-          {go(t("kv.title", { bot: botName(user) }), () => setKeys(user))}
+          {go(t("kv.title", { bot: botName(user) }), () => setView({ bot: user, about: "keys" }))}
           {go(t("cn.go.providers"), () => s.openSettings("providers"))}
         </>
       );
     if (x.group === "code") return x.id === "gitlab" ? go(t("cn.go.tasks"), s.openTasks) : go(t("cn.go.accounts"), () => s.openSettings("accounts"));
     return (
       <>
-        {go(t("vl.title", { bot: botName(user) }), () => setVault(user))}
+        {go(t("vl.title", { bot: botName(user) }), () => setView({ bot: user }))}
         {x.verdict.state === "locked" && <p className="st-note svc-note">{t("cn.managerNote")}</p>}
       </>
     );
@@ -321,10 +333,8 @@ export function ConnectionsPage() {
 
   return (
     <div className="st-page svc" ref={root} onKeyDown={onKey} data-testid="connections-page">
-      {vault ? (
-        <VaultView key={vault} bot={vault} botName={botName(vault)} onBack={() => setVault(null)} />
-      ) : keys ? (
-        <KeysView key={keys} bot={keys} botName={botName(keys)} onBack={() => setKeys(null)} />
+      {view ? (
+        <View key={`${view.about}:${view.bot}`} bot={view.bot} botName={botName(view.bot)} onBack={() => setView(null)} />
       ) : one ? (
         <ServiceView
           s={one}
@@ -371,56 +381,31 @@ export function ConnectionsPage() {
               setOpen(key);
             }}
           />
-          {vaults.length > 0 && (
-            <section aria-label={t("vl.logins")} data-testid="cn-g-logins">
-              <h3 className="st-gh">{t("vl.logins")}</h3>
+          {views.map((v) => (
+            <section key={v.id} aria-label={t(v.title)} data-testid={`cn-g-${v.id}`}>
+              <h3 className="st-gh">{t(v.title)}</h3>
               <div className="st-grp">
-                {vaults.map((name) => (
+                {v.bots.map((name) => (
                   <button
                     key={name}
                     type="button"
                     className="svc-row"
-                    data-service={`logins:${name}`}
-                    data-testid="cn-logins"
+                    data-service={`${v.id}:${name}`}
+                    data-testid={`cn-${v.id}`}
                     onClick={() => {
-                      back.current = `logins:${name}`;
-                      setVault(name);
+                      back.current = `${v.id}:${name}`;
+                      setView({ bot: name, about: v.about });
                     }}
                   >
                     <span className="svc-name">
                       <b>{botName(name)}</b>
-                      <span>{t("vl.rowSub")}</span>
+                      <span>{t(v.sub)}</span>
                     </span>
                   </button>
                 ))}
               </div>
             </section>
-          )}
-          {keyed.length > 0 && (
-            <section aria-label={t("kv.keys")} data-testid="cn-g-keys">
-              <h3 className="st-gh">{t("kv.keys")}</h3>
-              <div className="st-grp">
-                {keyed.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    className="svc-row"
-                    data-service={`keys:${name}`}
-                    data-testid="cn-keys"
-                    onClick={() => {
-                      back.current = `keys:${name}`;
-                      setKeys(name);
-                    }}
-                  >
-                    <span className="svc-name">
-                      <b>{botName(name)}</b>
-                      <span>{t("kv.rowSub")}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+          ))}
           <div className="st-gh">{t("cn.agents")}</div>
           <div className="st-grp svc-agents">
             <span>

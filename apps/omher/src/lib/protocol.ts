@@ -615,6 +615,22 @@ export interface KeyProvider {
   unclear: string;
 }
 
+/** One app of a bot's own settings (`apps.keys`, rule 127). */
+export interface AppKey {
+  name: string;
+  /** It has a key, or a header that stands for one. Nobody tried it here. */
+  saved: boolean;
+  /** Variables its header names instead of its own. A new key leaves them in the bot's `.env`. */
+  old: string[];
+  /** Why no key can be set here; empty when one can. `program`: it starts a program; `address`: one omher sends no key to;
+   *  `oauth`: it signs in; `headers`: Hermes would drop its other headers; `taken`: another setting uses its variable. */
+  why: "" | "program" | "locked" | "address" | "oauth" | "headers" | "taken";
+  /** The state of its address, to send back with a key. */
+  seen: string;
+  /** Without its path, which can hold a key. */
+  site: { origin: string; host: string; reads_as?: string } | null;
+}
+
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
 export type ConnectionSource = "messengers" | "apps" | "models" | "plugins" | "managers";
@@ -1496,6 +1512,11 @@ export interface OpMap {
   "keys.model_set": { params: { bot: string; provider: string; key: string; seen: string[] }; result: Record<string, never> };
   /** Every key of the provider and its account sign-in. */
   "keys.model_remove": { params: { bot: string; provider: string }; result: Record<string, never> };
+  /** Rule 127: the apps in a bot's settings and whether each has a key. It needs no running bot; the two changes do. */
+  "apps.keys": { params: { bot: string }; result: { bot: string; rows: AppKey[] } };
+  /** Hermes connects to the app by itself soon after, with the key when there is one. */
+  "apps.add": { params: { bot: string; name: string; address: string; key?: string }; result: Record<string, never> };
+  "apps.key_set": { params: { bot: string; name: string; key: string; seen: string }; result: Record<string, never> };
   /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. `rev` is the
    *  revision of the pick the page has; not `saved`: another page changed it since, and `answer` is that newer pick. */
   "clarify.save": {
