@@ -1668,11 +1668,18 @@ def _closed(folded: str) -> tuple[str, str]:
 
 def _reads_as_an_english_request(text: str) -> bool:
     """Whether ``text`` alone reads as an English request for work over many targets or split into parallel parts."""
+    # The sole unanchored branch in both breadth patterns ends in "them all".
+    # Offer verbs include every change verb, so a single search covers both.
+    # Every split-evidence branch requires one of the five literals below.
     return bool(
-        _EN_CHANGE_ON_BREADTH.search(text)
-        or _EN_OFFER.search(text)
-        or _EN_PARTS_IN_PARALLEL.search(text)
-        or (_EN_SPLIT_REQUEST.search(text) and _EN_SPLIT_EVIDENCE.search(text))
+        _EN_CHANGE_ON_BREADTH.match(text)
+        or (_EN_OFFER.search(text) if "them" in text else _EN_OFFER.match(text))
+        or _EN_PARTS_IN_PARALLEL.match(text)
+        or (
+            _EN_SPLIT_REQUEST.search(text)
+            and ("and" in text or "then" in text or "into" in text or "split" in text or "fan" in text)
+            and _EN_SPLIT_EVIDENCE.search(text)
+        )
     )
 
 
