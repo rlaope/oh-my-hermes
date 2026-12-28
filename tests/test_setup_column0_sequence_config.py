@@ -410,9 +410,7 @@ class SetupCommandTest(unittest.TestCase):
     """`omh setup --core` gets through step 2 on the reported config (#3075)."""
 
     def run_setup(self, config_text: str) -> tuple[int, str, str, Path]:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         hermes = root / ".hermes"
         hermes.mkdir()
         config = hermes / "config.yaml"

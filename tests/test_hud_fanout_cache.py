@@ -197,9 +197,7 @@ class HudFanoutCurrencyTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
         self.recorded = _record(self.paths)
         self.home = self.paths.omh_home.resolve()

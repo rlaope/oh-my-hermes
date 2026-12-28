@@ -20,9 +20,7 @@ from omh.plugin_bundle.omh.todo_store import todo_path
 
 class NativeCompletionTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.home = self.root / 'omh'
         self.env = patch.dict(os.environ, {'OMH_HOME': str(self.home),
                                           'HERMES_HOME': str(self.root / 'hermes')})

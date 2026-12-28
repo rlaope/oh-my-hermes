@@ -135,9 +135,7 @@ class PolicyTests(unittest.TestCase):
 
 class CommandTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.omh = self.root / "omh"
         self.home = self.root / "home"
         self.home.mkdir()

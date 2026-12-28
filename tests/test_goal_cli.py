@@ -110,9 +110,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         # Ledger tests need a supported, stable workspace, not whichever Git
         # normalization attributes happen to be in the test runner's checkout.
-        repository = TemporaryDirectory()
-        self.addCleanup(repository.cleanup)
-        root = Path(repository.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         _init_repo(root)
         collector = patch(
             "omh.commands.goal.working_tree_content_fingerprint",

@@ -107,9 +107,7 @@ class RunningWorkBoardScanBoundTest(unittest.TestCase):
     """The board reads a bounded number of fanouts and says which it skipped."""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh"
         self.root = self.home / "coding" / "fanout"
 
     def _fanout(self, index: int, *, marker_mtime: float, running_units=(), summary_units=()):
@@ -187,9 +185,7 @@ class DispatchOutcomeScanBoundTest(unittest.TestCase):
     """The reminder keeps its own recency key: when a summary was written."""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh"
         record = build_todo_record("plan", [{"text": "unrelated", "state": "active"}], source="test")
         write_todo(self.home, record)
         from datetime import datetime

@@ -16,9 +16,7 @@ from omh.surfaces.hermes_model_settings import (
 
 class HermesModelSettingsTests(unittest.TestCase):
     def _read(self, config_text: str) -> dict[str, object]:
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         hermes_home = root / ".hermes"
         hermes_home.mkdir()
         (hermes_home / "config.yaml").write_text(config_text, encoding="utf-8")

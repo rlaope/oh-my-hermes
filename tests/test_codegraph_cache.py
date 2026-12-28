@@ -28,9 +28,7 @@ def _sample_repo(root: Path) -> None:
 
 class CodegraphCacheTests(unittest.TestCase):
     def setUp(self) -> None:
-        omh_tmp = TemporaryDirectory()
-        self.addCleanup(omh_tmp.cleanup)
-        self.omh_home = Path(omh_tmp.name).resolve()
+        self.omh_home = Path(self.enterContext(TemporaryDirectory())).resolve()
         env_patch = patch.dict(os.environ, {"OMH_HOME": str(self.omh_home)})
         env_patch.start()
         self.addCleanup(env_patch.stop)

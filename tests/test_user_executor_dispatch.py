@@ -512,9 +512,7 @@ class PlatformGateTests(unittest.TestCase):
 
 class DispatchGuardTests(unittest.TestCase):
     def setUp(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = _home(self.root, {"my-agent": ("my-agent", "")})
         self.repo, self.base = _make_repo(self.root)
         self.bin = _bin_dir(self.root, "my-agent", "prose")

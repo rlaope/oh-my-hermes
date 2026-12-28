@@ -19,9 +19,7 @@ from test_memory_render_cost import _write  # noqa: E402
 
 class PackedWindowTests(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.directory = self.root / ".omh" / "memory"
         self.first = reviewed("mem-a", scope=GLOBAL, summary="Quartz delivery happens on Friday.", revalidation={})
         self.second = reviewed("mem-b", scope=GLOBAL, summary="Jade hours are on Tuesday.",

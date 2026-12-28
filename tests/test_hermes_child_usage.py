@@ -49,9 +49,7 @@ def _row(**changes: object) -> dict[str, object]:
 
 class HermesChildUsageReaderTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-hermes-child-usage-")
-        self.addCleanup(self.temp.cleanup)
-        self.home = Path(self.temp.name)
+        self.home = Path(self.enterContext(TemporaryDirectory(prefix="omh-hermes-child-usage-")))
 
     def write_rows(self, *rows: dict[str, object], ddl: str = _SESSIONS_DDL) -> None:
         with closing(sqlite3.connect(self.home / "state.db")) as db, db:

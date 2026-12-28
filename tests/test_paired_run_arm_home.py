@@ -109,9 +109,7 @@ def _alive(pid: int) -> bool:
 @unittest.skipIf(os.name == "nt", "POSIX process groups")
 class PairedRunArmHomeTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = TemporaryDirectory(prefix="omh-arm-home-")
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-arm-home-"))).resolve()
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(f"#!{sys.executable}\n" + textwrap.dedent(_FAKE).lstrip(), encoding="utf-8")
         self.hermes.chmod(0o755)
@@ -374,9 +372,7 @@ class ProviderConfigTests(unittest.TestCase):
 
 class ArmSetupReceiptTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = TemporaryDirectory(prefix="omh-arm-receipt-")
-        self.addCleanup(temp.cleanup)
-        self.omh_home = Path(temp.name).resolve() / ".omh"
+        self.omh_home = Path(self.enterContext(TemporaryDirectory(prefix="omh-arm-receipt-"))).resolve() / ".omh"
 
     def _sign(self, terminal: HermesChildObservation, **extra: object) -> Path:
         run_dir = self.omh_home / "coding" / "hermes-child" / terminal.run_id

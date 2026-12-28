@@ -27,9 +27,7 @@ class WebQaObservationCliTests(unittest.TestCase):
         # addCleanup (not tearDown): registered immediately so a later
         # exception in this same setUp (e.g. `git init` failing) still tears
         # the directory down (issue #1731).
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name) / "project"
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "project"
         self.root.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         self.parser = argparse.ArgumentParser()

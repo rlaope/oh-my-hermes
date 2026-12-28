@@ -23,9 +23,7 @@ from omh.plugin_bundle.omh import local_middleware as middleware  # noqa: E402
 
 class LocalRequestControlsTests(unittest.TestCase):
     def setUp(self) -> None:
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        self.home = Path(home.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, OMH_LOCAL_PROFILE="auto", OMH_LOCAL_MIDDLEWARE="auto"))
         self.addCleanup(middleware.reset_local_session, session_id="request-controls", hermes_home=self.home)
 

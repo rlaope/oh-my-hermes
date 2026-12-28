@@ -34,9 +34,7 @@ from _module_patch import patch_modules
 
 class DelegationRouteHomeTest(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.default_home = self.root / ".hermes"
         self.profile = self.default_home / "profiles" / "test-profile"
         self.omh_home = self.root / ".omh"
@@ -138,9 +136,7 @@ class DelegationRouteHomeTest(unittest.TestCase):
 
 class DelegationRouteWriterTest(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.home / "config.yaml"
 
     def test_routing_into_a_missing_config_creates_only_the_delegation_section(self):
@@ -362,9 +358,7 @@ class DelegationRouteWriterTest(unittest.TestCase):
 
 class DelegateRouteToolTest(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.home / "config.yaml"
         # Hermetic OMH home: without it the handler would read the developer
         # machine's real ~/.omh/routing/model-chains.json overrides.
@@ -1021,9 +1015,7 @@ class StockConfigRouteTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.home / "config.yaml"
 
     def test_stock_empty_values_read_as_no_route_and_are_writable(self):
@@ -1125,9 +1117,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
     """Every successful route write records why the next dispatch runs what it runs."""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.home / "config.yaml"
         self.omh_home = self.home / ".omh"
 
@@ -1231,9 +1221,7 @@ class GeminiRouteFallbackTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
         (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
         write_json_fixture(self.home / "auth.json", {

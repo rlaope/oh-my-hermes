@@ -317,9 +317,7 @@ class ShimTests(unittest.TestCase):
     """Run the shipped `entry.js` under Node with a fake interpreter that records what it got."""
 
     def setUp(self) -> None:
-        self._isolated_entry_dir = tempfile.TemporaryDirectory(prefix="omh-tui-entry-")
-        self.addCleanup(self._isolated_entry_dir.cleanup)
-        entry_root = Path(self._isolated_entry_dir.name)
+        entry_root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="omh-tui-entry-")))
         (entry_root / "package.json").write_text('{"type": "commonjs"}\n', encoding="utf-8")
         self.entry_path = entry_root / "entry.js"
         self.entry_path.write_bytes(launch.FRONTEND_ENTRY.read_bytes())

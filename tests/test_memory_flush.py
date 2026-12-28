@@ -77,9 +77,7 @@ class FlushHookTests(unittest.TestCase):
     def setUp(self) -> None:
         memory_flush.reset_windows()
         self.addCleanup(memory_flush.reset_windows)
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         patcher = mock.patch.object(memory_flush, "_hermes_home", return_value=self.home)
         patcher.start()
         self.addCleanup(patcher.stop)

@@ -34,9 +34,7 @@ def native_modules(home, store, *, active=True, multiplex=False, scope_active=Fa
 
 class RuntimeBindingReviewTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home, self.store = self.root / 'profile', self.root / 'state'
         self.enterContext(patch.dict(os.environ, {"HOME": str(self.root), "USERPROFILE": str(self.root),
             "HERMES_HOME": str(self.home), "OMH_HOME": str(self.store)}))

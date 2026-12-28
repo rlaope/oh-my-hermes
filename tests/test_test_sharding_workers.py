@@ -85,9 +85,7 @@ def without_durations(payload: dict[str, object]) -> dict[str, object]:
 
 class WorkerMergeTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_worker_queue_keeps_plan_priorities_without_reordering_serial_runs(self) -> None:
         from tools.test_sharding import ShardingError
@@ -266,9 +264,7 @@ class WorkerDeathTests(unittest.TestCase):
     """A dead worker's unreported tests are errors, recorded exactly once."""
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def _run(self, workers: int) -> tuple[subprocess.CompletedProcess[str], dict[str, list[str]]]:
         plan_path = plan(self.root)

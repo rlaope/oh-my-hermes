@@ -75,9 +75,7 @@ def _make_interactive_db(
 
 class InteractiveModelShareTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes = self.root / ".hermes"
         self.omh = self.root / ".omh"
 
@@ -155,9 +153,7 @@ class InteractiveModelShareTests(unittest.TestCase):
 
 class PluginCacheBreakObserverTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes = self.root / ".hermes"
         self.omh = self.root / ".omh"
         cache_breaks.reset_state()

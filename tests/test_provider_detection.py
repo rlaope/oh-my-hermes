@@ -439,9 +439,7 @@ class ProviderPluginTests(unittest.TestCase):
     def setUp(self) -> None:
         # Hermes' managed config layer is read for `plugins.disabled`; keep
         # this machine's `/etc/hermes` out of the tests.
-        managed = TemporaryDirectory()
-        self.addCleanup(managed.cleanup)
-        self.managed_dir = Path(managed.name)
+        self.managed_dir = Path(self.enterContext(TemporaryDirectory()))
         env = patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(self.managed_dir)})
         env.start()
         self.addCleanup(env.stop)

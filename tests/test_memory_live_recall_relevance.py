@@ -153,9 +153,7 @@ class SanitizedHostOnlyTests(unittest.TestCase):
 
 class ProviderLiveRecallTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         (self.root / ".hermes").mkdir()
         self.paths = resolve_paths(self.root / ".omh", self.root / ".hermes")
 
@@ -355,9 +353,7 @@ class ProviderLiveRecallTests(unittest.TestCase):
 
 class ToolRecallRelevanceTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         seed_project_identity(self.root)
         (self.root / ".hermes").mkdir()
         self.enterContext(patch.dict(os.environ, {"OMH_HOME": str(self.root / ".omh"), "HERMES_HOME": str(self.root / ".hermes")}))

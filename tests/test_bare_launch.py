@@ -200,9 +200,7 @@ class AutoResumeLaunchTests(unittest.TestCase):
 
         from omh.tui import live_sessions
 
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.omh, self.hermes = self.root / "omh", self.root / "hermes"
         self.record = self.root / "argv.json"
         self.fake = self.root / "bin-hermes"
@@ -398,9 +396,7 @@ class ClaimedHomeTests(unittest.TestCase):
 
         from omh.tui import live_sessions
 
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.omh, self.hermes = self.root / "omh", self.root / "hermes"
         self.sticky = self.hermes / "profiles" / "work"
         self.own = self.hermes / "profiles" / "omh-tui"

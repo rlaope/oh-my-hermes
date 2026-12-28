@@ -117,9 +117,7 @@ def _write_v3_principal_record(
 
 class LiveGraphSyncAndRecallTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory(prefix="omh-live-graph-")
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-live-graph-"))).resolve()
         self.omh_home = self.root / ".omh"
         self.hermes_home = self.root / ".hermes"
         self.workspace = self.root / "repo"

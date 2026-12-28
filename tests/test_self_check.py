@@ -23,9 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SelfCheckTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh = self.root / "omh"
         self.host = self.root / "hermes"
 

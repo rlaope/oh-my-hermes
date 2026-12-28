@@ -31,9 +31,7 @@ class QualityEvidenceRecordsTests(unittest.TestCase):
         # addCleanup (not tearDown): registered immediately so a later
         # exception in this same setUp still tears the directory down
         # (issue #1731).
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.omh_home = Path(self._tmp.name)
+        self.omh_home = Path(self.enterContext(TemporaryDirectory()))
         self.package = build_quality_evidence_package(
             repository_id="local/omh",
             commit_sha="abc123",

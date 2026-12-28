@@ -29,9 +29,7 @@ def _setting(value) -> str:
 
 class ResolutionMemoTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / "profile"
         self.home.mkdir()
         self.config_path = self.home / "config.yaml"

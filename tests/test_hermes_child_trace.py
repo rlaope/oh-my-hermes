@@ -153,9 +153,7 @@ def _sign(omh_home: Path, terminal: HermesChildObservation, **extra: object) -> 
 @unittest.skipIf(os.name == "nt", "POSIX process groups")
 class CellTraceDispatchTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = TemporaryDirectory(prefix="omh-cell-trace-")
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-cell-trace-"))).resolve()
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(f"#!{sys.executable}\n" + textwrap.dedent(_FAKE).lstrip(), encoding="utf-8")
         self.hermes.chmod(0o755)
@@ -295,9 +293,7 @@ class CellTraceDispatchTests(unittest.TestCase):
 
 class CellTraceReaderTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = TemporaryDirectory(prefix="omh-cell-trace-reader-")
-        self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name).resolve()
+        self.home = Path(self.enterContext(TemporaryDirectory(prefix="omh-cell-trace-reader-"))).resolve()
         self.db = self.home / "state.db"
 
     def test_missing_store_is_null(self) -> None:

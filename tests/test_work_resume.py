@@ -79,9 +79,7 @@ def _state_db(home: Path, rows: list[dict], *, include_created_source: bool = Tr
 
 class WorkResumeTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh = self.root / "omh"
         self.hermes = self.root / "hermes"
         env = patch.dict(os.environ, {"OMH_HOME": str(self.omh), "HERMES_HOME": str(self.hermes)})

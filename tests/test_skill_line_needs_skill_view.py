@@ -75,9 +75,7 @@ class CandidateLineGateTests(unittest.TestCase):
     def setUp(self) -> None:
         skill_shortlist.reset_candidate_line_state()
         self.addCleanup(skill_shortlist.reset_candidate_line_state)
-        self._home = TemporaryDirectory()
-        self.addCleanup(self._home.cleanup)
-        self.home = str(Path(self._home.name))
+        self.home = str(Path(self.enterContext(TemporaryDirectory())))
 
     def _context(self, session: str, **extra: object) -> str:
         result = llm_hooks.pre_llm_call(

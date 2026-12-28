@@ -134,9 +134,7 @@ class AskAgentTests(unittest.TestCase):
 
 class SetupEndsWithTheMessageTests(unittest.TestCase):
     def setUp(self) -> None:
-        holder = TemporaryDirectory()
-        self.addCleanup(holder.cleanup)
-        self.root = Path(holder.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.base = ["setup", "--no-menubar"]
         homes = {"HOME": str(self.root), "OMH_HOME": str(self.root / ".omh"), "HERMES_HOME": str(self.root / ".hermes")}
         environment = patch.dict(os.environ, homes)

@@ -18,9 +18,7 @@ TEST = 'from value import value\nassert value == 2, "wrong value"\n'
 
 class WitnessTests(unittest.TestCase):
     def setUp(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git("init", "-q")

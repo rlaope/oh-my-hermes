@@ -296,9 +296,7 @@ class BoardReentryCardTests(unittest.TestCase):
     CARD = "[OMH board] 3 board lanes from this chat: 1 running, 1 queued, 1 blocked; read back with kanban_list"
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes = root / ".hermes"
         self.hermes.mkdir()
         self.omh = str(root / ".omh")

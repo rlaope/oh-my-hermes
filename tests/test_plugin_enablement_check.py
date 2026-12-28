@@ -351,9 +351,7 @@ class PluginsNodeDoctorTests(unittest.TestCase):
         return doctor_module._plugin_enabled_check(paths)
 
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes_home = self.root / ".hermes"
 
     def test_doctor_reports_the_answer_the_node_carries(self) -> None:

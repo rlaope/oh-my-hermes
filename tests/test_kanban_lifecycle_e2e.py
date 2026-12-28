@@ -190,9 +190,7 @@ def _commit_file(repo: Path, rel: str, content: str, message: str) -> str:
 
 class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.root / "omh"
         self.hermes_home = self.root / "hermes"
         self.omh_home.mkdir(parents=True)

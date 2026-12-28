@@ -36,9 +36,7 @@ LABEL = 'omh-ai-job-search'
 
 class AiJobSearchDistributionTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
         for key in ('HOME', 'TMPDIR', 'OMH_HOME', 'HERMES_HOME'):
             target = self.root / key.lower()

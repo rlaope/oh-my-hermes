@@ -367,9 +367,7 @@ class GeminiRouteTieTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
 
     def _home(self, session: str, *, plan: bool, key: bool, gemini_route: str = "", anthropic: bool = True) -> None:

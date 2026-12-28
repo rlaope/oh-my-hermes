@@ -70,9 +70,7 @@ def _child_args(home: str, *options: str) -> list[str]:
 
 class HermesChildCliTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-hermes-child-cli-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-hermes-child-cli-")))
         self.omh_home = self.root / ".omh"
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(textwrap.dedent(_FAKE_HERMES).lstrip(), encoding="utf-8")

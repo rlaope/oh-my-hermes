@@ -31,9 +31,7 @@ from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 
 class RuntimeVerdictCliTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.home = self.root / 'omh'
         self.hermes = self.root / 'hermes'
         env = patch.dict(os.environ, {'OMH_HOME': str(self.home), 'HERMES_HOME': str(self.hermes)})

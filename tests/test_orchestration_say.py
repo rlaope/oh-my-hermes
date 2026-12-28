@@ -175,9 +175,7 @@ class RouteSayTests(unittest.TestCase):
 
 class RouteHandlerTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
         self.enterContext(patch_modules({"hermes_constants": None}))
 

@@ -174,9 +174,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         self.assertIn("[redacted]", output)
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-hermes-child-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-hermes-child-")))
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(textwrap.dedent(_FAKE_HERMES).lstrip(), encoding="utf-8")
         self.hermes.chmod(0o755)
@@ -694,9 +692,7 @@ class ScratchHomeCleanupTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-scratch-test-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-scratch-test-")))
         self.hermes = self.root / "hermes.py"
         self.hermes.write_text(textwrap.dedent(_FAKE_HERMES).lstrip(), encoding="utf-8")
         self.hermes.chmod(0o755)

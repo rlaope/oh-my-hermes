@@ -18,9 +18,7 @@ from omh.install.uninstall_safety import linked_removal_reason
 
 class UninstallHomeOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = TemporaryDirectory(prefix="uninstall-ownership-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="uninstall-ownership-"))).resolve()
         self.home = self.root / "home"
         self.hermes = self.home / ".hermes"
         self.omh = self.home / ".omh"
@@ -395,9 +393,7 @@ class SystemRootAliasTests(unittest.TestCase):
 
 class LinkedRemovalReasonTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = TemporaryDirectory(prefix="linked-removal-reason-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="linked-removal-reason-"))).resolve()
         self.boundary = self.root / "managed"
         (self.boundary / "sub").mkdir(parents=True)
         (self.root / "outside").mkdir(parents=True)

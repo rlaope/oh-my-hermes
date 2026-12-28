@@ -194,9 +194,7 @@ class LifecycleReceiptTests(unittest.TestCase):
     """Criterion (b) on the run-backed receipt path: `coding lifecycle verify`."""
 
     def setUp(self) -> None:
-        home = TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        root = Path(home.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = resolve_paths(root / "omh", root / "hermes")
 
     def completed_run(self, contract: dict[str, object] | None) -> str:

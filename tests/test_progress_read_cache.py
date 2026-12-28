@@ -44,9 +44,7 @@ class ProgressReadCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         runtime_reader._progress_read_cache.clear()
         self.addCleanup(runtime_reader._progress_read_cache.clear)
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
         self.now = datetime.now(timezone.utc)
         self.bindings = {}

@@ -26,9 +26,7 @@ SCRIPT = ROOT / "src/skills/biomedical_evidence_toolkit/scripts/reconcile.py"
 class ReconcileTests(unittest.TestCase):
     def setUp(self):
         self.api = runpy.run_path(str(SCRIPT))
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def fixture(self, *, gene="TESTGENE", classification="fixture-class-a"):
         variant = {

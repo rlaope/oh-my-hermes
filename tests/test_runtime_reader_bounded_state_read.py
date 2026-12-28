@@ -156,9 +156,7 @@ class LastValidProgressRowTests(unittest.TestCase):
 
 class JournalForRunsTests(unittest.TestCase):
     def _journal(self, rows: list[dict[str, object]]) -> Path:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "events.jsonl"
+        path = Path(self.enterContext(TemporaryDirectory())) / "events.jsonl"
         _write_jsonl(path, rows)
         return path
 

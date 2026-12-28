@@ -28,9 +28,7 @@ ITEM = "修复登录页"
 class NonAsciiToolResultTest(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "hermes").mkdir()
         env = mock.patch.dict(
             os.environ,

@@ -27,9 +27,7 @@ from test_plugin_hermes_delegation import (
 
 class HudConversationScopeTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.hermes = self.root / '.hermes'
         self.hermes.mkdir()
         self.omh = self.root / '.omh'

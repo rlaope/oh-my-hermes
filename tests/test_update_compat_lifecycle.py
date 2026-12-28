@@ -228,9 +228,7 @@ class ConfigCompatibilityTests(unittest.TestCase):
 
 class RecoveryCompatibilityTests(unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.old = self.root / "generations" / "old"
         self.candidate = self.root / "generations" / "candidate"
         for generation in (self.old, self.candidate):

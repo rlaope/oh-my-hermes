@@ -202,9 +202,7 @@ class ModeTests(unittest.TestCase):
 
 class RestartAfterUpdateTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / "hermes"
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "hermes"
 
     def test_it_names_what_the_restart_interrupts_then_asks_and_no_restarts_nothing(self) -> None:
         stale(self.root)

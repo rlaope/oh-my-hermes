@@ -55,9 +55,7 @@ def _context(payload: object) -> str:
 
 class ForkTurnStateTest(unittest.TestCase):
     def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes = root / ".hermes"
         self.hermes.mkdir()
         self.omh = root / ".omh"

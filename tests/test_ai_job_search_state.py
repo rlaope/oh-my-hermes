@@ -88,9 +88,7 @@ class UnsupportedPlatformTests(unittest.TestCase):
 @requires_secure_dir_io
 class JobStateTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="job-state-test-", dir=SCRATCH)
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="job-state-test-", dir=SCRATCH)))
         self.workspace = self.root / "private-tracker"
         self.input = self.root / "captures.json"
         home = self.root / "home"

@@ -251,9 +251,7 @@ class _Executor:
 
 class UnitVerdictTests(unittest.TestCase):
     def _dispatch(self, commands: list[str] | None, *, run_verification: bool, frozen: list[str] | None = None):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
         repo, sha = _make_repo(root)
         contract = build_fanout_contract(_GOAL, _units(commands))
@@ -349,9 +347,7 @@ class CodingRunVerificationCommandTests(unittest.TestCase):
     """The reporter's shorthand path, through the real CLI and a fake codex binary."""
 
     def _run(self, *extra: str) -> tuple[int, dict[str, object], str]:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name).resolve()
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
         bin_dir = root / "bin"
         bin_dir.mkdir()
         codex = bin_dir / "codex"
@@ -408,9 +404,7 @@ class CodingRunVerificationCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_a_declared_check_with_a_shell_operator_is_refused_before_any_spawn(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         code, stdout = _run_cli([
             "--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"),
             "coding", "run", "--owner", "codex", "--goal", "g", "--repo-root", str(root),

@@ -28,9 +28,7 @@ class HudCliTests(unittest.TestCase):
 
         now = time.time()
         updated_at = datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z")
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         with patch("omh.plugin_bundle.omh.runtime_reader.time.time", return_value=now):
             payload = read_omh_hud(
                 root / ".omh", root / ".hermes",
@@ -46,9 +44,7 @@ class HudCliTests(unittest.TestCase):
 
         now = time.time()
         updated_at = datetime.fromtimestamp(now - 2 * 24 * 60 * 60, timezone.utc).isoformat()
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         with patch("omh.plugin_bundle.omh.runtime_reader.time.time", return_value=now):
             payload = read_omh_hud(
                 root / ".omh", root / ".hermes",
@@ -67,9 +63,7 @@ class HudCliTests(unittest.TestCase):
 
         now = time.time()
         fresh = datetime.fromtimestamp(now, timezone.utc).isoformat()
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         cases = {
             "missing": {},
             "null": {"updated_at": None},

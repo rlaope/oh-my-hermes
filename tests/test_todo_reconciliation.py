@@ -246,9 +246,7 @@ class DispatchOutcomeReminderTest(unittest.TestCase):
     """The reminder names the finished dispatch nobody has written down."""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh"
 
     def _write_plan(self):
         record = build_todo_record(

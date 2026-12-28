@@ -317,9 +317,7 @@ class DoctorPlatformCheckTests(unittest.TestCase):
     so a rename shows as a warning instead of every child quietly losing the protocol."""
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.paths = OmhPaths(omh_home=self.root / "omh", hermes_home=self.root / "hermes")
 
     def install(self, source: str | None) -> Path:

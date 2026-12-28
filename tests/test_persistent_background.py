@@ -17,9 +17,7 @@ from omh.plugin_bundle.omh import persistent_background as bg, persistent_input,
 
 class BackgroundRequest(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(self.enterContext(TemporaryDirectory()))
         self.config = self.home / "config.yaml"
         env = patch.dict(os.environ, {}, clear=True)
         env.start()

@@ -959,9 +959,7 @@ class LanePlanAggregateTests(unittest.TestCase):
     WINDOWS = "windows-3.12"
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.plan_path = root / "plan.json"
         self.windows_plan_path = root / "plan-windows.json"
         self._write_plan(self.plan_path, {"0": ["a.A.t1", "a.A.t2"], "1": ["a.A.t3", "a.A.t4"]})

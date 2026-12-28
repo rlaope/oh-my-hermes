@@ -32,9 +32,7 @@ from omh.system.paths import OmhPaths  # noqa: E402
 
 class OutputTruncationContractTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-output-truncation-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-output-truncation-")))
         self.paths = OmhPaths(omh_home=self.root / ".omh", hermes_home=self.root / ".hermes")
 
     def test_record_round_trips_every_contract_field(self) -> None:
@@ -195,9 +193,7 @@ class FabricatedBoundaryContractTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-fabricated-boundary-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-fabricated-boundary-")))
         self.paths = OmhPaths(omh_home=self.root / ".omh", hermes_home=self.root / ".hermes")
 
     def test_no_marker_present_passes_through_unchanged(self) -> None:

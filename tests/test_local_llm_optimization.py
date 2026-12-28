@@ -46,9 +46,7 @@ from omh.plugin_bundle.omh.tools import lsp_nav_tool  # noqa: E402
 
 class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "hermes"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "hermes"
         self.home.mkdir()
         for key in (
             local_runtime.LOCAL_PROFILE_ENV,
@@ -431,9 +429,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
 
 class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / "hermes"
         self.home.mkdir()
         self.omh_home = self.root / "omh"
@@ -1089,9 +1085,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
     CLOUD = {"model": "claude-opus-5-5", "provider": "anthropic", "base_url": "https://api.anthropic.com/v1"}
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         old = os.environ.pop(local_runtime.LOCAL_MIDDLEWARE_ENV, None)
         if old is not None:
             self.addCleanup(os.environ.__setitem__, local_runtime.LOCAL_MIDDLEWARE_ENV, old)

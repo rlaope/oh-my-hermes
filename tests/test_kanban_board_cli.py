@@ -111,9 +111,7 @@ def run(task_id: str, outcome: str | None, **fields) -> dict:
 
 class KanbanBoardCli(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.hermes = Path(tmp.name) / ".hermes"
+        self.hermes = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".hermes"
         self.hermes.mkdir()
         env = mock.patch.dict(os.environ, {"HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""})
         env.start()

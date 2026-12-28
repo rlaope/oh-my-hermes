@@ -37,9 +37,7 @@ def _stamp(moment):
 
 class DispatchOutcomesTest(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "omh"
         # Every timestamp is derived from the plan's OWN `updated_at`, which
         # `build_todo_record` stamps with the wall clock. A fixed literal here
         # would make "finished after the plan" true only on the day it was

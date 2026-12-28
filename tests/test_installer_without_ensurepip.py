@@ -49,9 +49,7 @@ cp "$OMH_TEST_WHEEL" "$3"
 @unittest.skipIf(sys.platform == "win32", "install.sh is the POSIX installer; Windows Python always ships ensurepip")
 class InstallerWithoutEnsurepipTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.scratch = self.root / "tmp"
         self.scratch.mkdir()
         self.log = self.root / "calls.log"

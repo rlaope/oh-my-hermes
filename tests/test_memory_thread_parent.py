@@ -30,9 +30,7 @@ def auto_thread_origin() -> dict:
 
 class DiscordThreadParentTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name).resolve()
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.db = self.home / "state.db"
 
     def seed_origin(self, origin: object, *, session_id: str = SESSION_ID) -> None:

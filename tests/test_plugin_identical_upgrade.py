@@ -133,9 +133,7 @@ class SkillIdenticalUpgradeTests(unittest.TestCase):
     """The skill installer's sibling: a SKILL.md already equal to the incoming render."""
 
     def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = resolve_paths(self.root / ".omh", self.root / ".hermes")
         install_skill_pack(self.paths)
         self.manifest_path = self.paths.manifest_path

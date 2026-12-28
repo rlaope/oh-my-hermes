@@ -74,9 +74,7 @@ delegation:
 
 class BackendModeReaderTest(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = Path(temporary.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def _read(self, text: str) -> dict:
         (self.home / "config.yaml").write_text(text, encoding="utf-8")
@@ -277,9 +275,7 @@ class OptionMatcherTest(unittest.TestCase):
 
 class RouteToolPerBackendTest(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = Path(temporary.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
         self.config = self.home / "config.yaml"
 

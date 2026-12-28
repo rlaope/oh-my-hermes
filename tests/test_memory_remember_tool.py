@@ -42,9 +42,7 @@ class RememberSchemaTests(unittest.TestCase):
 
 class RememberStoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         seed_project_identity(self.root)
         self.hermes = self.root / ".hermes"
         self.hermes.mkdir()
@@ -364,9 +362,7 @@ class HermesAssemblyTests(unittest.TestCase):
         python = Path(os.environ.get("HERMES_PY") or source / "venv" / "bin" / "python")
         if not python.is_file():
             self.skipTest("Hermes child interpreter is unavailable")
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name).resolve()
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
         isolated = {key: str(root / name) for key, name in (("HOME", "home"), ("HERMES_HOME", "hermes"), ("OMH_HOME", "omh"), ("TMPDIR", "tmp"))}
         for directory in isolated.values():
             Path(directory).mkdir()
