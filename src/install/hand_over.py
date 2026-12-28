@@ -211,12 +211,12 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
     if "cli" in refused:
         raise CannotHandOver(switched_off)
     bare = turn_off(text, record).text
-    leaves = {} if _setting(text, "main_session") else {_SWITCH: "free"}
-    own, managed = adapter._document_body(text).splitlines(), managed_settings(("kanban", "delegation", "display", _PROGRESS), home)
+    leaves = {**({} if _setting(bare, "main_session") else {_SWITCH: "free"}), "kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
+    own, managed = adapter._document_body(bare).splitlines(), managed_settings(("kanban", "delegation", "display", _PROGRESS), home)
     if managed is None:
         raise CannotHandOver("Hermes did not say what your administrator's config sets, and that goes before what OMH would write here")
-    leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
-    worker, split = card_contract.worker(home, _named(text, home)), str(config_scalar_text(text, ("kanban", "auto_decompose")) or "false").lower() not in _OFF
+    worker, at = card_contract.worker(home, _named(text, home)), _line(own, "kanban.auto_decompose")
+    split = at is not None and adapter._yaml_code(own[at]).partition(":")[2].strip().lower() not in {*_OFF, "n", "null", "~", "", "''", '""'}  # a text is on, as in Hermes
     for path, fits in (("kanban.default_assignee", lambda value: str(value).strip().lower() == worker), ("kanban.auto_decompose", lambda value: split or not value)):
         if (value := _holds(managed, path)) not in _NOTHING and not fits(value):
             raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here or you chose")
@@ -227,6 +227,9 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() for chat in chats
                if "display" in sections and not _chosen(own, managed, home, key, chat)}
+    # What an earlier run wrote and this one would not, since the person has chosen otherwise by now.
+    over = {path: record["wrote"].pop(path) for path in [*record["wrote"]] if path not in leaves and path.partition(".")[0] in {*sections} - {_LISTS}}
+    kept = turn_off(text, {**record, "wrote": over}).text
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
@@ -249,17 +252,16 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
                 record["made"] += [p for p in above if _line(lines, p) is None and p not in record["made"]]
                 lines = adapter._insert_block_leaf(lines, tuple(parts), value) or []
                 record["wrote"][path] = value
-        new = adapter._joined(lines)
-        return ConfigChange(new != body, "hand-over on", new)
+        return ConfigChange(True, "hand-over on", adapter._joined(lines))
 
-    change = adapter._with_document_body(text, edit)
+    change = adapter._with_document_body(kept, edit)
     now = tool_lists(change.text)
     if (_setting(change.text, "main_session") != "free" or not all("kanban" in now.get(chat, []) for chat in {*_CHATS} - refused)
             or turn_off(change.text, record).text.rstrip("\n") != bare.rstrip("\n")):
         raise CannotHandOver(_SHAPE)
     if "disabled_toolsets" in text and not with_board(change.text, home, ["cli"]):
         raise CannotHandOver(switched_off)
-    return change
+    return ConfigChange(change.text != text, change.message, change.text)
 
 
 def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:

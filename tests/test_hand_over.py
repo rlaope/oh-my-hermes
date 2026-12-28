@@ -316,15 +316,47 @@ class SwitchTests(HandOverCase):
         self.assertEqual(hand_over.switch(self.write(SMALL, "coder"), True)["status"], "on")
         for own, managed, fits in (("default_assignee: coder", {"default_assignee": "Coder"}, True), ("default_assignee: coder", {"default_assignee": "default"}, False),
                                    ("auto_decompose: yes", {"auto_decompose": True}, True), ("auto_decompose: true", {"auto_decompose": False}, True),
-                                   ("auto_decompose: false", {"auto_decompose": True}, False), ("max_spawn: 2", {"auto_decompose": False}, True), ("max_spawn: 2", {"auto_decompose": "off"}, False)):
+                                   ("auto_decompose: false", {"auto_decompose": True}, False),
+                                   ("auto_decompose: 'off'", {"auto_decompose": "off"}, True), ('auto_decompose: "false"  # mine', {"auto_decompose": True}, True), ("auto_decompose: 0", {"auto_decompose": True}, False),
+                                   ("auto_decompose: null", {"auto_decompose": True}, False), ("auto_decompose: ''", {"auto_decompose": True}, False), ("auto_decompose: no  # 'mine'", {"auto_decompose": "off"}, False),
+                                   ("max_spawn: 2", {"auto_decompose": False}, True), ("max_spawn: 2", {"auto_decompose": "off"}, False)):
             with self.subTest(own=own, managed=managed):
                 self.managed = {"kanban": managed}
+                hand_over.remember(self.paths, {})  # each a config OMH has not written to
                 self.write(f"{FRESH}\nkanban:\n  {own}\n")
                 if fits:
                     self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
                     self.assertIn(own, self.text())
                 else:
                     self.refused("administrator")
+
+    def test_on_again_follows_what_was_chosen_since(self) -> None:
+        """Its own unchanged lines go where they would not be written now. Mutations: keep them; take a changed one; judge by its own `backend`."""
+        shown, quiet = "  tool_progress: all\n", "      tool_progress: false\n"
+        for old, new, managed, gone, stay in (
+                ("delegation:\n", "delegation:\n  model: haiku\n", {}, ("backend: omh",), ("oneshot_max_children: 3", quiet)),
+                ("display:\n", f"display:\n{shown}", {}, (quiet,), ("interim_assistant_messages: false", "backend: omh")),
+                ("model:\n", "HERMES_TOOL_PROGRESS_MODE: all\nmodel:\n", {}, (quiet,), ("interim_assistant_messages: false",)),
+                ("default_assignee: default", "default_assignee: coder", {}, ("backend: omh", "oneshot_max_children: 3"), (quiet, "default_assignee: coder")),
+                ("model:\n", "model:\n", {"delegation": {"model": "haiku"}, "display": {"interim_assistant_messages": True}}, ("backend: omh", "interim_assistant_messages: false"), (quiet,)),
+                ("backend: omh", "backend: default\n  model: haiku", {}, ("backend: omh",), ("backend: default",)),
+                (f"    discord:\n{quiet}", "    discord:\n      tool_progress: new\n", {}, (), ("tool_progress: new", quiet))):
+            with self.subTest(new=new, managed=managed):
+                self.managed = {}
+                self.assertEqual(hand_over.switch(self.write(SMALL, "coder"), True)["status"], "on")
+                self.write(FRESH)
+                hand_over.switch(self.paths, True)
+                self.assertIn(old, self.text())
+                self.write(self.text().replace(old, new, 1))
+                self.managed = managed
+                self.assertEqual(hand_over.switch(self.paths, True), {"status": "on", "changed": bool(gone) and "backend: default" not in stay})
+                for line in gone:
+                    self.assertNotIn(line, self.text())
+                for line in stay:
+                    self.assertIn(line, self.text())
+                self.assertFalse(hand_over.switch(self.paths, True)["changed"], "twice changes nothing")
+                hand_over.switch(self.paths, False)
+                self.assertNotIn("false", self.text())
 
     def test_kanban_that_was_there_before_stays_after_off(self) -> None:
         before = FRESH.replace("[hermes-cli]", "[hermes-cli, kanban]")
