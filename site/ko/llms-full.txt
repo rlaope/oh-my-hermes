@@ -14,7 +14,7 @@ URL: https://omher.app/ko/
 
 Hermes 봇과 코딩 에이전트를 한 창에서.
 
-Mac용 다운로드 (영문 문서)
+Mac용 다운로드
 Windows
 Linux
 

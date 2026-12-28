@@ -14,7 +14,7 @@ URL: https://omher.app/zh/
 
 你的 Hermes 机器人和编码智能体，尽在一个窗口。
 
-下载 Mac 版 (英文参考文档)
+下载 Mac 版
 Windows
 Linux
 

@@ -1185,10 +1185,12 @@ def normalize_links(source, path, locale, fallback):
                         value = urlunsplit(('', '', localized_path(locale, page_path), parts.query, parts.fragment))
                     elif page_path.endswith('/') and not any(page_path.startswith('/' + lang + '/') for lang in TRANSLATIONS):
                         attrs['hreflang'] = 'en'
-                        if path != '/faq/':
+                        # The Mac download button opens a translated window; its page is only the way without scripts.
+                        opens_window = 'data-mac-install' in n.attrs
+                        if path != '/faq/' and not opens_window:
                             attrs = {'lang': 'en', **attrs}
                         # Visible hint, not a title-only inaccessible fallback.
-                        if 'brand' not in n.attrs.get('class', '').split():
+                        if 'brand' not in n.attrs.get('class', '').split() and not opens_window:
                             hint = 'EN' if locale in FAQ_ONLY and any(a.tag == 'header' for a in ancestors(n)) else fallback
                             changes.append((n.end_inner, n.end_inner, '<span class="locale-fallback"> (' + escape(hint) + ')</span>'))
                 if value != n.attrs[key]:

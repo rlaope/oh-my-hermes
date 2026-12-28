@@ -14,7 +14,7 @@ URL: https://omher.app/ja/
 
 Hermes のボットとコーディングエージェントを、ひとつのウィンドウで。
 
-Mac 版をダウンロード (英語の資料)
+Mac 版をダウンロード
 Windows
 Linux
 

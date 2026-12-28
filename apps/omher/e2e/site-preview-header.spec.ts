@@ -203,21 +203,25 @@ test("on a phone the home names no system first and Mac leads to the download pa
 });
 
 test("the home works without scripts in every site language", async ({ browser }) => {
-  for (const lang of ["en", "ko", "ja", "zh"]) {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
-    const page = await ctx.newPage();
-    await openHome(page, lang);
-    await expect(page.locator('[data-dl] [data-dl-k="mac"]'), `${lang}: Mac link`).toHaveAttribute("href", "/desktop/download/");
-    const langs = page.locator(".topbar .locale-picker a");
-    await expect(langs, `${lang}: languages`).toHaveCount(4);
-    for (const link of await langs.all()) await expect(link).toBeInViewport({ ratio: 1 });
-    // a row of its own under the menu, on the header's own colour
-    const products = (await page.locator(".prod").boundingBox())!;
-    const row = (await langs.first().boundingBox())!;
-    expect(row.y, `${lang}: languages under the menu`).toBeGreaterThanOrEqual(products.y + products.height - 1);
-    await expect(page.locator(".topbar .locale-picker ul"), `${lang}: no dark block behind the languages`).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await ctx.close();
-  }
+  test.setTimeout(90_000);
+  for (const lang of ["en", "ko", "ja", "zh"])
+    for (const width of [390, 1024, 1440]) {
+      const at = `${lang} at ${width}px`;
+      const ctx = await browser.newContext({ viewport: { width, height: 844 }, javaScriptEnabled: false });
+      const page = await ctx.newPage();
+      await openHome(page, lang);
+      await expect(page.locator('[data-dl] [data-dl-k="mac"]'), `${at}: Mac link`).toHaveAttribute("href", "/desktop/download/");
+      const langs = page.locator(".topbar .locale-picker a");
+      await expect(langs, `${at}: languages`).toHaveCount(4);
+      for (const link of await langs.all()) await expect(link).toBeInViewport({ ratio: 1 });
+      // a row of its own under the menu, on the header's own colour, that covers nothing
+      const products = (await page.locator(".prod").boundingBox())!;
+      const row = (await langs.first().boundingBox())!;
+      expect(row.y, `${at}: languages under the menu`).toBeGreaterThanOrEqual(products.y + products.height - 1);
+      await expect(page.locator(".topbar .locale-picker ul"), `${at}: no dark block behind the languages`).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await page.locator("#dl summary").click({ trial: true, timeout: 3000 });
+      await ctx.close();
+    }
 });
 
 test("the preview keeps the chat header and composer model and effort readable through the story in every site language", async ({ browser }) => {

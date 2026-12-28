@@ -4477,6 +4477,13 @@ class RouterContentTests(unittest.TestCase):
             words = Path("site/i18n.js").read_text(encoding="utf-8").split('"home.soon": {', 1)[1].split("}", 1)[0]
             self.assertIn(f'{locale or "en"}: "{soon}"', words)
             home = (Path("site") / locale / "index.html").read_text(encoding="utf-8")
+            # The Mac button says only what its dictionary entry says, in the page's own language.
+            label = Path("site/i18n.js").read_text(encoding="utf-8").split('"home.dl.mac": {', 1)[1].split("}", 1)[0]
+            button = re.search(r"<a\b([^>]*\bdata-mac-install\b[^>]*)>(.*?)</a>", home)
+            with self.subTest(homepage=locale or "en", button="mac"):
+                self.assertIn(f'{locale or "en"}: "{button.group(2)}"', label)
+                self.assertNotRegex(button.group(1), r'(?<!href)lang="')
+                self.assertIn('href="/desktop/download/"', button.group(1))
             parts = {
                 "desktop": home.split('<section class="desk" id="desktop"', 1)[1].split("</section>", 1)[0],
                 "mobile": home.split('<section class="mob" id="mobile"', 1)[1].split("</section>", 1)[0],
