@@ -21,13 +21,6 @@ class ClassSource:
     is_test_module: bool
 
 
-@dataclass(frozen=True, slots=True)
-class ModuleSource:
-    """Names imported by a source file without importing that source file."""
-
-    aliases: dict[str, str]
-
-
 def _module_name(root: Path, path: Path) -> str:
     parts = path.relative_to(root).with_suffix("").parts
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
@@ -96,9 +89,8 @@ def _reject_dynamic_shapes(tree: ast.Module, module: str, is_test_module: bool) 
             raise ShardingError(f"unsupported dynamically assigned test in {module}")
 
 
-def _parse_sources(root: Path) -> tuple[dict[str, ClassSource], dict[str, ModuleSource]]:
+def _parse_sources(root: Path) -> dict[str, ClassSource]:
     classes: dict[str, ClassSource] = {}
-    modules: dict[str, ModuleSource] = {}
     for path in sorted(root.rglob("*.py")):
         module = _module_name(root, path)
         if not module:
@@ -123,7 +115,6 @@ def _parse_sources(root: Path) -> tuple[dict[str, ClassSource], dict[str, Module
                         aliases[imported_name.asname or imported_name.name] = (
                             f"{base}.{imported_name.name}".strip(".")
                         )
-        modules[module] = ModuleSource(aliases=aliases)
         for node in tree.body:
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -142,7 +133,8 @@ def _parse_sources(root: Path) -> tuple[dict[str, ClassSource], dict[str, Module
                 methods=methods,
                 is_test_module=is_test_module,
             )
-    return classes, modules
+        del tree  # Release the module root before parsing the next file.
+    return classes
 
 
 def _is_test_case(name: str, classes: dict[str, ClassSource], trail: frozenset[str] = frozenset()) -> bool:
@@ -174,7 +166,7 @@ def discover_inventory(start_dir: Path) -> tuple[str, ...]:
 
     if not start_dir.is_dir():
         raise ShardingError(f"discovery start directory is missing: {start_dir}")
-    classes, _ = _parse_sources(start_dir)
+    classes = _parse_sources(start_dir)
     inventory = tuple(
         sorted(
             f"{source.qualified_name}.{method}"

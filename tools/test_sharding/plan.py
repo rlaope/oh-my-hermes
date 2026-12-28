@@ -335,4 +335,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # This one-shot planner builds millions of short-lived, acyclic AST nodes.
+    # Reference counting reclaims most nodes as the scan moves to the next file.
+    import gc
+
+    enabled = gc.isenabled()
+    try:
+        gc.disable()
+        raise SystemExit(main())
+    finally:
+        if enabled:
+            gc.enable()
