@@ -637,13 +637,17 @@ def _auxiliary_all_unset(slots: list[dict[str, str]]) -> bool:
     return True
 
 
-def check_auxiliary_routing_unset(hermes_home: str | Path | None = None) -> AdviceEntry:
-    home = _resolve_hermes_home(hermes_home)
-    config_path = home / "config.yaml"
+def _auxiliary_finding(remediation: str, status: str, observed: str) -> AdviceEntry:
     evidence_boundary = (
         "Local read of the Hermes config.yaml `auxiliary:` block only; the live "
         "Hermes routing decisions are not observed."
     )
+    return AdviceEntry("auxiliary_routing_unset", status, remediation, evidence_boundary, observed)
+
+
+def check_auxiliary_routing_unset(hermes_home: str | Path | None = None) -> AdviceEntry:
+    home = _resolve_hermes_home(hermes_home)
+    config_path = home / "config.yaml"
     remediation = (
         "Hermes routes auxiliary tasks through per-task slots; every supported release "
         f"reads {', '.join(HERMES_AUX_ALIASES)}, and a newer one can add more. With every "
@@ -653,48 +657,28 @@ def check_auxiliary_routing_unset(hermes_home: str | Path | None = None) -> Advi
     )
     try:
         if not config_path.exists():
-            return AdviceEntry(
-                "auxiliary_routing_unset",
-                "unobserved",
-                remediation,
-                evidence_boundary,
-                f"{config_path} not found",
-            )
+            return _auxiliary_finding(remediation, "unobserved", f"{config_path} not found")
         config_text = read_config(config_path)
         slots = _parse_auxiliary_slots(config_text)
         if slots is not None:
             slots = [slot for slot in slots if slot["__name__"] not in _IGNORED_AUXILIARY_SLOTS]
         if slots is None or not slots:
-            return AdviceEntry(
-                "auxiliary_routing_unset",
-                "unobserved",
-                remediation,
-                evidence_boundary,
-                "auxiliary block missing, empty, or ambiguous shape",
+            return _auxiliary_finding(
+                remediation, "unobserved", "auxiliary block missing, empty, or ambiguous shape",
             )
         if _auxiliary_all_unset(slots):
-            return AdviceEntry(
-                "auxiliary_routing_unset",
-                "advice",
+            return _auxiliary_finding(
                 remediation,
-                evidence_boundary,
+                "advice",
                 f"all {len(slots)} observed auxiliary slot(s) use provider auto with no model pin",
             )
-        return AdviceEntry(
-            "auxiliary_routing_unset",
-            "ok",
+        return _auxiliary_finding(
             remediation,
-            evidence_boundary,
+            "ok",
             f"{len(slots)} observed auxiliary slot(s); at least one pins a provider or model",
         )
     except OSError as error:
-        return AdviceEntry(
-            "auxiliary_routing_unset",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            f"config unreadable: {error}",
-        )
+        return _auxiliary_finding(remediation, "unobserved", f"config unreadable: {error}")
 
 
 # ---------------------------------------------------------------------------
@@ -713,9 +697,7 @@ def _looks_like_starter_soul(content: str) -> bool:
     return False
 
 
-def check_soul_missing_or_starter(hermes_home: str | Path | None = None) -> AdviceEntry:
-    home = _resolve_hermes_home(hermes_home)
-    soul_path = home / "SOUL.md"
+def _soul_finding(status: str, observed: str) -> AdviceEntry:
     evidence_boundary = (
         "Local read of ~/.hermes/SOUL.md contents only; whether Hermes actually "
         "loads it as system-prompt slot #1 at runtime is not observed."
@@ -725,39 +707,24 @@ def check_soul_missing_or_starter(hermes_home: str | Path | None = None) -> Advi
         "real agent persona in `~/.hermes/SOUL.md` instead of leaving it missing or "
         "on the auto-seeded starter."
     )
+    return AdviceEntry("soul_missing_or_starter", status, remediation, evidence_boundary, observed)
+
+
+def check_soul_missing_or_starter(hermes_home: str | Path | None = None) -> AdviceEntry:
+    home = _resolve_hermes_home(hermes_home)
+    soul_path = home / "SOUL.md"
     try:
         if not soul_path.exists():
-            return AdviceEntry(
-                "soul_missing_or_starter",
-                "advice",
-                remediation,
-                evidence_boundary,
-                f"{soul_path} not found",
-            )
+            return _soul_finding("advice", f"{soul_path} not found")
         content = soul_path.read_text(encoding="utf-8", errors="replace")
         if _looks_like_starter_soul(content):
-            return AdviceEntry(
-                "soul_missing_or_starter",
+            return _soul_finding(
                 "advice",
-                remediation,
-                evidence_boundary,
                 "SOUL.md appears empty or matches the auto-seeded starter heuristic",
             )
-        return AdviceEntry(
-            "soul_missing_or_starter",
-            "ok",
-            remediation,
-            evidence_boundary,
-            f"SOUL.md present with {len(content.strip())} chars of custom content",
-        )
+        return _soul_finding("ok", f"SOUL.md present with {len(content.strip())} chars of custom content")
     except OSError as error:
-        return AdviceEntry(
-            "soul_missing_or_starter",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            f"SOUL.md unreadable: {error}",
-        )
+        return _soul_finding("unobserved", f"SOUL.md unreadable: {error}")
 
 
 # ---------------------------------------------------------------------------
@@ -770,8 +737,7 @@ def _now_seconds() -> float:
     return time.time()
 
 
-def check_hermes_memory_staleness(hermes_home: str | Path | None = None) -> AdviceEntry:
-    home = _resolve_hermes_home(hermes_home)
+def _memory_finding(status: str, observed: str) -> AdviceEntry:
     evidence_boundary = (
         "Local character/entry/mtime read of ~/.hermes/memories/MEMORY.md and USER.md only; "
         "OMH reports on Hermes memory and cannot change Hermes memory."
@@ -782,22 +748,18 @@ def check_hermes_memory_staleness(hermes_home: str | Path | None = None) -> Advi
         "Hermes config.yaml). If these look stale, update them from inside Hermes; "
         "OMH will not write to them."
     )
+    return AdviceEntry("hermes_memory_staleness", status, remediation, evidence_boundary, observed)
+
+
+def check_hermes_memory_staleness(hermes_home: str | Path | None = None) -> AdviceEntry:
+    home = _resolve_hermes_home(hermes_home)
     readings = hermes_memory.read_hermes_memory(home, now=_now_seconds())
     if not any(reading.exists for reading in readings):
-        return AdviceEntry(
-            "hermes_memory_staleness",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            "no memories/MEMORY.md or USER.md found",
-        )
+        return _memory_finding("unobserved", "no memories/MEMORY.md or USER.md found")
     unreadable = [reading for reading in readings if reading.error]
     if unreadable:
-        return AdviceEntry(
-            "hermes_memory_staleness",
+        return _memory_finding(
             "unobserved",
-            remediation,
-            evidence_boundary,
             "; ".join(f"{reading.label} unreadable: {reading.error}" for reading in unreadable),
         )
     details: list[str] = []
@@ -814,23 +776,14 @@ def check_hermes_memory_staleness(hermes_home: str | Path | None = None) -> Advi
         # write on, so it is advice even when the file was touched today.
         if reading.over_cap or reading.age_days >= MEMORY_STALE_AFTER_DAYS:
             flagged = True
-    return AdviceEntry(
-        "hermes_memory_staleness",
-        "advice" if flagged else "ok",
-        remediation,
-        evidence_boundary,
-        "; ".join(details),
-    )
+    return _memory_finding("advice" if flagged else "ok", "; ".join(details))
 
 
 # ---------------------------------------------------------------------------
 # 4. legacy_plan_artifacts
 # ---------------------------------------------------------------------------
 
-def check_legacy_plan_artifacts(hermes_home: str | Path | None = None) -> AdviceEntry:
-    """Report plans left in Hermes' home by the pre-relocation writer."""
-    home = _resolve_hermes_home(hermes_home)
-    legacy_dirs = ((home / "plans", "plans"), (home / "context", "context"))
+def _legacy_plan_finding(status: str, observed: str) -> AdviceEntry:
     evidence_boundary = (
         "Local file count of ~/.hermes/plans and ~/.hermes/context only; OMH does not read, "
         "move, or delete them."
@@ -842,6 +795,13 @@ def check_legacy_plan_artifacts(hermes_home: str | Path | None = None) -> Advice
         "file needs `--allow-scaffold`), and they are "
         "safe to delete or archive by hand. OMH will not touch them."
     )
+    return AdviceEntry("legacy_plan_artifacts", status, remediation, evidence_boundary, observed)
+
+
+def check_legacy_plan_artifacts(hermes_home: str | Path | None = None) -> AdviceEntry:
+    """Report plans left in Hermes' home by the pre-relocation writer."""
+    home = _resolve_hermes_home(hermes_home)
+    legacy_dirs = ((home / "plans", "plans"), (home / "context", "context"))
     counts: list[str] = []
     try:
         for directory, label in legacy_dirs:
@@ -851,33 +811,28 @@ def check_legacy_plan_artifacts(hermes_home: str | Path | None = None) -> Advice
             if found:
                 counts.append(f"{found} file(s) in {label}")
     except OSError as error:
-        return AdviceEntry(
-            "legacy_plan_artifacts",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            f"legacy plan directories unreadable: {error}",
-        )
+        return _legacy_plan_finding("unobserved", f"legacy plan directories unreadable: {error}")
     if not counts:
-        return AdviceEntry(
-            "legacy_plan_artifacts",
-            "ok",
-            remediation,
-            evidence_boundary,
-            "no plan artifacts left under ~/.hermes",
-        )
-    return AdviceEntry(
-        "legacy_plan_artifacts",
-        "advice",
-        remediation,
-        evidence_boundary,
-        "; ".join(counts),
-    )
+        return _legacy_plan_finding("ok", "no plan artifacts left under ~/.hermes")
+    return _legacy_plan_finding("advice", "; ".join(counts))
 
 
 # ---------------------------------------------------------------------------
 # 5. orphaned_project_scope_store
 # ---------------------------------------------------------------------------
+
+def _project_store_finding(status: str, observed: str) -> AdviceEntry:
+    evidence_boundary = (
+        "Local existence check of `.omh/manifest.json` in directories between the working "
+        "directory and the repository root; OMH does not read, move, or delete them."
+    )
+    remediation = (
+        "`--scope project` now anchors at the repository root, so a store installed from a "
+        "subdirectory is no longer found. Re-run `omh --scope project setup` from the "
+        "repository root, then delete the old directory by hand. OMH will not move it."
+    )
+    return AdviceEntry("orphaned_project_scope_store", status, remediation, evidence_boundary, observed)
+
 
 def check_orphaned_project_scope_store(
     hermes_home: str | Path | None = None,
@@ -894,25 +849,12 @@ def check_orphaned_project_scope_store(
     change actually orphaned.
     """
     del hermes_home  # this check reads the working directory, not Hermes' home
-    evidence_boundary = (
-        "Local existence check of `.omh/manifest.json` in directories between the working "
-        "directory and the repository root; OMH does not read, move, or delete them."
-    )
-    remediation = (
-        "`--scope project` now anchors at the repository root, so a store installed from a "
-        "subdirectory is no longer found. Re-run `omh --scope project setup` from the "
-        "repository root, then delete the old directory by hand. OMH will not move it."
-    )
     try:
         root = find_project_root(cwd)
         start = expand_path(cwd or Path.cwd())
         if root is None or start == root:
-            return AdviceEntry(
-                "orphaned_project_scope_store",
-                "ok",
-                remediation,
-                evidence_boundary,
-                "no subdirectory between the working directory and a repository root",
+            return _project_store_finding(
+                "ok", "no subdirectory between the working directory and a repository root",
             )
         stranded = [
             str(candidate)
@@ -920,28 +862,10 @@ def check_orphaned_project_scope_store(
             if (candidate / ".omh" / "manifest.json").is_file()
         ]
     except OSError as error:
-        return AdviceEntry(
-            "orphaned_project_scope_store",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            f"working directory unreadable: {error}",
-        )
+        return _project_store_finding("unobserved", f"working directory unreadable: {error}")
     if not stranded:
-        return AdviceEntry(
-            "orphaned_project_scope_store",
-            "ok",
-            remediation,
-            evidence_boundary,
-            "no project-scope store below the repository root",
-        )
-    return AdviceEntry(
-        "orphaned_project_scope_store",
-        "advice",
-        remediation,
-        evidence_boundary,
-        "; ".join(f"stranded store in {path}" for path in stranded),
-    )
+        return _project_store_finding("ok", "no project-scope store below the repository root")
+    return _project_store_finding("advice", "; ".join(f"stranded store in {path}" for path in stranded))
 
 
 def _ancestors_below(start: Path, root: Path) -> list[Path]:
@@ -983,11 +907,7 @@ def _derive_skill_dirs(hermes_home: Path) -> list[Path]:
     return dirs
 
 
-def check_installed_skill_context_weight(
-    hermes_home: str | Path | None = None,
-    skills_dirs: list[Path] | None = None,
-) -> AdviceEntry:
-    home = _resolve_hermes_home(hermes_home)
+def _skill_weight_finding(status: str, observed: str) -> AdviceEntry:
     evidence_boundary = (
         "Local count of OMH-managed SKILL.md directories only; the runtime context "
         "budget Hermes actually spends is not observed."
@@ -998,45 +918,34 @@ def check_installed_skill_context_weight(
         "enabling it anew. To trim installed skills (each adds an index line to "
         "every request) use `hermes skills config` and `hermes skills opt-out`."
     )
+    return AdviceEntry("installed_skill_context_weight", status, remediation, evidence_boundary, observed)
+
+
+def check_installed_skill_context_weight(
+    hermes_home: str | Path | None = None,
+    skills_dirs: list[Path] | None = None,
+) -> AdviceEntry:
+    home = _resolve_hermes_home(hermes_home)
     try:
         resolved_dirs = skills_dirs if skills_dirs is not None else _derive_skill_dirs(home)
         if not resolved_dirs:
-            return AdviceEntry(
-                "installed_skill_context_weight",
-                "unobserved",
-                remediation,
-                evidence_boundary,
-                "no registered OMH skill directory found",
-            )
+            return _skill_weight_finding("unobserved", "no registered OMH skill directory found")
         skill_count = 0
         for skills_dir in resolved_dirs:
             skills_dir = Path(skills_dir)
             if skills_dir.is_dir():
                 skill_count += _count_skill_dirs(skills_dir)
         if skill_count == 0:
-            return AdviceEntry(
-                "installed_skill_context_weight",
-                "unobserved",
-                remediation,
-                evidence_boundary,
-                "registered skill directory present but no SKILL.md found",
+            return _skill_weight_finding(
+                "unobserved", "registered skill directory present but no SKILL.md found",
             )
         approx_tokens = skill_count * APPROX_TOKENS_PER_SKILL
-        return AdviceEntry(
-            "installed_skill_context_weight",
+        return _skill_weight_finding(
             "advice",
-            remediation,
-            evidence_boundary,
             f"{skill_count} installed OMH skill(s) ~{approx_tokens} tokens of up-front context",
         )
     except OSError as error:
-        return AdviceEntry(
-            "installed_skill_context_weight",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            f"skill directory unreadable: {error}",
-        )
+        return _skill_weight_finding("unobserved", f"skill directory unreadable: {error}")
 
 
 def check_workflow_engine_reach(
@@ -1171,6 +1080,14 @@ HERMES_LOOP_NO_PROGRESS_BLOCK_AFTER = 5
 TURN_BUDGET_LOOP_EXPOSURE_THRESHOLD = 200
 
 
+def _turn_budget_finding(remediation: str, status: str, observed: str) -> AdviceEntry:
+    evidence_boundary = (
+        "Local read of the Hermes config.yaml `agent.max_turns` key only. No session, "
+        "turn count, or loop is observed; this is what the budget would allow."
+    )
+    return AdviceEntry("turn_budget_loop_exposure", status, remediation, evidence_boundary, observed)
+
+
 def check_turn_budget_loop_exposure(hermes_home: str | Path | None = None) -> AdviceEntry:
     """Is `agent.max_turns` high enough that an undetected loop costs hundreds of calls?
 
@@ -1187,10 +1104,6 @@ def check_turn_budget_loop_exposure(hermes_home: str | Path | None = None) -> Ad
     """
     home = _resolve_hermes_home(hermes_home)
     config_path = home / "config.yaml"
-    evidence_boundary = (
-        "Local read of the Hermes config.yaml `agent.max_turns` key only. No session, "
-        "turn count, or loop is observed; this is what the budget would allow."
-    )
     remediation = (
         f"`agent.max_turns` at or above {TURN_BUDGET_LOOP_EXPOSURE_THRESHOLD} means a repeat loop "
         "the host's detector does not catch runs until the budget is spent. Lower it in "
@@ -1200,21 +1113,13 @@ def check_turn_budget_loop_exposure(hermes_home: str | Path | None = None) -> Ad
     )
     try:
         if not config_path.exists():
-            return AdviceEntry(
-                "turn_budget_loop_exposure",
-                "unobserved",
-                remediation,
-                evidence_boundary,
-                f"{config_path} not found",
-            )
+            return _turn_budget_finding(remediation, "unobserved", f"{config_path} not found")
         config_text = read_config(config_path)
         verdict, observed = _nested_config_scalar(config_text, ("agent", "max_turns"))
         if verdict == READ_AMBIGUOUS:
-            return AdviceEntry(
-                "turn_budget_loop_exposure",
-                "unobserved",
+            return _turn_budget_finding(
                 remediation,
-                evidence_boundary,
+                "unobserved",
                 "agent.max_turns is not in a shape this read-only reader interprets",
             )
         if verdict == READ_ABSENT:
@@ -1224,39 +1129,37 @@ def check_turn_budget_loop_exposure(hermes_home: str | Path | None = None) -> Ad
             budget = _positive_int(observed)
             source = f"agent.max_turns: {observed}"
         if budget is None:
-            return AdviceEntry(
-                "turn_budget_loop_exposure",
-                "unobserved",
+            return _turn_budget_finding(
                 remediation,
-                evidence_boundary,
+                "unobserved",
                 f"agent.max_turns is not a readable positive integer ({observed!r})",
             )
         if budget >= TURN_BUDGET_LOOP_EXPOSURE_THRESHOLD:
-            return AdviceEntry(
-                "turn_budget_loop_exposure",
-                "advice",
+            return _turn_budget_finding(
                 remediation,
-                evidence_boundary,
+                "advice",
                 (
                     f"{source}; at or above the {TURN_BUDGET_LOOP_EXPOSURE_THRESHOLD}-call threshold, "
                     f"so an undetected repeat loop can spend up to {budget} tool calls"
                 ),
             )
-        return AdviceEntry(
-            "turn_budget_loop_exposure",
-            "ok",
+        return _turn_budget_finding(
             remediation,
-            evidence_boundary,
+            "ok",
             f"{source}; below the {TURN_BUDGET_LOOP_EXPOSURE_THRESHOLD}-call threshold",
         )
     except OSError as error:
-        return AdviceEntry(
-            "turn_budget_loop_exposure",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            f"config unreadable: {error}",
-        )
+        return _turn_budget_finding(remediation, "unobserved", f"config unreadable: {error}")
+
+
+def _hard_stop_finding(remediation: str, status: str, observed: str) -> AdviceEntry:
+    evidence_boundary = (
+        "Local read of the Hermes config.yaml `tool_loop_guardrails` block only. The "
+        "platform a session actually runs on is a runtime fact this does not observe, and "
+        "the host forces the hard stop on for unattended gateway and cron platforms "
+        "regardless of this key."
+    )
+    return AdviceEntry("loop_hard_stop_disabled", status, remediation, evidence_boundary, observed)
 
 
 def check_loop_hard_stop_disabled(hermes_home: str | Path | None = None) -> AdviceEntry:
@@ -1280,12 +1183,6 @@ def check_loop_hard_stop_disabled(hermes_home: str | Path | None = None) -> Advi
     """
     home = _resolve_hermes_home(hermes_home)
     config_path = home / "config.yaml"
-    evidence_boundary = (
-        "Local read of the Hermes config.yaml `tool_loop_guardrails` block only. The "
-        "platform a session actually runs on is a runtime fact this does not observe, and "
-        "the host forces the hard stop on for unattended gateway and cron platforms "
-        "regardless of this key."
-    )
     remediation = (
         "Set `tool_loop_guardrails.hard_stop_enabled: true` in `~/.hermes/config.yaml` to let "
         "Hermes' loop detector halt the turn at "
@@ -1294,47 +1191,33 @@ def check_loop_hard_stop_disabled(hermes_home: str | Path | None = None) -> Advi
     )
     try:
         if not config_path.exists():
-            return AdviceEntry(
-                "loop_hard_stop_disabled",
-                "unobserved",
-                remediation,
-                evidence_boundary,
-                f"{config_path} not found",
-            )
+            return _hard_stop_finding(remediation, "unobserved", f"{config_path} not found")
         config_text = read_config(config_path)
         verdict, observed = _nested_config_scalar(
             config_text, ("tool_loop_guardrails", "hard_stop_enabled")
         )
         if verdict == READ_AMBIGUOUS:
-            return AdviceEntry(
-                "loop_hard_stop_disabled",
-                "unobserved",
+            return _hard_stop_finding(
                 remediation,
-                evidence_boundary,
+                "unobserved",
                 "tool_loop_guardrails.hard_stop_enabled is not in a shape this read-only reader interprets",
             )
         enabled = False if verdict == READ_ABSENT else _yaml_bool(observed)
         if enabled is None:
-            return AdviceEntry(
-                "loop_hard_stop_disabled",
-                "unobserved",
+            return _hard_stop_finding(
                 remediation,
-                evidence_boundary,
+                "unobserved",
                 f"tool_loop_guardrails.hard_stop_enabled is not a readable boolean ({observed!r})",
             )
         if enabled:
-            return AdviceEntry(
-                "loop_hard_stop_disabled",
-                "ok",
+            return _hard_stop_finding(
                 remediation,
-                evidence_boundary,
+                "ok",
                 "tool_loop_guardrails.hard_stop_enabled: true; a detected loop halts the turn",
             )
-        return AdviceEntry(
-            "loop_hard_stop_disabled",
-            "advice",
+        return _hard_stop_finding(
             remediation,
-            evidence_boundary,
+            "advice",
             (
                 (
                     "tool_loop_guardrails.hard_stop_enabled is unset; the host default is false on "
@@ -1346,13 +1229,7 @@ def check_loop_hard_stop_disabled(hermes_home: str | Path | None = None) -> Advi
             ),
         )
     except OSError as error:
-        return AdviceEntry(
-            "loop_hard_stop_disabled",
-            "unobserved",
-            remediation,
-            evidence_boundary,
-            f"config unreadable: {error}",
-        )
+        return _hard_stop_finding(remediation, "unobserved", f"config unreadable: {error}")
 
 
 def check_dreaming_mode_setting(hermes_home: str | Path | None = None) -> AdviceEntry:
@@ -1552,6 +1429,20 @@ def _personal_file_skipped(check_id: str, files: str) -> AdviceEntry:
 _LSP_TOOLS_ON = frozenset({"1", "true", "yes", "on"})
 
 
+def _lsp_finding(status: str, observed: str) -> AdviceEntry:
+    evidence_boundary = (
+        "Local read of this profile's config.yaml `plugins.entries.omh.settings.lsp_tools` "
+        "plus the `OMH_LSP_TOOLS` environment, with the same block-style scan the tool gate "
+        "reads it with. The managed config overlay is not read."
+    )
+    remediation = (
+        "Set `OMH_LSP_TOOLS=1` or `plugins.entries.omh.settings.lsp_tools` to `true` in this "
+        "profile's config.yaml (block style), then restart Hermes so the `omh-lsp` toolset "
+        "registers."
+    )
+    return AdviceEntry("lsp_tools_disabled", status, remediation, evidence_boundary, observed)
+
+
 def check_lsp_tools_disabled(hermes_home: str | Path | None = None) -> AdviceEntry:
     """Is the opt-in `omh-lsp` toolset enabled for this profile?
 
@@ -1566,54 +1457,27 @@ def check_lsp_tools_disabled(hermes_home: str | Path | None = None) -> AdviceEnt
     """
     home = _resolve_hermes_home(hermes_home)
     config_path = home / "config.yaml"
-    evidence_boundary = (
-        "Local read of this profile's config.yaml `plugins.entries.omh.settings.lsp_tools` "
-        "plus the `OMH_LSP_TOOLS` environment, with the same block-style scan the tool gate "
-        "reads it with. The managed config overlay is not read."
-    )
-    remediation = (
-        "Set `OMH_LSP_TOOLS=1` or `plugins.entries.omh.settings.lsp_tools` to `true` in this "
-        "profile's config.yaml (block style), then restart Hermes so the `omh-lsp` toolset "
-        "registers."
-    )
     if os.environ.get("OMH_LSP_TOOLS", "").strip().lower() in _LSP_TOOLS_ON:
-        return AdviceEntry(
-            "lsp_tools_disabled",
-            "ok",
-            remediation,
-            evidence_boundary,
-            "lsp_tools is enabled via OMH_LSP_TOOLS",
-        )
+        return _lsp_finding("ok", "lsp_tools is enabled via OMH_LSP_TOOLS")
     if not config_path.exists():
-        return AdviceEntry(
-            "lsp_tools_disabled", "unobserved", remediation, evidence_boundary, f"{config_path} not found"
-        )
+        return _lsp_finding("unobserved", f"{config_path} not found")
     try:
         text = config_path.read_text(encoding="utf-8")
         value = plugin_setting_text(text, "lsp_tools")
     except (OSError, UnicodeDecodeError, RuntimeBindingError):
-        return AdviceEntry(
-            "lsp_tools_disabled",
+        return _lsp_finding(
             "unobserved",
-            remediation,
-            evidence_boundary,
             "config.yaml could not be read by the block-style scan, so the setting is unknown",
         )
     if value is not None and value.strip().lower() in _LSP_TOOLS_ON:
-        return AdviceEntry(
-            "lsp_tools_disabled",
-            "ok",
-            remediation,
-            evidence_boundary,
-            f"lsp_tools: {value.strip()}; the omh-lsp toolset is enabled",
-        )
+        return _lsp_finding("ok", f"lsp_tools: {value.strip()}; the omh-lsp toolset is enabled")
     observed = (
         "lsp_tools is unset; the omh-lsp toolset stays hidden and the impact check "
         "reports without direct re-check"
         if value is None
         else f"lsp_tools is {value.strip()!r}; the omh-lsp toolset stays hidden"
     )
-    return AdviceEntry("lsp_tools_disabled", "advice", remediation, evidence_boundary, observed)
+    return _lsp_finding("advice", observed)
 
 
 def check_skill_profile_reconcile_hint(
