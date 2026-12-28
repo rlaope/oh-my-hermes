@@ -3780,7 +3780,8 @@ def read_hermes_native_subagents(
         stop = ledger_entry.get("stop") or {}
         delegated = state["delegation_states"].get(ledger_entry.get("delegation_id", ""), delegation_state)
         ended_at = child.get("ended_at") or stop.get("observed_at")
-        if _delegation_ledger.has_own_stop(ledger_entry):
+        told = _delegation_ledger.has_own_notice(ledger_entry)
+        if told:
             delegation_state = stop["status"]
         elif ledger_entry.get("exit"):  # the call that waited for it returned
             delegation_state = "completed"
@@ -3798,7 +3799,7 @@ def read_hermes_native_subagents(
         failure_hint = _delegation_ledger.cut_short(ledger_entry)
         if failure_hint or delegation_state in _delegation_ledger.CHILD_FAILURE_STOPS:
             row_state = "failed"
-        elif child.get("ended_at") or delegation_state in ("completed", "cancelled") or _delegation_ledger.has_own_stop(ledger_entry):
+        elif child.get("ended_at") or delegation_state in ("completed", "cancelled") or told:
             # Hermes ends a child with `agent_close` whether it succeeded or
             # not, so the end reason says nothing about failure; the no-usage
             # rule below still does.

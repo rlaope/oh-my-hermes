@@ -2307,6 +2307,32 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=NOW)
                 self.assertEqual([node["state"] for node in graph["nodes"][1:]].count("done"), 1)
 
+    def test_a_late_notice_of_the_run_before_ends_no_helper_an_older_omh_continued(self):
+        """Mutations: take a good notice for the end of the present run; or drop a failure with it."""
+        from _delegation_state import PARENT, continued_before_the_update, dispatched, homes, start, stop
+        from omh.plugin_bundle.omh import delegation_ledger
+
+        for word, updated, state in (("completed", True, "running"), ("error", True, "failed"), ("completed", False, "done")):
+            with self.subTest(word=word, updated=updated), homes() as home:
+                for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
+                    home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+                home.session(PARENT, "main-model", started=NOW - 90)
+                home.session("first", "m1", parent=PARENT, started=NOW - 80)
+                home.usage("first", "m1", last_seen=NOW - 5)
+                start(home, "first", "sa-1", "Run the suite", now=NOW - 80)
+                if updated:
+                    start(home, "first", "sa-1", "Run the suite", turn="turn-9", now=NOW - 20)
+                    dispatched(home, ["sa-1"], delegation_id="deleg-2", turn="turn-9", now=NOW - 20)
+                stop(home, "first", word, now=NOW - 10)
+                if updated:
+                    continued_before_the_update(home, delegation_id="deleg-1")
+                    path = delegation_ledger.ledger_path(home.omh, PARENT)
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                    record["children"][0]["stop"] = record["children"][0].pop("told")  # where the older hook put it
+                    path.write_text(json.dumps(record), encoding="utf-8")
+                payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
+                self.assertEqual([row["state"] for row in payload["rows"]], [state])
+
     def test_a_compacted_helper_ends_the_same_in_each_of_its_sessions(self):
         """Mutation: know it only by the session it began in: the one it ended in shows a failure as done."""
         from _delegation_state import PARENT, dispatched, homes, start, stop
