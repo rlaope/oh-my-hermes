@@ -1,5 +1,4 @@
-// English: the source. Keep a feature's keys together under its comment; ko.ts, ja.ts and zh.ts mirror this file
-// key for key.
+// English defines the keys. translations.ts carries the other three languages in matching feature groups.
 export const en = {
   // graph (the dag box view and its header)
   "graph.deps": "Dependencies",
