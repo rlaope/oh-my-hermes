@@ -160,10 +160,10 @@ class SiteFaqTests(unittest.TestCase):
         home = (SITE / "index.html").read_text(encoding="utf-8")
         unix = re.search(r'<code id="cmd-unix"[^>]*>([^<]+)</code>', home).group(1)
         win = re.search(r'<code id="cmd-win"[^>]*>([^<]+)</code>', home).group(1)
-        omher = re.search(
-            r'data-omher-cmd>.*?data-copy-text="([^"]+)"', home, re.S
-        ).group(1)
-        omher_win = re.search(r"const ps = '([^']+)'", home).group(1)
+        # The Mac window holds omher's own command. Windows gets an installer
+        # file on the home, and the command stays in the answer.
+        omher = re.search(r'class="macdlg__cmd"><code>([^<]+)</code>', home).group(1)
+        omher_win = "https://omher.app/omher.ps1"
         answer = next(item["a"] for item in _page().items if item["id"] == "install")
         for command in (unix, win, omher, omher_win):
             with self.subTest(command=command):
@@ -184,7 +184,7 @@ class SiteFaqTests(unittest.TestCase):
     def test_page_is_listed_and_linked(self) -> None:
         self.assertIn(f"<loc>{CANONICAL}</loc>", (SITE / "sitemap.xml").read_text(encoding="utf-8"))
         self.assertIn('href="/faq/"', (SITE / "docs" / "index.html").read_text(encoding="utf-8"))
-        footer = (SITE / "index.html").read_text(encoding="utf-8").split("<footer>", 1)[1]
+        footer = (SITE / "index.html").read_text(encoding="utf-8").split("<footer", 1)[1]
         self.assertIn('href="faq/"', footer)
 
 
