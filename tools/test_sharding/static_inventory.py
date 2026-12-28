@@ -68,11 +68,26 @@ def _reject_dynamic_shapes(tree: ast.Module, module: str, is_test_module: bool) 
     pending: deque[ast.AST] = deque([tree])
     while pending:
         node = pending.popleft()
-        if not node._fields or isinstance(node, (ast.Name, ast.Constant)):
+        kind = type(node)
+        if kind is ast.Name or kind is ast.Constant or not node._fields:
             continue
-        pending.extend(ast.iter_child_nodes(node))
-        if not isinstance(node, (ast.stmt, ast.Call)):
+        # The common expression nodes only need their executable children.
+        # Keep field order, including the callable itself and keyword values.
+        if kind is ast.Call:
+            pending.append(node.func)
+            pending.extend(node.args)
+            pending.extend(node.keywords)
+        elif kind is ast.Attribute or kind is ast.Expr or kind is ast.keyword:
+            pending.append(node.value)
             continue
+        elif kind is ast.Subscript:
+            pending.append(node.value)
+            pending.append(node.slice)
+            continue
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+            if not isinstance(node, (ast.stmt, ast.Call)):
+                continue
         match node:
             case ast.FunctionDef(name="load_tests") | ast.AsyncFunctionDef(name="load_tests"):
                 raise ShardingError(f"unsupported load_tests discovery hook in {module}")

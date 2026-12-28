@@ -137,7 +137,8 @@ def expand_quarantine(entries: tuple[QuarantineEntry, ...], inventory: tuple[str
 
     selected: set[str] = set()
     for entry in entries:
-        matches = {test_id for test_id in inventory if test_id == entry.match or test_id.startswith(entry.match + ".")}
+        prefix = entry.match + "."
+        matches = {test_id for test_id in inventory if test_id == entry.match or test_id.startswith(prefix)}
         if not matches:
             raise ShardingError(f"stale quarantine entry matches no discovered test: {entry.match}")
         selected.update(matches)
@@ -181,7 +182,7 @@ def lpt_partition(
     shards: list[list[str]] = [[] for _ in range(shard_count)]
     units = _work_units(durations, shard_count, workers)
     for seconds, ids in sorted(units, key=lambda item: (-item[0], item[1][0])):
-        target = min(range(shard_count), key=lambda index: (loads[index], index))
+        target = min(range(shard_count), key=loads.__getitem__)
         shards[target].extend(ids)
         loads[target] += seconds
     return [sorted(shard) for shard in shards]
@@ -193,8 +194,8 @@ def count_partition(test_ids: list[str], shard_count: int) -> list[list[str]]:
     if shard_count < 1:
         raise ShardingError("shard count must be at least 1")
     shards: list[list[str]] = [[] for _ in range(shard_count)]
-    for test_id in test_ids:
-        shards[min(range(shard_count), key=lambda index: (len(shards[index]), index))].append(test_id)
+    for index, test_id in enumerate(test_ids):
+        shards[index % shard_count].append(test_id)
     return [sorted(shard) for shard in shards]
 
 
@@ -241,8 +242,7 @@ def build_plan(inputs: PlanningInputs, shard_count: int, shard0_offset: float = 
             _order_modules(shard, durations)
     shards = tuple(map(tuple, partitions))
     assigned = [test_id for shard in shards for test_id in shard] + list(quarantined)
-    tally = collections.Counter(assigned)
-    if sorted(assigned) != list(inventory) or any(count > 1 for count in tally.values()):
+    if sorted(assigned) != list(inventory) or len(set(assigned)) != len(assigned):
         raise ShardingError("shard assignment is not exact-once")
     return Plan(shards, quarantined)
 
