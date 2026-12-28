@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_test_sharding import AGGREGATE_PY, PLAN_PY, RUN_PY, make_quarantine, run_tool, write_json
 
@@ -88,6 +89,7 @@ class WorkerMergeTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
 
     def test_worker_queue_keeps_plan_priorities_without_reordering_serial_runs(self) -> None:
+        from tools.test_sharding import ShardingError
         from tools.test_sharding.aggregate import load_plan
         from tools.test_sharding.run import load_plan_ids, load_suite, plan_units
 
@@ -105,7 +107,20 @@ class WorkerMergeTests(unittest.TestCase):
         for name in ("test_fast_module", "test_slow_module"):
             self.addCleanup(sys.modules.pop, name, None)
         _, planned = load_plan_ids(path, 0, parallel=True)
-        self.assertEqual(plan_units(load_suite(planned, self.root)), [tuple(slow), tuple(fast)])
+        # Load each plain module through unittest once, then resolve its other
+        # methods relative to that module. Missing cases must still fail closed.
+        resolve = unittest.TestLoader.loadTestsFromName
+        with patch.object(unittest.TestLoader, "loadTestsFromName", autospec=True, side_effect=resolve) as load:
+            self.assertEqual(plan_units(load_suite(planned, self.root)), [tuple(slow), tuple(fast)])
+        self.assertEqual(
+            [call.args[1:] for call in load.call_args_list],
+            [
+                (slow[0],), (slow[1].split(".", 1)[1], sys.modules["test_slow_module"]),
+                (fast[0],), (fast[1].split(".", 1)[1], sys.modules["test_fast_module"]),
+            ],
+        )
+        with self.assertRaisesRegex(ShardingError, "planned tests failed to load"):
+            load_suite([*planned, "test_fast_module.TestFast.test_missing"], self.root)
         self.assertEqual(load_plan_ids(path, 0), ("shard", fast + slow))
         self.assertEqual(load_plan(path)[0], tuple(fast + slow))
         self.assertEqual(load_plan_ids(path, None, parallel=True), load_plan_ids(path, None))

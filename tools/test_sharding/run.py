@@ -147,6 +147,26 @@ def load_plan_ids(plan_path: Path, shard: int | None, *, parallel: bool = False)
     return "shard", list(planned)
 
 
+def _load_named_tests(test_ids: list[str]) -> unittest.TestSuite:
+    """Resolve additional cases relative to an already imported test module.
+
+    Given a dotted name, unittest first tries importing the method and the
+    class as modules. After the first case in a plain module, both attempts
+    would only build failed import tracebacks. Leave package discovery and
+    the initial import to unittest.
+    """
+    loader = unittest.TestLoader()
+    suite = unittest.TestSuite()
+    for test_id in test_ids:
+        name, _, method = test_id.partition(".")
+        module = sys.modules.get(name)
+        if method and module is not None and not hasattr(module, "__path__"):
+            suite.addTest(loader.loadTestsFromName(method, module))
+        else:
+            suite.addTest(loader.loadTestsFromName(test_id))
+    return suite
+
+
 def load_suite(test_ids: list[str], start_dir: Path) -> unittest.TestSuite:
     """Import and load only planned IDs, rejecting any mismatch before running."""
 
@@ -154,7 +174,7 @@ def load_suite(test_ids: list[str], start_dir: Path) -> unittest.TestSuite:
     if resolved not in sys.path:
         sys.path.insert(0, resolved)
     try:
-        suite = unittest.TestLoader().loadTestsFromNames(test_ids)
+        suite = _load_named_tests(test_ids)
     except (ImportError, AttributeError, ValueError) as exc:
         raise ShardingError(f"could not load planned tests: {exc}") from exc
     loaded = sorted(test.id() for test in flatten_suite(suite))
@@ -225,7 +245,7 @@ def run_unit(test_ids: list[str], channel: IO[bytes]) -> dict[str, JsonValue]:
     result = WorkerResult(stream, True, 1)
     result.channel = channel
     try:
-        suite = unittest.TestLoader().loadTestsFromNames(test_ids)
+        suite = _load_named_tests(test_ids)
     except Exception as exc:  # noqa: BLE001 - every test of the unit is reported as an error
         print(f"test sharding worker: could not load {test_ids[0]}: {exc!r}", file=sys.stderr)
         return {"outcomes": {test_id: "error" for test_id in test_ids}, "durations": {}, "failures": 0, "errors": len(test_ids)}
