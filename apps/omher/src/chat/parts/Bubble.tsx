@@ -5,6 +5,7 @@ import type { Bot } from "../../lib/protocol";
 import { useReadAloud } from "../voice/ReadAloud";
 import { Avatar, LiveRing, SourceIcon } from "../../ui";
 import { Markdown } from "./Markdown";
+import { phonePage } from "../../app/remote";
 import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
 import { SentFiles } from "./Attach";
@@ -386,7 +387,7 @@ export const Bubble = memo(function Bubble({
           was only a draft block shows its chip alone */}
       <div className="msg-col">
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
-          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} />
+          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} genuiBot={!passive && speak && !speak.host && !phonePage() ? speak.name : undefined} />
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `omher-peer` draft in a finished reply: its Connect over SSH chip (a bot's main chat only) */}
@@ -423,12 +424,12 @@ export const Bubble = memo(function Bubble({
 
 /** An answer's text in its bubble, with its quiet copy control and, in a bot's main chat or thread (`speak`), its read
  *  aloud control (BOUNDARY rule 54), whose notice and state go under the bubble. */
-function AnswerText({ text, streaming, allowImages, speak, speakFallback }: { text: string; streaming: boolean; allowImages: boolean; speak?: Bot; speakFallback?: boolean }) {
+function AnswerText({ text, streaming, allowImages, speak, speakFallback, genuiBot }: { text: string; streaming: boolean; allowImages: boolean; speak?: Bot; speakFallback?: boolean; genuiBot?: string }) {
   const voice = useReadAloud(speak && text.trim() ? speak : undefined, text, { allowBrowserFallback: Boolean(speakFallback) && Boolean(text.trim()) });
   return (
     <>
       <div className="b md" lang={koText(text)}>
-        <Markdown text={text} allowImages={allowImages} />
+        <Markdown text={text} allowImages={allowImages} genuiBot={genuiBot} />
         {/* copy the answer: beside the bubble's last line, on hover; it takes no room */}
         {!streaming && text.trim() && <CopyButton className="msg-copy" text={() => text} testId="copy-answer" />}
         {voice.button}
