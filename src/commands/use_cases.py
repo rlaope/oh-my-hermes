@@ -18,14 +18,12 @@ from ..use_cases import (
     write_all_use_case_artifacts,
     write_use_case_artifact,
 )
-from .common import _action_label, _paths, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _action_label, _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
 
 
 def cmd_cases_list(args: argparse.Namespace) -> int:
     payload = list_use_cases()
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_list_summary(payload)
     return 0
 
@@ -35,9 +33,7 @@ def cmd_cases_inspect(args: argparse.Namespace) -> int:
         payload = inspect_use_case(args.id)
     except KeyError as exc:
         raise OmhError(f"unknown use case: {args.id}") from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_case_summary(payload["use_case"])
     return 0
 
@@ -67,9 +63,7 @@ def cmd_cases_recommend(args: argparse.Namespace) -> int:
     query = " ".join(args.task).strip()
     with command_errors(ValueError):
         payload = recommend_use_cases(query, limit=args.limit)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_recommend_summary(payload)
     return 0
 
@@ -93,27 +87,21 @@ def cmd_cases_artifact(args: argparse.Namespace) -> int:
         raise OmhError(f"unknown use case: {args.id}") from exc
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_artifact_summary(payload)
     return 0
 
 
 def cmd_cases_artifact_validate(args: argparse.Namespace) -> int:
     payload = validate_use_case_artifact_store(_paths(args))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_artifact_validate_summary(payload)
     return 0 if payload["ok"] else 1
 
 
 def cmd_cases_readiness(args: argparse.Namespace) -> int:
     payload = use_case_readiness(_paths(args))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_readiness_summary(payload)
     return 0 if payload["blocking_failures"] == 0 else 1
 
@@ -121,18 +109,14 @@ def cmd_cases_readiness(args: argparse.Namespace) -> int:
 def cmd_cases_replay(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         payload = replay_use_case_fixtures(limit=args.limit)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_replay_summary(payload)
     return 0 if payload["status"] == "passed" else 1
 
 
 def cmd_cases_validate(args: argparse.Namespace) -> int:
     payload = validate_use_cases()
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_validate_summary(payload)
     return 0 if payload["ok"] else 1
 

@@ -4,14 +4,12 @@ import argparse
 
 from ..installer import OmhError
 from ..playbooks import inspect_playbook, list_playbooks, recommend_playbooks
-from .common import _action_label, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _action_label, _print_requested_json, add_command, add_flag, command_errors
 
 
 def cmd_playbook_list(args: argparse.Namespace) -> int:
     payload = list_playbooks()
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_playbook_list_summary(payload)
     return 0
 
@@ -21,9 +19,7 @@ def cmd_playbook_inspect(args: argparse.Namespace) -> int:
         payload = inspect_playbook(args.id)
     except KeyError as exc:
         raise OmhError(f"unknown playbook: {args.id}") from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_playbook_inspect_summary(payload)
     return 0
 
@@ -32,9 +28,7 @@ def cmd_playbook_recommend(args: argparse.Namespace) -> int:
     query = " ".join(args.task).strip()
     with command_errors(ValueError):
         payload = recommend_playbooks(query, limit=args.limit)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_playbook_recommend_summary(payload)
     return 0
 

@@ -74,6 +74,7 @@ from .common import (
     _explicit_source_metadata,
     _paths,
     _print_json,
+    _print_requested_json,
     _wants_json,
     add_revision_guard_arguments,
     add_command,
@@ -195,9 +196,7 @@ def cmd_chat_route_questions_export(args: argparse.Namespace) -> int:
             atomic_write_json(Path(args.output).expanduser(), payload)
     except (OSError, RoutingQuestionCorpusError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_routing_question_corpus(payload))
     return 0
 
@@ -226,9 +225,7 @@ def cmd_chat_route_questions_score(args: argparse.Namespace) -> int:
             atomic_write_json(Path(args.output).expanduser(), payload)
     except (OSError, json.JSONDecodeError, RoutingQuestionCorpusError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_routing_question_score(payload))
     return 0
 
@@ -254,9 +251,7 @@ def cmd_chat_route_questions_report(args: argparse.Namespace) -> int:
             atomic_write_json(Path(args.output).expanduser(), payload)
     except (OSError, RoutingQuestionCorpusError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_route_question_shadow_report(payload))
     return 0
 

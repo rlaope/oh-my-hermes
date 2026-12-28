@@ -28,7 +28,7 @@ from ..codegraph.uml import (
     render_plantuml,
     render_uml_text,
 )
-from .common import _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
 
 
 def cmd_codegraph_build(args: argparse.Namespace) -> int:
@@ -38,9 +38,7 @@ def cmd_codegraph_build(args: argparse.Namespace) -> int:
             artifact_path = codegraph_artifact_path(Path(graph["repo_root"]))
             graph["artifact_path"] = str(artifact_path)
             write_codegraph_artifact(graph)
-    if _wants_json(args):
-        _print_json(graph)
-    else:
+    if not _print_requested_json(args, graph):
         print(render_build_text(graph))
     return 0
 
@@ -49,9 +47,7 @@ def cmd_codegraph_summary(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         graph = build_codegraph(args.repo)
     summary = summarize_codegraph(graph)
-    if _wants_json(args):
-        _print_json(summary)
-    else:
+    if not _print_requested_json(args, summary):
         print(render_summary_text(summary))
     return 0
 
@@ -62,9 +58,7 @@ def cmd_codegraph_handoff(args: argparse.Namespace) -> int:
         repo_root = Path(graph["repo_root"])
         changed = [str(_resolve_changed_path(repo_root, raw)["resolved_path"]) for raw in args.changed or ()]
         context = build_handoff_context(graph, task=args.task, changed_paths=changed)
-    if _wants_json(args):
-        _print_json(context)
-    else:
+    if not _print_requested_json(args, context):
         print(render_handoff_text(context))
     return 0
 
@@ -73,9 +67,7 @@ def cmd_codegraph_tests(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         graph = build_codegraph(args.repo)
         payload = select_tests_for_changes(graph, list(args.changed))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(render_test_selection_text(payload))
     return 0
 

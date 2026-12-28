@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..plugin_bundle.omh import pr_delivery
-from .common import _paths, _print_json, _wants_json, add_command, add_flag
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag
 
 CHANGE_SCHEMA_VERSION = "omh_pr_delivery_grant_change/v1"
 ADOPT_SCHEMA_VERSION = "omh_pr_delivery_adopt/v1"
@@ -184,8 +184,7 @@ def cmd_pr_delivery_show(args: argparse.Namespace) -> int:
     recent = pr_delivery.read_recent(paths.omh_home, paths.hermes_home, limit=RECENT_LIMIT)
     payload["recent_opened"] = recent["opened"]
     payload["recent_blocked"] = recent["blocked"]
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(f"PR delivery grant for {payload['profile']}: {str(payload['state']).upper()}")
     if payload["state"] == "on":
@@ -264,8 +263,7 @@ def cmd_pr_delivery_adopt(args: argparse.Namespace) -> int:
         "already_recorded": already,
         "path": str(pr_delivery.opened_prs_path(paths.omh_home, paths.hermes_home)),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     status = "already recorded" if already else "adopted"
     print(f"PR {url} is {status} for {payload['profile']}.")
@@ -327,8 +325,7 @@ def _change(args: argparse.Namespace, *, state: str) -> int:
         "path": str(path),
         "reverse_command": pr_delivery.TURN_OFF_COMMAND if state == "on" else pr_delivery.TURN_ON_COMMAND,
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     verb = "already" if already else "now"
     print(f"PR delivery grant for {payload['profile']} is {verb} {state.upper()}.")

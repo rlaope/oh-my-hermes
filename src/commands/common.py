@@ -130,6 +130,14 @@ def _wants_json(args: argparse.Namespace) -> bool:
     return bool(getattr(args, "json", False)) or output == "json"
 
 
+def _print_requested_json(args: argparse.Namespace, payload: object) -> bool:
+    """Write the machine payload when requested and tell the caller to omit its text view."""
+    if not _wants_json(args):
+        return False
+    _print_json(payload)
+    return True
+
+
 def _has_generic_failure_signal(payload: object) -> tuple[dict[str, object], bool]:
     """Return `(summary_dict, failed)` for generic refusal/interruption/unit-failure signals."""
     summary: dict[str, object] = payload if isinstance(payload, dict) else {}

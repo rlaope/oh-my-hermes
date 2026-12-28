@@ -22,7 +22,7 @@ from ..runtime.context_budget import (
     record_context_emission,
     run_context_budget,
 )
-from .common import _paths, _print_json, _print_wrapped, _terminal_columns, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _print_json, _print_requested_json, _print_wrapped, _terminal_columns, add_command, add_flag, command_errors
 
 
 def cmd_capabilities_export(args: argparse.Namespace) -> int:
@@ -34,8 +34,7 @@ def cmd_capabilities_export(args: argparse.Namespace) -> int:
 def cmd_capabilities_list(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         payload = list_capabilities(args.section)
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     width = _terminal_columns()
     _print_wrapped("OMH capabilities", width=width)
@@ -57,8 +56,7 @@ def cmd_capabilities_list(args: argparse.Namespace) -> int:
 
 def cmd_capabilities_summary(args: argparse.Namespace) -> int:
     payload = capability_summary()
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     width = _terminal_columns()
     _print_wrapped("OMH capability summary", width=width)
@@ -131,8 +129,7 @@ def cmd_capabilities_summary(args: argparse.Namespace) -> int:
 def cmd_capabilities_inspect(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         payload = inspect_capability(args.identifier, section=args.section)
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     width = _terminal_columns()
     capability = payload["capability"]
@@ -152,8 +149,7 @@ def cmd_capabilities_inspect(args: argparse.Namespace) -> int:
 
 def cmd_capabilities_impact(args: argparse.Namespace) -> int:
     payload = build_capability_impact_report()
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(format_capability_impact_summary(payload))
     return 0
@@ -181,9 +177,7 @@ def cmd_capabilities_project(args: argparse.Namespace) -> int:
     if approved_digest:
         change = authority_change_report(approved_digest, authority)
         if not change["unchanged"]:
-            if _wants_json(args):
-                _print_json(change)
-            else:
+            if not _print_requested_json(args, change):
                 print(f"OMH capability authority changed for {task_id}")
                 print(f"  Approved digest: {change['approved_digest']}")
                 print(f"  Current digest:  {change['current_digest']}")
@@ -213,8 +207,7 @@ def cmd_capabilities_project(args: argparse.Namespace) -> int:
         byte_count=len(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)),
     )
 
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     if expand:
         _print_capability_expansion(payload)

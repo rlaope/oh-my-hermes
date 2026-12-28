@@ -23,7 +23,7 @@ from ..workflows.systematic_review import (
     parse_reviewer_models,
     prepare_tasks,
 )
-from .common import _has_generic_failure_signal, _print_json, _wants_json
+from .common import _has_generic_failure_signal, _print_requested_json
 
 
 def _screening_merge_exit_code(payload: Any) -> int:
@@ -67,9 +67,7 @@ def cmd_research_screening_freeze(args: argparse.Namespace) -> int:
         "codes": [code["code"] for code in protocol["codes"]],
         "frozen_at": protocol["frozen_at"],
     }
-    if _wants_json(args):
-        _print_json(summary)
-    else:
+    if not _print_requested_json(args, summary):
         print(f"protocol frozen: {summary['protocol']}")
         print(f"protocol_sha256: {summary['protocol_sha256']}")
         print("codes: " + ", ".join(summary["codes"]))
@@ -92,9 +90,7 @@ def cmd_research_screening_prepare(args: argparse.Namespace) -> int:
         "record_count": manifest["record_count"],
         "task_files": [batch["path"] for batch in manifest["batches"]],
     }
-    if _wants_json(args):
-        _print_json(summary)
-    else:
+    if not _print_requested_json(args, summary):
         print(f"prepared {summary['record_count']} records for reviewers A and B: {summary['manifest']}")
         for path in summary["task_files"]:
             print(f"  {path}")
@@ -113,9 +109,7 @@ def cmd_research_screening_merge(args: argparse.Namespace) -> int:
         )
     except ScreeningInputError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_merge_text(payload))
     return _screening_merge_exit_code(payload)
 

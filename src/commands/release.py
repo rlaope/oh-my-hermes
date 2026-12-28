@@ -21,16 +21,14 @@ from ..release import (
     skill_content_smoke,
 )
 from ..release_install_smoke import install_script_smoke_plan, run_install_script_smoke
-from .common import _paths, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
 from .release_notes import add_release_notes_commands
 
 
 def cmd_release_checklist(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         payload = release_readiness_checklist(version=args.version or __version__, omh_command=args.omh_command)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_release_checklist_summary(payload)
     return 0
 
@@ -54,9 +52,7 @@ def cmd_release_hermes_smoke(args: argparse.Namespace) -> int:
             timeout_seconds=args.timeout,
             include_command_smoke=args.include_command_smoke,
         )
-        if _wants_json(args):
-            _print_json(payload)
-        else:
+        if not _print_requested_json(args, payload):
             _print_hermes_smoke_summary(payload)
         return 0 if payload["ok"] else 1
     installed_command_smoke = (
@@ -78,9 +74,7 @@ def cmd_release_hermes_smoke(args: argparse.Namespace) -> int:
         hermes_home=args.hermes_home,
         installed_command_smoke=installed_command_smoke,
     )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_hermes_smoke_summary(payload)
     return 0 if payload["ok"] else 1
 
@@ -121,9 +115,7 @@ def cmd_release_install_smoke(args: argparse.Namespace) -> int:
 
 def cmd_release_skill_content_smoke(args: argparse.Namespace) -> int:
     payload = skill_content_smoke()
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_skill_content_smoke_summary(payload)
     return 0 if payload["ok"] else 1
 
@@ -135,9 +127,7 @@ def cmd_release_product_readiness(args: argparse.Namespace) -> int:
             omh_command=args.omh_command,
             paths=_paths(args),
         )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_product_readiness_summary(payload)
     return 0 if payload["status"] == "ready" else 1
 
@@ -157,9 +147,7 @@ def cmd_release_evidence_bundle(args: argparse.Namespace) -> int:
             artifact_digest=args.artifact_digest,
             notes_file=args.notes_file,
         )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_release_evidence_bundle_summary(payload)
     return 0 if payload["status"] == "ready" else 1
 
@@ -184,9 +172,7 @@ def _cmd_release_evidence_bundle_verify(args: argparse.Namespace) -> int:
         artifact_digest=args.artifact_digest,
         notes_file=args.notes_file,
     )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_release_evidence_verification_summary(payload)
     return 0 if payload["verification"] == "matching" else 1
 
@@ -212,9 +198,7 @@ def cmd_release_drift(args: argparse.Namespace) -> int:
     from ..maintenance.drift import drift_report, format_drift_report
 
     payload = drift_report()
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_drift_report(payload))
     return 0 if payload["ok"] else 1
 

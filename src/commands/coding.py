@@ -89,6 +89,7 @@ from .common import (
     _explicit_source_metadata,
     _paths,
     _print_json,
+    _print_requested_json,
     _resolved_executor,
     _wants_json,
     add_command,
@@ -211,9 +212,7 @@ def cmd_coding_compile_dag(args: argparse.Namespace) -> int:
                 node_bindings=bindings,
             )
         plan["contracts_registered"] = len(written)
-    if _wants_json(args):
-        _print_json(plan)
-    else:
+    if not _print_requested_json(args, plan):
         raw_order = plan.get("topo_order")
         raw_actions = plan.get("actions")
         topo_order = raw_order if isinstance(raw_order, list) else []
@@ -243,9 +242,7 @@ def cmd_coding_verify_task(args: argparse.Namespace) -> int:
             workdir_override=args.workdir,
         )
     ok = bool(receipt.get("ok") is True and receipt.get("dirty") is False)
-    if _wants_json(args):
-        _print_json(receipt)
-    else:
+    if not _print_requested_json(args, receipt):
         status_word = "PASSED" if ok else "FAILED"
         commit_short = str(receipt.get("commit_sha") or "none")[:12]
         reason = str(receipt.get("refusal_reason") or "")
@@ -293,9 +290,7 @@ def cmd_coding_model_contract_audit(args: argparse.Namespace) -> int:
             recommended_models=args.recommended_model,
             intentional_exclusions=args.intentional_exclusion,
         )
-    if _wants_json(args):
-        _print_json(report)
-    else:
+    if not _print_requested_json(args, report):
         comparison = report.get("comparison")
         summary = comparison.get("summary") if isinstance(comparison, dict) else None
         if not isinstance(summary, dict):
@@ -335,9 +330,7 @@ def cmd_coding_model_portfolio_qualification(args: argparse.Namespace) -> int:
             required_models=args.required_model,
             intentional_exclusions=exclusions,
         )
-    if _wants_json(args):
-        _print_json(report)
-    else:
+    if not _print_requested_json(args, report):
         summary = report["comparison"]["summary"]
         print(f"Model portfolio qualification: {summary['outcome']}")
         print(f"Comparison digest: {report['comparison_digest']}")
@@ -1534,8 +1527,7 @@ def cmd_coding_category_maestro(args: argparse.Namespace) -> int:
                 args.category,
                 [_parsed_chain_entry(entry) for entry in args.chain],
             )
-        if _wants_json(args):
-            _print_json(result)
+        if _print_requested_json(args, result):
             return 0
         chain_text = " > ".join(
             str(entry["model_id"]) + (f" {entry['reasoning_effort']}" if entry.get("reasoning_effort") else "")
@@ -1549,8 +1541,7 @@ def cmd_coding_category_maestro(args: argparse.Namespace) -> int:
     if command == "clear":
         with command_errors(ValueError):
             result = clear_category_maestro_chain(paths.omh_home, args.profile, args.category)
-        if _wants_json(args):
-            _print_json(result)
+        if _print_requested_json(args, result):
             return 0
         state = "cleared (built-in chain applies)" if result["removed"] else "was not set (built-in chain already applies)"
         print(f"category-maestro: {result['profile']} {result['category']} {state}")
@@ -1602,8 +1593,7 @@ def cmd_coding_category_maestro(args: argparse.Namespace) -> int:
             "entitlement, or provider availability evidence."
         ),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     if rejected:
         lines.append("rejected config pieces:")
@@ -1674,8 +1664,7 @@ def cmd_coding_model_route(args: argparse.Namespace) -> int:
                 "execution, or provider availability evidence."
             ),
         }
-        if _wants_json(args):
-            _print_json(matrix)
+        if _print_requested_json(args, matrix):
             return 0
         lines = ["Effective model routes (profile x role):"] + cell_lines
         if catalogless:
@@ -1720,8 +1709,7 @@ def cmd_coding_model_route(args: argparse.Namespace) -> int:
         recommendation_overrides=recommendation_overrides,
         gemini_route=_recorded_gemini_route(args) if active_models is not None else "",
     )
-    if _wants_json(args):
-        _print_json(route)
+    if _print_requested_json(args, route):
         return 0
     provenance, _vocabulary = route_provenance(route)
     selected = str(route.get("selected_model", "") or "")
@@ -1781,8 +1769,7 @@ def cmd_coding_model_routing_status(args: argparse.Namespace) -> int:
         _paths(args),
         discovery_home=Path(args.discovery_home).expanduser() if args.discovery_home else None,
     )
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     models = payload["models"]
     hermes = payload["hermes"]
@@ -1851,9 +1838,7 @@ def cmd_coding_model_routing_reset(args: argparse.Namespace) -> int:
             "provider credentials, recommendations, model availability, or execution state."
         ),
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(f"Reset owner preference for {args.route_family} ({previous_status} state).")
         print(str(payload["next_action"]))
         print(str(payload["claim_boundary"]))
@@ -1864,8 +1849,7 @@ def cmd_coding_model_inventory(args: argparse.Namespace) -> int:
     from ..coding.model_inventory import local_model_inventory
 
     inventory = local_model_inventory()
-    if _wants_json(args):
-        _print_json(inventory)
+    if _print_requested_json(args, inventory):
         return 0
     sources = inventory.get("sources", {})
     cli_presence = sources.get("cli_presence", {}) if isinstance(sources, dict) else {}
@@ -2033,8 +2017,7 @@ def cmd_coding_complexity(args: argparse.Namespace) -> int:
         "complexity": complexity,
         "recommendation": recommendation,
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(f"Complexity: {complexity['tier']} (score {complexity['score']})")
     print("Signals (score is their sum; no other input moves the tier):")
@@ -2081,8 +2064,7 @@ def cmd_coding_model_contract(args: argparse.Namespace) -> int:
         "effort_policy": dynamic_effort_guidance(model, executor),
         "data_handling": model_data_handling_verdict(model),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(
         f"Requested `{projection['requested_model']}` resolves by "
@@ -2205,8 +2187,7 @@ def cmd_coding_composition_guide(args: argparse.Namespace) -> int:
         effort_policy = dynamic_effort_guidance(model, str(getattr(args, "executor", "") or ""))
         if effort_policy is not None:
             payload["effort_policy"] = effort_policy
-        if _wants_json(args):
-            _print_json(payload)
+        if _print_requested_json(args, payload):
             return 0
         print(f"Composition guidance for `{model}` ({payload['family']} family):")
         print(str(payload["calibration"]))
@@ -2228,8 +2209,7 @@ def cmd_coding_composition_guide(args: argparse.Namespace) -> int:
         "model_calibrations": dict(MODEL_COMPOSITION_CALIBRATIONS),
         "delegation_protocol": delegation_protocol,
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     lines = ["Main-agent composition calibrations by model family:"]
     for family, block in MAIN_AGENT_COMPOSITION_CALIBRATIONS.items():
@@ -2604,9 +2584,7 @@ def cmd_coding_fanout_brief(args: argparse.Namespace) -> int:
     fanout_id = getattr(args, "fanout_id", None)
     if not fanout_id:
         listing = _fanout_brief_listing(paths)
-        if _wants_json(args):
-            _print_json(listing)
-        else:
+        if not _print_requested_json(args, listing):
             print(_render_fanout_brief_listing_text(listing))
         return 0
     try:
@@ -2717,9 +2695,7 @@ def cmd_coding_fanout_brief(args: argparse.Namespace) -> int:
     }
     if summary_error:
         payload["summary_error"] = str(summary_error)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_fanout_brief_text(payload))
     _record_fanout_brief_emission(paths, watched_runs, payload)
     return 0
@@ -2809,9 +2785,7 @@ def cmd_coding_fanout_status(args: argparse.Namespace) -> int:
             raise
         traceback.print_exc()
         return FANOUT_STATUS_WAIT_CRASH_EXIT_CODE
-    if _wants_json(args):
-        _print_json(roster)
-    else:
+    if not _print_requested_json(args, roster):
         print(render_fanout_status_text(roster))
     return _fanout_status_wait_exit_code(roster) if wait else 0
 

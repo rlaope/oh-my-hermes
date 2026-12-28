@@ -58,7 +58,7 @@ from ..skin_pack import (
     write_update_check_choice,
     write_wallpaper_choice,
 )
-from .common import _paths, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
 from .language import LANGUAGE_CODES, language_from_env, normalize_language, tr
 from .theme_picker import pick_theme_interactively, picker_available
 
@@ -134,9 +134,7 @@ def cmd_theme_list(args: argparse.Namespace) -> int:
     ):
         return _pick_theme(args)
     payload = {"schema_version": THEME_LIST_SCHEMA_VERSION, **_theme_report(args)}
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_theme_list(payload)
     return 0
 
@@ -164,9 +162,7 @@ def cmd_theme_status(args: argparse.Namespace) -> int:
         "restart_note": _restart_note(language),
         "language": language,
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_theme_status(payload)
     return 0
 
@@ -183,9 +179,7 @@ def cmd_theme_use(args: argparse.Namespace) -> int:
         return 2
 
     payload = _apply_theme(args, theme, dry_run=bool(getattr(args, "dry_run", False)))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_theme_change(payload)
     return 0
 
@@ -267,8 +261,7 @@ def cmd_theme_runtime(args: argparse.Namespace) -> int:
                 raise OmhError(
                     f"could not save the TUI runtime to {theme_store_path(paths.omh_home)}: {exc}") from exc
             payload["changed"] = True
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     use_color = _use_color()
     print(_color(f"OMH TUI runtime: {payload['runtime']}", "1;36", use_color))
@@ -331,8 +324,7 @@ def cmd_theme_suggest(args: argparse.Namespace) -> int:
             payload["changed"] = True
     effective = suggest_mode(os.environ, paths.omh_home) or "off"
     payload["effective"] = effective
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     use_color = _use_color()
     print(_color(f"OMH next-prompt suggestion: {payload['suggest']}", "1;36", use_color))
@@ -434,9 +426,7 @@ def _theme_switch(args: argparse.Namespace, switch: _Switch) -> int:
     if switch.held_off is not None:
         held = switch.held_off(paths.omh_home)
         payload.update({"effective": "off" if held else payload[switch.key], "held_off_by": held or None})
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_switch(payload, requested, switch)
     return 0
 

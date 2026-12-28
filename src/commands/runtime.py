@@ -114,6 +114,7 @@ from ..plugin_bundle.omh.todo_store import (
 from .common import (
     _paths,
     _print_json,
+    _print_requested_json,
     _print_label_value,
     _print_wrapped,
     _terminal_columns,
@@ -932,9 +933,7 @@ def cmd_runtime_receipts(args: argparse.Namespace) -> int:
             compact_external_effect_receipt(receipt) for receipt in _bounded_tail(unbound, limit)
         ]
         payload["unbound_receipt_count"] = len(unbound)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_receipts_text(payload))
     return 0
 
@@ -972,9 +971,7 @@ def cmd_runtime_egress_attempts(args: argparse.Namespace) -> int:
         "limit": limit,
         "claim_boundary": "A durable local attempt is not remote delivery. Unknown outcomes must not be replayed automatically.",
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(f"Egress attempts ({len(attempts)} shown)")
         for attempt in attempts.values():
             print(f"  {attempt['tool_name']} - {attempt['terminal_state']} - {attempt['attempt_id']}")
@@ -1136,9 +1133,7 @@ def cmd_runtime_action_readiness(args: argparse.Namespace) -> int:
         "store_errors": store_errors[:MAX_ACTION_READINESS_STORE_ERRORS],
         "store_error_count": len(store_errors),
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_action_readiness_text(payload))
     return 0
 
@@ -1222,9 +1217,7 @@ def cmd_runtime_approvals(args: argparse.Namespace) -> int:
         "expires_after_seconds": APPROVAL_TTL_SECONDS,
         "claim_boundary": APPROVAL_CLAIM_BOUNDARY,
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_approvals_text(payload))
     return 0
 
@@ -1288,9 +1281,7 @@ def cmd_runtime_artifacts(args: argparse.Namespace) -> int:
         retention_days=retention_days,
         limit=limit,
     )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(render_generated_artifact_cleanup_preview_text(payload))
     return 0
 

@@ -54,7 +54,7 @@ from ..quality.memory_evidence import (
     format_memory_evidence_summary,
 )
 from ..quality.session_usage import SessionUsageError, build_session_usage, format_session_usage_summary
-from .common import _has_generic_failure_signal, _paths, _print_json, _wants_json, add_flag, command_errors
+from .common import _has_generic_failure_signal, _paths, _print_json, _print_requested_json, _wants_json, add_flag, command_errors
 from .self_check import add_self_check
 
 
@@ -166,9 +166,7 @@ def cmd_quality_evidence_reply_lint(args: argparse.Namespace) -> int:
         raise OmhError(str(exc)) from exc
     records = [build_reply_lint(pair["reply"], user_text=pair["user_text"]) for pair in pairs]
     payload = summarize_reply_lints(records, source=source)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_reply_lint_summary(payload))
     return 0 if payload["ok"] else 1
 
@@ -187,9 +185,7 @@ def cmd_quality_evidence_session_usage(args: argparse.Namespace) -> int:
         payload = build_session_usage(_paths(args).hermes_home, since=args.since, source=args.source)
     except (OSError, SessionUsageError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_session_usage_summary(payload))
     return 0
 
@@ -210,9 +206,7 @@ def cmd_quality_evidence_memory(args: argparse.Namespace) -> int:
         payload = build_memory_evidence(_paths(args), days=days, since=args.since)
     except MemoryEvidenceError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_memory_evidence_summary(payload))
     return _memory_evidence_exit_code(payload)
 
@@ -255,9 +249,7 @@ def cmd_quality_evidence_file_activity(args: argparse.Namespace) -> int:
         )
     except (OSError, SessionFileActivityError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_session_file_activity_summary(payload))
     return 0
 
@@ -367,9 +359,7 @@ def cmd_quality_evidence_cost_receipt(args: argparse.Namespace) -> int:
     receipt = build_cost_receipt(hermes_home=paths.hermes_home, omh_home=paths.omh_home, session_id=args.session)
     if receipt.get("status") != "observed":
         raise OmhError(str(receipt.get("reason") or "no cost receipt"))
-    if _wants_json(args):
-        _print_json(receipt)
-    else:
+    if not _print_requested_json(args, receipt):
         print(receipt["text"])
     return 0
 
@@ -417,9 +407,7 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
             )
     except (OSError, RuntimeError, ValueError) as exc:
         raise OmhError(f"Agent Skills host evidence failed: {exc}") from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(format_agent_skills_evidence(payload))
     return _agent_skills_evidence_exit_code(payload)
 

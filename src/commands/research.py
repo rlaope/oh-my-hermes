@@ -31,7 +31,7 @@ from ..workflows.research_receipt_check import (
     ReceiptCheckInputError,
     check_draft_receipts,
 )
-from .common import _command_hermes_session_id, _has_generic_failure_signal, _paths, _print_json, _wants_json
+from .common import _command_hermes_session_id, _has_generic_failure_signal, _paths, _print_requested_json
 from .research_screening import add_screening_commands
 
 
@@ -97,9 +97,7 @@ def cmd_research_receipts_verify(args: argparse.Namespace) -> int:
             "checking another session's receipts",
             file=sys.stderr,
         )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_text(payload))
     return _receipts_verify_exit_code(payload)
 
@@ -167,9 +165,7 @@ def cmd_research_eval_litqa2_prepare(args: argparse.Namespace) -> int:
         return 1
     except LitQA2InputError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(f"prepared {payload['task_count']} task(s) in {payload['out_dir']}")
         print(f"data sha256: {payload['data_sha256']} (seed {payload['seed']})")
     return 0
@@ -184,9 +180,7 @@ def cmd_research_eval_litqa2_grade(args: argparse.Namespace) -> int:
         )
     except LitQA2InputError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_litqa2_grade(payload))
     return _litqa2_grade_exit_code(payload)
 

@@ -9,7 +9,7 @@ from ..catalogs.design_data import (
     DESIGN_DATA_KINDS,
     query_design_data,
 )
-from .common import _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _print_requested_json, add_command, add_flag, command_errors
 
 
 DESIGN_EPILOG = """Data kinds:
@@ -36,9 +36,7 @@ Boundary:
 def cmd_design_data(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         payload = query_design_data(args.kind, args.context)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_design_data_summary(payload)
     return 0
 
@@ -102,8 +100,7 @@ def cmd_design_study(args: argparse.Namespace) -> int:
         study = prepare_design_study(
             args.surface, args.intent, tuple(args.can), minimal=args.minimal, pattern=args.pattern,
         )
-    if _wants_json(args):
-        _print_json(study)
+    if _print_requested_json(args, study):
         return 0
     print(f"Design study for {args.surface} ({args.intent})")
     print(study["method"])
@@ -125,8 +122,7 @@ def cmd_design_study(args: argparse.Namespace) -> int:
 def cmd_design_contrast(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         payload = prepare_design_contrast(args.ink, tuple(args.against), args.role)
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(f"Contrast for {payload['ink']} ({args.role}, threshold {payload['threshold']}:1)")
     for sample in payload["samples"]:

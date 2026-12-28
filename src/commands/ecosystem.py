@@ -12,7 +12,7 @@ from ..catalogs.awesome_hermes_agent import (
 )
 from ..catalogs.awesome_hermes_agent_outcomes import awesome_hermes_plugin_outcomes
 from ..installer import OmhError
-from .common import _print_json, _wants_json, add_command, add_flag
+from .common import _print_requested_json, add_command, add_flag
 from .plugin_catalog import _add_plugin_catalog_commands
 
 
@@ -27,8 +27,7 @@ def _print_packaged_scope() -> None:
 
 def cmd_ecosystem_awesome_summary(args: argparse.Namespace) -> int:
     payload = awesome_hermes_summary()
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print("Awesome Hermes Agent coverage")
     print(f"Source: {payload['source_repo']} @ {payload['source_commit']}")
@@ -54,8 +53,7 @@ def cmd_ecosystem_awesome_list(args: argparse.Namespace) -> int:
         status=args.status,
     )
     items = payload["items"]
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print("Awesome Hermes Agent items")
     print(f"Matched: {payload['item_count']}")
@@ -98,8 +96,7 @@ def cmd_ecosystem_awesome_inspect(args: argparse.Namespace) -> int:
             "runtime execution, or feature parity evidence."
         ),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     item = coverage.item
     print(f"Awesome Hermes item: {item.id}")
@@ -119,8 +116,7 @@ def cmd_ecosystem_awesome_outcomes(args: argparse.Namespace) -> int:
         payload = awesome_hermes_plugin_outcomes()
     except AwesomeHermesCatalogError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print("Awesome Hermes selected plugin outcomes")
     for outcome in payload["outcomes"]:
