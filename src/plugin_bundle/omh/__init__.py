@@ -554,41 +554,28 @@ def register(ctx: _PluginContext) -> None:
             position="after_memory",
             max_chars=len(DELEGATION_PROTOCOL_SECTION),
         )
-    # A distinct child-only section: shared model calibration, not a protocol
-    # rewrite. Native section metadata cannot reliably expose effort, so this
-    # applies to every child while fanout retains its own high-effort gate.
-    if not _section_already_registered(ctx, CHILD_CALIBRATION_SECTION_ID):
-        _register_optional_surface(
-            ctx,
-            "register_system_prompt_section",
-            CHILD_CALIBRATION_SECTION_ID,
-            child_calibration_section,
-            position="after_memory",
-            max_chars=CHILD_CALIBRATION_SECTION_MAX_CHARS,
-        )
-    # Per-category execution protocol + model-family micro-hint, rendered only
-    # for delegated children bound to an OMH mixture category at `subagent_start`
-    # without a custom identity prompt (`category_protocol`).
-    if not _section_already_registered(ctx, CATEGORY_PROTOCOL_SECTION_ID):
-        _register_optional_surface(
-            ctx,
-            "register_system_prompt_section",
-            CATEGORY_PROTOCOL_SECTION_ID,
-            category_protocol_section,
-            position="after_memory",
-            max_chars=CATEGORY_PROTOCOL_SECTION_MAX_CHARS,
-        )
-    # Main-session counterpart: one per-family execution block, rendered once at
-    # session start; children are excluded and keep their own section above.
-    if not _section_already_registered(ctx, MAIN_CALIBRATION_SECTION_ID):
-        _register_optional_surface(
-            ctx,
-            "register_system_prompt_section",
-            MAIN_CALIBRATION_SECTION_ID,
-            main_calibration_section,
-            position="after_memory",
-            max_chars=MAIN_CALIBRATION_SECTION_MAX_CHARS,
-        )
+    for section_id, section_callback, section_limit in (
+        # A distinct child-only section: shared model calibration, not a protocol
+        # rewrite. Native section metadata cannot reliably expose effort, so this
+        # applies to every child while fanout retains its own high-effort gate.
+        (CHILD_CALIBRATION_SECTION_ID, child_calibration_section, CHILD_CALIBRATION_SECTION_MAX_CHARS),
+        # Per-category execution protocol + model-family micro-hint, rendered only
+        # for delegated children bound to an OMH mixture category at `subagent_start`
+        # without a custom identity prompt (`category_protocol`).
+        (CATEGORY_PROTOCOL_SECTION_ID, category_protocol_section, CATEGORY_PROTOCOL_SECTION_MAX_CHARS),
+        # Main-session counterpart: one per-family execution block, rendered once at
+        # session start; children are excluded and keep their own section above.
+        (MAIN_CALIBRATION_SECTION_ID, main_calibration_section, MAIN_CALIBRATION_SECTION_MAX_CHARS),
+    ):
+        if not _section_already_registered(ctx, section_id):
+            _register_optional_surface(
+                ctx,
+                "register_system_prompt_section",
+                section_id,
+                section_callback,
+                position="after_memory",
+                max_chars=section_limit,
+            )
     _ = ctx.register_hook("pre_tool_call", pre_tool_call)
     _register_optional_hook(ctx, "on_session_start", on_session_start)
     _register_optional_hook(ctx, "post_tool_call", post_tool_call)
