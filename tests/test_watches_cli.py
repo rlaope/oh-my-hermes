@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _assertions import assert_contains
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 from _watch_fixtures import _create_executions_db, _write_jobs
 
@@ -295,8 +295,7 @@ class WatchesCliTests(unittest.TestCase):
             self.assertEqual(rc_json, 0)
             payload = json.loads(json_out)
             self.assertEqual(payload["schema_version"], "omh_watches/v1")
-            self.assertEqual(payload["counts"]["profiles"], 1)
-            self.assertEqual(payload["counts"]["jobs"], 1)
+            assert_fields(self, payload, "counts", profiles=1, jobs=1)
             self.assertEqual(payload["groups"]["retrying_transient"][0]["id"], "pr-watch-core")
 
             rc_detail, detail_out, _ = self._run_cli(_watches_args(str(omh_home), str(hermes_home), "--detail"))
@@ -308,8 +307,7 @@ class WatchesCliTests(unittest.TestCase):
             )
             self.assertEqual(rc_never, 0)
             never_payload = json.loads(never_out)
-            self.assertEqual(never_payload["counts"]["jobs"], 3)
-            self.assertEqual(never_payload["counts"]["never_ran"], 3)
+            assert_fields(self, never_payload, "counts", jobs=3, never_ran=3)
 
     def test_bare_cron_proof_stays_raw_json_and_text_flag_renders_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

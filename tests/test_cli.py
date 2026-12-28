@@ -747,8 +747,7 @@ class CliTests(unittest.TestCase):
             ["chat", "interact", "--source", "discord", "--json", "$ulw split docs and tests into parallel lanes"],
             output_json=False,
         )
-        self.assertEqual(payload["route"]["action"], "dispatch")
-        self.assertEqual(payload["route"]["selected_skill"], "ultrawork")
+        assert_fields(self, payload, "route", action="dispatch", selected_skill="ultrawork")
 
     def test_router_contract_cli_surfaces_ignore_pasted_status_footer(self) -> None:
         message = """라우터 강화 플랜짜볼래
@@ -1012,8 +1011,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             audit = self._cli_json(base + ["learning", "audit"])
             assert_fields(self, audit, schema_version="workflow_learning_audit/v1", status="ready")
             self.assertEqual(audit["counts"]["patch_proposals"], 2)
-            self.assertEqual(audit["coverage"]["eval_coverage_percent"], 100)
-            self.assertEqual(audit["coverage"]["regression_coverage_percent"], 100)
+            assert_fields(self, audit, "coverage", eval_coverage_percent=100, regression_coverage_percent=100)
             self.assertEqual(audit["regression_replay"]["status"], "passed")
             self.assertEqual(audit["warnings"], [])
             card = audit["learning_audit_card"]
@@ -1072,8 +1070,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(payload["schema_version"], "learning_store_route_result/v1")
             self.assertFalse(payload["recorded"])
             self.assertEqual(routing["schema_version"], "self_improvement_store_routing/v1")
-            self.assertEqual(routing["classification"]["destination"], "wiki_candidate")
-            self.assertEqual(routing["classification"]["target_workflow"], "wiki")
+            assert_fields(self, routing, "classification", destination="wiki_candidate", target_workflow="wiki")
             self.assertEqual(routing["next_action"], "prepare_wiki_guidance")
             self.assertFalse(routing["signal"]["raw_text_stored"])
             self.assertFalse(routing["writes_observed"])
@@ -1164,8 +1161,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(payload["expected"]["workflow"], "img-summary")
             self.assertEqual(payload["expected"]["next_action"], "prepare_visual_prompt_card")
             self.assertTrue(payload["regression_case"]["replay_ready"])
-            self.assertEqual(payload["candidate"]["target_type"], "routing")
-            self.assertEqual(payload["candidate"]["primary_action"], "review_improvement")
+            assert_fields(self, payload, "candidate", target_type="routing", primary_action="review_improvement")
             self.assertEqual(payload["next_action"], "review_improvement_candidate")
             self.assertIn("replay_regression_cases", payload["wrapper_actions"])
             self.assertIn("future behavior fixed", payload["not_evidence_yet"])
@@ -1290,8 +1286,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stderr, "")
             doctor_payload = json.loads(stdout)
             self.assertTrue(doctor_payload["ok"])
-            self.assertEqual(doctor_payload["summary"]["schema_version"], "doctor_summary/v1")
-            self.assertEqual(doctor_payload["summary"]["status"], "ok")
+            assert_fields(self, doctor_payload, "summary", schema_version="doctor_summary/v1", status="ok")
             self.assertIn("request-to-handoff", doctor_payload["recommended_next_action"])
             self.assertEqual(doctor_payload["state_log"]["entry"], "last_doctor")
             command_check = {check["name"]: check for check in doctor_payload["checks"]}["command_path"]
@@ -1776,8 +1771,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(demo["route"]["primary_skill"], "automation-blueprint")
         self.assertEqual(demo["route"]["next_action"], "prepare_scheduled_ops_blueprint")
         self.assertEqual(demo["route"]["next_action_label"], "preparing a scheduled-ops blueprint")
-        self.assertEqual(demo["wrapper_card"]["component"], "omh_use_case_card")
-        self.assertEqual(demo["wrapper_card"]["status"], "prepared_not_observed")
+        assert_fields(self, demo, "wrapper_card", component="omh_use_case_card", status="prepared_not_observed")
         self.assertIn("prepared_not_observed", demo["chat_surface"]["status_line"])
         self.assertIn(
             "Route: automation-blueprint -> preparing a scheduled-ops blueprint.",
@@ -2328,8 +2322,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(mcp["host_config"]["status"], "updated")
             self.assertTrue(mcp["host_config"]["written"])
             self.assertFalse(mcp["host_config"]["host_runtime_observed"])
-            self.assertEqual(payload["operator_summary"]["mcp_host"], "codex")
-            self.assertEqual(payload["operator_summary"]["mcp_host_config_status"], "updated")
+            assert_fields(self, payload, "operator_summary", mcp_host="codex", mcp_host_config_status="updated")
             text = codex_config.read_text(encoding="utf-8")
             assert_contains(self, text, "[profiles.default]", "[mcp_servers.omh]", "[mcp_servers.other]")
             assert_excludes(self, text, "[mcp_servers.omh.env]", "OLD_SECRET")
@@ -2375,8 +2368,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             data = json.loads(config_path.read_text(encoding="utf-8"))
             self.assertEqual(data["project"], "demo")
             self.assertEqual(data["mcpServers"]["other"]["command"], "other")
-            self.assertEqual(data["mcpServers"]["omh"]["command"], "omh")
-            self.assertEqual(data["mcpServers"]["omh"]["type"], "stdio")
+            assert_fields(self, data, "mcpServers", "omh", command="omh", type="stdio")
             self.assertEqual(data["mcpServers"]["omh"]["args"][-2:], ["mcp", "serve"])
 
     def test_setup_with_mcp_host_config_dry_run_does_not_write(self) -> None:
@@ -5000,8 +4992,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(observed["status"], "captures_observed")
             self.assertEqual(observed["created_at"], prepared["created_at"])
             self.assertEqual(observed["updated_at"], "2026-07-07T00:00:30Z")
-            self.assertEqual(observed["captures"][0]["capture_id"], "desktop")
-            self.assertEqual(observed["captures"][0]["captured_at"], "2026-07-07T00:00:30Z")
+            assert_fields(self, observed, "captures", 0, capture_id="desktop", captured_at="2026-07-07T00:00:30Z")
             self.assertEqual(observed["attachment_projection"]["items"][0]["path_or_uri"], str(capture_path))
             self.assertFalse(observed["attachment_projection"]["delivery_observed"])
 
@@ -5059,8 +5050,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 "3",
             ]
         )["recommendations"]
-        self.assertEqual(recommendations[0]["skill"], "ai-slop-cleaner")
-        self.assertEqual(recommendations[0]["confidence"], "high")
+        assert_fields(self, recommendations, 0, skill="ai-slop-cleaner", confidence="high")
         self.assertNotIn("guard:risky_refactor_followup_after_plan", recommendations[0]["matched"])
 
     def test_recommend_implementation_plan_includes_planning_workflow(self) -> None:
@@ -5116,8 +5106,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_recommend_payment_failure_signal_routes_to_feedback_triage(self) -> None:
         recommendations = self._cli_json(["recommend", "결제 실패 이슈가 자주 나와", "--limit", "3"])["recommendations"]
-        self.assertEqual(recommendations[0]["skill"], "feedback-triage")
-        self.assertEqual(recommendations[0]["next_action"], "triage_feedback")
+        assert_fields(self, recommendations, 0, skill="feedback-triage", next_action="triage_feedback")
         self.assertIn("Feedback triage", recommendations[0]["evidence_boundary"])
 
     def test_recommend_failure_signal_audit_beats_feedback_guard(self) -> None:
@@ -5166,8 +5155,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for message in cases:
             with self.subTest(message=message):
                 recommendations = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"]
-                self.assertEqual(recommendations[0]["skill"], "feedback-triage")
-                self.assertEqual(recommendations[0]["next_action"], "triage_feedback")
+                assert_fields(self, recommendations, 0, skill="feedback-triage", next_action="triage_feedback")
                 self.assertIn("Feedback triage", recommendations[0]["evidence_boundary"])
 
     def test_recommend_multilingual_signals_route_without_external_translation(self) -> None:
@@ -5317,8 +5305,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for message in cases:
             with self.subTest(message=message):
                 recommendations = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"]
-                self.assertEqual(recommendations[0]["skill"], "ralplan")
-                self.assertEqual(recommendations[0]["next_action"], "present_plan")
+                assert_fields(self, recommendations, 0, skill="ralplan", next_action="present_plan")
                 self.assertIn("guard:risky_refactor_before_cleanup", recommendations[0]["matched"])
                 self.assertIn("draft plan", recommendations[0]["evidence_boundary"])
 
@@ -6392,8 +6379,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         payload = self._cli_json(_discord_chat("interact", message))
         assert_fields(self, payload, mode="plan", next_action="present_plan")
         self.assertEqual(payload["route"]["selected_skill"], "ralplan")
-        self.assertEqual(payload["plan"]["plan"]["recommended_workflow"], "ralplan")
-        self.assertEqual(payload["plan"]["plan"]["planning_mode"], "review-gated")
+        assert_fields(self, payload, "plan", "plan", recommended_workflow="ralplan", planning_mode="review-gated")
         response = payload["chat_response"]
         self.assertEqual(response["kind"], "plan")
         # The headline names the installed skill; `route.selected_skill` and
@@ -6842,8 +6828,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_interact_cancel_uses_control_action_not_plan(self) -> None:
         route_payload = self._cli_json(["chat", "route", "cancel"])
-        self.assertEqual(route_payload["route"]["action"], "dispatch")
-        self.assertEqual(route_payload["route"]["selected_skill"], "cancel")
+        assert_fields(self, route_payload, "route", action="dispatch", selected_skill="cancel")
         self.assertEqual(route_payload["route"]["recommendations"][0]["next_action"], "cancel")
 
         payload = self._cli_json(["chat", "interact", "cancel"])
@@ -7076,8 +7061,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "Release-readiness loop heartbeat",
                 ]
             )
-            self.assertEqual(ticked["loop"]["runtime"]["schema_version"], "loop_runtime/v1")
-            self.assertEqual(ticked["loop"]["runtime"]["heartbeat_count"], 1)
+            assert_fields(self, ticked, "loop", "runtime", schema_version="loop_runtime/v1", heartbeat_count=1)
             self.assertEqual(ticked["loop"]["runtime"]["queue"][0]["status"], "prepared_not_observed")
             self.assertEqual(ticked["loop"]["runtime"]["queue"][0]["workflow_pattern"], "adversarial_verification")
             self.assertEqual(ticked["loop"]["runtime"]["queue"][0]["pipeline_step"], "task_discovery")
@@ -7238,8 +7222,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(run_once["run_once"]["schema_version"], "loop_run_once_result/v1")
             self.assertEqual(run_once["run_once"]["outcome"], "created_tick")
             self.assertTrue(run_once["run_once"]["advanced"])
-            self.assertEqual(run_once["loop"]["runtime"]["schema_version"], "loop_runtime/v1")
-            self.assertEqual(run_once["loop"]["runtime"]["heartbeat_count"], 1)
+            assert_fields(self, run_once, "loop", "runtime", schema_version="loop_runtime/v1", heartbeat_count=1)
             self.assertEqual(run_once["loop"]["runtime"]["queue"][0]["trigger"], "automation")
             self.assertEqual(run_once["loop"]["runtime"]["queue"][0]["cadence"], "run-once")
             self.assertEqual(run_once["loop"]["runtime"]["queue"][0]["status"], "prepared_not_observed")
@@ -7491,8 +7474,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(stderr, "")
         self.assertEqual(status, 0)
         shown = json.loads(stdout)
-        self.assertEqual(shown["routing"]["source_event_id"], "m1")
-        self.assertEqual(shown["routing"]["action"], "dispatch")
+        assert_fields(self, shown, "routing", source_event_id="m1", action="dispatch")
         self.assertNotIn("risky refactor", json.dumps(shown["routing"]))
 
     def test_chat_session_flow_persists_plan_decision_and_links_handoff_run(self) -> None:
@@ -7502,13 +7484,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             started = self._cli_json(home_args + _discord_start_args(message))
             session_id = started["session"]["session_id"]
-            self.assertEqual(started["session"]["thread_key"], "discord:c1:m1")
-            self.assertEqual(started["session"]["status"], "plan_presented")
+            assert_fields(self, started, "session", thread_key="discord:c1:m1", status="plan_presented")
             self.assertNotIn(message, json.dumps(started))
 
             accepted = self._cli_json(home_args + ["chat", "session", "accept-plan", session_id])
-            self.assertEqual(accepted["session"]["decision"], "plan_accepted")
-            self.assertEqual(accepted["session"]["status"], "executor_choice_required")
+            assert_fields(self, accepted, "session", decision="plan_accepted", status="executor_choice_required")
             self.assertEqual(accepted["status"]["chat_response"]["state"]["next_action"], "choose_executor")
 
             selected = self._cli_json(home_args + ["chat", "session", "select-executor", session_id, "codex"])
@@ -7604,9 +7584,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(payload["schema_version"], "grounded_score_evaluation/v1")
         self.assertEqual(payload["summary"]["scenario_count"], 50)
         self.assertTrue(payload["summary"]["all_10"])
-        self.assertEqual(payload["summary"]["minimum_score"], 10)
-        self.assertEqual(payload["summary"]["maximum_score"], 10)
-        self.assertEqual(payload["summary"]["average_score"], 10.0)
+        assert_fields(self, payload, "summary", minimum_score=10, maximum_score=10, average_score=10.0)
         self.assertIn("not live Hermes chat", payload["claim_boundary"])
         failed = [scenario["id"] for scenario in payload["scenarios"] if scenario["score"] != 10]
         self.assertEqual(failed, [])
@@ -7732,9 +7710,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_demo_chat_card_coverage_keeps_user_facing_routes_dedicated(self) -> None:
         payload = self._cli_json(["demo", "chat-card-coverage"])
         self.assertEqual(payload["schema_version"], "chat_card_coverage/v1")
-        self.assertEqual(payload["summary"]["case_count"], 90)
-        self.assertEqual(payload["summary"]["passing_count"], 90)
-        self.assertEqual(payload["summary"]["generic_ack_count"], 0)
+        assert_fields(self, payload, "summary", case_count=90, passing_count=90, generic_ack_count=0)
         self.assertTrue(payload["summary"]["all_passing"])
         self.assertIn("not live Hermes chat", payload["claim_boundary"])
         failed = [case["id"] for case in payload["cases"] if not case["passed"]]
@@ -7855,9 +7831,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(delegation["intent"], "review")
         self.assertTrue(delegation["review_required"])
         self.assertEqual(len(payload["recommendations"]), 2)
-        self.assertEqual(payload["source_metadata"]["source_event_id"], "m1")
-        self.assertEqual(payload["source_metadata"]["channel_ref"], "c1")
-        self.assertEqual(payload["source_metadata"]["user_ref"], "u1")
+        assert_fields(self, payload, "source_metadata", source_event_id="m1", channel_ref="c1", user_ref="u1")
 
     def test_coding_delegate_declares_an_attached_document_and_fails_closed(self) -> None:
         """A PDF attached to the chat message becomes a declared
@@ -8084,8 +8058,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("plain Codex", strategy["fallback"])
         self.assertIn("not evidence", strategy["claim_boundary"])
         assert_fields(self, handoff, status="prepared_not_observed", recording_contract="prepared_not_observed")
-        self.assertEqual(payload["executor_readiness"]["schema_version"], "executor_readiness/v1")
-        self.assertEqual(payload["executor_readiness"]["profile"], "codex")
+        assert_fields(self, payload, "executor_readiness", schema_version="executor_readiness/v1", profile="codex")
         self.assertEqual(payload["executor_readiness"]["probe"]["command"], "codex")
         self.assertEqual(handoff["executor_readiness"]["profile"], "codex")
         self.assertEqual(handoff["execution_brief"]["recommended_workflow"], "ai-slop-cleaner")
@@ -8420,8 +8393,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--summary", "worker dispatch blocked before allocation",
                 ),
             )
-            self.assertEqual(blocked["observation"]["status"], "blocked")
-            self.assertEqual(blocked["observation"]["worker_ref"], "")
+            assert_fields(self, blocked, "observation", status="blocked", worker_ref="")
 
             session_status = self._cli_json(home_args + ["chat", "session", "status", session_id])
             self.assertIn("worker_dispatch", session_status["runtime_observation"]["blocked_events"])
@@ -8548,8 +8520,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--evidence-ref", "discord-button",
                 ),
             )
-            self.assertEqual(opened["status"]["coding_agent"], "running(codex)")
-            self.assertEqual(opened["status"]["dispatch"], "observed")
+            assert_fields(self, opened, "status", coding_agent="running(codex)", dispatch="observed")
 
             completed = self._cli_json(
                 home_args + _executor_session(
@@ -8558,8 +8529,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--evidence-ref", "codex-summary",
                 ),
             )
-            self.assertEqual(completed["status"]["coding_agent"], "completed(codex)")
-            self.assertEqual(completed["status"]["result"], "completed")
+            assert_fields(self, completed, "status", coding_agent="completed(codex)", result="completed")
 
             stdout = self._cli_stdout(home_args + ["chat", "session", "request-verification", session_id])
             self.assertEqual(json.loads(stdout)["status"]["verification"], "requested")
@@ -8612,8 +8582,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(codex_session["resume"]["argv_template"], ["codex", "exec", "resume", "codex-session-1"])
             self.assertEqual(opened["status"]["codex_progress"]["event_count"], 4)
             self.assertIn("Codex changed files.", opened["status"]["codex_progress"]["observable_activity"])
-            self.assertEqual(opened["status"]["result"], "not_observed")
-            self.assertEqual(opened["status"]["verification"], "not_requested")
+            assert_fields(self, opened, "status", result="not_observed", verification="not_requested")
 
             review = self._cli_json(
                 home_args
@@ -8864,8 +8833,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 [*_home_args(omh_home, hermes_home), "runtime", "delegation-status", "--run", run_id]
             )
             self.assertEqual(summary["schema_version"], "delegated_coding_status/v1")
-            self.assertEqual(summary["prepared"]["executor_target"], "codex")
-            self.assertEqual(summary["prepared"]["action"], "delegate")
+            assert_fields(self, summary, "prepared", executor_target="codex", action="delegate")
             self.assertTrue(summary["prepared"]["handoff_available"])
             self.assertFalse(summary["execution"]["observed"])
             self.assertEqual(summary["execution"]["status"], "not_observed")
@@ -9245,8 +9213,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertTrue(contract["decision_gate"]["required"])
         self.assertIn("accepted plan artifact", contract["decision_gate"]["do_not_delegate_when"][1])
         self.assertEqual(contract["quality_gate"]["readiness"], "ready_for_acceptance")
-        self.assertEqual(contract["harness_quality"]["schema_version"], "harness_quality/v1")
-        self.assertEqual(contract["harness_quality"]["harness"], "planning")
+        assert_fields(self, contract, "harness_quality", schema_version="harness_quality/v1", harness="planning")
         self.assertIn("acceptance_recorded", contract["harness_quality"]["evidence_ladder"])
         self.assertFalse(contract["deep_interview"]["required"])
         coding_delegate = contract["coding_delegate"]
@@ -9388,8 +9355,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             accepted = self._cli_json(base + ["hermes", "plan-accept", "--allow-scaffold", str(plan_path)])
             self.assertEqual(accepted["artifact"]["status"], "accepted")
-            self.assertEqual(accepted["journal_event"]["event"], "plan_accepted")
-            self.assertEqual(accepted["journal_event"]["target_type"], "plan")
+            assert_fields(self, accepted, "journal_event", event="plan_accepted", target_type="plan")
             self.assertIn("status: accepted", plan_path.read_text(encoding="utf-8").split("---", 2)[1])
 
             stdout = self._cli_stdout(
@@ -9529,9 +9495,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
         self.assertEqual(payload["source"], "slack")
-        self.assertEqual(payload["source_metadata"]["source_event_id"], "m1")
-        self.assertEqual(payload["source_metadata"]["channel_ref"], "c1")
-        self.assertEqual(payload["source_metadata"]["user_ref"], "u1")
+        assert_fields(self, payload, "source_metadata", source_event_id="m1", channel_ref="c1", user_ref="u1")
         self.assertEqual(payload["plan"]["recommended_workflow"], "ralplan")
         contract = payload["wrapper_contract"]
         argv = contract["coding_delegate"]["argv_template"]
@@ -10100,8 +10064,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             applied = self._cli_json(
                 base + _discord_chat("interact", "--event-json", str(event_b), "--auto-apply-target-change"),
             )
-            self.assertEqual(applied["target_notice"]["action"], "target_change_applied")
-            self.assertEqual(applied["target_notice"]["persistence"], "persisted")
+            assert_fields(self, applied, "target_notice", action="target_change_applied", persistence="persisted")
             self.assertIn((omh_home / "skills").resolve().as_posix(), (hermes_b / "config.yaml").read_text(encoding="utf-8"))
             registry = json.loads((omh_home / "targets.json").read_text(encoding="utf-8"))
             self.assertEqual(registry["topology"]["mode"], "multi_agent_targets")
@@ -10115,8 +10078,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             })
 
             back_to_one = self._cli_json(base + _discord_chat("interact", "--event-json", str(event_a_single)))
-            self.assertEqual(back_to_one["target_topology"]["transition"], "multi_to_single")
-            self.assertEqual(back_to_one["target_topology"]["active_agent_count"], 1)
+            assert_fields(self, back_to_one, "target_topology", transition="multi_to_single", active_agent_count=1)
 
     @small_release()
     def test_setup_profile_can_set_prompt_only_runtime_default(self) -> None:

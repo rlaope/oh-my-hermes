@@ -172,13 +172,10 @@ class ContractRecordTests(unittest.TestCase):
         self.assertEqual(contract["effort_floor"], "low")
         self.assertEqual(contract["effort_default"], "")
         self.assertEqual(contract["tool_calling"]["api"], "responses")
-        self.assertEqual(contract["pricing_usd_per_mtok"]["input"], 10.0)
-        self.assertEqual(contract["pricing_usd_per_mtok"]["output"], 50.0)
-        self.assertEqual(contract["pricing_usd_per_mtok"]["cache_write"], 12.5)
+        assert_fields(self, contract, "pricing_usd_per_mtok", input=10.0, output=50.0, cache_write=12.5)
         self.assertTrue(all(source.startswith("https://") for source in contract["sources"]))
         self.assertEqual(contract["claim_boundary"], MODEL_CONTRACT_CLAIM_BOUNDARY)
-        self.assertEqual(contract["dynamic_effort"]["compatible_profiles"], ())
-        self.assertEqual(contract["dynamic_effort"]["status"], "documented_not_observed")
+        assert_fields(self, contract, "dynamic_effort", compatible_profiles=(), status="documented_not_observed")
         for value in contract["runtime_mechanisms"].values():
             self.assertEqual(value, "documented_not_observed")
         # No entitlement language anywhere in the record.
@@ -741,8 +738,7 @@ class JevContractTests(unittest.TestCase):
         self.assertIsInstance(contract["max_output_tokens"], int)
         self.assertEqual(contract["max_output_tokens"], 0)
         self.assertTrue(contract["limits_note"])
-        self.assertEqual(contract["rate_limits"]["tokens_per_second"], 250_000)
-        self.assertEqual(contract["rate_limits"]["requests_per_minute"], 1_200)
+        assert_fields(self, contract, "rate_limits", tokens_per_second=250_000, requests_per_minute=1_200)
         self.assertTrue(all(source.startswith("https://docs.typesafe.ai/") for source in contract["sources"]))
         self.assertEqual(contract["sources_read"], "2026-09-21")
         # The vendor's model page publishes no release date for 1.13, so the

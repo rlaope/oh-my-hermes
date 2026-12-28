@@ -1157,8 +1157,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
             ["head", *["fallback"] * 4, "exhausted_to_inherit"],
         )
         self.assertEqual(records[0]["alias"], "glm-5.3-flash")
-        self.assertEqual(records[1]["from_alias"], "glm-5.3-flash")
-        self.assertEqual(records[1]["alias"], "gemini-3.5-flash-lite")
+        assert_fields(self, records, 1, from_alias="glm-5.3-flash", alias="gemini-3.5-flash-lite")
         self.assertEqual(records[-1]["category"], "quick")
         self.assertEqual(records[-1]["from_alias"], "kimi-k3.1-pro")
 
@@ -1258,8 +1257,7 @@ class GeminiRouteFallbackTest(unittest.TestCase):
         self.assertEqual(self._call(action="set", category="deep")["applied"]["provider"], "google-ai-ultra")
         result = self._call(action="fallback", category="deep")
         self.assertEqual(result["status"], "fell_back", result)
-        self.assertEqual(result["applied"]["alias"], "gemini-4-carbon")
-        self.assertEqual(result["applied"]["provider"], "google-ai-ultra")
+        assert_fields(self, result, "applied", alias="gemini-4-carbon", provider="google-ai-ultra")
         self.assertEqual(result["provider_pinned"]["pinned_provider"], "google-ai-ultra")
         self.assertIn("Both Google routes are linked", result["gemini_route_notice"])
         self.assertEqual(read_delegation_route(self.home).get("provider"), "google-ai-ultra")
@@ -1270,6 +1268,5 @@ class GeminiRouteFallbackTest(unittest.TestCase):
         record_gemini_route(self.omh_home, "api_key")
         self.assertEqual(self._call(action="set", category="deep")["applied"]["provider"], "gemini")
         result = self._call(action="fallback", category="deep")
-        self.assertEqual(result["applied"]["alias"], "gemini-4-carbon")
-        self.assertEqual(result["applied"]["provider"], "gemini")
+        assert_fields(self, result, "applied", alias="gemini-4-carbon", provider="gemini")
         self.assertNotIn("gemini_route_notice", result)

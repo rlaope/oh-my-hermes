@@ -382,8 +382,7 @@ class FanoutStatusAgainstRealDispatchTests(unittest.TestCase):
 
             by_unit = {unit["unit_id"]: unit for unit in roster["units"]}
             self.assertEqual(sorted(by_unit), ["core", "docs"])
-            self.assertEqual(by_unit["core"]["lifecycle_state"], "process_succeeded")
-            self.assertEqual(by_unit["core"]["owner"], "codex")
+            assert_fields(self, by_unit, "core", lifecycle_state="process_succeeded", owner="codex")
             self.assertEqual(by_unit["docs"]["owner"], "claude-code")
             self.assertTrue(by_unit["core"]["worktree_path"].endswith("repo-fanout-core"))
             # Nothing observed a verification receipt or a validated sidecar.
@@ -878,8 +877,7 @@ class FanoutStatusWaitLoopTests(unittest.TestCase):
         # The last pause is cut to what is left, so the wait never overruns.
         self.assertEqual(clock.sleeps, [30.0, 30.0, 10.0])
         self.assertEqual(len(reads), 4)
-        self.assertEqual(result["wait"]["waited_seconds"], 70)
-        self.assertEqual(result["wait"]["timeout_seconds"], 70)
+        assert_fields(self, result, "wait", waited_seconds=70, timeout_seconds=70)
 
     def test_an_answer_read_at_the_deadline_still_wins_over_the_deadline(self) -> None:
         result, _clock = self._wait([_roster(), _roster(terminal=True)], timeout=30, interval=30)

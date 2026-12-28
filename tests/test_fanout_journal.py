@@ -27,6 +27,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_project_from_name
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 
@@ -562,8 +563,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
         )
 
     def test_a_dispatch_writes_a_run_journal_next_to_its_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(paths, repo, sha, contract, _runner(fail_units={"core"}))
             path = fanout_run_journal_path(paths, contract["fanout_id"])
             self.assertEqual(summary["run_journal_path"], str(path))
@@ -576,8 +576,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
         # The headline case: a run that stopped before every unit was tried.
         # Nothing was started for `core` or `tests`, so they have no worktree
         # and no side effect, and the resume simply picks them up.
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(paths, repo, sha, contract, _runner(), only_units=["docs"])
             journal = self._journal(paths, contract)
             docs_before = _worker_results(paths, self._run_ref(contract, "docs"))
@@ -604,8 +603,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
         # A unit whose earlier attempt left its worktree in place is selected
         # and then meets the dispatcher's own long-standing refusal -- OMH
         # never auto-deletes a worktree, and a resume is not the place to start.
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(paths, repo, sha, contract, _runner(fail_units={"core"}))
             journal = self._journal(paths, contract)
             self.assertTrue(_rows(journal)["core"]["replay_safe"])
@@ -617,8 +615,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             self.assertIn("remove it", units["core"]["reason"])
 
     def test_once_the_leftover_worktree_is_cleared_the_resume_re_runs_and_un_skips(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(paths, repo, sha, contract, _runner(fail_units={"core"}))
             journal = self._journal(paths, contract)
             self.assertEqual(_rows(journal)["tests"]["terminal_state"], TERMINAL_SKIPPED_BY_DEPENDENCY)
@@ -637,8 +634,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             self.assertEqual(units["docs"]["resume"]["action"], RESUME_HOLD_SUCCEEDED)
 
     def test_a_resume_refuses_to_replay_a_failure_that_left_work_behind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             self._dispatch(
                 paths,
                 repo,
@@ -664,8 +660,7 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             self.assertEqual(_rows(again)["core"]["terminal_state"], TERMINAL_FAILED)
 
     def test_a_dispatch_without_a_journal_is_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             runner = _runner()
             summary = self._dispatch(paths, repo, sha, contract, runner)
             self.assertEqual(sorted(runner.spawned), ["core", "docs", "tests"])

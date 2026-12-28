@@ -74,6 +74,24 @@ def _identity_prompt(model: str, *, earlier: str = "", runtime: str | None = Non
     return prompt
 
 
+def _recent_child(tail: str, model: str, *, usage: dict, **identity: object) -> dict:
+    return {
+        "id": f"20260818_100100_{tail}", "model": model, **identity,
+        "started_at": NOW - 60, "usage": usage,
+    }
+
+
+def _answer_usage(model: str, **billing: str) -> dict:
+    return {"model": model, **billing, "output_tokens": 10, "last_seen": NOW - 5}
+
+
+def _zero_cost_usage(status: str | None, source: str) -> dict:
+    return {
+        "input_tokens": 10_000, "output_tokens": 4_000, "actual_cost_usd": 0.0,
+        "cost_status": status, "cost_source": source, "last_seen": NOW - 5,
+    }
+
+
 def _build_state_db(
     home: Path,
     children: list[dict],
@@ -1460,13 +1478,11 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_provider",
-                    "model": "moonshotai/kimi-k3.1-pro",
-                    "effort": "low",
-                    "started_at": NOW - 60,
-                    "usage": {"last_seen": NOW - 5, "output_tokens": 10},
-                }
+                _recent_child(
+                    "provider", "moonshotai/kimi-k3.1-pro",
+                    effort="low",
+                    usage={"last_seen": NOW - 5, "output_tokens": 10},
+                )
             ],
         )
 
@@ -1542,16 +1558,14 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_pricebase",
-                    "model": "gpt-6-astra-fast",
-                    "started_at": NOW - 60,
-                    "usage": {
+                _recent_child(
+                    "pricebase", "gpt-6-astra-fast",
+                    usage={
                         "input_tokens": 1_000_000,
                         "output_tokens": 1_000_000,
                         "last_seen": NOW - 5,
                     },
-                }
+                )
             ],
         )
         _write_manifest(
@@ -1697,19 +1711,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # does not know (provenance is host-vocabulary-neutral)
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_billedzero",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usage": {
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "actual_cost_usd": 0.0,
-                    "cost_status": "billed_zero",
-                    "cost_source": "gateway",
-                    "last_seen": NOW - 5,
-                },
-            }],
+            [_recent_child("billedzero", "gpt-5.6-sol", usage=_zero_cost_usage("billed_zero", "gateway"))],
         )
         _write_manifest(self.home, "deleg_bz", ["billed-zero lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1724,19 +1726,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # status column stayed NULL on every usage row)
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_srconly1",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usage": {
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "actual_cost_usd": 0.0,
-                    "cost_status": None,
-                    "cost_source": "subscription",
-                    "last_seen": NOW - 5,
-                },
-            }],
+            [_recent_child("srconly1", "gpt-5.6-sol", usage=_zero_cost_usage(None, "subscription"))],
         )
         _write_manifest(self.home, "deleg_src", ["source lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1750,19 +1740,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_a_confirmed_billed_zero_keeps_exact_zero_and_provenance(self):
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_zero0001",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usage": {
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "actual_cost_usd": 0.0,
-                    "cost_status": "included",
-                    "cost_source": "subscription",
-                    "last_seen": NOW - 5,
-                },
-            }],
+            [_recent_child("zero0001", "gpt-5.6-sol", usage=_zero_cost_usage("included", "subscription"))],
         )
         _write_manifest(self.home, "deleg_zero", ["zero lane"], started=NOW - 65, log_mtime=NOW - 5)
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1772,18 +1750,16 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_absent_cost_provenance_still_approximates_zero(self):
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_absent01",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usage": {
+            [_recent_child(
+                "absent01", "gpt-5.6-sol",
+                usage={
                     "input_tokens": 10_000,
                     "output_tokens": 4_000,
                     "actual_cost_usd": 0.0,
                     "estimated_cost_usd": 0.0,
                     "last_seen": NOW - 5,
                 },
-            }],
+            )],
         )
         _write_manifest(self.home, "deleg_absent", ["absent lane"], started=NOW - 65, log_mtime=NOW - 5)
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1799,19 +1775,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # figure, not a billing outcome.
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_gateway1",
-                "model": "anthropic/claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "actual_cost_usd": 0.0,
-                    "cost_status": "unknown",
-                    "cost_source": "none",
-                    "last_seen": NOW - 5,
-                },
-            }],
+            [_recent_child("gateway1", "anthropic/claude-fable-5-1", usage=_zero_cost_usage("unknown", "none"))],
         )
         _write_manifest(self.home, "deleg_gw", ["gateway lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1831,19 +1795,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # Given: the same no-pricing sentinel on a model OMH has no rate for
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_gateway2",
-                "model": "og/some-unlisted-model",
-                "started_at": NOW - 60,
-                "usage": {
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "actual_cost_usd": 0.0,
-                    "cost_status": "unknown",
-                    "cost_source": "none",
-                    "last_seen": NOW - 5,
-                },
-            }],
+            [_recent_child("gateway2", "og/some-unlisted-model", usage=_zero_cost_usage("unknown", "none"))],
         )
         _write_manifest(self.home, "deleg_gw2", ["gateway lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1906,18 +1858,16 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # the model every call actually ran on
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_nomodel1",
-                "model": "",
-                "effort": "high",
-                "started_at": NOW - 60,
-                "usage": {
+            [_recent_child(
+                "nomodel1", "",
+                effort="high",
+                usage={
                     "model": "claude-fable-5-2",
                     "input_tokens": 10_000,
                     "output_tokens": 4_000,
                     "last_seen": NOW - 5,
                 },
-            }],
+            )],
         )
         _write_manifest(self.home, "deleg_nm", ["unnamed lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1952,12 +1902,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # usage fill only covers the absence.
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_ownmodel",
-                "model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {"model": "gpt-5.6-sol", "output_tokens": 10, "last_seen": NOW - 5},
-            }],
+            [_recent_child("ownmodel", "claude-fable-5-1", usage=_answer_usage("gpt-5.6-sol"))],
         )
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         self.assertEqual(row["model"], "claude-fable-5-1")
@@ -1967,16 +1912,14 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # usage the host recorded against a billing provider
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_billprov",
-                "model": "anthropic/claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {
+            [_recent_child(
+                "billprov", "anthropic/claude-fable-5-1",
+                usage={
                     "billing_provider": "og",
                     "output_tokens": 10,
                     "last_seen": NOW - 5,
                 },
-            }],
+            )],
         )
         # When: the reader projects the child
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -2030,19 +1973,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # the source must not rescue it into a vouched zero.
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_partial1",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usage": {
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "actual_cost_usd": 0.0,
-                    "cost_status": "unknown",
-                    "cost_source": "litellm",
-                    "last_seen": NOW - 5,
-                },
-            }],
+            [_recent_child("partial1", "gpt-5.6-sol", usage=_zero_cost_usage("unknown", "litellm"))],
         )
         _write_manifest(self.home, "deleg_pr", ["partial lane"], started=NOW - 65, log_mtime=NOW - 5)
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -2063,12 +1994,10 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         })
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_routewin",
-                "model": "anthropic/claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {"billing_provider": "og", "output_tokens": 10, "last_seen": NOW - 5},
-            }],
+            [_recent_child(
+                "routewin", "anthropic/claude-fable-5-1",
+                usage={"billing_provider": "og", "output_tokens": 10, "last_seen": NOW - 5},
+            )],
         )
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         assert_fields(self, row, provider="gateway", provider_source="model_provider_routes")
@@ -2076,17 +2005,15 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_legacy_schema_preserves_usage_and_approximates_zero(self):
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_legacy01",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usage": {
+            [_recent_child(
+                "legacy01", "gpt-5.6-sol",
+                usage={
                     "input_tokens": 10_000,
                     "output_tokens": 4_000,
                     "actual_cost_usd": 0.0,
                     "last_seen": NOW - 5,
                 },
-            }],
+            )],
             include_cost_provenance=False,
         )
         _write_manifest(self.home, "deleg_legacy", ["legacy lane"], started=NOW - 65, log_mtime=NOW - 5)
@@ -2100,17 +2027,15 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_bbbb77",
-                    "model": "gpt-5.6-sol",
-                    "started_at": NOW - 60,
-                    "usage": {
+                _recent_child(
+                    "bbbb77", "gpt-5.6-sol",
+                    usage={
                         "input_tokens": 10_000,
                         "output_tokens": 4_000,
                         "actual_cost_usd": 0.5,
                         "last_seen": NOW - 5,
                     },
-                }
+                )
             ],
         )
         _write_manifest(
@@ -2255,12 +2180,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_cccc33",
-                    "model": "gpt-5.6-sol",
-                    "started_at": NOW - 60,
-                    "usage": {"last_seen": NOW - 5, "output_tokens": 10},
-                }
+                _recent_child("cccc33", "gpt-5.6-sol", usage={"last_seen": NOW - 5, "output_tokens": 10})
             ],
             delegation_states={"deleg_done1": "completed"},
         )
@@ -2300,12 +2220,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_dddd44",
-                    "model": "gpt-5.6-sol",
-                    "started_at": NOW - 60,
-                    "usage": {"last_seen": NOW - 5, "output_tokens": 10},
-                }
+                _recent_child("dddd44", "gpt-5.6-sol", usage={"last_seen": NOW - 5, "output_tokens": 10})
             ],
             delegation_states={"deleg_fail1": "failed"},
         )
@@ -2344,13 +2259,11 @@ class ServedModelAttestationTest(unittest.TestCase):
 
     def test_an_attested_request_the_answer_matches_attests_agreement(self):
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_agree1",
-                "model": "claude-fable-5-1",
-                "prompt_model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child(
+                "agree1", "claude-fable-5-1",
+                prompt_model="claude-fable-5-1",
+                usage=_answer_usage("claude-fable-5-1"),
+            )
         )
         assert_fields(self, attestation,
             verdict="agreement", basis="resolved_match", requested="claude-fable-5-1", answering="claude-fable-5-1",
@@ -2365,18 +2278,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         # stored prompt still names the request, so this is a substitution,
         # not an agreement.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_hidden1",
-                "model": "claude-fable-5-1",
-                "prompt_model": "gpt-6-astra",
-                "started_at": NOW - 60,
-                "usage": {
-                    "model": "claude-fable-5-1",
-                    "billing_provider": "openrouter",
-                    "output_tokens": 10,
-                    "last_seen": NOW - 5,
-                },
-            }
+            _recent_child(
+                "hidden1", "claude-fable-5-1",
+                prompt_model="gpt-6-astra",
+                usage=_answer_usage("claude-fable-5-1", billing_provider="openrouter"),
+            )
         )
         assert_fields(self, attestation,
             verdict="disagreement", basis="resolved_mismatch", requested="gpt-6-astra",
@@ -2388,17 +2294,10 @@ class ServedModelAttestationTest(unittest.TestCase):
         # the answer. That row may be the answer itself, so the verdict says
         # it cannot tell, and does not name the row `requested`.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_noattst",
-                "model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {
-                    "model": "claude-fable-5-1",
-                    "billing_provider": "openrouter",
-                    "output_tokens": 10,
-                    "last_seen": NOW - 5,
-                },
-            }
+            _recent_child(
+                "noattst", "claude-fable-5-1",
+                usage=_answer_usage("claude-fable-5-1", billing_provider="openrouter"),
+            )
         )
         self.assertEqual(attestation["verdict"], "unknown")
         self.assertEqual(attestation["basis"], "requested_model_not_attested")
@@ -2412,16 +2311,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # sides are named RESOLVED -- the vendor prefix the usage row carried
         # is not what the reader reports.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_swap1",
-                "model": "gpt-6-astra",
-                "started_at": NOW - 60,
-                "usage": {
-                    "model": "anthropic/claude-fable-5-1",
-                    "output_tokens": 10,
-                    "last_seen": NOW - 5,
-                },
-            }
+            _recent_child("swap1", "gpt-6-astra", usage=_answer_usage("anthropic/claude-fable-5-1"))
         )
         assert_fields(self, attestation,
             verdict="disagreement", basis="resolved_mismatch", requested="gpt-6-astra",
@@ -2433,14 +2323,12 @@ class ServedModelAttestationTest(unittest.TestCase):
         # delegating session, and its prompt was rebuilt from whatever model
         # ran at compaction, which can be a fallback. Its trailer is ignored.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_contin1",
-                "model": "claude-fable-5-1",
-                "prompt_model": "claude-fable-5-1",
-                "parent_session_id": "20260818_100050_segment",
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child(
+                "contin1", "claude-fable-5-1",
+                prompt_model="claude-fable-5-1",
+                parent_session_id="20260818_100050_segment",
+                usage=_answer_usage("claude-fable-5-1"),
+            )
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
@@ -2476,18 +2364,16 @@ class ServedModelAttestationTest(unittest.TestCase):
         # identity differs from the running model (a child's output-schema
         # retry is a second turn). Two user messages mean it may have.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_retry11",
-                "model": "claude-fable-5-1",
-                "prompt_model": "claude-fable-5-1",
-                "messages": [
+            _recent_child(
+                "retry11", "claude-fable-5-1",
+                prompt_model="claude-fable-5-1",
+                messages=[
                     ("user", "the delegated goal"),
                     ("assistant", "an answer the schema refused"),
                     ("user", "the schema retry"),
                 ],
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+                usage=_answer_usage("claude-fable-5-1"),
+            )
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_prompt_may_be_rebuilt")
 
@@ -2496,14 +2382,12 @@ class ServedModelAttestationTest(unittest.TestCase):
         # goal, and nothing archived is the shape whose stored prompt is the
         # first turn's build.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_oneturn",
-                "model": "claude-fable-5-1",
-                "prompt_model": "gpt-6-astra",
-                "messages": [("user", "the delegated goal"), ("assistant", "done")],
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child(
+                "oneturn", "claude-fable-5-1",
+                prompt_model="gpt-6-astra",
+                messages=[("user", "the delegated goal"), ("assistant", "done")],
+                usage=_answer_usage("claude-fable-5-1"),
+            )
         )
         self.assertEqual(attestation["verdict"], "disagreement")
         self.assertEqual(attestation["requested"], "gpt-6-astra")
@@ -2513,14 +2397,12 @@ class ServedModelAttestationTest(unittest.TestCase):
         # Withholding the prompt withholds an agreement only; a session row
         # that differs from the sole answering model is still a substitution.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_wheldis",
-                "model": "gpt-6-astra",
-                "prompt_model": "claude-fable-5-1",
-                "archived_messages": [("user", "the delegated goal")],
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child(
+                "wheldis", "gpt-6-astra",
+                prompt_model="claude-fable-5-1",
+                archived_messages=[("user", "the delegated goal")],
+                usage=_answer_usage("claude-fable-5-1"),
+            )
         )
         self.assertEqual(attestation["verdict"], "disagreement")
         self.assertEqual(attestation["requested"], "gpt-6-astra")
@@ -2530,14 +2412,12 @@ class ServedModelAttestationTest(unittest.TestCase):
         # No prompt is stored, so there is nothing Hermes could have rebuilt:
         # the basis is the missing request, whatever the archive holds.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_nullarc",
-                "model": "claude-fable-5-1",
-                "archived_messages": [("user", "the delegated goal")],
-                "messages": [("assistant", "[compaction summary]")],
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child(
+                "nullarc", "claude-fable-5-1",
+                archived_messages=[("user", "the delegated goal")],
+                messages=[("assistant", "[compaction summary]")],
+                usage=_answer_usage("claude-fable-5-1"),
+            )
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
@@ -2547,17 +2427,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_noactiv",
-                    "model": "claude-fable-5-1",
-                    "prompt_model": "claude-fable-5-1",
-                    "started_at": NOW - 60,
-                    "usage": {
-                        "model": "claude-fable-5-1",
-                        "output_tokens": 10,
-                        "last_seen": NOW - 5,
-                    },
-                }
+                _recent_child(
+                    "noactiv", "claude-fable-5-1",
+                    prompt_model="claude-fable-5-1",
+                    usage=_answer_usage("claude-fable-5-1"),
+                )
             ],
             include_prompt_columns=True,
         )
@@ -2574,26 +2448,19 @@ class ServedModelAttestationTest(unittest.TestCase):
         # Without `parent_session_id` a first segment and a continuation look
         # alike, so no stored prompt is read as a request.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_nocolum",
-                "model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            },
+            _recent_child("nocolum", "claude-fable-5-1", usage=_answer_usage("claude-fable-5-1")),
             include_prompt_columns=False,
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
     def test_an_inline_legacy_prompt_attests_like_a_stored_one(self):
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_inline1",
-                "model": "claude-fable-5-1",
-                "prompt_model": "gpt-6-astra",
-                "prompt_inline": True,
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child(
+                "inline1", "claude-fable-5-1",
+                prompt_model="gpt-6-astra",
+                prompt_inline=True,
+                usage=_answer_usage("claude-fable-5-1"),
+            )
         )
         self.assertEqual(attestation["verdict"], "disagreement")
         self.assertEqual(attestation["requested"], "gpt-6-astra")
@@ -2618,13 +2485,7 @@ class ServedModelAttestationTest(unittest.TestCase):
             runtime="Model: claude-fable-5-1\nCurrent working directory: /tmp",
         )
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_trailr1",
-                "model": "claude-fable-5-1",
-                "prompt": prompt,
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child("trailr1", "claude-fable-5-1", prompt=prompt, usage=_answer_usage("claude-fable-5-1"))
         )
         assert_fields(self, attestation, verdict="disagreement", requested="gpt-6-astra")
 
@@ -2633,13 +2494,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # that has none.
         prompt = _identity_prompt("", earlier="## Memory\nModel: claude-fable-5-1")
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_nomodel",
-                "model": "claude-fable-5-1",
-                "prompt": prompt,
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child("nomodel", "claude-fable-5-1", prompt=prompt, usage=_answer_usage("claude-fable-5-1"))
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
@@ -2753,18 +2608,16 @@ class ServedModelAttestationTest(unittest.TestCase):
         # Read as the answer, the vision call's model disagreed with the
         # attested request: a false alarm about a call the child never made.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_auxonly",
-                "model": "claude-fable-5-1",
-                "prompt_model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usage": {
+            _recent_child(
+                "auxonly", "claude-fable-5-1",
+                prompt_model="claude-fable-5-1",
+                usage={
                     "model": "gemini-3-flash",
                     "task": "vision",
                     "output_tokens": 3,
                     "last_seen": NOW - 4,
                 },
-            },
+            ),
             include_usage_task=True,
         )
         assert_fields(self, attestation, verdict="unknown", basis="no_usage_observation")
@@ -2783,18 +2636,16 @@ class ServedModelAttestationTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_auxcost",
-                    "model": "",
-                    "started_at": NOW - 60,
-                    "usage": {
+                _recent_child(
+                    "auxcost", "",
+                    usage={
                         "model": "deepseek-v4.1-flash",
                         "task": "compression",
                         "input_tokens": 500,
                         "output_tokens": 50,
                         "last_seen": NOW - 4,
                     },
-                }
+                )
             ],
             include_usage_task=True,
         )
@@ -2882,17 +2733,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         # id a gateway reports. Two spellings, one model: a disagreement here
         # would be a false alarm on every gateway route.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_pointer",
-                "model": "deepseek-flash",
-                "prompt_model": "deepseek-flash",
-                "started_at": NOW - 60,
-                "usage": {
-                    "model": "deepseek/deepseek-v4.1-flash",
-                    "output_tokens": 10,
-                    "last_seen": NOW - 5,
-                },
-            }
+            _recent_child(
+                "pointer", "deepseek-flash",
+                prompt_model="deepseek-flash",
+                usage=_answer_usage("deepseek/deepseek-v4.1-flash"),
+            )
         )
         self.assertEqual(attestation["verdict"], "agreement")
         self.assertEqual(attestation["requested"], "deepseek-v4.1-flash")
@@ -2902,17 +2747,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         # `<base>-YYYY-MM-DD` is the base pinned to a release date, so a
         # snapshot answering the base is the same model, not a substitution.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_snapsho",
-                "model": "gpt-6-astra",
-                "prompt_model": "gpt-6-astra",
-                "started_at": NOW - 60,
-                "usage": {
-                    "model": "gpt-6-astra-2026-07-09",
-                    "output_tokens": 10,
-                    "last_seen": NOW - 5,
-                },
-            }
+            _recent_child(
+                "snapsho", "gpt-6-astra",
+                prompt_model="gpt-6-astra",
+                usage=_answer_usage("gpt-6-astra-2026-07-09"),
+            )
         )
         assert_fields(self, attestation, verdict="agreement", requested="gpt-6-astra", answering="gpt-6-astra")
 
@@ -2923,17 +2762,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         # a future model generation needs.
         from unittest import mock
 
-        child = {
-            "id": "20260818_100100_newptr1",
-            "model": "claude-fable-5-1",
-            "prompt_model": "claude-fable-5-1",
-            "started_at": NOW - 60,
-            "usage": {
-                "model": "anthropic/claude-fable-5-1-preview",
-                "output_tokens": 10,
-                "last_seen": NOW - 5,
-            },
-        }
+        child = _recent_child(
+            "newptr1", "claude-fable-5-1",
+            prompt_model="claude-fable-5-1",
+            usage=_answer_usage("anthropic/claude-fable-5-1-preview"),
+        )
         self.assertEqual(self._attestation(child)["verdict"], "disagreement")
         with mock.patch.object(
             hermes_delegation_module,
@@ -2965,13 +2798,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         # Two speed tiers of one model: the sides agree on `glm-5.3`, and
         # neither the requested nor the answering spelling says so.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_tiers11",
-                "model": "glm-5.3-ultrafast",
-                "prompt_model": "glm-5.3-ultrafast",
-                "started_at": NOW - 60,
-                "usage": {"model": "glm-5.3-fast", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child(
+                "tiers11", "glm-5.3-ultrafast",
+                prompt_model="glm-5.3-ultrafast",
+                usage=_answer_usage("glm-5.3-fast"),
+            )
         )
         assert_fields(self, attestation,
             verdict="agreement", requested="glm-5.3-ultrafast", answering="glm-5.3-fast", resolved="glm-5.3",
@@ -3080,12 +2911,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # No session model and no config at all: the answering model is
         # observed, and there is nothing to attest it against.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_noreq11",
-                "model": "",
-                "started_at": NOW - 60,
-                "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
-            }
+            _recent_child("noreq11", "", usage=_answer_usage("claude-fable-5-1"))
         )
         self.assertEqual(attestation["verdict"], "unknown")
         self.assertEqual(attestation["basis"], "no_requested_model")
@@ -3098,17 +2924,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_cover11",
-                    "model": "claude-fable-5-1",
-                    "prompt_model": "claude-fable-5-1",
-                    "started_at": NOW - 60,
-                    "usage": {
-                        "model": "claude-fable-5-1",
-                        "output_tokens": 10,
-                        "last_seen": NOW - 5,
-                    },
-                }
+                _recent_child(
+                    "cover11", "claude-fable-5-1",
+                    prompt_model="claude-fable-5-1",
+                    usage=_answer_usage("claude-fable-5-1"),
+                )
             ],
             include_prompt_columns=True,
         )

@@ -90,8 +90,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(claude["config_format"], "json")
             self.assertIn(".mcp.json", claude["target_paths"])
             self.assertIn("~/.claude.json", claude["target_paths"])
-            self.assertEqual(claude["snippet"]["mcpServers"]["omh"]["command"], "/tmp/omh")
-            self.assertEqual(claude["snippet"]["mcpServers"]["omh"]["type"], "stdio")
+            assert_fields(self, claude, "snippet", "mcpServers", "omh", command="/tmp/omh", type="stdio")
             self.assertEqual(claude["snippet"]["mcpServers"]["omh"]["args"][-2:], ["mcp", "serve"])
             self.assertTrue(claude["target_notes"])
             self.assertIn("https://code.claude.com/docs/en/mcp", claude["source_urls"])
@@ -126,8 +125,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             cursor = json.loads(stdout)
-            self.assertEqual(cursor["snippet"]["mcpServers"]["omh"]["command"], "omh")
-            self.assertEqual(cursor["snippet"]["mcpServers"]["omh"]["type"], "stdio")
+            assert_fields(self, cursor, "snippet", "mcpServers", "omh", command="omh", type="stdio")
             self.assertIn(".cursor/mcp.json", cursor["target_paths"])
             self.assertIn("~/.cursor/mcp.json", cursor["target_paths"])
             self.assertTrue(cursor["target_notes"])
@@ -226,8 +224,7 @@ class McpBridgeTests(unittest.TestCase):
             structured = payload["result"]["structuredContent"]
             self.assertEqual(structured["status"], "tool_error")
             self.assertIn("Unknown tool", structured["error"])
-            self.assertEqual(structured["failure_decision"]["action"], "escalate")
-            self.assertEqual(structured["failure_decision"]["source"], "mcp:shell")
+            assert_fields(self, structured, "failure_decision", action="escalate", source="mcp:shell")
             self.assertNotIn("whoami", json.dumps(structured["failure_decision"]))
 
     def test_mcp_host_observation_records_host_session_evidence(self) -> None:

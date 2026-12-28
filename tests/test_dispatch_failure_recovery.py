@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_project_from_name
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
@@ -188,8 +189,7 @@ class AuthFailureSignalTests(unittest.TestCase):
         return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
 
     def test_signal_persists_per_owner_and_reads_back_with_age(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = self._paths(tmp)
+        with temporary_project_from_name(self._paths) as paths:
             record_auth_failure_signal(
                 paths, "codex", run_ref="run-1", unit_id="core", pattern_label="http_401"
             )
@@ -202,8 +202,7 @@ class AuthFailureSignalTests(unittest.TestCase):
             self.assertEqual(last_auth_failure_signal(paths, "claude-code"), {})
 
     def test_clear_removes_only_the_named_owner(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = self._paths(tmp)
+        with temporary_project_from_name(self._paths) as paths:
             record_auth_failure_signal(paths, "codex", run_ref="r", unit_id="u", pattern_label="a")
             record_auth_failure_signal(
                 paths, "claude-code", run_ref="r", unit_id="u", pattern_label="b"
@@ -213,15 +212,13 @@ class AuthFailureSignalTests(unittest.TestCase):
             self.assertEqual(last_auth_failure_signal(paths, "claude-code")["pattern_label"], "b")
 
     def test_missing_file_reads_as_no_signal_and_clear_is_a_noop(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = self._paths(tmp)
+        with temporary_project_from_name(self._paths) as paths:
             self.assertEqual(last_auth_failure_signal(paths, "codex"), {})
             clear_auth_failure_signal(paths, "codex")
             self.assertFalse(paths.executor_auth_failure_signals_path.exists())
 
     def test_stale_signal_does_not_cool_down_and_fresh_one_does(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = self._paths(tmp)
+        with temporary_project_from_name(self._paths) as paths:
             record_auth_failure_signal(
                 paths, "codex", run_ref="r", unit_id="u", pattern_label="http_401"
             )
@@ -244,8 +241,7 @@ class AuthFailureSignalTests(unittest.TestCase):
     def test_unaged_record_never_vetoes_a_spawn(self) -> None:
         # A record whose observation time cannot be read cannot be shown to be
         # inside the window, so it ranks but never refuses.
-        with TemporaryDirectory() as tmp:
-            paths = self._paths(tmp)
+        with temporary_project_from_name(self._paths) as paths:
             atomic_write_json(
                 paths.executor_limit_signals_path,
                 {"schema_version": "executor_limit_signals/v1", "profiles": {"codex": {"pattern_label": "x"}}},
@@ -254,8 +250,7 @@ class AuthFailureSignalTests(unittest.TestCase):
             self.assertIsNone(spawn_cooldown(paths, "codex"))
 
     def test_limit_cooldown_is_reported_when_no_auth_signal_exists(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = self._paths(tmp)
+        with temporary_project_from_name(self._paths) as paths:
             atomic_write_json(
                 paths.executor_limit_signals_path,
                 {
@@ -462,8 +457,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
         )
 
     def test_auth_shaped_failure_classifies_persists_and_carries_a_repair_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(
                 paths, repo, sha, contract, _runner({"codex": _FakeCompleted(1, _AUTH_FAILURE_TEXT)})
             )
@@ -477,8 +471,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
             self.assertFalse(paths.executor_limit_signals_path.exists())
 
     def test_limit_shaped_failure_keeps_its_existing_flags_and_gains_a_kind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(
                 paths, repo, sha, contract, _runner({"codex": _FakeCompleted(1, _LIMIT_FAILURE_TEXT)})
             )
@@ -512,8 +505,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
             self.assertEqual(summary["units"][0]["failure_kind"], FAILURE_KIND_TIMEOUT)
 
     def test_a_later_success_clears_the_auth_signal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             record_auth_failure_signal(
                 paths, "codex", run_ref="r", unit_id="core", pattern_label="http_401"
             )
@@ -528,8 +520,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
             self.assertEqual(last_auth_failure_signal(paths, "codex"), {})
 
     def test_a_fresh_auth_signal_vetoes_the_spawn_with_a_repair_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             record_auth_failure_signal(
                 paths, "codex", run_ref="r", unit_id="core", pattern_label="http_401"
             )
@@ -545,8 +536,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
             self.assertFalse((repo.parent / f"{repo.name}-fanout-core").exists())
 
     def test_a_fresh_limit_signal_vetoes_the_spawn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             atomic_write_json(
                 paths.executor_limit_signals_path,
                 {
@@ -561,8 +551,7 @@ class DispatchFailureRecoveryEngineTests(unittest.TestCase):
             self.assertEqual(runner.spawned, [])
 
     def test_ignore_limit_signal_overrides_both_cooldowns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             record_auth_failure_signal(
                 paths, "codex", run_ref="r", unit_id="core", pattern_label="http_401"
             )
@@ -621,8 +610,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
         )
 
     def test_report_mode_records_the_options_and_changes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             lines: list[str] = []
             summary = self._dispatch(paths, repo, sha, contract, write_line=lines.append)
             recovery = summary["failure_recovery"]
@@ -637,8 +625,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             self.assertNotIn("awaiting_retry", summary["units"][0])
 
     def test_a_clean_run_carries_no_failure_recovery_block(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = dispatch_fanout(
                 paths,
                 contract,
@@ -651,8 +638,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             self.assertNotIn("failure_recovery", summary)
 
     def test_wait_marks_the_unit_and_the_next_resume_reruns_exactly_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(paths, repo, sha, contract, on_failure="wait")
             self.assertEqual(summary["failure_recovery"]["awaiting_retry_units"], ["core"])
             core = summary["units"][0]
@@ -668,8 +654,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             self.assertEqual(plan["decisions"][0]["action"], RESUME_RERUN_AWAITING_RETRY)
 
     def test_an_observed_success_is_still_skipped_by_the_resume(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = dispatch_fanout(
                 paths,
                 contract,
@@ -684,8 +669,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             assert_fields(self, plan, selected_units=[], held_units=["core"])
 
     def test_retarget_redispatches_under_the_chosen_owner_with_provenance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(
                 paths, repo, sha, contract, on_failure=CHOICE_RETARGET, retarget_owner="claude-code"
             )
@@ -703,8 +687,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             self.assertTrue((repo.parent / f"{repo.name}-fanout-core").is_dir())
 
     def test_retargeting_to_the_owner_that_just_failed_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(
                 paths, repo, sha, contract, on_failure=CHOICE_RETARGET, retarget_owner="codex"
             )
@@ -720,8 +703,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             calls.append(kwargs)
             return {"status": "completed", "exit_code": 0, "run_id": kwargs["run_id"]}
 
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(
                 paths,
                 repo,
@@ -743,16 +725,14 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             self.assertIn("Work unit:", calls[0]["prompt"])
 
     def test_hermes_choice_without_routing_degrades_to_report(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             summary = self._dispatch(paths, repo, sha, contract, on_failure="hermes")
             decision = summary["failure_recovery"]["decisions"][0]
             self.assertEqual(decision["choice"], CHOICE_REPORT)
             self.assertIn("--hermes-model", decision["reason"])
 
     def test_the_interview_answer_drives_the_action(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             answers = iter(["3"])
             summary = self._dispatch(
                 paths,
@@ -769,8 +749,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             self.assertTrue(summary["units"][0]["awaiting_retry"])
 
     def test_a_dry_run_neither_cools_down_nor_interviews(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             record_auth_failure_signal(
                 paths, "codex", run_ref="r", unit_id="core", pattern_label="http_401"
             )
@@ -889,8 +868,7 @@ class HermesRecoverySettlementTests(unittest.TestCase):
         return head, changed
 
     def test_the_child_is_asked_to_edit_and_never_to_verify_or_commit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             child = _editing_child()
             attempt = self._attempt(paths, repo, sha, contract, child)
         prompt = child.calls[0]["prompt"]

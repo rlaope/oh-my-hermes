@@ -124,12 +124,10 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("num_ctx", qwen["launch_recipe"])
         self.assertTrue(qwen["lean_tool_surface"])
 
-        self.assertEqual(by_engine["llamacpp"]["params_b"], 31.0)
-        self.assertEqual(by_engine["llamacpp"]["base_url"], "http://127.0.0.1:8080/v1")
+        assert_fields(self, by_engine, "llamacpp", params_b=31.0, base_url="http://127.0.0.1:8080/v1")
         self.assertEqual(by_engine["lmstudio"]["params_b"], 3.0)
         self.assertIsNone(by_engine["lmstudio"]["num_ctx"])
-        self.assertEqual(by_engine["vllm_mlx"]["num_ctx"], 65536)
-        self.assertEqual(by_engine["vllm_mlx"]["family"], "gpt-oss")
+        assert_fields(self, by_engine, "vllm_mlx", num_ctx=65536, family="gpt-oss")
         self.assertTrue(all(timeout == 0.8 for _, timeout, _ in fake.calls))
 
     def test_partial_failures_and_timeouts_never_raise(self) -> None:
@@ -402,8 +400,7 @@ class CommandTests(unittest.TestCase):
             payload = json.loads(out)
             self.assertEqual(payload["mode"], "apply")
             self.assertEqual(payload["plan"]["preset"], "hybrid-saver")
-            self.assertEqual(payload["plan"]["selection"]["model_basis"], "explicit")
-            self.assertEqual(payload["plan"]["selection"]["preset_basis"], "explicit")
+            assert_fields(self, payload, "plan", "selection", model_basis="explicit", preset_basis="explicit")
             self.assertEqual(payload["plan"]["verification"]["active_model"], "not_observed")
             chains = json.loads((omh_home / "routing" / "model-chains.json").read_text(encoding="utf-8"))
             self.assertFalse(parse_mixture_chain_overrides(chains)[1].startswith("invalid"))

@@ -79,9 +79,7 @@ class HudConversationScopeTests(unittest.TestCase):
         self.build()
         tui = {'session_ref': 'fresh-session', 'session_scoped': True, 'tui_identity_expected': True}
         payload = self.hud(**tui)
-        self.assertEqual(payload['subagents']['rows'], [])
-        self.assertEqual(payload['subagents']['scope'], 'session')
-        self.assertEqual(payload['subagents']['active'], 0)
+        assert_fields(self, payload, 'subagents', rows=[], scope='session', active=0)
         self.assertFalse(payload['active'])
         self.assertFalse([line for line in self._panel(payload, 100) if line.startswith('● main')])
         # Once the first prompt writes the row, the key owns what it delegates.
@@ -243,8 +241,7 @@ class HudConversationScopeTests(unittest.TestCase):
         self.assertTrue(result['maestro']['rows'])
         self.assertEqual(result['maestro']['scope'], 'global')
         self.assertEqual(result['maestro']['rows'][0]['scope'], 'global')
-        self.assertEqual(result['subagents']['active'], 3)
-        self.assertEqual(result['subagents']['scope'], 'mixed')
+        assert_fields(self, result, 'subagents', active=3, scope='mixed')
         self.assertEqual(result['runtime']['scope'], 'global')
         self.assertNotEqual(result['graph'].get('reason'), 'session_ownership_unavailable')
 

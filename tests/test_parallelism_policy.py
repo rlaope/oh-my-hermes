@@ -9,6 +9,7 @@ flag-vs-policy resolution the fanout dispatch command runs.
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_project_from_name
 from _assertions import assert_fields
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,8 +53,7 @@ class ParallelismDefaultsTests(unittest.TestCase):
         )
 
     def test_a_missing_profile_or_block_reads_as_the_defaults(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self.assertEqual(read_parallelism_policy(paths)["default_concurrency"], 5)
             write_setup_profile(paths)
             policy = read_parallelism_policy(paths)
@@ -68,8 +68,7 @@ class ParallelismOverrideTests(unittest.TestCase):
         atomic_write_json(paths.setup_profile_path, profile, private=True)
 
     def test_stored_overrides_apply(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self._write_profile(
                 paths,
                 {
@@ -86,8 +85,7 @@ class ParallelismOverrideTests(unittest.TestCase):
             )
 
     def test_invalid_values_fall_back_and_are_disclosed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self._write_profile(
                 paths,
                 {
@@ -106,15 +104,13 @@ class ParallelismOverrideTests(unittest.TestCase):
             self.assertTrue(any(item.startswith("per_owner.") for item in policy["ignored_keys"]))
 
     def test_a_non_mapping_block_reads_as_defaults(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self._write_profile(paths, "everything, please")
             policy = read_parallelism_policy(paths)
             assert_fields(self, policy, default_concurrency=5, ignored_keys=[])
 
     def test_default_above_global_is_clamped_and_disclosed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self._write_profile(paths, {"default_concurrency": 10, "global_concurrency": 4})
             policy = read_parallelism_policy(paths)
             assert_fields(self, policy, default_concurrency=4, default_concurrency_clamped_from=10)
@@ -183,8 +179,7 @@ class SpawnGuardPolicyTests(unittest.TestCase):
         assert_fields(self, policy, max_depth=1, run_spawn_ceiling=60)
 
     def test_stored_overrides_apply(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self._write_profile(paths, {"max_depth": 2, "run_spawn_ceiling": 12})
             policy = read_parallelism_policy(paths)
             assert_fields(self, policy, max_depth=2, run_spawn_ceiling=12, ignored_keys=[])
@@ -192,8 +187,7 @@ class SpawnGuardPolicyTests(unittest.TestCase):
     def test_out_of_range_values_fall_back_and_are_disclosed(self) -> None:
         # A profile that asks for unbounded nesting or a five-figure spawn
         # budget is a typo, not a policy; it falls back and says so.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self._write_profile(paths, {"max_depth": 99, "run_spawn_ceiling": 0})
             policy = read_parallelism_policy(paths)
             assert_fields(self, policy, max_depth=1, run_spawn_ceiling=60)
@@ -201,8 +195,7 @@ class SpawnGuardPolicyTests(unittest.TestCase):
             self.assertIn("run_spawn_ceiling", policy["ignored_keys"])
 
     def test_a_pool_wider_than_the_whole_budget_is_clamped_and_disclosed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self._write_profile(paths, {"run_spawn_ceiling": 3})
             policy = read_parallelism_policy(paths)
             assert_fields(self, policy, global_concurrency=3, global_concurrency_clamped_from=8)
@@ -226,8 +219,7 @@ class SecurityPostureTests(unittest.TestCase):
     """
 
     def test_default_posture_matches_todays_constants_exactly(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             policy = read_parallelism_policy(paths, env={})
             self.assertEqual(policy["default_concurrency"], PARALLELISM_DEFAULTS["default_concurrency"])
             self.assertEqual(policy["global_concurrency"], PARALLELISM_DEFAULTS["global_concurrency"])
@@ -239,8 +231,7 @@ class SecurityPostureTests(unittest.TestCase):
             self.assertNotIn("default_concurrency_security_clamped_from", policy)
 
     def test_strict_posture_tightens_every_bundled_tunable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             policy = read_parallelism_policy(paths, env={"OMH_SECURITY": "strict"})
             self.assertEqual(policy["security_posture"], "strict")
             self.assertLess(policy["default_concurrency"], PARALLELISM_DEFAULTS["default_concurrency"])
@@ -251,8 +242,7 @@ class SecurityPostureTests(unittest.TestCase):
             self.assertEqual(policy["max_depth"], FANOUT_MAX_DEPTH_DEFAULT)
 
     def test_strict_posture_clamps_a_setup_profile_override_and_discloses_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             profile = build_setup_profile()
             profile["parallelism"] = {"default_concurrency": 5, "global_concurrency": 8, "max_depth": 3}
             paths.setup_profile_path.parent.mkdir(parents=True, exist_ok=True)
@@ -268,15 +258,13 @@ class SecurityPostureTests(unittest.TestCase):
             self.assertEqual(policy["max_depth_security_clamped_from"], 3)
 
     def test_an_unrecognized_posture_value_is_rejected_loudly(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             with self.assertRaises(ValueError) as ctx:
                 read_parallelism_policy(paths, env={"OMH_SECURITY": "paranoid"})
             self.assertIn("OMH_SECURITY", str(ctx.exception))
 
     def test_the_resolution_carries_max_retries_and_posture(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             policy = read_parallelism_policy(paths, env={"OMH_SECURITY": "strict"})
             resolution = resolve_fanout_concurrency(policy, None)
             assert_fields(self, resolution, max_retries=0, security_posture="strict")

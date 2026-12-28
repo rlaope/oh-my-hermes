@@ -21,7 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_root
 from _local_package import load_local_package
 
 load_local_package()
@@ -238,8 +238,7 @@ class ConfiguredCapTests(unittest.TestCase):
             self.assertEqual(check_hermes_memory_staleness(home).status, "ok")
 
     def test_promotion_headroom_follows_the_configured_cap(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             hermes_home = root / ".hermes"
             hermes_home.mkdir(parents=True, exist_ok=True)
             (hermes_home / "config.yaml").write_text(
@@ -275,8 +274,7 @@ class BridgeTests(unittest.TestCase):
         approve_project_memory_candidate(paths, str(capture["candidate"]["candidate_id"]))
 
     def test_record_already_in_hermes_is_not_offered_for_promotion(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             summary = "document-harness는 HTML을 먼저 작성하고 PPTX로 변환하는 문서 시스템이다"
             self._approved(paths, summary)
             _write_memory(root / ".hermes", "document-harness: HTML을 먼저 작성하고 PPTX로 변환하는 문서 시스템")
@@ -288,8 +286,7 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(bridge["already_in_hermes"][0]["nearest_entry_index"], 0)
 
     def test_novel_record_is_promotable_when_it_fits_the_headroom(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             self._approved(paths, "release 스크립트는 --dry-run 플래그로 계획만 출력한다")
             _write_memory(root / ".hermes", "커피 원두는 밀봉 용기에 보관한다")
 
@@ -299,8 +296,7 @@ class BridgeTests(unittest.TestCase):
             self.assertTrue(bridge["promotable"][0]["fits_headroom"])
 
     def test_record_larger_than_the_headroom_does_not_fit(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             self._approved(paths, "격리된 사실 " * 40)
             _write_memory(root / ".hermes", "x" * (DEFAULT_MEMORY_FILE_CAP_CHARS - 10))
 
@@ -320,8 +316,7 @@ class BridgeTests(unittest.TestCase):
                 self.assertIs(build_hermes_memory_bridge(paths)["promotable"][0]["fits_headroom"], fits)
 
     def test_hermes_entries_without_a_record_are_reported_as_metadata_only(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             secret = "루트 비밀번호는 hunter2 이다"
             _write_memory(root / ".hermes", secret)
 
@@ -333,8 +328,7 @@ class BridgeTests(unittest.TestCase):
             self.assertNotIn("hunter2", repr(bridge))
 
     def test_bridge_is_attached_to_memory_status(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             bridge = build_project_memory_status(paths)["hermes_memory"]
             self.assertEqual(bridge["schema_version"], "hermes_memory_bridge/v1")
             self.assertIn("cannot change it", str(bridge["claim_boundary"]))

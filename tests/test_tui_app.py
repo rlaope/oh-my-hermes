@@ -33,6 +33,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes
 from _test_temp_root import make_test_tempdir
 from _tui_gateway_replay import (
     EXIT,
@@ -520,8 +521,7 @@ class StartupRefusalTests(AppTestCase):
         self.assert_fell_back(run)
         printed = run.stderr.getvalue()
         self.assertIn("  boom: no provider\n", printed)
-        self.assertNotIn("\x1b", printed)
-        self.assertNotIn("\x07", printed)
+        assert_excludes(self, printed, "\x1b", "\x07")
 
     def test_the_fallback_marker_carries_every_line_said_about_a_failed_start(self) -> None:
         # Hermes' own TUI, which `omh` opens next, clears these lines from the screen; `omh` says them again after.
@@ -1088,8 +1088,7 @@ class PromptSlotTests(AppTestCase):
         self.run_main(run)
         self.assert_denied(run)
         slot = "\n".join(run.terminal.captures["slot"])
-        self.assertIn("rm -rf ./omh-m0-probe-dir", slot)
-        self.assertIn("waiting for your approval", slot)
+        assert_contains(self, slot, "rm -rf ./omh-m0-probe-dir", "waiting for your approval")
         self.assertEqual(json.loads(run.active_session_file.read_text(encoding="utf-8")), {"session_id": APPROVAL_STORED_ID})
 
     def test_esc_on_an_approval_sends_the_explicit_deny(self) -> None:
@@ -1364,8 +1363,7 @@ class SlashCommandTests(AppTestCase):
         self.assert_clean_run(run)
         self.assertTrue(any("Page through this session's transcript" in line for line in terminal.captures["menu"]))
         pager = "\n".join(terminal.captures["pager"])
-        self.assertIn("I'm Hermes, your agent", pager)
-        self.assertIn("history · ", pager)
+        assert_contains(self, pager, "I'm Hermes, your agent", "history · ")
         back = "\n".join(terminal.captures["back"])
         self.assertIn(BOX_MARK, back)
         self.assertNotIn("history · ", back)
@@ -2100,8 +2098,7 @@ class OpeningTests(AppTestCase):
             ],
         )
         text = "\n".join(history)
-        self.assertNotIn("private chain of thought", text)
-        self.assertNotIn("[System", text)
+        assert_excludes(self, text, "private chain of thought", "[System")
 
     def test_exit_settles_the_screen_at_once_and_reaps_a_slow_gateway_quickly(self) -> None:
         # The fake keeps running past stdin EOF, as the real gateway often does for 10 s and more.
@@ -2163,8 +2160,7 @@ class LocalCommandTests(AppTestCase):
                 self.assertIn("[All]", dock)
                 self.assertNotIn("/chart", dock)
                 self.assertNotIn("Day 11", filtered)
-                self.assertIn("Day 12", filtered)
-                self.assertIn("scale 0–18", filtered)
+                assert_contains(self, filtered, "Day 12", "scale 0–18")
                 self.assertTrue(all(frame.get("method") in STARTUP_METHODS for frame in run.frames), run.frames)
 
     def test_new_typed_while_an_approval_waits_never_leaves_the_turn_and_runs_once_it_ends(self) -> None:
@@ -2265,9 +2261,7 @@ class LocalCommandTests(AppTestCase):
         self.assertEqual(terminal.stalled, "")
         self.assertEqual(run.code, 0)
         pager = "\n".join(terminal.captures["pager"])
-        self.assertIn("gateway warming up", pager)
-        self.assertIn("model list prefetched", pager)
-        self.assertIn("gateway stderr (memory only)", pager)
+        assert_contains(self, pager, "gateway warming up", "model list prefetched", "gateway stderr (memory only)")
         self.assertEqual(run.calls("slash.exec"), [])
 
     def test_the_theme_is_measured_against_the_background_the_terminal_reports(self) -> None:
@@ -2763,8 +2757,7 @@ class SessionSwitchTests(AppTestCase):
         self.assertLess(methods.index("session.resume"), methods.index("session.close"))
         shown = terminal.history()
         self.assertTrue(shown.startswith(f"⚚ OH-MY-HERMES v{__version__} · resumed {OTHER_STORED_ID}"), shown[:200])
-        self.assertIn("❯ Split the router in two", shown)
-        self.assertIn("Done: chat.py and recommend.py.", shown)
+        assert_contains(self, shown, "❯ Split the router in two", "Done: chat.py and recommend.py.")
         self.assertNotIn("I'm Hermes, your agent", shown)  # the old transcript went with the redraw
         self.assertEqual(json.loads(run.active_session_file.read_text(encoding="utf-8")), {"session_id": OTHER_STORED_ID})
         self.assertEqual(run.poller.sessions, [STORED_ID, OTHER_STORED_ID])

@@ -38,6 +38,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -207,8 +208,7 @@ class RequirementDerivationTests(unittest.TestCase):
         requirements = derive_plan_capability_requirements(TEAM_PLAN)
         self.assertEqual(tuple(item["capability"] for item in requirements), TEAM_REQUIREMENTS)
         by_capability = {str(item["capability"]): item for item in requirements}
-        self.assertEqual(by_capability["parallel_agents"]["source_field"], "workflow")
-        self.assertEqual(by_capability["parallel_agents"]["source_value"], "ultrawork")
+        assert_fields(self, by_capability, "parallel_agents", source_field="workflow", source_value="ultrawork")
         self.assertEqual(by_capability["worktree_isolation"]["source_field"], "isolation_strategy")
         self.assertEqual(by_capability["worktree_isolation"]["source_value"], "worktree_required")
         for item in requirements:
@@ -238,8 +238,7 @@ class RequirementDerivationTests(unittest.TestCase):
         payload = build_coding_delegation_payload(TEAM_MESSAGE, executor_target="codex")
         plan = accepted_plan_from_delegation(payload)
         self.assertEqual(set(plan), set(ACCEPTED_PLAN_FIELDS))
-        self.assertEqual(plan["workflow"], "ultrawork")
-        self.assertEqual(plan["isolation_strategy"], "worktree_required")
+        assert_fields(self, plan, workflow="ultrawork", isolation_strategy="worktree_required")
 
     def test_one_capability_is_explained_by_one_declared_field(self) -> None:
         # `ultrawork` asks for parallel agents and the message is worktree
@@ -260,8 +259,7 @@ class KnownUnmetCapabilityTests(unittest.TestCase):
         fit = _fit("codex", _team_blocked("codex"))
         self.assertEqual(fit["verdict"], "blocked")
         self.assertFalse(fit["recommendable"])
-        self.assertEqual(fit["unmet"], ["worktree_isolation"])
-        self.assertEqual(fit["met"], ["parallel_agents", "background_work"])
+        assert_fields(self, fit, unmet=["worktree_isolation"], met=["parallel_agents", "background_work"])
 
     def test_the_report_never_recommends_a_blocked_owner(self) -> None:
         report = build_owner_fit_report(
@@ -461,8 +459,7 @@ class UnknownIsItsOwnStateTests(unittest.TestCase):
     def test_absent_evidence_classifies_unknown(self) -> None:
         fit = _fit("codex", None)
         self.assertEqual(sorted(fit["unknown"]), sorted(TEAM_REQUIREMENTS))
-        self.assertEqual(fit["met"], [])
-        self.assertEqual(fit["unmet"], [])
+        assert_fields(self, fit, met=[], unmet=[])
         self.assertEqual(
             [str(entry["reason_code"]) for entry in fit["capabilities"]],
             ["no_capability_snapshot", "no_capability_snapshot", "no_capability_snapshot"],
@@ -479,8 +476,7 @@ class UnknownIsItsOwnStateTests(unittest.TestCase):
         fresh = _fit("codex", _team_capable("codex"), now=WITHIN_WINDOW)
         stale = _fit("codex", _team_capable("codex"), now=PAST_WINDOW)
         self.assertEqual(fresh["verdict"], "ready")
-        self.assertEqual(stale["verdict"], "unproven")
-        self.assertEqual(stale["met"], [])
+        assert_fields(self, stale, verdict="unproven", met=[])
         self.assertEqual(sorted(stale["unknown"]), sorted(TEAM_REQUIREMENTS))
         self.assertEqual(
             {str(entry["reason_code"]) for entry in stale["capabilities"]},
@@ -492,8 +488,7 @@ class UnknownIsItsOwnStateTests(unittest.TestCase):
         # the present either way, and `unknown` still yields `unproven`, which
         # is still not recommended.
         stale = _fit("codex", _team_blocked("codex"), now=PAST_WINDOW)
-        self.assertEqual(stale["unmet"], [])
-        self.assertEqual(stale["verdict"], "unproven")
+        assert_fields(self, stale, unmet=[], verdict="unproven")
 
     def test_prepared_only_evidence_classifies_unknown(self) -> None:
         fit = _fit(

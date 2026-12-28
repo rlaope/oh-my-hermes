@@ -322,8 +322,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
 
         self.assertEqual(declared["host_contract"]["declared_range_status"], "unsupported")
         self.assertEqual(declared["classification_status"], "unknown")
-        self.assertEqual(declared["hooks"][0]["effect"], "unknown")
-        self.assertEqual(declared["hooks"][0]["timeout_semantics"], "unknown")
+        assert_fields(self, declared, "hooks", 0, effect="unknown", timeout_semantics="unknown")
         self.assertIn("hermes_hook_capability", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
@@ -434,8 +433,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
         payload = self._audit("name: p\nconfig:\n  ref: *missing\nprovides_hooks:\n  - pre_tool_call\n")
 
         self.assertEqual(payload["source"]["manifest_yaml_status"], "unreadable")
-        self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
-        self.assertEqual(payload["declared_hooks"]["hooks"], [])
+        assert_fields(self, payload, "declared_hooks", classification_status="unknown", hooks=[])
         self.assertIn("undetermined_hook_contract", payload["summary"]["risk_categories"])
 
     @requires_secure_dir_io
@@ -511,8 +509,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
             payload = audit_plugin_risk(root)
 
         self.assertEqual(payload["source"]["manifest_yaml_status"], "absent")
-        self.assertEqual(payload["declared_hooks"]["declaration_status"], "absent")
-        self.assertEqual(payload["declared_hooks"]["hooks"], [])
+        assert_fields(self, payload, "declared_hooks", declaration_status="absent", hooks=[])
         self.assertIn("absent declaration is not evidence", payload["claim_boundary"])
         # An empty hook list because nothing was read is not a positive verdict.
         self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
@@ -527,8 +524,7 @@ class DeclaredHookClassificationTests(unittest.TestCase):
             payload = audit_plugin_risk(root)
 
         self.assertEqual(payload["source"]["manifest_yaml_status"], "unreadable")
-        self.assertEqual(payload["declared_hooks"]["classification_status"], "unknown")
-        self.assertEqual(payload["declared_hooks"]["hooks"], [])
+        assert_fields(self, payload, "declared_hooks", classification_status="unknown", hooks=[])
         self.assertIn("undetermined_hook_contract", payload["summary"]["risk_categories"])
         self.assertEqual(payload["declared_hooks"]["diagnostics"], ["plugin manifest is not valid UTF-8"])
 

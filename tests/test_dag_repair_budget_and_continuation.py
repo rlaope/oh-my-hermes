@@ -8,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -238,8 +239,7 @@ class ExtendedProducerRepairTests(unittest.TestCase):
                 path = self._two_repairs(home, evidence=evidence)
                 before = path.read_bytes()
                 result = self._third(node("three", scope=("api.py",), prompt=_prompt("third")))
-                self.assertEqual(result["status"], "refused")
-                self.assertEqual(result["reason"], "repair_evidence_missing")
+                assert_fields(self, result, status="refused", reason="repair_evidence_missing")
                 self.assertIn("two", result["say"])
                 self.assertEqual(path.read_bytes(), before)
 
@@ -402,8 +402,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
             self.assertIsNotNone(reloaded_after)
             self.assertEqual(reloaded_after["max_repair_cycles"], 7)
             status = call(action="status", run="longjob")
-            self.assertEqual(status["state"], "stopped")
-            self.assertEqual(status["max_repair_cycles"], 7)
+            assert_fields(self, status, state="stopped", max_repair_cycles=7)
             eighth = call(
                 action="repair",
                 run="longjob",
@@ -422,8 +421,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
                     "plugins:\n  entries:\n    omh:\n"
                     f"      settings: {{dag_default_max_repair_cycles: {value}}}\n", encoding="utf-8")
                 refused = call(action="define", run="bad", nodes=[node("api")])
-                self.assertEqual(refused["status"], "refused")
-                self.assertEqual(refused["reason"], "invalid_max_repair_cycles")
+                assert_fields(self, refused, status="refused", reason="invalid_max_repair_cycles")
                 self.assertIn("block", refused["say"])
                 self.assertFalse(dag_run.record_path(home.omh, PARENT, "bad").exists())
                 explicit = call(action="define", run="good", nodes=[node("api")], max_repair_cycles=6)
@@ -698,8 +696,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
     def test_independent_unattempted_work_proceeds_once_and_failed_verdict_persists(self) -> None:
         with homes() as home:
             stopped = _exhaust_verifier(home, run="cont", with_criteria=True, with_independent_sibling=True)
-            self.assertEqual(stopped["state"], "stopped")
-            self.assertEqual(stopped["verdict"], "verify_failed")
+            assert_fields(self, stopped, state="stopped", verdict="verify_failed")
             self.assertTrue(stopped["continuation"]["available"])
             self.assertEqual(stopped["continuation"]["remaining"], 1)
 
@@ -747,11 +744,9 @@ class PostExhaustionContinuationTests(unittest.TestCase):
                 run="cont2",
                 nodes=[node("indep-docs", scope=("docs/notes.md",), depends_on=("api",), prompt=_prompt("write independent release notes"))],
             )
-            self.assertEqual(cont_res["status"], "ok")
-            self.assertEqual(cont_res["state"], "running")
+            assert_fields(self, cont_res, status="ok", state="running")
             self.assertIn("indep-docs", calls_by_node(cont_res))
-            self.assertEqual(cont_res["settled"]["continuation_round"], 1)
-            self.assertEqual(cont_res["settled"]["extend_nodes"], ["indep-docs"])
+            assert_fields(self, cont_res, "settled", continuation_round=1, extend_nodes=["indep-docs"])
             # TUI dag_block renders the continuation extend moment seamlessly.
             moment = dag_block.moment({"name": "omh_dag", "result": json.dumps(cont_res)}, set())
             self.assertEqual(moment, ("extend · +1 node", "cont2", ["indep-docs"]))

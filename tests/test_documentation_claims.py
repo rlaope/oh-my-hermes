@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 from _test_temp_root import temporary_root
 import importlib
 import importlib.util
@@ -155,8 +156,7 @@ class DocumentationClaimsTests(unittest.TestCase):
             os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             report = audit.documentation_claims_report(root=root, claim_ids=(claim.claim_id,))
         row = next(row for row in report["claims"] if row["id"] == claim.claim_id)
-        self.assertEqual(row["state"], "stale")
-        self.assertEqual(row["observed_fact"], "omh_reported_rate/v2")
+        assert_fields(self, row, state="stale", observed_fact="omh_reported_rate/v2")
         self.assertFalse(root.exists())
         self.assertFalse(multiprocessing.active_children())
 
@@ -233,8 +233,7 @@ class DocumentationClaimsTests(unittest.TestCase):
                 bounded_read(page)
             report = self.evaluator().documentation_claims_report(root=root, claim_ids=(claim.claim_id,))
         row = next(row for row in report["claims"] if row["id"] == claim.claim_id)
-        self.assertEqual(row["state"], "unresolved")
-        self.assertEqual(row["reason"], "probe_unavailable")
+        assert_fields(self, row, state="unresolved", reason="probe_unavailable")
         self.assertFalse(report["ok"])
 
     def test_missing_anchor_is_unresolved(self):
@@ -321,9 +320,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         self.assertEqual(row["state"], "stale")
         self.assertTrue(report["ok"])
         self.assertTrue(row["advisory"])
-        self.assertEqual(row["model_run"]["provider"], "fixture")
-        self.assertEqual(row["model_run"]["cost_status"], "reported")
-        self.assertEqual(row["model_run"]["cost_usd"], 0.0)
+        assert_fields(self, row, "model_run", provider="fixture", cost_status="reported", cost_usd=0.0)
         self.assertEqual(len(row["model_run"]["input_digest"]), 64)
         self.assertNotIn("secret-must-not-escape", json.dumps(report))
         self.assertNotIn("transcript", json.dumps(report))
@@ -365,11 +362,9 @@ class DocumentationClaimsTests(unittest.TestCase):
             model_adapter=self.adapter(BlockingAdapter(ready, release)), timeout=2,
         )
         self.assertTrue(ready.is_set())
-        self.assertEqual(report["claims"][0]["state"], "unresolved")
-        self.assertEqual(report["claims"][0]["reason"], "timeout")
+        assert_fields(self, report, "claims", 0, state="unresolved", reason="timeout")
         self.assertIsNotNone(report["claims"][0]["model_run"])
-        self.assertEqual(report["claims"][0]["model_run"]["provider"], "fixture")
-        self.assertEqual(report["claims"][0]["model_run"]["cost_status"], "unknown")
+        assert_fields(self, report, "claims", 0, "model_run", provider="fixture", cost_status="unknown")
         self.assertTrue(report["ok"])
         self.assertFalse(multiprocessing.active_children())
 

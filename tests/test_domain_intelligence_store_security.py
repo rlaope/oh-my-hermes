@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 from domain_store_snapshot_support import (
@@ -88,8 +88,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
         )
 
     def test_windows_path_creates_opens_and_reenters_with_msvcrt(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
 
@@ -112,8 +111,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             )
 
     def test_windows_nul_lock_is_neutral_to_store_snapshots(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
             before = domain_store_snapshot(root)
@@ -140,8 +138,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             self.assertEqual(list(domain_root.rglob(".*.tmp")), [])
 
     def test_windows_two_contenders_timeout_then_release_and_reacquire(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
             contender_done = threading.Event()
@@ -172,8 +169,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
                     self.assertTrue(reacquired["locked"])
 
     def test_windows_path_refuses_lock_symlink_without_mutating_target(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
             victim = root / "victim"
@@ -199,8 +195,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             self.assertEqual(fake.calls, [])
 
     def test_windows_path_refuses_domain_root_identity_replacement(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             domain_root = paths.memory_dir / "domain-intelligence"
             fake = FakeMsvcrt()
             real_validate = security._validate_portable_directory_chain
@@ -245,8 +240,7 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             self.assertFalse(lock_path.exists())
 
     def test_windows_path_refuses_lock_identity_replacement(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
             lock_path = domain_root / ".store.lock"
@@ -288,8 +282,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
         return SimpleNamespace(st_dev=3, st_ino=inode, st_mode=mode)
 
     def test_fallback_creates_a_missing_managed_json_file(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             with (
                 patch.object(store_writer, "_NOFOLLOW_FLAG", 0),
@@ -309,8 +302,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
             )
 
     def test_fallback_atomically_replaces_an_existing_regular_file(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             directory = paths.memory_dir / "domain-intelligence" / "operations"
             directory.mkdir(parents=True)
             target = directory / "portable.json"
@@ -333,8 +325,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
             )
 
     def test_fallback_refuses_a_managed_target_symlink(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             linked = self._metadata(mode=stat.S_IFLNK | 0o777)
 
             with (
@@ -355,8 +346,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
             open_file.assert_not_called()
 
     def test_fallback_refuses_a_nonregular_managed_target(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             target = paths.memory_dir / "domain-intelligence" / "operations" / "portable.json"
             target.mkdir(parents=True)
 
@@ -420,8 +410,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                 self.assertEqual(list(directory.glob(".*.tmp")), [])
 
     def test_fallback_refuses_a_target_replaced_while_writing(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             directory = paths.memory_dir / "domain-intelligence" / "operations"
             directory.mkdir(parents=True)
             target = directory / "portable.json"
@@ -510,8 +499,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
         return SimpleNamespace(st_dev=3, st_ino=inode, st_mode=mode)
 
     def test_public_lock_fallback_creates_and_reenters_a_private_lock(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             with (
                 patch.object(security, "_NOFOLLOW_FLAG", 0),
@@ -529,8 +517,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self._assert_private_lock_mode(lock_path)
 
     def test_public_lock_fallback_opens_an_existing_regular_lock(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             lock_path = paths.memory_dir / "domain-intelligence" / ".store.lock"
             lock_path.parent.mkdir(parents=True)
             lock_path.write_text("existing", encoding="utf-8")
@@ -547,8 +534,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self._assert_private_lock_mode(lock_path)
 
     def test_public_lock_fallback_refuses_a_lock_symlink(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             lock_path = paths.memory_dir / "domain-intelligence" / ".store.lock"
             lock_path.parent.mkdir(parents=True)
             victim = root / "victim"
@@ -567,8 +553,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self.assertEqual(victim.read_text(encoding="utf-8"), "unchanged")
 
     def test_public_lock_fallback_refuses_domain_root_replacement_while_opening(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
             displaced = domain_root.with_name("domain-intelligence-opened")
@@ -604,8 +589,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
             self.assertFalse((displaced / ".store.lock").exists())
 
     def test_public_lock_fallback_refuses_a_lock_replaced_while_opening(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             lock_path = paths.memory_dir / "domain-intelligence" / ".store.lock"
             lock_path.parent.mkdir(parents=True)
             lock_path.write_text("original", encoding="utf-8")
@@ -694,8 +678,7 @@ class PortableDomainStoreLockTests(unittest.TestCase):
 @requires_domain_intelligence_store
 class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
     def test_domain_root_creation_stays_on_opened_parent_after_swap(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             paths.memory_dir.mkdir(mode=0o700, parents=True)
             outside = root / "outside-root-parent"
             outside.mkdir(mode=0o755)
@@ -723,8 +706,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             )
 
     def test_lock_stays_on_opened_domain_root_after_parent_swap(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(mode=0o700, parents=True)
             outside = root / "outside-lock-parent"
@@ -823,8 +805,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                 self.assertEqual(outside.stat().st_mode & 0o777, before_mode)
 
     def test_bounded_read_stays_on_opened_parent_after_swap(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             directory = store.candidates_dir(paths)
             target = directory / "candidate-read.json"
             write_json_fixture(target, {"source": "managed"})
@@ -907,8 +888,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
                         reader(paths, artifact_id)
 
     def test_authoritative_reads_ignore_unrelated_malformed_artifacts(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             candidate_id = "dicand_unique"
             profile_id = "dprof_unique"
             review_id = "direview_unique"
@@ -933,8 +913,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             self.assertEqual(review["review_id"], review_id)
 
     def test_pairing_readers_close_candidate_and_review_alias_bypass(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             candidate_id = "dicand_pairing"
             review_id = "direview_pairing"
             profile_id = "dprof_pairing"
@@ -963,8 +942,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
     def test_candidates_directory_symlink_escape_is_rejected_without_external_mutation(
         self,
     ) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             outside = root / "outside-candidates"
             outside.mkdir(mode=0o755)
             domain_root = paths.memory_dir / "domain-intelligence"
@@ -1007,8 +985,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             self.assertEqual(victim.read_bytes(), before)
 
     def test_lock_symlink_does_not_chmod_or_mutate_victim(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             domain_root = paths.memory_dir / "domain-intelligence"
             domain_root.mkdir(parents=True)
             victim = root / "lock-victim"
@@ -1026,8 +1003,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             )
 
     def test_safe_domain_lock_api_creates_private_regular_lock(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             with store.domain_store_lock(paths) as state:
                 self.assertTrue(state["locked"])
             lock_path = paths.memory_dir / "domain-intelligence" / ".store.lock"
@@ -1143,8 +1119,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
         self.assertGreaterEqual(
             store.MAX_DOMAIN_ARTIFACT_FILES, store.MAX_DOMAIN_CANDIDATE_FILES * 4
         )
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             directory = store.candidates_dir(paths)
             for index in range(store.MAX_DOMAIN_CANDIDATE_FILES):
                 artifact_id = f"candidate-{index}"

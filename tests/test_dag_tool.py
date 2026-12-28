@@ -806,8 +806,7 @@ class IdentityNodeTests(unittest.TestCase):
         self.assertIsNotNone(record)
         calls = {row["nodes"][0]: row for row in result["calls"]}
         self.assertEqual(calls["a"]["identity"], "custom:qa")
-        self.assertEqual(calls["a"]["route"]["identity"], "custom:qa")
-        self.assertEqual(calls["a"]["route"]["attempt"], 0)
+        assert_fields(self, calls, "a", "route", identity="custom:qa", attempt=0)
         self.assertEqual(calls["b"]["identity"], "builtin:builder")
         self.assertNotIn("identity", calls["c"])
         # Same category, different selection: grouped by identity as well.
@@ -951,8 +950,7 @@ class SettleTests(unittest.TestCase):
         self.assertEqual(refused["reason"], "child_reported_failure")
         self.assertEqual(blocked["status"], "ok")
         rows = {row["id"]: row for row in blocked["nodes"]}
-        self.assertEqual(rows["api"]["state"], "blocked")
-        self.assertEqual(rows["api"]["reason"], "needs a key")
+        assert_fields(self, rows, "api", state="blocked", reason="needs a key")
 
     def test_a_failed_node_blocks_only_its_dependents(self) -> None:
         with homes() as home:

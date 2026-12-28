@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
@@ -32,8 +32,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">II", icon_bytes[16:24]), (36, 36))
 
     def test_install_materializes_exact_icon_bytes_and_passes_icon_path(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             expected_icon = base64.b64decode(menubar_app_module.MENUBAR_ICON_BASE64, validate=True)
 
             with (
@@ -83,8 +82,7 @@ class MenubarAppTests(unittest.TestCase):
             )
 
     def test_valid_launch_agent_repairs_a_missing_managed_copy(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
                 app_paths["launch_agent"].parent.mkdir(parents=True)
@@ -110,8 +108,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertTrue(managed)
 
     def test_operator_owned_directory_without_launch_agent_is_not_managed(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
                 app_paths["app_dir"].mkdir(parents=True)
@@ -123,8 +120,7 @@ class MenubarAppTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "symlink privileges vary on Windows")
     def test_symlinked_managed_paths_are_not_trusted(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
                 paths.omh_home.mkdir(parents=True)
@@ -155,8 +151,7 @@ class MenubarAppTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "symlink privileges vary on Windows")
     def test_broken_launch_agent_symlink_is_not_managed(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
                 app_paths["launch_agent"].parent.mkdir(parents=True)
@@ -167,8 +162,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertFalse(managed)
 
     def test_global_launch_agent_must_match_target_homes(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             with patch.object(menubar_app_module.Path, "home", return_value=root):
                 app_paths = menubar_app_module.menubar_app_paths(paths)
                 app_paths["app_dir"].mkdir(parents=True)
@@ -218,8 +212,7 @@ class MenubarAppTests(unittest.TestCase):
         self.assertNotIn(str(shim_bin), path_entries)
 
     def test_setup_menubar_app_skips_unsupported_platform(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             payload = setup_menubar_app(paths, platform_name="Linux", dry_run=True)
 
@@ -229,8 +222,7 @@ class MenubarAppTests(unittest.TestCase):
             self.assertFalse((root / ".omh" / "menubar").exists())
 
     def test_setup_menubar_app_darwin_dry_run_reports_install_plan(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             with patch("omh.menubar_app.shutil.which", return_value="/usr/bin/swiftc"):
                 payload = setup_menubar_app(
@@ -386,8 +378,7 @@ class MenubarAppTests(unittest.TestCase):
         # Backing off while idle must not quietly redefine `--interval`: it
         # is still the cadence a live machine polls at, and the installer
         # still names it.
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             with (
                 patch.object(menubar_app_module.Path, "home", return_value=root),
                 patch("omh.menubar_app.shutil.which", return_value="/usr/bin/swiftc"),

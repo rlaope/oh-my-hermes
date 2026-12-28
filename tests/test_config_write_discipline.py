@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import NamedTuple
 from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
 load_local_package()
@@ -137,8 +138,7 @@ class _Home:
 class UpdateConfigDisciplineTests(unittest.TestCase):
     def test_a_route_landing_between_the_read_and_the_write_is_not_erased(self) -> None:
         """The interleave the issue describes, driven from inside the mutation."""
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             landed: list[int] = []
 
             def _claim(text: str) -> ConfigChange:
@@ -163,8 +163,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
 
     def test_the_compare_is_load_bearing(self) -> None:
         """Mutation proof: with the compare stubbed out, the route is erased."""
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _claim(text: str) -> ConfigChange:
                 if "delegation:" not in text:
@@ -205,8 +204,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         restructured so the decision happens inside the mutation, and why
         `MutationShapeGateTests` below refuses one that drops its argument.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             stale = read_config(home.config)
             write_delegation_route(home.hermes, model="glm-5.3")
 
@@ -220,8 +218,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             self.assertNotIn("delegation:", read_config(home.config))
 
     def test_a_file_that_keeps_moving_refuses_rather_than_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _always_races(text: str) -> ConfigChange:
                 home.config.write_text(text + f"# {os.urandom(4).hex()}\n", encoding="utf-8", newline="")
@@ -234,8 +231,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             self.assertNotIn("external_dirs", read_config(home.config))
 
     def test_a_mutation_that_changes_nothing_leaves_the_bytes_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             before = home.config.read_bytes()
             signature = config_file_signature(home.config)
 
@@ -251,8 +247,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             self.assertEqual(config_file_signature(home.config), signature)
 
     def test_dry_run_decides_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             before = home.config.read_bytes()
 
             update = update_config(
@@ -270,8 +265,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX file modes")
     def test_the_replacement_carries_the_destination_mode(self) -> None:
         """A rename installs the temp file's mode, which is this process's umask."""
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.config.chmod(0o600)
 
             update_config(home.config, lambda text: set_memory_provider(text, "omh"), omh_home=home.omh)
@@ -312,8 +306,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         refusal either. It is refused now, and the message says which
         timeout it was.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _raises(_text: str) -> ConfigChange:
                 raise TimeoutError("something else entirely")
@@ -334,8 +327,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         `omh setup` maps that to its own error, which predates this
         function. Swallowing it here would take that mapping away.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _raises(_text: str) -> ConfigChange:
                 raise ValueError("unsupported shape")
@@ -352,8 +344,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         and the test reads the delays it was asked for. Without this,
         deleting the sleep left all twenty other cases green.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             delays: list[float] = []
 
             def _always_races(text: str) -> ConfigChange:
@@ -378,8 +369,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
                 self.assertLessEqual(delay, 0.005 * attempt * 1.5)
 
     def test_one_attempt_is_reported_in_the_singular(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _always_races(text: str) -> ConfigChange:
                 home.config.write_text(text + "# x\n", encoding="utf-8", newline="")
@@ -412,8 +402,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, "symlink"), "needs symlink support")
     def test_a_symlinked_config_is_refused_rather_than_replaced_with_a_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             self._assert_symlink_refused(home, self._symlinked_config(home))
 
     @unittest.skipUnless(hasattr(os, "symlink"), "needs symlink support")
@@ -435,8 +424,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         Setting `os.O_NOFOLLOW = 0` reproduces that composition here,
         because it is the same `getattr` the reader performs.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             real = self._symlinked_config(home)
             # `create=True` removes the name again where it did not exist
             # (Windows). Leaving it defined there made `hasattr(os,
@@ -455,8 +443,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         file swapped for a symlink between the read and the replace from
         being detected at all.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             self._symlinked_config(home)
             reads: list[Path] = []
             real_reader = delegation_routing.read_config_snapshot
@@ -478,8 +465,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX file modes")
     def test_an_unreadable_config_refuses_without_naming_a_race(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.config.chmod(0o000)
             try:
                 with self.assertRaises(ConfigUnwritable):
@@ -501,8 +487,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         name was the only thing claiming the two families share a lock.
         Here the holder is `write_route_with_baseline`, stopped mid-write.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             entered = threading.Event()
             release = threading.Event()
             outcome: list[object] = []
@@ -704,8 +689,7 @@ class LineEndingPreservationTests(unittest.TestCase):
         from omh.install.config_adapter import _detect_line_ending, set_plugin_setting
 
         glyph = "<:omh_book:555555555555555555>"
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             original = b"model: test-model\r\nmemory:\r\n  limit: 5\r\n"
             home.config.write_bytes(original)
 

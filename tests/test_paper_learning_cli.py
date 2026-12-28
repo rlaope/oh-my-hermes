@@ -43,8 +43,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(record["source"]["path"], str(source.resolve()))
             self.assertEqual(record["source"]["size_bytes"], len(b"%PDF-1.7 fake bytes"))
             self.assertRegex(record["source"]["sha256"], r"^[0-9a-f]{64}$")
-            self.assertEqual(record["reading"]["status"], "not_started")
-            self.assertEqual(record["reading"]["next"], "Abstract")
+            assert_fields(self, record, "reading", status="not_started", next="Abstract")
             self.assertEqual(record["progress_count"], 0)
             self.assertIn("full_pdf_extraction", card["not_observed"])
             boundary = payload["boundary"]
@@ -65,8 +64,7 @@ class PaperLearningCliTests(unittest.TestCase):
             base = ["--omh-home", str(root / ".omh"), "paper"]
 
             url = _plan(base, "--source", "https://arxiv.org/abs/1706.03762")
-            self.assertEqual(url["record"]["source"]["kind"], "url")
-            self.assertEqual(url["record"]["source"]["sha256"], "")
+            assert_fields(self, url, "record", "source", kind="url", sha256="")
 
             reference = _plan(
                 base,
@@ -89,8 +87,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(record["source"]["kind"], "reference")
             ledger = record["card"]["coverage_ledger"]
             self.assertEqual([item["paper_section"] for item in ledger], ["Abstract", "Method", "Appendix B"])
-            self.assertEqual(ledger[0]["status"], "observed")
-            self.assertEqual(ledger[0]["explanation_status"], "pending")
+            assert_fields(self, ledger, 0, status="observed", explanation_status="pending")
             self.assertEqual(record["card"]["source_state"]["evidence_ref"], "chat-paste-1")
             self.assertEqual(record["reading"]["section_count"], 3)
 
@@ -161,8 +158,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(shown["schema_version"], "omh_paper_learning_show/v1")
             self.assertEqual(len(shown["ledger"]), 2)
             self.assertEqual(shown["ledger_errors"], [])
-            self.assertEqual(shown["record"]["reading"]["next"], "Results")
-            self.assertEqual(shown["record"]["reading"]["explained_count"], 3)
+            assert_fields(self, shown, "record", "reading", next="Results", explained_count=3)
 
             stdout = assert_cli_ok(self, run_cli(base + ["show", paper_id], output_json=False))
             assert_contains(self, stdout,

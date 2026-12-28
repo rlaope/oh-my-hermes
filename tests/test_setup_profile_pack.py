@@ -130,8 +130,7 @@ class SetupProfilePackExportTests(_PackFixture):
         self.assertEqual(pack["profile"]["operating_model_id"], "small-team")
         self.assertEqual(pack["profile"]["memory_mode"], "auto-safe")
         self.assertEqual(pack["capability_policy"]["disabled_families"], ["retain_knowledge"])
-        self.assertEqual(pack["mcp"]["status"], "recorded")
-        self.assertEqual(pack["mcp"]["host"], "codex")
+        assert_fields(self, pack, "mcp", status="recorded", host="codex")
         self.assertEqual(pack["model_aliases"]["aliases"], {"main": "anthropic/claude-opus-5"})
 
     def test_the_manifest_is_content_addressed_and_names_its_builder(self) -> None:
@@ -194,15 +193,13 @@ class SetupProfilePackExportTests(_PackFixture):
 
         self.assertIn("claim_boundary", pack["profile"])
         self.assertTrue(pack["profile"]["choices"])
-        self.assertEqual(pack["profile"]["local_only"], True)
-        self.assertEqual(pack["profile"]["network_calls"], False)
+        assert_fields(self, pack, "profile", local_only=True, network_calls=False)
 
     def test_an_absent_hermes_config_reports_why_rather_than_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pack = build_setup_profile_pack(self._configured_source(Path(tmp)))
 
-        self.assertEqual(pack["model_aliases"]["status"], "no_hermes_config")
-        self.assertEqual(pack["model_aliases"]["aliases"], {})
+        assert_fields(self, pack, "model_aliases", status="no_hermes_config", aliases={})
         self.assertTrue(pack["model_aliases"]["reason"])
 
 
@@ -392,8 +389,7 @@ class SetupProfilePackApplyTests(_PackFixture):
             written = read_setup_profile(target)
 
         rows = {row["field"]: row for row in report["fields"]}
-        self.assertEqual(rows["parallelism"]["status"], "not_applied")
-        self.assertEqual(rows["parallelism"]["value"], {"global_concurrency": 3})
+        assert_fields(self, rows, "parallelism", status="not_applied", value={"global_concurrency": 3})
         self.assertIn("accepts no parallelism flag", rows["parallelism"]["reason"])
         self.assertEqual(written["parallelism"]["global_concurrency"], 8)
 

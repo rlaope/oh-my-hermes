@@ -272,14 +272,12 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
 
     def test_verified_limits_carry_verified_provenance(self) -> None:
         envelope = _envelope("slack")
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 2700)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 2900)
+        assert_fields(self, envelope, "limits", max_recommended_chars=2700, hard_limit_chars=2900)
         self.assertEqual(envelope["limit_provenance"], "verified")
 
     def test_conservative_limits_carry_conservative_provenance(self) -> None:
         envelope = _envelope("matrix")
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 1600)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 1800)
+        assert_fields(self, envelope, "limits", max_recommended_chars=1600, hard_limit_chars=1800)
         self.assertEqual(envelope["limit_provenance"], "conservative_default")
 
     def test_missing_platform_rejected(self) -> None:
@@ -398,16 +396,14 @@ class LimitValidationTests(unittest.TestCase):
 
     def test_valid_override_pair(self) -> None:
         envelope = self._build_with_limits(1500, 1800)
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 1500)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 1800)
+        assert_fields(self, envelope, "limits", max_recommended_chars=1500, hard_limit_chars=1800)
         self.assertEqual(envelope["limit_provenance"], "adapter_declared")
 
     def test_valid_whatsapp_declaration_above_conservative_default(self) -> None:
         # Unverified platforms may declare up to the 40000 core cap; the
         # conservative 1800 default is not a ceiling on declarations.
         envelope = self._build_with_limits(3800, 4000, platform="whatsapp")
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 3800)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 4000)
+        assert_fields(self, envelope, "limits", max_recommended_chars=3800, hard_limit_chars=4000)
         self.assertEqual(envelope["limit_provenance"], "adapter_declared")
 
     def test_unverified_platform_allows_hard_up_to_core_cap(self) -> None:
@@ -426,8 +422,7 @@ class LimitValidationTests(unittest.TestCase):
 
     def test_effective_recommended_clamped_to_hard_minus_200(self) -> None:
         envelope = self._build_with_limits(1750, 1800)
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 1600)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 1800)
+        assert_fields(self, envelope, "limits", max_recommended_chars=1600, hard_limit_chars=1800)
 
     def test_inverted_pair_fails(self) -> None:
         with self.assertRaises(PlatformContextError):
@@ -448,8 +443,7 @@ class LimitValidationTests(unittest.TestCase):
         with self.assertRaises(PlatformContextError):
             self._build_with_limits(200, 400 - 1)
         envelope = self._build_with_limits(200, 400)
-        self.assertEqual(envelope["limits"]["max_recommended_chars"], 200)
-        self.assertEqual(envelope["limits"]["hard_limit_chars"], 400)
+        assert_fields(self, envelope, "limits", max_recommended_chars=200, hard_limit_chars=400)
 
     def test_non_integer_limits_fail(self) -> None:
         with self.assertRaises(PlatformContextError):

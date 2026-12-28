@@ -218,10 +218,8 @@ class DagHistoryStorageTests(unittest.TestCase):
         new_nodes = [n for n in new_graph["nodes"] if n.get("dag_node") == "step-1"]
         self.assertEqual(len(old_nodes), 1)
         self.assertEqual(len(new_nodes), 1)
-        self.assertEqual(old_nodes[0]["title"], "Older Step")
-        self.assertEqual(old_nodes[0]["state"], "done")
-        self.assertEqual(new_nodes[0]["title"], "Newer Step")
-        self.assertEqual(new_nodes[0]["state"], "dispatched")
+        assert_fields(self, old_nodes, 0, title="Older Step", state="done")
+        assert_fields(self, new_nodes, 0, title="Newer Step", state="dispatched")
 
     def test_cross_segment_child_requires_attempt_identity(self) -> None:
         with homes() as home:

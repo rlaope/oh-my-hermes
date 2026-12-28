@@ -1669,8 +1669,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             exported = export_runtime(paths, redacted=True)
             rendered = json.dumps({"shown": shown, "exported": exported})
 
-            self.assertEqual(shown["executor_progress"]["latest_event"], {})
-            self.assertEqual(shown["executor_progress"]["latest_report"], {})
+            assert_fields(self, shown, "executor_progress", latest_event={}, latest_report={})
             self.assertNotIn("secret raw executor output", rendered)
             self.assertNotIn("secret hidden executor reasoning", rendered)
             self.assertNotIn("unsafe progress summary", rendered)
@@ -1687,8 +1686,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             exported = export_runtime(paths, redacted=True, run_id=run["run_id"])
             rendered = json.dumps({"shown": shown, "exported": exported})
 
-            self.assertEqual(shown["executor_progress"]["state"], "diagnostic_error")
-            self.assertEqual(shown["executor_progress"]["binding"], {})
+            assert_fields(self, shown, "executor_progress", state="diagnostic_error", binding={})
             self.assertIn("binding_errors", shown["executor_progress"])
             self.assertIn("binding_errors", rendered)
             self.assertNotIn("{not json", rendered)

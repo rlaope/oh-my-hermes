@@ -637,8 +637,7 @@ class HookWiringTest(RouteRestoreTestCase):
 
         payload = on_session_end(session_id="mine", task_id="task-a", **self.homes())
 
-        self.assertEqual(payload["route_restore"]["status"], "restored")
-        self.assertEqual(payload["route_restore"]["trigger"], "turn_end")
+        assert_fields(self, payload, "route_restore", status="restored", trigger="turn_end")
         self.assertEqual(
             self.current(), {"model": "person-model", "reasoning_effort": "medium"}
         )
@@ -686,8 +685,7 @@ class HookWiringTest(RouteRestoreTestCase):
 
         payload = on_session_start(session_id="fresh", **self.homes())
 
-        self.assertEqual(payload["route_restore"]["status"], "cleared")
-        self.assertEqual(payload["route_restore"]["liveness"], "not_live_by_age")
+        assert_fields(self, payload, "route_restore", status="cleared", liveness="not_live_by_age")
         self.assertEqual(self.config.read_text(encoding="utf-8"), before)
 
     def test_session_start_on_a_clean_machine_reports_nothing_to_do(self) -> None:
@@ -1685,8 +1683,7 @@ class CompactionContinuationTest(RouteRestoreTestCase):
             hermes_home=str(self.hermes_home),
         )
 
-        self.assertEqual(payload["route_restore"]["status"], "writer_live")
-        self.assertEqual(payload["route_restore"]["writer_continuation"], "W2")
+        assert_fields(self, payload, "route_restore", status="writer_live", writer_continuation="W2")
         self.assertEqual(self.current()["model"], "routed-model")
 
 

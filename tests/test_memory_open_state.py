@@ -31,7 +31,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from _assertions import assert_fields
-from _test_temp_root import temporary_omh_paths, temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _local_package import load_local_package
 
 load_local_package()
@@ -161,8 +161,7 @@ class NonOpenVerdictIsUnchangedTests(unittest.TestCase):
         return memory_workflow._record_staleness(record, now=now)
 
     def test_every_pre_existing_fixture_keeps_its_exact_verdict(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             now = datetime.now(timezone.utc)
             constant = {"resolution": "", "open_days": 0}
 
@@ -259,8 +258,7 @@ class OpenVerdictTests(unittest.TestCase):
             self.assertEqual((verdict["resolution"], verdict["open_days"]), ("open", 3))
 
     def test_expiry_source_change_and_unreadable_source_outrank_open(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             now = datetime.now(timezone.utc)
 
             ttl = _open_record(paths, "open with a ttl", ttl_days=1, now=now)
@@ -707,8 +705,7 @@ class ProviderReminderTests(unittest.TestCase):
     """The provider asks; the person answers; the reminder writes no record."""
 
     def test_one_reminder_line_is_served_disclosed_and_recorded_once(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _open_record(paths, "cache question: redis or memcached", days_open=34)
             before = _record_path(paths, record["record_id"]).read_bytes()
             provider = _provider(root)
@@ -745,8 +742,7 @@ class ProviderReminderTests(unittest.TestCase):
         # not serve that pack -- and must not serve nothing either, which is
         # what blanking it did. It renders again under the arriving lens, and
         # the ask is recorded once, for the lens that actually saw it.
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _open_record(paths, "question rendered under one lens", days_open=34)
             provider = _provider(root)
             other_principal = {
@@ -771,8 +767,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(read_open_reminders(root / ".omh")[record["record_id"]]["asked_count"], 1)
 
     def test_a_durable_open_record_is_asked_about_once_its_deadline_passes(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _approved(paths, "which license should the SDK carry", record_type="decision", retention_class="durable", unresolved=True)
             deadline = datetime.fromisoformat(record["staleness"]["review_due_at"].replace("Z", "+00:00"))
             provider = _provider(root)
@@ -789,8 +784,7 @@ class ProviderReminderTests(unittest.TestCase):
     def test_only_records_the_pack_would_deliver_are_asked_about(self) -> None:
         # Two of the three answers refuse a superseded or archived record, so a
         # reminder about one is a question with no working answer.
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             superseded = _open_record(paths, "a superseded open question", days_open=90)
             _mutate_record(paths, superseded["record_id"], superseded_by="mem_0000000000000001")
             archived = _open_record(paths, "an archived open question", days_open=80)
@@ -822,8 +816,7 @@ class ProviderReminderTests(unittest.TestCase):
     def test_an_open_record_held_back_on_a_store_common_word_is_still_asked_about(self) -> None:
         # `common_terms_only` is a relevance cut like `no_query_overlap`, not an
         # eligibility one, so the open question it held back keeps its reminder.
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             question = _open_record(paths, "tally storage: sqlite or postgres", days_open=34)
             for summary in ("tally list view pages by fifty", "tally ships on fridays", "tally import needs a dry run", "standups start at nine thirty"):
                 _approved(paths, summary)
@@ -836,8 +829,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(set(read_open_reminders(root / ".omh")), {question["record_id"]})
 
     def test_a_queued_rerender_that_is_never_served_does_not_ask(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _open_record(paths, "queued but never served", days_open=34)
             provider = _provider(root)
             provider.queue_prefetch("anything")
@@ -847,8 +839,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertIsNone(provider.latest_prefetch_receipt())
 
     def test_the_ask_cadence_holds_and_the_rest_queue_by_age(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             older = _open_record(paths, "the older question", days_open=60)
             younger = _open_record(paths, "the younger question", days_open=20)
             provider = _provider(root)
@@ -880,8 +871,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(read_open_reminders(root / ".omh")[older["record_id"]]["asked_count"], 2)
 
     def test_still_open_resets_the_clock_without_touching_the_record(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _open_record(paths, "still open, thanks", days_open=34)
             before = _record_path(paths, record["record_id"]).read_bytes()
             answer = keep_memory_record_open(paths, record["record_id"])
@@ -894,8 +884,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(_record_path(paths, record["record_id"]).read_bytes(), before)
 
     def test_an_open_record_inside_its_deadline_or_on_a_shared_surface_is_not_asked_about(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _open_record(paths, "young question", days_open=3, past_deadline=False)
             pack = _provider(root).prefetch("question")
             self.assertNotIn("omh reminder:", pack, "the review deadline is the first ask")

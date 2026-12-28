@@ -407,16 +407,14 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
             self, plan=["broken", "broken", "fixed"], max_repair_attempts=3, on_spawn=interrupt_during_first_repair
         )
         first = _unit(harness.dispatch())
-        self.assertEqual(first["repair"]["state"], "pending")
-        self.assertEqual(first["repair"]["attempts_used"], 1)
+        assert_fields(self, first, "repair", state="pending", attempts_used=1)
 
         second = _unit(harness.dispatch())
 
         self.assertEqual(len(harness.prompts), 3)
         self.assertEqual(json.loads(harness.prompts[2].partition("\n[Repair attempt]\n")[2])["repair_attempt"], 2)
         self.assertEqual(second["unit_state"], "verified")
-        self.assertEqual(second["repair"]["attempts_used"], 2)
-        self.assertEqual(second["repair"]["stop_reason"], "checks_passed")
+        assert_fields(self, second, "repair", attempts_used=2, stop_reason="checks_passed")
         self.assertNotIn("resume", second)
         self.assertEqual(
             [event["repair_attempt"] for event in harness.events(REPAIR_ATTEMPT_STARTED_EVENT)], [1, 2]
@@ -439,8 +437,7 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
         fanout_dispatch._INTERRUPT_FLAG.clear()
         harness.runner = original  # type: ignore[method-assign]
 
-        self.assertEqual(first["repair"]["state"], "pending")
-        self.assertEqual(first["repair"]["attempts_used"], 1)
+        assert_fields(self, first, "repair", state="pending", attempts_used=1)
         # No verdict for the killed attempt: its started event keeps it counted.
         self.assertEqual([event["repair_attempt"] for event in harness.events(REPAIR_ATTEMPT_OBSERVED_EVENT)], [0])
 
@@ -467,8 +464,7 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
 
         self.assertEqual(len(harness.prompts), 1)
         self.assertEqual(first["status"], "executor_not_ready")
-        self.assertEqual(first["repair"]["state"], "pending")
-        self.assertEqual(first["repair"]["attempts_used"], 0)
+        assert_fields(self, first, "repair", state="pending", attempts_used=0)
 
         second = _unit(harness.dispatch())
 
@@ -812,8 +808,7 @@ class RepairTriggerNegativeTests(unittest.TestCase):
 
         self.assertEqual(repro["reproduction"]["status"], "failure_reproduced")
         self.assertEqual(repro["unit_state"], "verified")
-        self.assertEqual(repro["repair"]["attempts_used"], 0)
-        self.assertEqual(repro["repair"]["stop_reason"], "checks_passed")
+        assert_fields(self, repro, "repair", attempts_used=0, stop_reason="checks_passed")
         self.assertEqual(harness.events(REPAIR_ATTEMPT_STARTED_EVENT, "repro"), [])
         # One spawn for each unit, none of them a repair.
         self.assertEqual(len(harness.prompts), 2)

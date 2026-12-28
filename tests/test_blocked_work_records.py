@@ -563,8 +563,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             assert_fields(self, entry, outcome="blocked", reason_code="secret_shaped_value")
             self.assertTrue(entry["reason"])
             self.assertIn(entry["recovery_action"], RECOVERY_ACTIONS)
-            self.assertEqual(history["summary"]["explainable_blocked_count"], 1)
-            self.assertEqual(history["summary"]["unexplainable_blocked_count"], 0)
+            assert_fields(self, history, "summary", explainable_blocked_count=1, unexplainable_blocked_count=0)
 
     def test_a_record_with_no_run_is_still_in_the_history(self) -> None:
         # The case the family exists for: a preflight denial happens before a
@@ -625,9 +624,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
             self.assertEqual(len(stored), 2)
             history = decision_history(paths)
             # One decision, two records, and the head is the later occurrence.
-            self.assertEqual(history["summary"]["decision_count"], 1)
-            self.assertEqual(history["summary"]["record_count"], 2)
-            self.assertEqual(history["summary"]["superseded_count"], 1)
+            assert_fields(self, history, "summary", decision_count=1, record_count=2, superseded_count=1)
             self.assertEqual(history["entries"][0]["decided_at"], "2026-06-01T00:00:00Z")
 
     def test_the_repeat_chain_still_validates_as_one_line(self) -> None:

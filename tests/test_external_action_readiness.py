@@ -532,8 +532,7 @@ class ActionReadinessCliTests(unittest.TestCase):
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "runtime_action_readiness_view/v1")
-            self.assertEqual(payload["answer"]["state"], "not_observed")
-            self.assertEqual(payload["answer"]["evidence_tier"], "installed")
+            assert_fields(self, payload, "answer", state="not_observed", evidence_tier="installed")
             self.assertEqual(payload["evidence_sources"]["plugin_host_observation"], 1)
 
     def test_an_observed_host_tool_call_makes_the_answer_ready(self) -> None:
@@ -556,8 +555,7 @@ class ActionReadinessCliTests(unittest.TestCase):
 
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
-            self.assertEqual(payload["answer"]["state"], "ready")
-            self.assertEqual(payload["answer"]["evidence_tier"], "usable_observed")
+            assert_fields(self, payload, "answer", state="ready", evidence_tier="usable_observed")
             self.assertEqual(payload["evidence_sources"]["mcp_host_session"], 1)
 
     def test_a_corrupt_store_line_is_reported_and_does_not_erase_valid_records(self) -> None:

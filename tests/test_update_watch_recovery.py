@@ -318,8 +318,7 @@ class DefaultBranchChangedTests(unittest.TestCase):
             cache = read_update_check_cache(paths)
             metadata = _ledger_entries(cache, source="repo_metadata", event_key="default_branch_changed:main:trunk")
             self.assertEqual(len(metadata), 1)
-            self.assertEqual(metadata[0]["old_ref"], "main")
-            self.assertEqual(metadata[0]["new_ref"], "trunk")
+            assert_fields(self, metadata, 0, old_ref="main", new_ref="trunk")
             state = read_json_object(paths.runtime_state_path) or {}
             self.assertEqual(state.get("release_source_commit"), "a" * 40)
             self.assertFalse(cursor_advance_allowed(paths))
@@ -616,8 +615,7 @@ class DemoRewriteRecoveryTests(unittest.TestCase):
         payload = demo_rewrite_recovery()
         self.assertEqual(payload["schema_version"], UPDATE_WATCH_RECOVERY_DEMO_SCHEMA_VERSION)
         scenarios = {scenario["name"]: scenario for scenario in payload["scenarios"]}
-        self.assertEqual(scenarios["fast_forward"]["ancestry"], "fast_forward")
-        self.assertEqual(scenarios["fast_forward"]["outcome"], "behind")
+        assert_fields(self, scenarios, "fast_forward", ancestry="fast_forward", outcome="behind")
         rewritten = scenarios["cursor_unreachable"]
         assert_fields(self, rewritten, ancestry="cursor_unreachable", gap_status="open")
         self.assertEqual(rewritten["refs"]["old"], "a" * 40)
@@ -625,8 +623,7 @@ class DemoRewriteRecoveryTests(unittest.TestCase):
         self.assertTrue(rewritten["uncertain_interval"]["since"])
         self.assertTrue(rewritten["uncertain_interval"]["until"])
         # Dedupe: two probes of the same rewritten head, one ledger entry.
-        self.assertEqual(payload["dedupe"]["probes"], 2)
-        self.assertEqual(payload["dedupe"]["ledger_entries"], 1)
+        assert_fields(self, payload, "dedupe", probes=2, ledger_entries=1)
         # Incomplete coverage keeps the gap open and blocks advancement even
         # though the head is readable and the cursor converged.
         self.assertEqual(payload["coverage"]["incomplete"], "open")

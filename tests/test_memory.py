@@ -107,8 +107,7 @@ class MemoryContractTests(unittest.TestCase):
             self.assertIn("prepared context", recall["claim_boundary"])
 
             status = build_project_memory_status(paths)
-            self.assertEqual(status["counts"]["approved_records"], 1)
-            self.assertEqual(status["counts"]["pending_review"], 0)
+            assert_fields(self, status, "counts", approved_records=1, pending_review=0)
 
     def test_project_memory_safety_blocks_secrets_and_review_marks_short_lived_artifacts(self) -> None:
         with temporary_memory_paths() as paths:
@@ -132,8 +131,7 @@ class MemoryContractTests(unittest.TestCase):
             self.assertNotIn("password=secret", json.dumps(rejected))
 
             needs_review = capture_project_memory_candidate(paths, "PR #123 fixed this temporarily", record_type="lesson")
-            self.assertEqual(needs_review["candidate"]["safety"]["status"], "safe")
-            self.assertEqual(needs_review["candidate"]["safety"]["review_reasons"], [])
+            assert_fields(self, needs_review, "candidate", "safety", status="safe", review_reasons=[])
 
     def test_project_memory_bare_credentials_are_blocked_and_redacted_before_review(self) -> None:
         credentials = (
@@ -199,8 +197,7 @@ class MemoryContractTests(unittest.TestCase):
             self.assertNotIn(opaque_tag.lower(), json.dumps(review, sort_keys=True).lower())
 
             approved = approve_project_memory_candidate(paths, candidate["candidate_id"])
-            self.assertEqual(approved["record"]["summary"], "[redacted]")
-            self.assertEqual(approved["record"]["tags"], ["[redacted]"])
+            assert_fields(self, approved, "record", summary="[redacted]", tags=["[redacted]"])
             self.assertNotIn(opaque_summary, json.dumps(approved, sort_keys=True))
             self.assertNotIn(opaque_tag.lower(), json.dumps(approved, sort_keys=True).lower())
 
@@ -880,8 +877,7 @@ class MemoryContractTests(unittest.TestCase):
             self.assertEqual(reasons["mem_wrongname.json"], "unsafe_record_id")
             self.assertEqual(reasons["mem_badttl.json"], "malformed_expires_at")
             self.assertNotIn("mem_nottl.json", reasons)
-            self.assertEqual(report["counts"]["expired"], 1)
-            self.assertEqual(report["counts"]["expiring_soon"], 1)
+            assert_fields(self, report, "counts", expired=1, expiring_soon=1)
             self.assertEqual(report["redaction_policy"], "metadata_only")
             self.assertTrue(report["claim_boundary"])
             self.assertNotIn("summary", json.dumps(report["expired"] + report["expiring_soon"]))
@@ -2098,8 +2094,7 @@ class RetirementApplyTests(unittest.TestCase):
             probe_now = expires - timedelta(days=10)  # not expired; expiring only inside a 30-day window
             payload = apply_memory_retirement(paths, now=probe_now, window_days=30)
             self.assertEqual(payload["window_days"], 30)
-            self.assertEqual(payload["counts"]["expiring_soon"], 1)
-            self.assertEqual(payload["counts"]["expired"], 0)
+            assert_fields(self, payload, "counts", expiring_soon=1, expired=0)
             self.assertEqual(len(list((paths.memory_dir / "records").glob("*.json"))), 1)
             self.assertEqual(self._journal_lines(paths), [])
 
@@ -2216,8 +2211,7 @@ class UnreadableRecordVisibilityTests(unittest.TestCase):
 
             # Nothing that used to be admitted stopped being admitted: the
             # approved v1 record still counts and still fails closed on replay.
-            self.assertEqual(status["counts"]["approved_records"], 1)
-            self.assertEqual(status["counts"]["review_required_legacy"], 1)
+            assert_fields(self, status, "counts", approved_records=1, review_required_legacy=1)
 
     def test_unreadable_record_filename_is_redacted_when_it_has_a_credential_shape(self) -> None:
         credential = "gh" + "u_" + "a" * 36

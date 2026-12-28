@@ -13,6 +13,7 @@ from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
 load_local_package()
+from _domain_candidates import capture_payment_org, capture_sales_project, capture_user_sales, capture_user_support
 from omh.paths import OmhPaths, resolve_paths
 from omh.workflows.domain_intelligence import (
     approve_domain_candidate,
@@ -266,34 +267,16 @@ class DomainIntelligenceTests(unittest.TestCase):
     def test_invalid_current_profile_blocks_capture_and_approve_without_archiving(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            first = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-av1",
-                domain_id="sales",
-                mappings=[("pipeline", "pipeline")],
-            )["candidate"]
+            first = capture_sales_project(paths, "repo-av1", "pipeline")["candidate"]
             approve_domain_candidate(paths, str(first["candidate_id"]))
-            second = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-av1",
-                domain_id="sales",
-                mappings=[("forecast", "forecast")],
-            )["candidate"]
+            second = capture_sales_project(paths, "repo-av1", "forecast")["candidate"]
             profile_path = _json_files(root, "profiles")[0]
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             profile["payload_digest"] = "0" * 64
             write_json_fixture(profile_path, profile)
 
             with self.assertRaisesRegex(ValueError, "payload_digest_mismatch|matching_review_required"):
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref="repo-av1",
-                    domain_id="sales",
-                    mappings=[("renewal", "renewal")],
-                )
+                capture_sales_project(paths, "repo-av1", "renewal")
             with self.assertRaisesRegex(ValueError, "payload_digest_mismatch|matching_review_required"):
                 approve_domain_candidate(paths, str(second["candidate_id"]))
             self.assertEqual(_json_files(root, "history"), [])
@@ -304,22 +287,10 @@ class DomainIntelligenceTests(unittest.TestCase):
             with self.subTest(field=field), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                first = capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref=f"repo-review-{field}",
-                    domain_id="sales",
-                    mappings=[("pipeline", "pipeline")],
-                )["candidate"]
+                first = capture_sales_project(paths, f"repo-review-{field}", "pipeline")["candidate"]
                 approved = approve_domain_candidate(paths, str(first["candidate_id"]), approved_by="operator-1")
                 self.assertEqual(approved["review"]["reason_code"], "operator_request")
-                second = capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref=f"repo-review-{field}",
-                    domain_id="sales",
-                    mappings=[("forecast", "forecast")],
-                )["candidate"]
+                second = capture_sales_project(paths, f"repo-review-{field}", "forecast")["candidate"]
                 review_path = _json_files(root, "reviews")[0]
                 review = json.loads(review_path.read_text(encoding="utf-8"))
                 review[field] = value
@@ -327,13 +298,7 @@ class DomainIntelligenceTests(unittest.TestCase):
                 before = _store_snapshot(root)
 
                 with self.assertRaisesRegex(ValueError, "matching_review_required"):
-                    capture_domain_candidate(
-                        paths,
-                        scope_kind="project",
-                        scope_ref=f"repo-review-{field}",
-                        domain_id="sales",
-                        mappings=[("renewal", "renewal")],
-                    )
+                    capture_sales_project(paths, f"repo-review-{field}", "renewal")
                 self.assertEqual(_store_snapshot(root), before)
                 with self.assertRaisesRegex(ValueError, "matching_review_required"):
                     approve_domain_candidate(paths, str(second["candidate_id"]))
@@ -344,13 +309,7 @@ class DomainIntelligenceTests(unittest.TestCase):
     def test_boolean_candidate_base_revision_is_rejected(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="user-bool-revision",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+            candidate = capture_user_sales(paths, "user-bool-revision")["candidate"]
             candidate_path = _json_files(root, "candidates")[0]
             write_json_fixture(candidate_path, {**candidate, "base_profile_revision": True})
 
@@ -364,13 +323,7 @@ class DomainIntelligenceTests(unittest.TestCase):
     def test_none_profile_base_revision_is_bounded_reader_diagnostic(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="organization",
-                scope_ref="org-none-revision",
-                domain_id="payments",
-                mappings=[("capture", "capture")],
-            )["candidate"]
+            candidate = capture_payment_org(paths, "org-none-revision", "capture")["candidate"]
             approved = approve_domain_candidate(paths, str(candidate["candidate_id"]))
             profile_path = _json_files(root, "profiles")[0]
             write_json_fixture(profile_path, {**approved["profile"], "base_profile_revision": None})
@@ -386,13 +339,7 @@ class DomainIntelligenceTests(unittest.TestCase):
     def test_malformed_nested_metadata_reports_diagnostics_without_traceback(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="user-av2",
-                domain_id="support",
-                mappings=[("sla", "sla")],
-            )["candidate"]
+            candidate = capture_user_support(paths, "user-av2")["candidate"]
             candidate_path = _json_files(root, "candidates")[0]
             malformed = dict(candidate)
             malformed["confidence"] = {**candidate["confidence"], "observation_count": None}
@@ -574,13 +521,7 @@ class DomainIntelligenceTests(unittest.TestCase):
     def test_tampered_candidate_profile_identity_cannot_approve(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo",
-                domain_id="sales",
-                mappings=[("pipeline", "pipeline")],
-            )["candidate"]
+            candidate = capture_sales_project(paths, "repo", "pipeline")["candidate"]
             candidate_path = _json_files(root, "candidates")[0]
             tampered = dict(candidate)
             tampered["profile_id"] = stable_profile_id(candidate["scope"], "ads")

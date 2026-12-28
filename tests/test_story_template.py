@@ -31,6 +31,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -250,8 +251,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
             "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
         )
 
-        self.assertEqual(record["items"][5]["state"], "done")
-        self.assertEqual(record["items"][5]["blocked_reason"], "no UI in this change")
+        assert_fields(self, record, "items", 5, state="done", blocked_reason="no UI in this change")
 
     def test_a_skipped_phase_renders_its_reason(self):
         items = template_items(CODE_STORY_TEMPLATE)
@@ -299,8 +299,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
         )
 
         self.assertEqual(todo["status"], "all_done")
-        self.assertEqual(todo["counts"]["done"], 10)
-        self.assertEqual(todo["counts"]["skipped"], 1)
+        assert_fields(self, todo, "counts", done=10, skipped=1)
 
     def test_the_skip_is_reachable_through_advance(self):
         write_todo(
@@ -321,8 +320,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
             blocked_reason="no UI in this change",
         )
 
-        self.assertEqual(advanced["items"][5]["state"], "done")
-        self.assertEqual(advanced["items"][5]["blocked_reason"], "no UI in this change")
+        assert_fields(self, advanced, "items", 5, state="done", blocked_reason="no UI in this change")
 
 
 class SkippedPhasesStayVisibleTest(_TodoHomeTest):
@@ -369,9 +367,7 @@ class SkippedPhasesStayVisibleTest(_TodoHomeTest):
         # Only the closed item carrying a reason. A done item with no reason
         # is work that happened; an OPEN item with one is waiting, not
         # skipped, and the plan's stop criterion still reads it.
-        self.assertEqual(counts["skipped"], 1)
-        self.assertEqual(counts["done"], 2)
-        self.assertEqual(counts["active"], 1)
+        assert_fields(self, counts, skipped=1, done=2, active=1)
 
     def test_a_running_story_names_its_skips_while_the_rows_are_still_there(self):
         # The clause appears with the FIRST skip, not only at the end: the
@@ -550,8 +546,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
             )
 
         message = str(raised.exception)
-        self.assertIn("'spec-story'", message)
-        self.assertIn("action=set", message)
+        assert_contains(self, message, "'spec-story'", "action=set")
         self.assertNotIn("todo template must be one of", message)
 
     def test_an_advance_on_a_record_whose_template_is_not_even_a_name_refuses(self):
@@ -761,8 +756,7 @@ class OlderReadersTest(_TodoHomeTest):
     def test_an_absent_plan_projects_an_empty_stamp(self):
         todo = read_omh_hud(self.home, self.hermes)["todo"]
 
-        self.assertEqual(todo["status"], "absent")
-        self.assertEqual(todo["template"], "")
+        assert_fields(self, todo, status="absent", template="")
 
 
 class ToolSurfaceTest(_TodoHomeTest):

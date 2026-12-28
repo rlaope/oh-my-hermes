@@ -1344,8 +1344,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(prepared_status["workspace_isolation"]["status"], "prepared_not_observed")
             assert_fields(self, prepared_status, dispatch="not_observed", result="not_observed")
             self.assertTrue(prepared_actions["prepare_worktree"]["enabled"])
-            self.assertEqual(prepared_actions["prepare_worktree"]["label"], "Prepare worktree")
-            self.assertEqual(prepared_actions["prepare_worktree"]["style"], "primary")
+            assert_fields(self, prepared_actions, "prepare_worktree", label="Prepare worktree", style="primary")
             self.assertTrue(prepared_actions["open_executor_session"]["enabled"])
             self.assertEqual(prepared_actions["open_executor_session"]["label"], "Start Codex session")
             self.assertEqual(prepared_actions["open_executor_session"]["style"], "secondary")
@@ -1440,8 +1439,7 @@ class WrapperSessionTests(unittest.TestCase):
                 ),
             )
 
-            self.assertEqual(completed["status"]["coding_agent"], "completed(codex)")
-            self.assertEqual(completed["status"]["result"], "completed")
+            assert_fields(self, completed, "status", coding_agent="completed(codex)", result="completed")
             self.assertEqual(completed["status"]["codex_progress"]["event_count"], 2)
             self.assertIn("Codex is running tests.", completed["status"]["codex_progress"]["observable_activity"])
             self.assertEqual(completed["status"]["executor_progress"]["state"], "closed")
@@ -1679,8 +1677,7 @@ class WrapperSessionTests(unittest.TestCase):
 
             completed = record_executor_session_result(paths, session_id, result="completed", evidence_refs=["codex-summary"])
 
-            self.assertEqual(completed["status"]["coding_agent"], "completed(codex)")
-            self.assertEqual(completed["status"]["result"], "completed")
+            assert_fields(self, completed, "status", coding_agent="completed(codex)", result="completed")
             with self.assertRaisesRegex(ExecutorSessionError, "after executor result is recorded"):
                 open_executor_session(paths, session_id, observed=True, external_session_ref="codex-thread-2")
 
@@ -1882,8 +1879,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(opened["status"]["coding_agent"], "running(claude-code)")
             self.assertEqual(opened["status"]["executor_progress"]["binding_id"], f"wrapper_session:{session_id}:claude_code")
             self.assertEqual(opened["status"]["executor_progress"]["latest_event"]["event_type"], "executor_dispatched")
-            self.assertEqual(completed["status"]["coding_agent"], "completed(claude-code)")
-            self.assertEqual(completed["status"]["result"], "completed")
+            assert_fields(self, completed, "status", coding_agent="completed(claude-code)", result="completed")
             self.assertEqual(completed["status"]["executor_progress"]["state"], "closed")
             self.assertEqual(completed["status"]["executor_progress"]["latest_event"]["event_type"], "executor_completed")
             exported = export_runtime(paths, redacted=True)
@@ -2044,8 +2040,7 @@ class WrapperSessionTests(unittest.TestCase):
 
             status = build_wrapper_session_status(paths, session_id)
 
-            self.assertEqual(status["runtime_observation"]["applicable"], False)
-            self.assertEqual(status["runtime_observation"]["next_action"], "not_applicable")
+            assert_fields(self, status, "runtime_observation", applicable=False, next_action="not_applicable")
 
             write_runtime_observation(
                 paths.runtime_wrapper_sessions_dir / session_id,

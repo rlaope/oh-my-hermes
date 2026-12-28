@@ -61,8 +61,7 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(len(rows), 43)
         for row in report["comparison"]["models"]:
             self.assertEqual(rows[row["requested_model"]], row)
-        self.assertEqual(rows["acme/acme-1"]["disposition"], "unmeasured")
-        self.assertEqual(rows["acme/acme-1"]["evidence_state"], "unmeasured")
+        assert_fields(self, rows, "acme/acme-1", disposition="unmeasured", evidence_state="unmeasured")
         self.assertFalse(rows["acme/acme-1"]["recommendation_eligibility"])
 
     def test_deterministic_union_preserves_all_identities(self):
@@ -153,8 +152,7 @@ class PortfolioTests(unittest.TestCase):
             self.assertEqual(row["disposition"], "unmeasured")
             self.assertEqual(row["evidence_state"], "unmeasured")
             self.assertEqual(row["calibration_resolution"], {"composition": "generic", "high_effort": "generic"})
-            self.assertEqual(row["decision"]["scope"], "qualification_hold")
-            self.assertEqual(row["decision"]["dimension"], "calibration_evidence")
+            assert_fields(self, row, "decision", scope="qualification_hold", dimension="calibration_evidence")
             self.assertTrue(row["decision"]["reason"])
             self.assertTrue(row["decision"]["evidence_pointers"])
             self.assertFalse(row["recommendation_eligibility"])
@@ -346,8 +344,7 @@ class PortfolioTests(unittest.TestCase):
     def test_required_missing_is_reported_without_inventing_inventory_rows(self):
         report = build_model_portfolio_qualification({"models": []}, required_models=["acme/acme-1"])
         self.assertTrue(report["blocking"])
-        self.assertEqual(report["comparison"]["summary"]["total_models"], 0)
-        self.assertEqual(report["comparison"]["summary"]["required_gaps"], ["acme/acme-1"])
+        assert_fields(self, report, "comparison", "summary", total_models=0, required_gaps=["acme/acme-1"])
         report = build_model_portfolio_qualification({"models": ["acme/acme-1"]},
                                                     required_models=["acme/acme-1"],
                                                     intentional_exclusions={"acme/acme-1": "unsupported tools"})

@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
@@ -324,14 +325,11 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(len(executors), 1)
             self.assertEqual(executors[0]["kind"], "external_coding_executor")
             self.assertFalse(executors[0]["is_hermes_agent"])
-            self.assertEqual(executors[0]["name"], "Codex")
-            self.assertEqual(executors[0]["executor_profile"], "codex")
-            self.assertEqual(executors[0]["status"], "prepared")
+            assert_fields(self, executors, 0, name="Codex", executor_profile="codex", status="prepared")
             self.assertFalse(executors[0]["status_observed"])
             self.assertIsNone(executors[0]["pid"])
             self.assertFalse(executors[0]["pid_observed"])
-            self.assertEqual(executors[0]["source"]["icon_id"], "source.discord")
-            self.assertEqual(executors[0]["source"]["tooltip"], "Discord: C123")
+            assert_fields(self, executors, 0, "source", icon_id="source.discord", tooltip="Discord: C123")
             self.assertEqual(executors[0]["model"]["icon_id"], "model.unknown")
             self.assertTrue(executors[0]["handoff"]["dispatchable"])
             self.assertEqual(executors[0]["handoff"]["dispatch_policy"], "ask_before_dispatch")
@@ -503,15 +501,12 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
-            self.assertEqual(payload["process_overlay"]["status"], "applied")
-            self.assertEqual(payload["process_overlay"]["applied_count"], 2)
-            self.assertEqual(payload["hermes_agents"][0]["pid"], 4312)
-            self.assertEqual(payload["hermes_agents"][0]["status"], "running")
+            assert_fields(self, payload, "process_overlay", status="applied", applied_count=2)
+            assert_fields(self, payload, "hermes_agents", 0, pid=4312, status="running")
             self.assertTrue(payload["hermes_agents"][0]["pid_observed"])
             self.assertTrue(payload["hermes_agents"][0]["status_observed"])
             self.assertEqual(payload["hermes_agents"][0]["model"]["icon_id"], "model.openai")
-            self.assertEqual(payload["external_coding_executors"][0]["pid"], 9821)
-            self.assertEqual(payload["external_coding_executors"][0]["status"], "restarting")
+            assert_fields(self, payload, "external_coding_executors", 0, pid=9821, status="restarting")
             self.assertTrue(payload["external_coding_executors"][0]["pid_observed"])
             self.assertTrue(payload["external_coding_executors"][0]["status_observed"])
             self.assertEqual(payload["external_coding_executors"][0]["model"]["tooltip"], "gpt-5.5")
@@ -527,8 +522,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             expired = json.loads(stdout)
-            self.assertEqual(expired["process_overlay"]["status"], "expired")
-            self.assertEqual(expired["process_overlay"]["applied_count"], 0)
+            assert_fields(self, expired, "process_overlay", status="expired", applied_count=0)
             self.assertIsNone(expired["hermes_agents"][0]["pid"])
             self.assertEqual(expired["hermes_agents"][0]["status"], "configured")
             self.assertIsNone(expired["external_coding_executors"][0]["pid"])
@@ -552,9 +546,7 @@ class MenubarStatusTests(unittest.TestCase):
                 now="2026-06-18T00:00:30Z",
             )
 
-            self.assertEqual(payload["process_overlay"]["status"], "applied")
-            self.assertEqual(payload["process_overlay"]["applied_count"], 0)
-            self.assertEqual(payload["process_overlay"]["skipped_count"], 1)
+            assert_fields(self, payload, "process_overlay", status="applied", applied_count=0, skipped_count=1)
             self.assertEqual(payload["process_overlay"]["skipped"][0]["reason"], "restart_window_expired")
             self.assertIsNone(payload["hermes_agents"][0]["pid"])
             self.assertEqual(payload["hermes_agents"][0]["status"], "configured")
@@ -639,8 +631,7 @@ class MenubarStatusTests(unittest.TestCase):
                 now="2026-06-18T00:00:05Z",
             )
 
-            self.assertEqual(ambiguous["process_overlay"]["applied_count"], 0)
-            self.assertEqual(ambiguous["process_overlay"]["skipped_count"], 1)
+            assert_fields(self, ambiguous, "process_overlay", applied_count=0, skipped_count=1)
             self.assertEqual(ambiguous["process_overlay"]["skipped"][0]["reason"], "external_executor_run_id_required")
             self.assertTrue(all(row["pid"] is None for row in ambiguous["external_coding_executors"]))
             self.assertTrue(all(row["status"] == "prepared" for row in ambiguous["external_coding_executors"]))
@@ -697,13 +688,10 @@ class MenubarStatusTests(unittest.TestCase):
                     now="2026-06-18T00:00:05Z",
                 )
 
-            self.assertEqual(payload["process_overlay"]["status"], "applied")
-            self.assertEqual(payload["process_overlay"]["applied_count"], 1)
-            self.assertEqual(payload["hermes_agents"][0]["pid"], 22064)
-            self.assertEqual(payload["hermes_agents"][0]["status"], "running")
+            assert_fields(self, payload, "process_overlay", status="applied", applied_count=1)
+            assert_fields(self, payload, "hermes_agents", 0, pid=22064, status="running")
             self.assertTrue(payload["hermes_agents"][0]["pid_observed"])
-            self.assertEqual(payload["hermes_processes"]["agent_count"], 1)
-            self.assertEqual(payload["hermes_processes"]["process_count"], 2)
+            assert_fields(self, payload, "hermes_processes", agent_count=1, process_count=2)
             run.assert_called_once()
 
     def test_empty_hermes_home_degrades_and_plain_status_never_scans_processes(self) -> None:
@@ -738,8 +726,7 @@ class MenubarStatusTests(unittest.TestCase):
 
             payload = build_menubar_status_payload(paths)
 
-            self.assertEqual(payload["settings"]["hermes_targets"]["value"], "multi:2")
-            self.assertEqual(payload["settings"]["hermes_targets"]["label"], "Hermes targets: 2")
+            assert_fields(self, payload, "settings", "hermes_targets", value="multi:2", label="Hermes targets: 2")
             self.assertEqual(len(payload["hermes_agents"]), 2)
             slack_rows = [row for row in payload["hermes_agents"] if row["source"]["icon_id"] == "source.slack"]
             self.assertEqual(len(slack_rows), 1)

@@ -858,10 +858,8 @@ class WrapperContractTests(unittest.TestCase):
         # Those two fields are the only ones allowed to vary.
         self.assertEqual(limited["profile"], "generic")
         self.assertEqual(discord["profile"], "discord")
-        self.assertEqual(limited["chunking"]["max_recommended_chars"], 1600)
-        self.assertEqual(limited["chunking"]["hard_limit_chars"], 1800)
-        self.assertEqual(discord["chunking"]["max_recommended_chars"], 1700)
-        self.assertEqual(discord["chunking"]["hard_limit_chars"], 1900)
+        assert_fields(self, limited, "chunking", max_recommended_chars=1600, hard_limit_chars=1800)
+        assert_fields(self, discord, "chunking", max_recommended_chars=1700, hard_limit_chars=1900)
         self.assertEqual(
             {key: value for key, value in limited.items() if key not in ("profile", "chunking")},
             {key: value for key, value in discord.items() if key not in ("profile", "chunking")},
@@ -943,8 +941,7 @@ class WrapperContractTests(unittest.TestCase):
         )
         # Discord now gets its own real per-platform ceiling here, not the old
         # one-size-fits-all 1800 advisory number.
-        self.assertEqual(rendering["chunking"]["max_recommended_chars"], 1700)
-        self.assertEqual(rendering["chunking"]["hard_limit_chars"], 1900)
+        assert_fields(self, rendering, "chunking", max_recommended_chars=1700, hard_limit_chars=1900)
 
     def test_cached_interaction_copy_carries_chunked_body_texts_without_aliasing(self) -> None:
         # The cached interaction path hands each caller a copy built from a
@@ -1024,8 +1021,7 @@ class WrapperContractTests(unittest.TestCase):
         response = payload["chat_response"]
         actions = {action["id"]: action for action in response["actions"]}
         self.assertEqual(response["kind"], "visual_qa")
-        self.assertEqual(response["state"]["selected_workflow"], "visual-qa")
-        self.assertEqual(response["state"]["next_action"], "prepare_visual_qa")
+        assert_fields(self, response, "state", selected_workflow="visual-qa", next_action="prepare_visual_qa")
         self.assertIn("prepare_visual_qa", actions)
         assert_excludes(self, actions, "prepare_design_quality_gate", "prepare_material_package")
 
@@ -1314,8 +1310,7 @@ class WrapperContractTests(unittest.TestCase):
             )
 
         self.assertEqual(payload["next_action"], "send_to_executor")
-        self.assertEqual(payload["executor_resolution"]["source"], "setup_profile")
-        self.assertEqual(payload["executor_resolution"]["default_executor"], "codex")
+        assert_fields(self, payload, "executor_resolution", source="setup_profile", default_executor="codex")
         self.assertEqual(payload["delegation"]["selected_executor_profile"], "codex")
         self.assertIn("executor_handoff", payload["delegation"])
         self.assertEqual(payload["chat_response"]["state"]["executor_target"], "codex")
@@ -1638,8 +1633,7 @@ class WrapperContractTests(unittest.TestCase):
         # POSITIVE: the split option routes to the prepare-only agent-board
         # surface — a routing choice, never dispatch.
         self.assertIn("prepare_agent_board_card", actions)
-        self.assertEqual(actions["prepare_agent_board_card"]["label"], "Split across agents")
-        self.assertEqual(actions["prepare_agent_board_card"]["style"], "secondary")
+        assert_fields(self, actions, "prepare_agent_board_card", label="Split across agents", style="secondary")
         self.assertFalse(response["state"]["dispatchable"])
 
         # Executor-neutral body: Hermes named first, no owner presented as a
@@ -1697,8 +1691,7 @@ class WrapperContractTests(unittest.TestCase):
 
         assert_fields(self, playbook, schema_version="agentic_playbook/v1", status="prepared_not_observed")
         self.assertEqual([step["id"] for step in playbook["steps"]], ["interviewer", "pre_build_reviewer", "builder", "post_build_reviewer"])
-        self.assertEqual(playbook["builder"]["owner"], "codex")
-        self.assertEqual(playbook["builder"]["owner_kind"], "selected_executor_runtime")
+        assert_fields(self, playbook, "builder", owner="codex", owner_kind="selected_executor_runtime")
         self.assertEqual(response_playbook["schema_version"], "agentic_playbook/v1")
         self.assertEqual(delegation_playbook["schema_version"], "agentic_playbook/v1")
         self.assertIn("Interviewer", response["body"])
@@ -2137,8 +2130,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(explanation["selected_workflow"], "ulw-research")
         self.assertEqual(explanation["selected_harness"], "research")
         self.assertEqual(explanation["workflow_context_id"], "research_and_ops")
-        self.assertEqual(explanation["workflow_context_card"]["id"], "research_and_ops")
-        self.assertEqual(explanation["workflow_context_card"]["label"], "Research and ops")
+        assert_fields(self, explanation, "workflow_context_card", id="research_and_ops", label="Research and ops")
         self.assertIn("research", explanation["workflow_context_card"]["representative_workflows"])
         self.assertIn("Payment failures keep coming up", explanation["workflow_context_card"]["user_examples"])
         self.assertIn("source/synthesis split", explanation["workflow_context_card"]["first_response_shape"])
@@ -4535,8 +4527,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("verification evidence", text)
         assert_excludes(self, text, "this has been merged", "done")
         self.assertEqual(response["status_card"]["schema_version"], "status_card/v1")
-        self.assertEqual(response["status_card"]["steps"][2]["id"], "verification")
-        self.assertEqual(response["status_card"]["steps"][2]["state"], "pending")
+        assert_fields(self, response, "status_card", "steps", 2, id="verification", state="pending")
 
     def test_status_copy_names_dispatched_coding_agent(self) -> None:
         response = build_chat_response_from_status(
@@ -4920,8 +4911,7 @@ class WorkArtifactCopyActionTests(unittest.TestCase):
         selection = build_work_artifact_copy_action(status, artifact_id="handoff_prompt")
 
         # Then it reports unavailable instead of synthesizing a prompt.
-        self.assertEqual(selection["artifact"]["availability"], "unavailable")
-        self.assertEqual(selection["artifact"]["text"], "")
+        assert_fields(self, selection, "artifact", availability="unavailable", text="")
 
 
 if __name__ == "__main__":

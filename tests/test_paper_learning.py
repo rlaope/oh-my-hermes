@@ -200,24 +200,19 @@ class PaperLearningStoreTests(unittest.TestCase):
         self.assertEqual(updated["card"]["coverage_ledger"][0], {"paper_section": "Abstract", "status": "prepared", "explanation_status": "explained"})
         # An explanation claim is not a source-observation claim: the card
         # was planned as metadata_only and covering a section leaves it there.
-        self.assertEqual(updated["card"]["source_state"]["state"], "metadata_only")
-        self.assertEqual(updated["card"]["source_state"]["observed_sections"], [])
-        self.assertEqual(updated["reading"]["status"], "in_progress")
-        self.assertEqual(updated["reading"]["next"], "Method")
-        self.assertEqual(updated["reading"]["last_note"], "two words")
+        assert_fields(self, updated, "card", "source_state", state="metadata_only", observed_sections=[])
+        assert_fields(self, updated, "reading", status="in_progress", next="Method", last_note="two words")
         assert_fields(self, entry, covered=["Abstract"], part_index=1, recorded_at="2026-09-13T11:00:00Z")
 
         second, _ = apply_paper_progress(updated, covered=["Method"], next_section="results")
-        self.assertEqual(second["reading"]["next"], "Results")
-        self.assertEqual(second["reading"]["last_note"], "two words")
+        assert_fields(self, second, "reading", next="Results", last_note="two words")
 
         with self.assertRaisesRegex(ValueError, "need --evidence-ref"):
             apply_paper_progress(second, covered=["Results"], source_state="full_text_observed")
         with self.assertRaisesRegex(ValueError, "need --evidence-ref"):
             apply_paper_progress(second, observed=["Results"])
         final, entry = apply_paper_progress(second, covered=["Results"], observed=["Results"], source_state="full_text_observed", evidence_ref="host-extract-9")
-        self.assertEqual(final["reading"]["status"], "complete")
-        self.assertEqual(final["reading"]["next"], "")
+        assert_fields(self, final, "reading", status="complete", next="")
         self.assertEqual(final["card"]["source_state"]["state"], "full_text_observed")
         self.assertEqual(final["card"]["source_state"]["observed_sections"], ["Results"])
         self.assertEqual(final["card"]["source_state"]["evidence_ref"], "host-extract-9")
@@ -239,8 +234,7 @@ class PaperLearningStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "records as missing"):
             apply_paper_progress(gone, covered=["Method"])
         back, _ = apply_paper_progress(gone, covered=["Method"], observed=["Method"], evidence_ref="host-extract-10")
-        self.assertEqual(back["reading"]["missing"], [])
-        self.assertEqual(back["reading"]["covered"], ["Method"])
+        assert_fields(self, back, "reading", missing=[], covered=["Method"])
         with self.assertRaises(PaperLearningStoreError) as broken:
             apply_paper_progress({"paper_id": "x"}, covered=["Abstract"])
         self.assertEqual(broken.exception.reason_code, "record_corrupt")

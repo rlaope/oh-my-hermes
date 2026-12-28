@@ -152,8 +152,7 @@ class CoverageMatrixTests(unittest.TestCase):
         for requested, row in rows.items():
             with self.subTest(model=requested):
                 self.assertEqual(row["contract_model_id"], "jev-1.13.0")
-                self.assertEqual(row["dimensions"]["effort"]["status"], "missing")
-                self.assertEqual(row["dimensions"]["effort"]["reasoning_efforts"], [])
+                assert_fields(self, row, "dimensions", "effort", status="missing", reasoning_efforts=[])
                 self.assertEqual(row["dimensions"]["category_projection"]["status"], "missing")
                 self.assertEqual(row["dimensions"]["provider_eligibility"]["status"], "missing")
                 # What IS covered, so the row is not read as an unfinished
@@ -232,8 +231,7 @@ class CoverageMatrixTests(unittest.TestCase):
                 # and both dimensions are read from the shipped chains, so the
                 # retired id and its declared aliases report them missing; it
                 # keeps its contract, price, and docs.
-                self.assertEqual(row["dimensions"]["provider_eligibility"]["families"], [])
-                self.assertEqual(row["dimensions"]["provider_eligibility"]["status"], "missing")
+                assert_fields(self, row, "dimensions", "provider_eligibility", families=[], status="missing")
                 self.assertEqual(row["dimensions"]["category_projection"]["categories"], [])
                 self.assertEqual(row["dimensions"]["price"]["status"], "documented_list")
                 self.assertEqual(row["dimensions"]["docs"]["status"], "covered")
@@ -586,10 +584,8 @@ class CoverageCliTests(unittest.TestCase):
         assert_fields(self, astra62, status="exact", contract_model_id="gpt-6.2-astra")
         self.assertEqual(astra62["dimensions"]["calibration"]["high_effort"], "model_specific")
         self.assertEqual(astra62["dimensions"]["calibration"]["composition"], "model_specific")
-        self.assertEqual(astra62["dimensions"]["provider_eligibility"]["families"], [])
-        self.assertEqual(astra62["dimensions"]["provider_eligibility"]["status"], "missing")
-        self.assertEqual(astra62["dimensions"]["category_projection"]["categories"], [])
-        self.assertEqual(astra62["dimensions"]["category_projection"]["status"], "missing")
+        assert_fields(self, astra62, "dimensions", "provider_eligibility", families=[], status="missing")
+        assert_fields(self, astra62, "dimensions", "category_projection", categories=[], status="missing")
         self.assertEqual(astra62["dimensions"]["price"]["status"], "documented_list")
         self.assertEqual(astra62["dimensions"]["docs"]["status"], "covered")
 

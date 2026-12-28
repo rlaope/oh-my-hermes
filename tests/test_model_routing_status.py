@@ -133,8 +133,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
             )
             status = build_model_routing_status(paths, discovery_home=root / "empty-home")
         self.assertEqual(status["hermes"]["status"], "configured")
-        self.assertEqual(status["hermes"]["aliases"]["main"], "kimi-coding/kimi-k3.1-pro")
-        self.assertEqual(status["hermes"]["aliases"]["cheap"], "zai/glm-5.2")
+        assert_fields(self, status, "hermes", "aliases", main="kimi-coding/kimi-k3.1-pro", cheap="zai/glm-5.2")
 
     def test_top_level_model_aliases_form_is_accepted(self) -> None:
         with temporary_root() as root:
@@ -144,8 +143,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
                 "model_aliases:\n  a:\n    model: x/y\n  b: z/w\n",
             )
             status = build_model_routing_status(paths, discovery_home=root / "empty-home")
-        self.assertEqual(status["hermes"]["status"], "configured")
-        self.assertEqual(status["hermes"]["aliases"], {"a": "x/y", "b": "z/w"})
+        assert_fields(self, status, "hermes", status="configured", aliases={"a": "x/y", "b": "z/w"})
 
     def test_malformed_nested_aliases_are_reported_corrupt(self) -> None:
         cases = [

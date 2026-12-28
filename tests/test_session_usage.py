@@ -297,8 +297,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual([row["source"] for row in by_epoch["rows"]], ["desktop", "tui"])
         self.assertEqual(by_epoch["session_count"], 2)
         self.assertEqual(by_iso["rows"], by_epoch["rows"])
-        self.assertEqual(by_iso["source"]["since_epoch"], 3.0)
-        self.assertEqual(by_iso["source"]["since"], "1970-01-01T00:00:03Z")
+        assert_fields(self, by_iso, "source", since_epoch=3.0, since="1970-01-01T00:00:03Z")
         self.assertEqual([row["source"] for row in at_boundary["rows"]], ["desktop", "tui"])
         self.assertEqual([row["source"] for row in past_desktop["rows"]], ["tui"])
 
@@ -428,8 +427,7 @@ class SessionUsageCliTests(unittest.TestCase):
         payload = json.loads(stdout)
         assert_fields(self, payload, rows=[], session_count=0)
         self.assertTrue(payload["observed"])
-        self.assertEqual(payload["source"]["since"], "1970-01-01T00:00:03Z")
-        self.assertEqual(payload["source"]["source_filter"], "slack")
+        assert_fields(self, payload, "source", since="1970-01-01T00:00:03Z", source_filter="slack")
         self.assertEqual(none_status, 0, none_stderr)
         self.assertEqual(json.loads(none_stdout)["rows"], [UNTAGGED_ROW])
 

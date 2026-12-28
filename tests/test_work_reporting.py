@@ -129,8 +129,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         )
 
         self.assertNotIn("markdown", summary)
-        self.assertEqual(summary["exports"]["markdown"]["default"], False)
-        self.assertEqual(summary["exports"]["markdown"]["intended_surface"], "wiki_or_markdown")
+        assert_fields(self, summary, "exports", "markdown", default=False, intended_surface="wiki_or_markdown")
 
         export = build_markdown_export(summary)
         markdown = export["markdown"]
@@ -586,8 +585,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
         self.assertEqual(events["worker_result"]["summary"], "worker reported completion metadata")
         self.assertEqual(events["worker_result"]["evidence_refs"], ["runtime/runtime_observations.jsonl#worker_result"])
         self.assertEqual(events["verification"]["evidence_refs"], ["pytest tests/test_work_reporting.py -v"])
-        self.assertEqual(events["ci"]["status"], "not_observed")
-        self.assertEqual(events["ci"]["evidence_refs"], [])
+        assert_fields(self, events, "ci", status="not_observed", evidence_refs=[])
         self.assertIn("ci", summary["observations"]["not_observed_events"])
         self.assertIn("runtime/runtime_observations.jsonl#worker_result", rendered)
         self.assertIn("pytest tests/test_work_reporting.py -v", rendered)

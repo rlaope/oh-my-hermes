@@ -290,8 +290,7 @@ class UnknownRenderingTests(unittest.TestCase):
         with temporary_project(_paths) as paths:
             with patch.object(status_board, "read_inflight_markers", return_value=[_marker(started_at="soon")]):
                 payload = build_status_board(paths, now=_NOW)
-        self.assertEqual(payload["units"][0]["elapsed_seconds"], "unknown")
-        self.assertEqual(payload["units"][0]["elapsed_text"], "unknown")
+        assert_fields(self, payload, "units", 0, elapsed_seconds="unknown", elapsed_text="unknown")
 
 
 class FormattingTests(unittest.TestCase):
@@ -507,8 +506,7 @@ class UnmappedStatusIsVisibleTests(unittest.TestCase):
 
     def test_the_payload_still_carries_the_field_on_its_own(self) -> None:
         rows = {str(unit["unit_id"]): unit for unit in self._payload("quiesced")["units"]}
-        self.assertEqual(rows["odd"]["unmapped_source_status"], "quiesced")
-        self.assertEqual(rows["odd"]["status"], "prepared_not_observed")
+        assert_fields(self, rows, "odd", unmapped_source_status="quiesced", status="prepared_not_observed")
         self.assertNotIn("unmapped_source_status", rows["known"])
 
 

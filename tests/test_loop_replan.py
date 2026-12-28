@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -57,8 +58,7 @@ class LoopReplanTests(unittest.TestCase):
         self.assertIn("goal ledger", ladder["detail"])
         self.assertIn("recorded failures", ladder["detail"])
         self.assertIn("continue", ladder["detail"])
-        self.assertEqual(runtime["replans"], 1)
-        self.assertEqual(runtime["no_progress_ticks"], 0)
+        assert_fields(self, runtime, replans=1, no_progress_ticks=0)
         # The ladder and marker retain the evidence that stopped this tick.
         self.assertEqual(ladder["no_progress_ticks"], 2)
         self.assertEqual(runtime["stuck_marker"]["no_progress_ticks"], 2)
@@ -78,8 +78,7 @@ class LoopReplanTests(unittest.TestCase):
             stopped_again = tick_loop_runtime(paths, loop_id)
 
         self.assertFalse(resumed["runtime"]["stop_ladder"]["stop"])
-        self.assertEqual(resumed["runtime"]["no_progress_ticks"], 1)
-        self.assertEqual(resumed["runtime"]["replans"], 1)
+        assert_fields(self, resumed, "runtime", no_progress_ticks=1, replans=1)
         self.assertEqual(len(resumed["runtime"]["queue"]), len(replanned["runtime"]["queue"]) + 1)
         self.assertNotIn("stuck_marker", resumed["runtime"])
         for result in (stopped, stopped_again):
@@ -102,12 +101,10 @@ class LoopReplanTests(unittest.TestCase):
             tick_loop_runtime(paths, loop_id)
             stalled = tick_loop_runtime(paths, loop_id)
 
-        self.assertEqual(progressed["runtime"]["replans"], 0)
-        self.assertEqual(progressed["runtime"]["no_progress_ticks"], 0)
+        assert_fields(self, progressed, "runtime", replans=0, no_progress_ticks=0)
         self.assertFalse(progressed["runtime"]["stop_ladder"]["stop"])
         self.assertEqual(stalled["next_action"], "replan_stuck_loop_once")
-        self.assertEqual(stalled["runtime"]["replans"], 1)
-        self.assertEqual(stalled["runtime"]["no_progress_ticks"], 0)
+        assert_fields(self, stalled, "runtime", replans=1, no_progress_ticks=0)
 
     def test_strict_posture_replans_once_then_blocks_on_the_next_stalled_tick(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -117,15 +114,12 @@ class LoopReplanTests(unittest.TestCase):
                 second = tick_loop_runtime(paths, cycle["loop_id"])
 
         self.assertEqual(first["next_action"], "replan_stuck_loop_once")
-        self.assertEqual(first["runtime"]["no_progress_ticks"], 0)
-        self.assertEqual(first["runtime"]["replans"], 1)
+        assert_fields(self, first, "runtime", no_progress_ticks=0, replans=1)
         self.assertEqual(first["runtime"]["stop_ladder"]["no_progress_cap"], 1)
         self.assertEqual(second["next_action"], "record_goal_blocker_for_stuck_loop")
-        self.assertEqual(second["runtime"]["replans"], 1)
-        self.assertEqual(second["runtime"]["no_progress_ticks"], 1)
+        assert_fields(self, second, "runtime", replans=1, no_progress_ticks=1)
         self.assertEqual(first["runtime"]["queue"], [])
-        self.assertEqual(second["runtime"]["queue"], [])
-        self.assertEqual(second["runtime"]["heartbeat_count"], 0)
+        assert_fields(self, second, "runtime", queue=[], heartbeat_count=0)
 
     def test_legacy_cycle_without_replans_reads_as_zero_and_can_replan(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -212,9 +212,7 @@ class ObserveAchievementsTests(HermesAchievementsTestCase):
 
         payload = observe_achievements(self.paths)
 
-        self.assertEqual(payload["summary"]["total_count"], 2)
-        self.assertEqual(payload["summary"]["unlocked_count"], 2)
-        self.assertEqual(payload["summary"]["top_tier"], "diamond")
+        assert_fields(self, payload, "summary", total_count=2, unlocked_count=2, top_tier="diamond")
         badge = find_badge(payload["badges"], "toolchain-maxxer")
         assert_fields(self, badge, name="Toolchain Maxxer", state="unlocked")
 
@@ -655,8 +653,7 @@ class AchievementsHudTests(HermesAchievementsTestCase):
 
         payload = assert_cli_json(self, run_cli([*self._base_args(), "hud", "--preset", "full", "--json"]))
         self.assertTrue(payload["achievements"]["observed"])
-        self.assertEqual(payload["achievements"]["unlocked_count"], 2)
-        self.assertEqual(payload["achievements"]["total_count"], 3)
+        assert_fields(self, payload, "achievements", unlocked_count=2, total_count=3)
         self.assertIn("ach:2/3", payload["display"]["segments"])
 
     def test_full_preset_hud_reads_plugin_data_layout(self) -> None:

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import os
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -22,8 +21,7 @@ from omh.wrapper_sessions import (
 
 class TeamReadinessTests(unittest.TestCase):
     def test_not_observed_runtime_record_does_not_count_as_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             session_id = _runtime_session(paths, source_event_id="not-observed")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
 
@@ -48,8 +46,7 @@ class TeamReadinessTests(unittest.TestCase):
             self.assertEqual(observed["worker_event_count"], 0)
 
     def test_latest_worker_event_uses_updated_at_not_scan_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             new_session_id = _runtime_session(paths, source_event_id="new")
             old_session_id = _runtime_session(paths, source_event_id="old")
 
@@ -88,8 +85,7 @@ class TeamReadinessTests(unittest.TestCase):
             self.assertEqual(observed["latest_worker_events"]["worker_dispatch"]["summary"], "newer worker dispatch")
 
     def test_newer_not_observed_event_overrides_older_observed_event(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             old_session_id = _runtime_session(paths, source_event_id="old-observed")
             new_session_id = _runtime_session(paths, source_event_id="new-not-observed")
 
@@ -126,8 +122,7 @@ class TeamReadinessTests(unittest.TestCase):
             self.assertEqual(observed["next_action"], "record_runtime_observation:runtime_start")
 
     def test_default_scan_keeps_recent_observation_on_older_target(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             old_session_id = _runtime_session(paths, source_event_id="old-target")
             old_session_dir = paths.runtime_wrapper_sessions_dir / old_session_id
             old_session_json = old_session_dir / "session.json"
@@ -167,8 +162,7 @@ class TeamReadinessTests(unittest.TestCase):
             self.assertEqual(observed["worker_event_count"], 1)
 
     def test_malformed_target_metadata_is_reported_without_crashing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             malformed_dir = paths.runtime_wrapper_sessions_dir / "malformed"
             malformed_dir.mkdir(parents=True)
             malformed_json = malformed_dir / "session.json"

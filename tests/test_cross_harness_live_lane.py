@@ -494,9 +494,7 @@ class BaselineComparisonTests(unittest.TestCase):
         with _BaselineFile(_probe()["receipt"]) as path:
             comparison = _probe(baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         self.assertEqual(comparison["schema_version"], "cross_harness_live_baseline_comparison/v1")
-        self.assertEqual(comparison["summary"]["label"], "STABLE")
-        self.assertEqual(comparison["summary"]["stable_count"], 15)
-        self.assertEqual(comparison["summary"]["regressed_count"], 0)
+        assert_fields(self, comparison, "summary", label="STABLE", stable_count=15, regressed_count=0)
 
     def test_a_recovered_unit_is_improved(self) -> None:
         failing = _fake_command_observation(
@@ -506,9 +504,7 @@ class BaselineComparisonTests(unittest.TestCase):
             comparison = _probe(baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         unit = next(item for item in comparison["units"] if item["fixture_id"] == "evidence-command-binding")
         assert_fields(self, unit, baseline_verdict="FAIL", current_verdict="PASS", label="IMPROVED")
-        self.assertEqual(comparison["summary"]["label"], "IMPROVED")
-        self.assertEqual(comparison["summary"]["baseline_pass_rate"], 0.0)
-        self.assertEqual(comparison["summary"]["current_pass_rate"], 1.0)
+        assert_fields(self, comparison, "summary", label="IMPROVED", baseline_pass_rate=0.0, current_pass_rate=1.0)
 
     def test_a_broken_unit_is_regressed(self) -> None:
         failing = _fake_command_observation(
@@ -518,8 +514,7 @@ class BaselineComparisonTests(unittest.TestCase):
             comparison = _probe(observation=failing, baseline_path=path)["receipt"]["baseline_comparison"]  # type: ignore[index]
         unit = next(item for item in comparison["units"] if item["fixture_id"] == "evidence-command-binding")
         self.assertEqual(unit["label"], "REGRESSED")
-        self.assertEqual(comparison["summary"]["label"], "REGRESSED")
-        self.assertEqual(comparison["summary"]["regressed_count"], 1)
+        assert_fields(self, comparison, "summary", label="REGRESSED", regressed_count=1)
 
     def test_an_ungraded_side_is_not_comparable_rather_than_a_direction(self) -> None:
         with _BaselineFile(_probe()["receipt"]) as path:

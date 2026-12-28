@@ -20,6 +20,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_project_from_name
 from _cli_harness import run_cli
 from omh.paths import OmhPaths
 from omh.quality.memory_evidence import (
@@ -309,8 +310,7 @@ class MemoryEvidenceCountTests(unittest.TestCase):
         self.assertFalse(files["USER.md"]["exists"])
 
     def test_the_window_boundary_includes_its_start_and_drops_older_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             wide = build_memory_evidence(paths, days=10, now=NOW)
             narrow = build_memory_evidence(paths, days=7, now=NOW)
             exact = build_memory_evidence(paths, days=9, now=NOW)  # since == OUT_OF_WINDOW exactly
@@ -381,8 +381,7 @@ class MemoryEvidenceJournalTests(unittest.TestCase):
                 self.assertEqual(_memory_evidence_exit_code(payload), 3)
 
     def test_an_unparsed_record_file_marks_the_store_partial(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             (paths.omh_home / "memory" / "records" / "broken.json").write_text("{not json", encoding="utf-8")
             payload = build_memory_evidence(paths, now=NOW)
 
@@ -435,8 +434,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs POSIX permissions")
     def test_an_unreadable_journal_marks_the_store_partial(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             journal = paths.omh_home / "memory" / "write_journal.jsonl"
             journal.chmod(0)
             try:
@@ -476,8 +474,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
                 self.assertEqual(_memory_evidence_exit_code(payload), 3)
 
     def test_an_unreadable_prefetch_receipt_marks_the_store_partial(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             prefetch_receipt_path(paths.omh_home).write_text("{not a receipt", encoding="utf-8")
             payload = build_memory_evidence(paths, now=NOW)
             text = format_memory_evidence_summary(payload)
@@ -497,8 +494,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
                 build_memory_evidence(paths, since="last tuesday", now=NOW)
 
     def test_since_sets_the_window_like_session_usage(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             by_iso = build_memory_evidence(paths, since=_iso(OUT_OF_WINDOW), now=NOW)
             by_epoch = build_memory_evidence(paths, since=str(NOW - 7 * DAY), now=NOW)
 
@@ -510,8 +506,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
 
 class MemoryEvidenceCliTests(unittest.TestCase):
     def test_cli_prints_json_and_text_and_exits_on_what_it_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "quality-evidence", "memory"]
             json_status, json_stdout, _ = run_cli([*base, "--json"], output_json=False)
             text_status, text_stdout, _ = run_cli(base, output_json=False)

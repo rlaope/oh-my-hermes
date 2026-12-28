@@ -83,6 +83,20 @@ def temporary_project(build: Callable[[Path], _Project]) -> Iterator[_Project]:
 
 
 @contextmanager
+def temporary_project_from_name(build: Callable[[str], _Project]) -> Iterator[_Project]:
+    """Keep the original directory string for builders that take a name instead of a Path."""
+    with TemporaryDirectory() as name:
+        yield build(name)
+
+
+@contextmanager
+def temporary_omh_workspace(resolve: Callable[[Path, Path], _Project]) -> Iterator[tuple[Path, _Project]]:
+    """Expose the scratch root alongside its resolved OMH and Hermes homes."""
+    with temporary_root() as root:
+        yield root, resolve(root / ".omh", root / ".hermes")
+
+
+@contextmanager
 def temporary_omh_paths(resolve: Callable[[Path, Path], _Project]) -> Iterator[_Project]:
     """Use the caller's resolver for isolated sibling OMH and Hermes homes."""
     with temporary_root() as root:

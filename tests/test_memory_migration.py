@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_project_from_name
 from _local_package import load_local_package
 
 load_local_package()
@@ -99,8 +100,7 @@ def _review_artifact(paths: OmhPaths, artifact: dict, *, review_id: str, identif
 
 class MemoryMigrationTests(unittest.TestCase):
     def test_invalid_utf8_journal_is_reported_without_mutation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             paths.memory_dir.mkdir(parents=True, exist_ok=True)
             journal = paths.memory_dir / "write_journal.jsonl"
             journal.write_bytes(b"private\xff\n")
@@ -110,8 +110,7 @@ class MemoryMigrationTests(unittest.TestCase):
             self.assertEqual(journal.read_bytes(), b"private\xff\n")
 
     def test_inventory_covers_surfaces_without_content_or_mutation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             before = sorted(path.relative_to(paths.memory_dir) for path in paths.memory_dir.rglob("*"))
             inventory = build_memory_migration_inventory(paths)
@@ -124,8 +123,7 @@ class MemoryMigrationTests(unittest.TestCase):
             self.assertFalse({"summary", "value", "content", "absolute_path", "payload_digest", "hash"} & _keys(inventory))
 
     def test_explicit_ledger_uses_real_operation_runner_and_is_bounded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             _clear_operations(paths)
             inventory = build_memory_migration_inventory(paths)
@@ -140,8 +138,7 @@ class MemoryMigrationTests(unittest.TestCase):
             self.assertLessEqual(len(stored["artifacts"]), 100)
 
     def test_reactivation_needs_apply_and_matching_immutable_review(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             _clear_operations(paths)
             self.assertEqual(
@@ -165,8 +162,7 @@ class MemoryMigrationTests(unittest.TestCase):
             self.assertFalse({"summary", "value", "payload_digest", "hash"} & _keys(result))
 
     def test_interrupted_reactivation_resumes_once_without_duplicate_artifact(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             _clear_operations(paths)
             review_id = _review(paths, "retry")
@@ -194,8 +190,7 @@ class MemoryMigrationTests(unittest.TestCase):
         self.assertIn("manifest_has_unsupported_fields", validate_memory_copy_link_manifest({**manifest, "summary": "forbidden"}))
 
     def test_unsafe_or_malformed_artifacts_stay_legacy_without_an_operation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             _clear_operations(paths)
             target = paths.memory_dir / "records" / "legacy-record.json"
@@ -210,8 +205,7 @@ class MemoryMigrationTests(unittest.TestCase):
             self.assertFalse(paths.memory_operations_dir.exists())
 
     def test_scope_item_and_block_reactivate_with_exact_immutable_reviews(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             _clear_operations(paths)
             scope_document = read_json_object(paths.memory_dir / "scopes" / "project.json")
@@ -300,8 +294,7 @@ class MemoryMigrationTests(unittest.TestCase):
             self.assertIn("symlink_or_path_escape", {row.get("reason_code") for row in first["quarantine_proposals"]})
 
     def test_ledger_validation_and_reactivation_gates_stay_fail_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             _clear_operations(paths)
             with self.assertRaisesRegex(ValueError, "unsupported_inventory_schema"):
@@ -328,8 +321,7 @@ class MemoryMigrationTests(unittest.TestCase):
                 self.assertFalse(paths.memory_operations_dir.exists())
 
     def test_mismatched_review_cannot_resume_an_interrupted_reactivation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _copy_store(paths)
             _clear_operations(paths)
             review_id = _review(paths, "resume")

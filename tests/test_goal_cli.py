@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Protocol
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _local_package import load_local_package
 from _typing_support import override
@@ -145,8 +145,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
                 self.assertEqual(defaults["mutation_id"], "")
 
     def test_cancel_reports_the_terminal_state_and_refuses_later_checkpoints(self) -> None:
-        with TemporaryDirectory() as tmp:
-            base = _base(Path(tmp))
+        with temporary_project(_base) as base:
             _create(base)
 
             status, stdout, stderr = run_cli(base + ["goal", "cancel", "--goal", "goal-cli-guard", "--reason", "Superseded"])
@@ -170,8 +169,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
     def test_fail_reports_the_terminal_state_and_refuses_later_checkpoints(self) -> None:
         # #H: `goal fail` reaches a negative-conclusive verdict distinct from
         # `goal cancel` (operator decision) and `goal blocker` (recoverable).
-        with TemporaryDirectory() as tmp:
-            base = _base(Path(tmp))
+        with temporary_project(_base) as base:
             _create(base)
 
             stdout = assert_cli_ok(self, run_cli(
@@ -194,8 +192,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertNotIn("Traceback", stderr)
 
     def test_fail_rejects_an_unsupported_reason_code_at_the_parser(self) -> None:
-        with TemporaryDirectory() as tmp:
-            base = _base(Path(tmp))
+        with temporary_project(_base) as base:
             _create(base)
 
             with self.assertRaises(SystemExit):
@@ -229,8 +226,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
         # Given: a checkpoint request and one collector result for its transaction.
         # When: the public CLI records the checkpoint.
         # Then: the exact collected fingerprint is persisted after one collection.
-        with temporary_root() as root:
-            base = _base(root)
+        with temporary_project(_base) as base:
             _create(base)
             fingerprint = WorkingTreeFingerprint(
                 WorkingTreeFingerprintState.CLEAN, "f" * 64, "a" * 40, 8
@@ -301,8 +297,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(len(_items(_object(read_goal_ledger(paths, "goal-cli-guard"))["checkpoints"])), 1)
 
     def test_repeated_cancel_mutation_id_replays_without_a_second_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            base = _base(Path(tmp))
+        with temporary_project(_base) as base:
             _create(base)
             command = base + ["goal", "cancel", "--goal", "goal-cli-guard", "--mutation-id", "cancel-retry"]
 
@@ -490,8 +485,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
 
     def test_missing_goal_reports_a_readable_error_not_a_traceback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            base = _base(Path(tmp))
+        with temporary_project(_base) as base:
 
             status, stdout, stderr = run_cli(base + ["goal", "cancel", "--goal", "no-such-goal"])
 

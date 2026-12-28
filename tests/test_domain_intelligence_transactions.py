@@ -14,13 +14,13 @@ from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
 load_local_package()
+from _domain_candidates import capture_payment_org, capture_sales_project, capture_user_sales
 from omh.paths import resolve_paths
 from omh.workflows.domain_intelligence import (
     approve_domain_candidate,
     build_domain_review,
     build_domain_status,
     canonical_profile_digest,
-    capture_domain_candidate,
     reject_domain_candidate,
     retire_domain_profile,
 )
@@ -52,32 +52,14 @@ def _operation_digest(operation: dict[str, object]) -> str:
 class DomainIntelligenceTransactionTests(unittest.TestCase):
     def _replacement(self, root: Path):
         paths = resolve_paths(root / ".omh", root / ".hermes")
-        first = capture_domain_candidate(
-            paths,
-            scope_kind="project",
-            scope_ref="transaction-repo",
-            domain_id="sales",
-            mappings=[("pipeline", "pipeline")],
-        )["candidate"]
+        first = capture_sales_project(paths, "transaction-repo", "pipeline")["candidate"]
         approve_domain_candidate(paths, str(first["candidate_id"]))
-        replacement = capture_domain_candidate(
-            paths,
-            scope_kind="project",
-            scope_ref="transaction-repo",
-            domain_id="sales",
-            mappings=[("forecast", "forecast")],
-        )["candidate"]
+        replacement = capture_sales_project(paths, "transaction-repo", "forecast")["candidate"]
         return paths, replacement
 
     def _active_profile(self, root: Path):
         paths = resolve_paths(root / ".omh", root / ".hermes")
-        candidate = capture_domain_candidate(
-            paths,
-            scope_kind="organization",
-            scope_ref="retirement-org",
-            domain_id="payments",
-            mappings=[("capture", "capture")],
-        )["candidate"]
+        candidate = capture_payment_org(paths, "retirement-org", "capture")["candidate"]
         approved = approve_domain_candidate(paths, str(candidate["candidate_id"]))
         return paths, approved["profile"]
 
@@ -198,13 +180,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidates = [
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref="fenced-rejection",
-                    domain_id="sales",
-                    mappings=[(term, term)],
-                )["candidate"]
+                capture_sales_project(paths, "fenced-rejection", term)["candidate"]
                 for term in ("pipeline", "forecast")
             ]
             rejected, approved = candidates
@@ -268,13 +244,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_interrupted_retirement_fences_replacement_approval_until_retry(self) -> None:
         with temporary_root() as root:
             paths, _profile = self._active_profile(root)
-            replacement = capture_domain_candidate(
-                paths,
-                scope_kind="organization",
-                scope_ref="retirement-org",
-                domain_id="payments",
-                mappings=[("refund", "refund")],
-            )["candidate"]
+            replacement = capture_payment_org(paths, "retirement-org", "refund")["candidate"]
             retirement = {
                 "scope_kind": "organization",
                 "scope_ref": "retirement-org",
@@ -295,13 +265,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
 
             recovered = retire_domain_profile(paths, **retirement)
             self.assertEqual(recovered["decision"], "retired")
-            fresh = capture_domain_candidate(
-                paths,
-                scope_kind="organization",
-                scope_ref="retirement-org",
-                domain_id="payments",
-                mappings=[("replacement", "replacement")],
-            )["candidate"]
+            fresh = capture_payment_org(paths, "retirement-org", "replacement")["candidate"]
             approved = approve_domain_candidate(paths, str(fresh["candidate_id"]))
             self.assertEqual(approved["profile"]["revision"], 3)
 
@@ -326,13 +290,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             with self.subTest(name=name), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref=f"mutual-{name}",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )["candidate"]
+                candidate = capture_user_sales(paths, f"mutual-{name}")["candidate"]
                 with patch(
                     f"{LIFECYCLE}.{boundary}", side_effect=OSError("decision interrupted")
                 ):
@@ -482,13 +440,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             with self.subTest(boundary=boundary), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref="reject-user",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )["candidate"]
+                candidate = capture_user_sales(paths, "reject-user")["candidate"]
                 with patch(
                     f"{LIFECYCLE}.{boundary}", side_effect=OSError(f"fault:{boundary}")
                 ):
@@ -527,13 +479,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_rejection_operation_profile_claim_is_validated_before_retry(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="rejection-claim",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+            candidate = capture_user_sales(paths, "rejection-claim")["candidate"]
             with patch(
                 f"{LIFECYCLE}.write_rejection_review_idempotent",
                 side_effect=OSError("rejection interrupted"),
@@ -562,13 +508,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
                 candidates = [
-                    capture_domain_candidate(
-                        paths,
-                        scope_kind="project",
-                        scope_ref=f"scan-{violation}",
-                        domain_id="sales",
-                        mappings=[(term, term)],
-                    )["candidate"]
+                    capture_sales_project(paths, f"scan-{violation}", term)["candidate"]
                     for term in ("pipeline", "forecast")
                 ]
                 operations = (
@@ -600,13 +540,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             candidates = [
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref=f"operation-capacity-{index}",
-                    domain_id="sales",
-                    mappings=[("pipeline", "pipeline")],
-                )["candidate"]
+                capture_sales_project(paths, f"operation-capacity-{index}", "pipeline")["candidate"]
                 for index in range(2)
             ]
             with patch(
@@ -645,13 +579,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 if name == "approval-profile":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="approval-profile-capacity",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "approval-profile-capacity")["candidate"]
                     action = partial(
                         approve_domain_candidate, paths, str(candidate["candidate_id"])
                     )
@@ -662,13 +590,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                 elif name == "rejection-review":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="rejection-capacity",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "rejection-capacity")["candidate"]
                     action = partial(
                         reject_domain_candidate, paths, str(candidate["candidate_id"])
                     )
@@ -713,13 +635,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_journaled_decision_rechecks_target_capacity_before_write(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="journaled-capacity",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+            candidate = capture_user_sales(paths, "journaled-capacity")["candidate"]
             store = root / ".omh" / "memory" / "domain-intelligence"
             reviews = store / "reviews"
             real_write = rejection_operations.write_rejection_review_idempotent
@@ -751,13 +667,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_journaled_approval_rechecks_profile_capacity_before_write(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="journaled-profile-capacity",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+            candidate = capture_user_sales(paths, "journaled-profile-capacity")["candidate"]
             store = root / ".omh" / "memory" / "domain-intelligence"
             profiles = store / "profiles"
             real_write = approval_operations.write_profile_resumable
@@ -796,13 +706,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
                 elif name == "rejection":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="cleanup-rejection",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "cleanup-rejection")["candidate"]
                     action = partial(
                         reject_domain_candidate, paths, str(candidate["candidate_id"])
                     )
@@ -917,13 +821,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 root = Path(tmp)
                 if name == "rejection":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="conflict-user",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "conflict-user")["candidate"]
                     args = (paths, str(candidate["candidate_id"]))
                     kwargs = {}
                 else:
@@ -969,13 +867,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 if name == "rejection":
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="user",
-                        scope_ref="existing-conflict",
-                        domain_id="sales",
-                        mappings=[("qbr", "qbr")],
-                    )["candidate"]
+                    candidate = capture_user_sales(paths, "existing-conflict")["candidate"]
                     conflict = (
                         store / "reviews" / f"direview_{candidate['candidate_id']}.json"
                     )
@@ -1015,21 +907,9 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             for index in range(256):
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref=f"capacity-{index}",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )
+                capture_user_sales(paths, f"capacity-{index}")
             with self.assertRaisesRegex(ValueError, "candidate_capacity_exceeded"):
-                capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref="capacity-overflow",
-                    domain_id="sales",
-                    mappings=[("qbr", "qbr")],
-                )
+                capture_user_sales(paths, "capacity-overflow")
             self.assertEqual(len(build_domain_review(paths, limit=256)["cards"]), 256)
             self.assertEqual(
                 build_domain_status(paths)["counts"]["pending_review"], 256
@@ -1040,13 +920,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
             source_paths = resolve_paths(
                 root / "source" / ".omh", root / "source" / ".hermes"
             )
-            candidate = capture_domain_candidate(
-                source_paths,
-                scope_kind="user",
-                scope_ref="overflow-visible",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+            candidate = capture_user_sales(source_paths, "overflow-visible")["candidate"]
             paths = resolve_paths(root / "target" / ".omh", root / "target" / ".hermes")
             candidate_dir = (
                 root

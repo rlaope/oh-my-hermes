@@ -342,8 +342,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
         self.assertIs(binding["verify_required"], True)
         self.assertEqual(len(binding["verify_commands"]), 2)
         self.assertEqual(binding["verify_commands"][0]["check_id"], "unit_tests")
-        self.assertEqual(binding["verify_commands"][1]["tier"], "ui_preview")
-        self.assertEqual(binding["verify_commands"][1]["claim_scope"], "checkout")
+        assert_fields(self, binding, "verify_commands", 1, tier="ui_preview", claim_scope="checkout")
 
         # Invalid verify_commands fail closed
         for bad_cmd, expected in [
@@ -407,12 +406,9 @@ class DagToKanbanCompileTests(unittest.TestCase):
 
         bindings = plan["node_bindings"]
         assert isinstance(bindings, dict)
-        self.assertEqual(bindings["A"]["depends_on"], [])
-        self.assertEqual(bindings["A"]["create_index"], 0)
-        self.assertEqual(bindings["B"]["depends_on"], ["A"])
-        self.assertEqual(bindings["B"]["create_index"], 1)
-        self.assertEqual(bindings["C"]["depends_on"], ["A", "B"])
-        self.assertEqual(bindings["C"]["create_index"], 2)
+        assert_fields(self, bindings, "A", depends_on=[], create_index=0)
+        assert_fields(self, bindings, "B", depends_on=["A"], create_index=1)
+        assert_fields(self, bindings, "C", depends_on=["A", "B"], create_index=2)
 
         created_ids = {"A": "t_aaa00001", "B": "t_bbb00002", "C": "t_ccc00003"}
         root_create = resolve_node_create_action(plan, "A", {})

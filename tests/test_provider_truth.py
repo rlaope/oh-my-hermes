@@ -357,10 +357,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             summary = setup_cmd._doctor_operator_summary(checks)
             groups = {group["name"]: group for group in summary["groups"]}
             # hermes_model_routing, provider_entitlements and prompt_cache_route.
-            self.assertEqual(groups["model_routing"]["total"], 3)
-            self.assertEqual(groups["model_routing"]["passing"], 3)
-            self.assertEqual(groups["model_routing"]["status"], "warning")
-            self.assertEqual(groups["model_routing"]["failed"], [])
+            assert_fields(self, groups, "model_routing", total=3, passing=3, status="warning", failed=[])
             # The two checks belong to this group and to no other: a summary
             # built from them alone leaves every other group empty.
             members = [check for check in checks if check.name in {"hermes_model_routing", "provider_entitlements"}]

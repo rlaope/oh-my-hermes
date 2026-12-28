@@ -2553,8 +2553,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_a_failed_lane_is_its_own_word_in_the_header_and_the_status_bar(self) -> None:
         renders = self._drive()["renders"]
         failed = renders["failed_lane"]
-        self.assertEqual(failed["tally"]["failed"], 1)
-        self.assertEqual(failed["tally"]["blocked"], 0)
+        assert_fields(self, failed, "tally", failed=1, blocked=0)
         self.assertEqual(failed["byId"]["hud"][:3], ["OMH", "1 running", "1 failed"])
         self.assertEqual(failed["byId"]["status"], ["OMH", "1 running", "1 failed"])
         segments = [node for node in failed["structure"] if "omh-pane-state-seg" in node["className"]]
@@ -2707,9 +2706,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_agents_can_list_every_chat_each_row_naming_its_chat(self) -> None:
         """The choice is read from the pane's local storage; every chat is one unscoped read, polled only then."""
         render = self._drive()["renders"]["agents_every_chat"]
-        self.assertEqual(render["allChats"]["enabled"], True)
-        self.assertEqual(render["allChats"]["queryKey"], ["omh", "hud-all"])
-        self.assertEqual(render["allChats"]["asked"], ["/hud"])
+        assert_fields(self, render, "allChats", enabled=True, queryKey=["omh", "hud-all"], asked=["/hud"])
         # The pane's own read stays this chat's.
         self.assertEqual(render["queryKey"][2], "20260924_101010_abc123")
         agents = self._sections("agents_every_chat")["AGENTS"]
@@ -2722,8 +2719,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_agents_for_this_chat_reads_no_other_chat(self) -> None:
         """Mutation: poll every chat while AGENTS shows this one, or label this chat's rows with a chat."""
         render = self._drive()["renders"]["open_with_payload"]
-        self.assertEqual(render["allChats"]["enabled"], False)
-        self.assertEqual(render["allChats"]["asked"], [])
+        assert_fields(self, render, "allChats", enabled=False, asked=[])
         self.assertEqual(self._classed(render, "omh-agent-chat"), [])
 
     def test_every_chat_says_pending_or_unavailable_rather_than_none(self) -> None:

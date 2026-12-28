@@ -1386,8 +1386,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertFalse(item["connector_plan"]["dispatched"])
         assert_fields(self, observed, phase="plan", next_action="continue_loop")
         self.assertEqual(observed["phase_transitions"][-1]["phase_gate"], "goal_contract_observed")
-        self.assertEqual(card["runtime_summary"]["pending_queue_count"], 0)
-        self.assertEqual(card["runtime_summary"]["observed_queue_count"], 1)
+        assert_fields(self, card, "runtime_summary", pending_queue_count=0, observed_queue_count=1)
         self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
         with TemporaryDirectory() as tmp:
@@ -1882,8 +1881,7 @@ class GoalLoopTests(unittest.TestCase):
             self.assertEqual(gate["tier"], "inner")
             self.assertEqual(gate["rationale"], _INNER_TIER_EXPECTED_SIGNAL)
         self.assertEqual(handoff["gate_gap"]["state"], "none")
-        self.assertEqual(handoff["gate_defaults"]["max_retries"], 3)
-        self.assertEqual(handoff["gate_defaults"]["timeout_seconds"], 300)
+        assert_fields(self, handoff, "gate_defaults", max_retries=3, timeout_seconds=300)
 
     def test_goal_driver_handoff_reports_a_gate_gap_when_no_commands_are_supplied(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:

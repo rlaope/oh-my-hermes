@@ -167,10 +167,7 @@ class ChangeClassificationTests(unittest.TestCase):
 
         payload = build_plugin_catalog_coverage(current, previous=previous, now=NOW)
 
-        self.assertEqual(payload["summary"]["change_class_counts"]["added"], 1)
-        self.assertEqual(payload["summary"]["change_class_counts"]["unchanged"], 1)
-        self.assertEqual(payload["summary"]["change_class_counts"]["changed"], 0)
-        self.assertEqual(payload["summary"]["change_class_counts"]["removed"], 0)
+        assert_fields(self, payload, "summary", "change_class_counts", added=1, unchanged=1, changed=0, removed=0)
         self.assertEqual(rows_by_id(payload)["beta-connector"]["change_class"], "added")
 
     def test_replaying_the_same_snapshot_reports_no_new_row(self) -> None:

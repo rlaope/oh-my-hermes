@@ -356,12 +356,10 @@ class OnePromptTests(unittest.TestCase):
         )
         self.assertEqual(verdict["outcome"], "deny")
         self.assertEqual(verdict["denial"]["rule_id"], "safety_profile_revision_drift")
-        self.assertEqual(verdict["confirmation"]["ladder"], "none")
-        self.assertEqual(verdict["confirmation"]["armed_ladders"], [])
+        assert_fields(self, verdict, "confirmation", ladder="none", armed_ladders=[])
         self.assertFalse(verdict["dispatchable"])
         # The denial withdrew the authority, so nothing risky is left to classify.
-        self.assertEqual(verdict["action_risk"]["decision"], "allow")
-        self.assertEqual(verdict["action_risk"]["classes"], [])
+        assert_fields(self, verdict, "action_risk", decision="allow", classes=[])
 
 
 class RiskDerivationTests(unittest.TestCase):
@@ -998,15 +996,13 @@ class AccountAuthorizationTests(unittest.TestCase):
         named = build_account_authorization(
             envelope=envelope, account_references={"codex": "CODEX_API_KEY"}
         )
-        self.assertEqual(named["accounts"][0]["reference_kind"], "env_var_name")
-        self.assertEqual(named["accounts"][0]["account_ref"], "CODEX_API_KEY")
+        assert_fields(self, named, "accounts", 0, reference_kind="env_var_name", account_ref="CODEX_API_KEY")
         # A value-shaped reference is not an environment variable name, so it is
         # never accepted as one.
         for unsafe in ("sk-live-0123456789abcdef", "codex_api_key", "A", ""):
             with self.subTest(unsafe=unsafe):
                 block = build_account_authorization(envelope=envelope, account_references={"codex": unsafe})
-                self.assertEqual(block["accounts"][0]["reference_kind"], "opaque_handle")
-                self.assertEqual(block["accounts"][0]["account_ref"], "codex")
+                assert_fields(self, block, "accounts", 0, reference_kind="opaque_handle", account_ref="codex")
 
     def test_a_credential_value_that_matches_the_name_shape_is_still_refused(self) -> None:
         """An AWS key id is upper-case alphanumerics; the shape alone accepted it verbatim."""
@@ -1237,8 +1233,7 @@ class OrdinaryCodingWorkStillFlowsTests(unittest.TestCase):
                 with self.subTest(message=message, target=target):
                     payload = build_coding_delegation_payload(message, executor_target=target)
                     gate = payload["action_gate"]
-                    self.assertEqual(gate["action_risk"]["decision"], "allow")
-                    self.assertEqual(gate["action_risk"]["level"], "none")
+                    assert_fields(self, gate, "action_risk", decision="allow", level="none")
                     self.assertNotEqual(gate["confirmation"]["ladder"], "risky_action")
 
     def test_a_request_naming_more_files_than_the_bound_is_reported_not_blocked(self) -> None:

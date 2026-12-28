@@ -176,8 +176,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(entry["direct_importer_count"], 0)
         self.assertEqual(entry["selected_test_count"], 0)
         self.assertEqual(entry["reason"], "nothing in the graph imports this module")
-        self.assertEqual(payload["stats"]["selected_test_count"], 0)
-        self.assertEqual(payload["stats"]["unreferenced_path_count"], 1)
+        assert_fields(self, payload, "stats", selected_test_count=0, unreferenced_path_count=1)
 
         text = render_test_selection_text(payload)
         self.assertIn("src/pkg/orphan.py: nothing in the graph imports this module", text)
@@ -475,8 +474,7 @@ class TestSelectionTests(unittest.TestCase):
         by_path = {item["path"]: item for item in payload["selected_tests"]}
         self.assertEqual(by_path["tests/test_importer.py"]["distance"], 1)
         self.assertEqual(by_path["tests/test_importer.py"]["changed_paths"], ["src/pkg/importer.py", "src/pkg/leaf.py"])
-        self.assertEqual(by_path["tests/test_leaf.py"]["distance"], 1)
-        self.assertEqual(by_path["tests/test_leaf.py"]["changed_paths"], ["src/pkg/leaf.py"])
+        assert_fields(self, by_path, "tests/test_leaf.py", distance=1, changed_paths=["src/pkg/leaf.py"])
         self.assertEqual(payload["reached_source_files"], ["src/pkg/importer.py", "src/pkg/test_support.py"])
 
     def test_source_module_named_like_a_test_is_reached_but_not_selected(self) -> None:

@@ -12,6 +12,7 @@ from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
 load_local_package()
+from _domain_candidates import capture_payment_org, capture_sales_project, capture_user_support
 from omh.paths import resolve_paths
 from omh.workflows.domain_intelligence import (
     approve_domain_candidate,
@@ -57,13 +58,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             with self.subTest(field=field), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="project",
-                    scope_ref=f"repo-contract-{field}",
-                    domain_id="sales",
-                    mappings=[("pipeline", "pipeline")],
-                )["candidate"]
+                candidate = capture_sales_project(paths, f"repo-contract-{field}", "pipeline")["candidate"]
                 candidate_path = _files(root, "candidates")[0]
                 _write(candidate_path, {**candidate, field: value})
 
@@ -77,13 +72,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_lifecycle_timestamp_and_constant_fields_remain_canonical(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="user-contract-values",
-                domain_id="support",
-                mappings=[("sla", "sla")],
-            )["candidate"]
+            candidate = capture_user_support(paths, "user-contract-values")["candidate"]
             approved = approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
             self.assertEqual(approved["candidate"]["reviewed_at"], approved["review"]["reviewed_at"])
             self.assertEqual(approved["profile"]["approved_at"], approved["review"]["reviewed_at"])
@@ -107,13 +96,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_active_profile_requires_three_way_approved_candidate_lineage(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-lineage",
-                domain_id="sales",
-                mappings=[("pipeline", "pipeline")],
-            )["candidate"]
+            candidate = capture_sales_project(paths, "repo-lineage", "pipeline")["candidate"]
             approved = approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
             profile_path = _files(root, "profiles")[0]
             review_path = _files(root, "reviews")[0]
@@ -131,13 +114,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_active_profile_revision_and_base_revision_must_form_a_chain(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-base-chain",
-                domain_id="sales",
-                mappings=[("pipeline", "pipeline")],
-            )["candidate"]
+            candidate = capture_sales_project(paths, "repo-base-chain", "pipeline")["candidate"]
             approved = approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
             candidate_path = _files(root, "candidates")[0]
             profile_path = _files(root, "profiles")[0]
@@ -158,13 +135,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
                 for revision, phrase in enumerate(("pipeline", "forecast", "renewal"), start=1):
-                    candidate = capture_domain_candidate(
-                        paths,
-                        scope_kind="project",
-                        scope_ref=f"repo-full-chain-{mode}",
-                        domain_id="sales",
-                        mappings=[(phrase, phrase)],
-                    )["candidate"]
+                    candidate = capture_sales_project(paths, f"repo-full-chain-{mode}", phrase)["candidate"]
                     approved = approve_domain_candidate(
                         paths,
                         candidate["candidate_id"],
@@ -213,13 +184,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             with self.subTest(artifact_kind=artifact_kind), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="user",
-                    scope_ref=f"user-alias-{artifact_kind}",
-                    domain_id="support",
-                    mappings=[("sla", "sla")],
-                )["candidate"]
+                candidate = capture_user_support(paths, f"user-alias-{artifact_kind}")["candidate"]
                 approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
                 directory = {"candidate": "candidates", "review": "reviews", "profile": "profiles"}[artifact_kind]
                 canonical_path = _files(root, directory)[0]
@@ -264,13 +229,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             with self.subTest(mode=mode), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = resolve_paths(root / ".omh", root / ".hermes")
-                candidate = capture_domain_candidate(
-                    paths,
-                    scope_kind="organization",
-                    scope_ref=f"org-lineage-{mode}",
-                    domain_id="payments",
-                    mappings=[("capture", "capture")],
-                )["candidate"]
+                candidate = capture_payment_org(paths, f"org-lineage-{mode}", "capture")["candidate"]
                 approved = approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
                 candidate_path = _files(root, "candidates")[0]
                 if mode == "missing":
@@ -285,26 +244,14 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                 self.assertEqual(list_domain_profiles(paths)["profiles"], [])
                 before = _snapshot(root)
                 with self.assertRaisesRegex(ValueError, "approved_candidate_lineage_required"):
-                    capture_domain_candidate(
-                        paths,
-                        scope_kind="organization",
-                        scope_ref=f"org-lineage-{mode}",
-                        domain_id="payments",
-                        mappings=[("settlement", "settlement")],
-                    )
+                    capture_payment_org(paths, f"org-lineage-{mode}", "settlement")
                 self.assertEqual(_snapshot(root), before)
 
     @requires_domain_intelligence_store
     def test_retired_profile_keeps_empty_retirement_review_and_original_approved_lineage(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="user-retired-lineage",
-                domain_id="support",
-                mappings=[("sla", "sla")],
-            )["candidate"]
+            candidate = capture_user_support(paths, "user-retired-lineage")["candidate"]
             approve_domain_candidate(paths, candidate["candidate_id"], approved_by="operator-1")
             retired = retire_domain_profile(
                 paths,
@@ -327,13 +274,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_profile_reviews_bind_candidate_and_retirement_has_no_candidate(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-bind",
-                domain_id="sales",
-                mappings=[("pipeline", "pipeline")],
-            )["candidate"]
+            candidate = capture_sales_project(paths, "repo-bind", "pipeline")["candidate"]
             approved = approve_domain_candidate(paths, candidate["candidate_id"])
             review_path = _files(root, "reviews")[0]
             forged = {**approved["review"], "candidate_id": "dicand_0000000000000000"}
@@ -361,13 +302,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_unknown_top_level_fields_fail_closed_for_every_artifact_kind(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="user-schema",
-                domain_id="support",
-                mappings=[("sla", "sla")],
-            )["candidate"]
+            candidate = capture_user_support(paths, "user-schema")["candidate"]
             candidate_path = _files(root, "candidates")[0]
             _write(candidate_path, {**candidate, "unexpected": "accepted"})
             self.assertEqual(build_domain_review(paths)["cards"], [])
@@ -389,13 +324,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_orphan_and_unpaired_reviews_do_not_count(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="organization",
-                scope_ref="org-pair",
-                domain_id="payments",
-                mappings=[("capture", "capture")],
-            )["candidate"]
+            candidate = capture_payment_org(paths, "org-pair", "capture")["candidate"]
             approved = approve_domain_candidate(paths, candidate["candidate_id"])
             reviews_dir = _files(root, "reviews")[0].parent
             orphan_profile_id = "dprof_000000000000000000000000"
@@ -489,13 +418,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_boolean_profile_and_review_revisions_are_rejected(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            candidate = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-revision",
-                domain_id="sales",
-                mappings=[("qbr", "qbr")],
-            )["candidate"]
+            candidate = capture_sales_project(paths, "repo-revision", "qbr")["candidate"]
             approved = approve_domain_candidate(paths, candidate["candidate_id"])
             profile_path = _files(root, "profiles")[0]
             review_path = _files(root, "reviews")[0]
@@ -824,13 +747,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                 domain_id="sales:triage",
                 mappings=[("refund reason", "refund-reason")],
             )["candidate"]
-            active = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-lifecycle",
-                domain_id="sales",
-                mappings=[("pipeline", "pipeline")],
-            )["candidate"]
+            active = capture_sales_project(paths, "repo-lifecycle", "pipeline")["candidate"]
             approve_domain_candidate(paths, active["candidate_id"], approved_by="operator-1")
 
             base = cli_homes(root / ".omh", root / ".hermes")
@@ -901,21 +818,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
     def test_all_lifecycle_generated_schema_variants_remain_valid(self) -> None:
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            approved_candidate = capture_domain_candidate(
-                paths,
-                scope_kind="project",
-                scope_ref="repo-lifecycle",
-                domain_id="sales",
-                mappings=[("pipeline", "pipeline")],
-            )["candidate"]
+            approved_candidate = capture_sales_project(paths, "repo-lifecycle", "pipeline")["candidate"]
             approve_domain_candidate(paths, approved_candidate["candidate_id"])
-            rejected_candidate = capture_domain_candidate(
-                paths,
-                scope_kind="user",
-                scope_ref="user-lifecycle",
-                domain_id="support",
-                mappings=[("sla", "sla")],
-            )["candidate"]
+            rejected_candidate = capture_user_support(paths, "user-lifecycle")["candidate"]
             reject_domain_candidate(paths, rejected_candidate["candidate_id"], reason="duplicate")
             retire_domain_profile(
                 paths,

@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes
-from _test_temp_root import temporary_root
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import run_cli
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions
@@ -161,8 +161,7 @@ class DynamicWorkflowTests(unittest.TestCase):
         self.assertEqual(stages["glm-4.5"]["target_type"], "model")
         self.assertEqual(stages["glm-pro"]["target_type"], "model")
         self.assertEqual(stages["gpt-5.5"]["target_type"], "model")
-        self.assertEqual(stages["glm-4.5"]["runtime"], "")
-        self.assertEqual(stages["glm-4.5"]["cost_tier"], "medium")
+        assert_fields(self, stages, "glm-4.5", runtime="", cost_tier="medium")
 
     def test_pi_like_targets_remain_runtime_or_agent_surfaces(self) -> None:
         workflow = build_dynamic_coding_workflow(
@@ -173,8 +172,7 @@ class DynamicWorkflowTests(unittest.TestCase):
 
         self.assertEqual(stages["pi"]["target_type"], "runtime")
         self.assertEqual(stages["pi-runtime"]["target_type"], "runtime")
-        self.assertEqual(stages["pi-agent"]["target_type"], "agent")
-        self.assertEqual(stages["pi-agent"]["runtime"], "")
+        assert_fields(self, stages, "pi-agent", target_type="agent", runtime="")
 
     def test_pi_family_hosts_tier_as_operator_selected_runtimes(self) -> None:
         """pi, its distribution and fork hosts, and opencode route operator-selected
@@ -195,8 +193,7 @@ class DynamicWorkflowTests(unittest.TestCase):
         for host in ("pi", PI_DISTRIBUTION_HOST, PI_FORK_HOST, "opencode"):
             self.assertEqual(stages[host]["target_type"], "runtime")
             self.assertEqual(stages[host]["cost_tier"], "operator-selected")
-        self.assertEqual(stages["pi-family-runtime"]["target_type"], "runtime")
-        self.assertEqual(stages["pi-family-runtime"]["cost_tier"], "runtime-variable")
+        assert_fields(self, stages, "pi-family-runtime", target_type="runtime", cost_tier="runtime-variable")
 
     def test_svg_chart_tolerates_malformed_stage_dicts(self) -> None:
         svg = render_dynamic_workflow_svg({"stages": [{"id": "missing-lane"}, {"lane": "planning"}], "edges": []})
@@ -287,8 +284,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             self.assertTrue(Path(second_payload["artifacts"]["workflow_path"]).exists())
 
     def test_source_metadata_allowlist_drops_raw_or_secret_like_keys(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             workflow = build_dynamic_coding_workflow(
                 "Prepare a dynamic workflow safely",
                 source_metadata={
@@ -326,8 +322,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             self.assertFalse(payload["goal"]["content_preview_stored"])
 
     def test_writer_rejects_workflow_id_path_traversal(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             workflow = build_dynamic_coding_workflow("Prepare a dynamic workflow safely")
             workflow["workflow_id"] = "../../../../outside-omh-audit"
 
@@ -337,8 +332,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             self.assertFalse((root / "outside-omh-audit").exists())
 
     def test_writer_rejects_symlinked_dynamic_workflow_storage(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             storage = paths.dynamic_coding_workflows_dir
             outside = root / "outside-workflows"
             storage.parent.mkdir(parents=True)
@@ -356,8 +350,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             self.assertFalse((outside / workflow["workflow_id"] / "workflow.json").exists())
 
     def test_writer_rejects_symlinked_dynamic_workflow_parent_escape(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             coding_dir = paths.dynamic_coding_workflows_dir.parent
             outside = root / "outside-coding"
             coding_dir.parent.mkdir(parents=True)
@@ -376,8 +369,7 @@ class DynamicWorkflowTests(unittest.TestCase):
 
     @requires_posix_permissions
     def test_writer_stores_private_workflow_artifacts(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             workflow = build_dynamic_coding_workflow("Prepare a dynamic workflow privately")
 
             payload = write_dynamic_coding_workflow(paths, workflow)
@@ -389,8 +381,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             self.assertEqual(workflow_path.parent.stat().st_mode & 0o777, 0o700)
 
     def test_writer_does_not_leave_workflow_json_when_chart_write_is_blocked(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             workflow = build_dynamic_coding_workflow("Prepare a dynamic workflow atomically")
             workflow_dir = paths.dynamic_coding_workflows_dir / str(workflow["workflow_id"])
             workflow_dir.mkdir(parents=True)

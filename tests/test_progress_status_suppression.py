@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import run_cli
 from _local_package import load_local_package
 
@@ -64,8 +64,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
         return json.loads(stdout)
 
     def test_a_repeated_status_call_returns_counts_instead_of_every_binding(self) -> None:
-        with temporary_root() as root:
-            base = self._base(root)
+        with temporary_project(self._base) as base:
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
 
@@ -84,8 +83,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
             )
 
     def test_full_is_never_suppressed(self) -> None:
-        with temporary_root() as root:
-            base = self._base(root)
+        with temporary_project(self._base) as base:
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
 
@@ -96,8 +94,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
                 self.assertIn("active_executors", full)
 
     def test_new_executor_activity_reopens_the_full_projection(self) -> None:
-        with temporary_root() as root:
-            base = self._base(root)
+        with temporary_project(self._base) as base:
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
 
@@ -110,8 +107,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
             self.assertIn("active_executors", reopened)
 
     def test_a_second_executor_reopens_the_full_projection(self) -> None:
-        with temporary_root() as root:
-            base = self._base(root)
+        with temporary_project(self._base) as base:
             first_run = self._bound_run(base, "sess-1")
             self._observe(base, first_run, "repo_exploration", "inspecting")
             self._status(base)
@@ -124,8 +120,7 @@ class ProgressStatusSuppressionTests(unittest.TestCase):
             self.assertEqual(len(reopened["active_executors"]), 2)
 
     def test_each_limit_keeps_its_own_comparison(self) -> None:
-        with temporary_root() as root:
-            base = self._base(root)
+        with temporary_project(self._base) as base:
             run_id = self._bound_run(base, "sess-1")
             self._observe(base, run_id, "repo_exploration", "inspecting")
 

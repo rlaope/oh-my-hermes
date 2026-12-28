@@ -271,8 +271,7 @@ class KanbanLaneTests(unittest.TestCase):
         self.assertTrue(by_id["retry001"]["retry_pending"])
         self.assertFalse(by_id["ready001"]["retry_pending"])
         self.assertFalse(by_id["block001"]["retry_pending"])
-        self.assertEqual(by_id["ready001"]["role"], "worker")
-        self.assertEqual(by_id["ready001"]["parent_count"], 2)
+        assert_fields(self, by_id, "ready001", role="worker", parent_count=2)
         # Never started: no elapsed time at all, not an observed zero. The HUD
         # renders a queued lane's elapsed cell blank either way.
         self.assertIsNone(by_id["ready001"]["elapsed_seconds"])
@@ -530,8 +529,7 @@ class KanbanWorkerUsageTests(unittest.TestCase):
         self.assertEqual(rows["run00001"]["usage_session_id"], "sess-one")
         self.assertEqual(rows["run00001"]["usage_match"], "worker_prompt_title")
         self.assertEqual(rows["run00001"]["tokens"], 1_001)
-        self.assertEqual(rows["run00002"]["usage_session_id"], "sess-two")
-        self.assertEqual(rows["run00002"]["tokens"], 2_002)
+        assert_fields(self, rows, "run00002", usage_session_id="sess-two", tokens=2_002)
 
     def test_the_prompt_title_needs_the_window_and_the_kanban_source(self) -> None:
         # The title alone is not the link: an earlier attempt at the same

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
 load_local_package()
@@ -51,8 +50,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
                     )
 
     def test_binding_records_metadata_only_correlation_and_rejects_gate_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             binding = build_progress_binding(
                 target_type="run",
@@ -83,8 +81,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             )
 
     def test_observe_progress_reports_once_for_duplicate_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             binding = write_progress_binding(
                 paths,
                 build_progress_binding(
@@ -119,8 +116,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             self.assertEqual(validate_progress_report(first["report"]), [])
 
     def test_projection_groups_run_and_wrapper_bindings_by_correlation_root(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             run_binding = write_progress_binding(
                 paths,
                 build_progress_binding(
@@ -162,8 +158,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             self.assertNotIn("raw", json.dumps(projection))
 
     def test_rebinding_target_filters_old_executor_events_by_binding_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             codex = write_progress_binding(
                 paths,
                 build_progress_binding(
@@ -211,8 +206,7 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             self.assertEqual(latest_progress_event(paths, claude)["binding_id"], "run:run-1:claude_code")
 
     def test_rebinding_same_target_profile_filters_old_events_by_instance_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             first = write_progress_binding(
                 paths,
                 build_progress_binding(

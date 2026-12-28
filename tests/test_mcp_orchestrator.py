@@ -359,8 +359,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertEqual(payload["runs"][0]["state"], "running")
             lane_states = {lane["id"]: lane["state"] for lane in payload["runs"][0]["lanes"]}
             self.assertEqual(lane_states, {"plan": "accepted", "impl": "ready", "verify": "waiting"})
-            self.assertEqual(payload["runs"][1]["run_id"], "run-done")
-            self.assertEqual(payload["runs"][1]["state"], "done")
+            assert_fields(self, payload, "runs", 1, run_id="run-done", state="done")
             self.assertTrue(any("broken.json" in err for err in payload["errors"]))
             assert_excludes(self, stdout, "SECRET_PROMPT_SHOULD_NOT_APPEAR", "PRIVATE_IMPL_PROMPT")
 
@@ -432,8 +431,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertEqual(payload["counts"]["runs_inspected"], 2)
             self.assertEqual(payload["counts"]["runs_with_verification"], 1)
             self.assertEqual(payload["counts"]["runs_without_verification"], 1)
-            self.assertEqual(payload["counts"]["verified_stage_counts"]["verification"], 1)
-            self.assertEqual(payload["counts"]["verified_stage_counts"]["review"], 1)
+            assert_fields(self, payload, "counts", "verified_stage_counts", verification=1, review=1)
             self.assertEqual(payload["counts"]["unverified_stage_counts"]["ci"], 2)
 
             by_id = {row["run_id"]: row for row in payload["runs"]}

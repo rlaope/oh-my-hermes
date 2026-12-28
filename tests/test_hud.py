@@ -57,8 +57,7 @@ class HudCliTests(unittest.TestCase):
 
         self.assertIs(payload["runtime"]["recent"], False)
         self.assertEqual(payload["runtime"]["workflow"], "fanout")
-        self.assertEqual(payload["subagents"]["active"], 0)
-        self.assertEqual(payload["subagents"]["rows"], [])
+        assert_fields(self, payload, "subagents", active=0, rows=[])
         self.assertEqual(payload["maestro"]["rows"], [])
         self.assertFalse(payload["active"])
 
@@ -970,8 +969,7 @@ class HudCliTests(unittest.TestCase):
             self.assertEqual(payload["runtime"]["latest_run_id"], run_id)
             self.assertEqual(payload["runtime"]["evidence_state"], "prepared_not_observed")
             self.assertEqual(payload["tokens"]["status"], "observed_from_host_metadata")
-            self.assertEqual(payload["tokens"]["values"]["tokens_remaining"], 1200)
-            self.assertEqual(payload["tokens"]["values"]["token_budget"], 4000)
+            assert_fields(self, payload, "tokens", "values", tokens_remaining=1200, token_budget=4000)
             self.assertEqual(payload["tokens"]["summary"], "30%")
             self.assertNotIn("tokens:", payload["display"]["line"])
             self.assertIn("plugin:ready", payload["display"]["line"])
@@ -1004,8 +1002,7 @@ class HudCliTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
-            self.assertEqual(payload["runtime"]["workflow"], "loop")
-            self.assertEqual(payload["runtime"]["evidence_state"], "execution_observed")
+            assert_fields(self, payload, "runtime", workflow="loop", evidence_state="execution_observed")
             # A non-coding runtime run (loop) never recorded a coding
             # executor_target, and no preference is configured, so the
             # coding-agent segment stays executor-neutral rather than
@@ -1377,8 +1374,7 @@ class TodoHudTests(unittest.TestCase):
             self._write_todo(root / ".omh", self._record(items=items))
             payload = read_omh_hud(root / ".omh", root / ".hermes")
 
-            self.assertEqual(payload["todo"]["status"], "all_done")
-            self.assertEqual(payload["todo"]["display_items"], [])
+            assert_fields(self, payload, "todo", status="all_done", display_items=[])
             self.assertEqual(payload["display"]["todo_lines"], ["Todo · Foundation ✓ 2/2"])
 
     def test_hud_retires_a_finished_plan_after_its_linger_window(self) -> None:
@@ -1589,8 +1585,7 @@ class TodoHudTests(unittest.TestCase):
             )
             payload = read_omh_hud(root / ".omh", root / ".hermes")
 
-            self.assertEqual(payload["todo"]["title"], "Bad")
-            self.assertEqual(payload["todo"]["items"], [{"text": "linesplit", "state": "active"}])
+            assert_fields(self, payload, "todo", title="Bad", items=[{"text": "linesplit", "state": "active"}])
             self.assertEqual(len(payload["display"]["todo_lines"]), 2)
 
 
@@ -2562,8 +2557,7 @@ class HudRepeatRowTests(unittest.TestCase):
         # call from these eight -- and nothing has been refused, so the line
         # is a count and says nothing about a block that did not happen.
         watching = self.payload()
-        self.assertEqual(watching["repeat"]["stage"], "blocking")
-        self.assertEqual(watching["repeat"]["intercepted"], 0)
+        assert_fields(self, watching, "repeat", stage="blocking", intercepted=0)
         self.assertNotIn("blocked", watching["display"]["line"])
         self.assertIn(f"repeat x{REPEAT_CALL_BLOCK_THRESHOLD}", watching["display"]["line"])
 
@@ -2657,8 +2651,7 @@ class HudGraphInactiveExplanationTests(unittest.TestCase):
             code, json_out, err = run_cli([*base, "hud", "--graph", "--json"], output_json=False)
             self.assertEqual(code, 0, err)
             payload = json.loads(json_out)
-            self.assertEqual(payload["delegation_graph"]["status"], "inactive")
-            self.assertEqual(payload["delegation_graph"]["reason"], "no_session")
+            assert_fields(self, payload, "delegation_graph", status="inactive", reason="no_session")
 
             # 4. Settled/stale graph note is rendered truthfully when _hud_payload returns settled.
             from argparse import Namespace

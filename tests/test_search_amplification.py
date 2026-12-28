@@ -83,8 +83,7 @@ class SearchCoverageTests(unittest.TestCase):
         spec["queries"][0]["capability_ids"].append("other")
         plan = api().build_search_plan(spec, caps)
         result = api().assess_search_coverage(plan, envelope(caps, [observation(evidence=[evidence()])]))
-        self.assertEqual(result["requirements"][0]["status"], "supported")
-        self.assertEqual(result["requirements"][0]["gap_reasons"], ["unsearched"])
+        assert_fields(self, result, "requirements", 0, status="supported", gap_reasons=["unsearched"])
         self.assertEqual(result["follow_up"], "none")
 
     def test_explicit_source_exclusions_never_become_support(self):
@@ -266,8 +265,7 @@ class SearchCoverageTests(unittest.TestCase):
         ledger.append(observation("failed", number=1, query="q1"))
         final = api().assess_search_coverage(plan, envelope(caps, ledger, again["state"]))
         self.assertEqual(final["follow_up"], "partial_answer")
-        self.assertEqual(final["state"]["used_external_calls"], 2)
-        self.assertEqual(final["state"]["revision"], 3)
+        assert_fields(self, final, "state", used_external_calls=2, revision=3)
 
     def test_budget_exhaustion_counts_failed_cancelled_calls(self):
         spec, caps = fixture()
@@ -335,8 +333,7 @@ class SearchCoverageTests(unittest.TestCase):
                 else:
                     data["capabilities"]["capabilities"][0]["operations"] = ["search"]
                 result = api().assess_search_coverage(plan, data)
-                self.assertEqual(result["requirements"][0]["status"], "inaccessible")
-                self.assertEqual(result["requirements"][0]["observation_ids"], [])
+                assert_fields(self, result, "requirements", 0, status="inaccessible", observation_ids=[])
                 self.assertEqual(result["candidate_ids"], [])
                 self.assertEqual(result["remaining_budget"]["external_calls"], 3)
 

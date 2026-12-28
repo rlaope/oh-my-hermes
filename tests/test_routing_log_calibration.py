@@ -180,8 +180,7 @@ class NormalizedMedianTests(unittest.TestCase):
             )
             payload = build_routing_log_calibration(runs, since="")
 
-        self.assertEqual(payload["margin"]["reported_count"], 1)
-        self.assertEqual(payload["margin"]["reported_of_decisions"], 2)
+        assert_fields(self, payload, "margin", reported_count=1, reported_of_decisions=2)
 
 
 class SinceWindowTests(unittest.TestCase):
@@ -231,8 +230,7 @@ class SinceWindowTests(unittest.TestCase):
             )
             payload = build_routing_log_calibration(runs)
 
-        self.assertEqual(payload["since"]["basis"], "router_source_mtime")
-        self.assertEqual(payload["since"]["source"], "src/routing/chat.py")
+        assert_fields(self, payload, "since", basis="router_source_mtime", source="src/routing/chat.py")
         self.assertEqual(payload["coverage"]["skipped"], {"recorded_before_since": 1})
         self.assertEqual(payload["observed"]["decision_count"], 0)
 
@@ -281,8 +279,7 @@ class RouteCalibrationCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
 
-        self.assertEqual(payload["coverage"]["parsed"], 2)
-        self.assertEqual(payload["coverage"]["parse_coverage_percent"], 100.0)
+        assert_fields(self, payload, "coverage", parsed=2, parse_coverage_percent=100.0)
         self.assertEqual(payload["observed"]["decision_count"], 2)
         self.assertGreaterEqual(payload["corpus"]["total_case_count"], 1)
 

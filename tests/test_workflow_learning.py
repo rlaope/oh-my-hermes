@@ -218,8 +218,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(payload["status"], "review_ready")
             self.assertEqual(payload["selected"]["workflow"], "img-summary")
             self.assertEqual(payload["expected"]["workflow"], "img-summary")
-            self.assertEqual(payload["candidate"]["target_type"], "routing")
-            self.assertEqual(payload["candidate"]["primary_action"], "review_improvement")
+            assert_fields(self, payload, "candidate", target_type="routing", primary_action="review_improvement")
             self.assertTrue(payload["regression_case"]["replay_ready"])
             self.assertNotIn(message, serialized)
             self.assertEqual(len(list_learning_traces(paths)), 1)
@@ -651,8 +650,7 @@ class WorkflowLearningTests(unittest.TestCase):
 
             self.assertEqual(rebuilt["status"], "rebuilt")
             self.assertTrue(rebuilt["wrote"])
-            self.assertEqual(rebuilt["counts"]["trace"], 2)
-            self.assertEqual(rebuilt["counts"]["regression_case"], 2)
+            assert_fields(self, rebuilt, "counts", trace=2, regression_case=2)
             self.assertEqual(repaired_check["status"], "passed")
             self.assertEqual(replay["status"], "passed")
             self.assertEqual({item["case_id"] for item in replay["results"]}, {first_case["case_id"], second_case["case_id"]})
@@ -742,10 +740,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(written["privacy"]["mode"], "metadata_only")
             self.assertFalse(written["privacy"]["raw_prompt_stored"])
             self.assertFalse(written["privacy"]["fixture_text_stored"])
-            self.assertEqual(written["summary"]["counts"]["traces"], 1)
-            self.assertEqual(written["summary"]["counts"]["evals"], 1)
-            self.assertEqual(written["summary"]["counts"]["candidates"], 1)
-            self.assertEqual(written["summary"]["counts"]["regression_cases"], 1)
+            assert_fields(self, written, "summary", "counts", traces=1, evals=1, candidates=1, regression_cases=1)
             self.assertEqual(written["study_cards"][0]["candidate_refs"], [f"omh-learning-candidate:{candidate['candidate_id']}"])
             self.assertEqual(written["study_cards"][0]["why_this_workflow"], "omitted_from_metadata_export")
             self.assertEqual(written["study_cards"][0]["next_action"], "omitted_free_text")
@@ -847,8 +842,7 @@ class WorkflowLearningTests(unittest.TestCase):
 
             self.assertEqual(ready["status"], "ready")
             self.assertTrue(ready["ok"])
-            self.assertEqual(ready["coverage"]["eval_coverage_percent"], 100)
-            self.assertEqual(ready["coverage"]["regression_coverage_percent"], 100)
+            assert_fields(self, ready, "coverage", eval_coverage_percent=100, regression_coverage_percent=100)
             self.assertEqual(ready["regression_replay"]["status"], "passed")
             self.assertEqual(ready["warnings"], [])
             card = ready["learning_audit_card"]
@@ -905,8 +899,7 @@ class WorkflowLearningTests(unittest.TestCase):
 
             self.assertEqual(audit["status"], "blocked")
             self.assertFalse(audit["ok"])
-            self.assertEqual(audit["counts"]["traces"], 0)
-            self.assertEqual(audit["counts"]["invalid_records"], 1)
+            assert_fields(self, audit, "counts", traces=0, invalid_records=1)
             self.assertIn("invalid_learning_record", {item["id"] for item in audit["blocking_issues"]})
 
     def test_learning_review_queue_orders_invalid_records_stably(self) -> None:

@@ -132,8 +132,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(journey["resume"]["continue_command"], "omh goal continue --goal goal-journey")
 
     def test_the_journey_carries_the_stable_goal_id_without_any_transcript(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             _session_id, run_id = _prepared_handoff_run(paths)
             objective = "Finish the long goal, private detail SECRET-JOURNEY-1"
             goal = create_goal_ledger(
@@ -163,8 +162,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
         # admits, or the ledger gate would refuse it for the wrong reason and
         # the "journey is stricter than the ledger" contract under test would
         # stop being exercised at all.
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Finish the goal", ["Criterion one"], goal_id="goal-forged")
             path = goal_ledger_path(paths, "goal-forged")
             stored = json.loads(path.read_text(encoding="utf-8"))
@@ -190,8 +188,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
         # Acceptance criterion 3. Every acceptance criterion is satisfied with
         # accepted evidence, and completion is still blocked because the linked
         # runtime run carries no observed evidence.
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             _session_id, run_id = _prepared_handoff_run(paths)
             create_goal_ledger(
                 paths,
@@ -224,8 +221,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             )
 
     def test_a_generic_done_checkpoint_does_not_satisfy_a_specific_criterion(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(
                 paths,
                 "Finish two separate criteria",
@@ -253,8 +249,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertFalse(journey["completion"]["ready"])
 
     def test_a_complete_ledger_with_an_unproven_criterion_reads_as_blocked(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Finish the goal", ["Criterion one"], goal_id="goal-overclaim")
             record_goal_checkpoint(
                 paths, "goal-overclaim", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
@@ -274,8 +269,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(validate_goal_journey(journey), [])
 
     def test_stage_names_intent_preparation_activity_blocked_and_verified_complete(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Plain goal", ["Criterion one"], goal_id="goal-intent")
             self.assertEqual(build_goal_journey(paths, "goal-intent")["stage"], "intent")
 
@@ -306,8 +300,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(finished["completion"]["blocking_gate_ids"], [])
 
     def test_building_the_journey_writes_nothing_to_the_local_store(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             _session_id, run_id = _prepared_handoff_run(paths)
             create_goal_ledger(
                 paths,
@@ -326,8 +319,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(_tree_snapshot(paths.omh_home), before)
 
     def test_two_projections_of_an_unchanged_goal_are_identical(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Deterministic goal", ["Criterion one"], goal_id="goal-stable")
             record_goal_checkpoint(
                 paths, "goal-stable", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
@@ -344,8 +336,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             )
 
     def test_evidence_freshness_is_unknown_without_now_and_stale_past_the_window(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Aging goal", ["Criterion one"], goal_id="goal-fresh")
             record_goal_checkpoint(
                 paths, "goal-fresh", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
@@ -370,8 +361,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(_criterion(skewed, "AC001")["evidence_freshness"], "unknown")
 
     def test_checkpoint_history_is_tail_bounded_without_changing_the_verdict(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(paths, "Long goal", ["Criterion one"], goal_id="goal-long")
             satisfying = record_goal_checkpoint(
                 paths, "goal-long", "Landed", criteria_refs=["AC001"], evidence_refs=["unit"]
@@ -395,8 +385,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             self.assertEqual(_criterion(journey, "AC001")["journey_status"], "satisfied")
 
     def test_a_deleted_linked_run_is_a_missing_edge_not_a_crash(self) -> None:
-        with temporary_root() as root:
-            paths = _paths(root)
+        with temporary_project(_paths) as paths:
             create_goal_ledger(
                 paths,
                 "Goal with a vanished run",

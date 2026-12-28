@@ -5,6 +5,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
@@ -272,8 +273,7 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIn("without requiring shell catalog approval", summary["purpose"])
         self.assertIn("Normal users talk to Hermes", summary["chat_rule"])
         self.assertIn("capability families", " ".join(summary["direct_response_guidance"]))
-        self.assertEqual(summary["section_aliases"]["roles"], "agent_roles")
-        self.assertEqual(summary["section_aliases"]["tools"], "tool_requirements")
+        assert_fields(self, summary, "section_aliases", roles="agent_roles", tools="tool_requirements")
         self.assertIn("Prepared OMH capability", summary["evidence_boundary"])
         self.assertEqual(families["plan_and_decide"]["label"], "Plan and decide")
         self.assertIn("paper-learning", families["learn_and_gather"]["primary_workflows"])
@@ -453,11 +453,9 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertEqual(playbook["primary_owner_role"], "planner")
         self.assertIn("handoff-guide", playbook["stage_owners"])
         self.assertIn("show_recommendation", playbook["available_wrapper_actions"])
-        self.assertEqual(playbook["first_stage"]["id"], "route_request")
-        self.assertEqual(playbook["first_stage"]["contract"], "playbook_recommendation/v1")
+        assert_fields(self, playbook, "first_stage", id="route_request", contract="playbook_recommendation/v1")
         self.assertIn("Prepared OMH capability", playbook["prepared_is_not"])
-        self.assertEqual(legacy_role["requested_id"], "coding-handoff")
-        self.assertEqual(legacy_role["resolved_id"], "handoff-guide")
+        assert_fields(self, legacy_role, requested_id="coding-handoff", resolved_id="handoff-guide")
         self.assertEqual(legacy_role["capability"]["id"], "handoff-guide")
 
         for alias, expected_role in LEGACY_ROLE_ALIASES.items():
@@ -479,8 +477,7 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "omh_capability_manifest/v1")
 
         stdout = assert_cli_ok(self, run_cli(["capabilities", "list"], output_json=False))
-        self.assertIn("OMH capabilities", stdout)
-        self.assertIn("For machine-readable output", stdout)
+        assert_contains(self, stdout, "OMH capabilities", "For machine-readable output")
 
         stdout = assert_cli_ok(self, run_cli(["capabilities", "summary"], output_json=False))
         self.assertIn("OMH capability summary", stdout)
@@ -502,8 +499,7 @@ class CapabilityManifestTests(unittest.TestCase):
             ["capabilities", "inspect", "handoff-guide", "--section", "roles", "--json"],
             output_json=False,
         ))
-        self.assertEqual(role["section"], "agent_roles")
-        self.assertEqual(role["resolved_id"], "handoff-guide")
+        assert_fields(self, role, section="agent_roles", resolved_id="handoff-guide")
 
         status, stdout, stderr = run_cli(["capabilities", "list", "--section", "agents", "--json"], output_json=False)
 
@@ -551,9 +547,7 @@ class CapabilityManifestTests(unittest.TestCase):
         package_dir = pyproject["tool"]["setuptools"]["package-dir"]
         source_root = Path("src")
 
-        self.assertIn("omh", packages)
-        self.assertIn("omh.capabilities", packages)
-        self.assertIn("omh.routing", packages)
+        assert_contains(self, packages, "omh", "omh.capabilities", "omh.routing")
         self.assertEqual(package_dir["omh"], "src/omh")
         self.assertEqual(package_dir["omh.capabilities"], "src/capabilities")
         self.assertEqual(package_dir["omh.routing"], "src/routing")

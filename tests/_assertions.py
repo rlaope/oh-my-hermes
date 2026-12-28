@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Container, Mapping
+from collections.abc import Container, Mapping, Sequence
 from typing import Any
 from unittest import TestCase
 
 
-def assert_fields(case: TestCase, record: Mapping[str, Any], /, **expected: object) -> None:
+def assert_fields(
+    case: TestCase, record: Mapping[str, Any] | Sequence[Any], /, *path: str | int, **expected: object,
+) -> None:
     """Check selected keys. A missing key is different from a value of None."""
     for key, value in expected.items():
+        # Keep a separate lookup per assertion, including for stateful mappings.
+        target: Any = record
+        for component in path:
+            target = target[component]
         try:
-            case.assertEqual(record[key], value)
+            case.assertEqual(target[key], value)
         except case.failureException as error:
             error.add_note(f"Field {key!r}")
             raise

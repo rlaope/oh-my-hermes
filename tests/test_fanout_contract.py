@@ -110,8 +110,7 @@ class FanoutEngineTests(unittest.TestCase):
         self.assertEqual(units["docs"]["handoff"]["executor_target"], "choose")
         self.assertIsNone(units["docs"]["owner"])
         for unit in contract["units"]:
-            self.assertEqual(unit["handoff"]["dispatch_policy"], "prepare_only")
-            self.assertEqual(unit["handoff"]["status"], "prepared_not_observed")
+            assert_fields(self, unit, "handoff", dispatch_policy="prepare_only", status="prepared_not_observed")
             self.assertEqual(unit["status"], "prepared")
 
     def test_overlap_without_dependency_is_rejected(self) -> None:
@@ -135,8 +134,7 @@ class FanoutEngineTests(unittest.TestCase):
         notes = contract["merge_plan"]["conflict_risk_notes"]
 
         self.assertEqual(len(notes), 1)
-        self.assertEqual(notes[0]["units"], ["a", "b"])
-        self.assertEqual(notes[0]["shared_files"], ["src/shared.py"])
+        assert_fields(self, notes, 0, units=["a", "b"], shared_files=["src/shared.py"])
         self.assertEqual(contract["merge_plan"]["merge_order"], ["a", "b"])
 
     def test_dependency_cycle_is_rejected(self) -> None:

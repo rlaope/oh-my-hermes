@@ -386,8 +386,7 @@ class ChatRouterTests(unittest.TestCase):
         # Router fast paths must publish the catalog's demand for the selected
         # skill instead of a hardcoded "standard" backfill.
         direct = route_chat_message("what's 2+2?")
-        self.assertEqual(direct["recommendations"][0]["skill"], "oh-my-hermes")
-        self.assertEqual(direct["recommendations"][0]["reasoning_demand"], "light")
+        assert_fields(self, direct, "recommendations", 0, skill="oh-my-hermes", reasoning_demand="light")
 
         bounded = route_chat_message("change one setting in config")
         self.assertEqual(bounded["recommendations"][0]["reasoning_demand"], "light")
@@ -3963,8 +3962,7 @@ selected_workflow=ultraprocess
             with self.subTest(message=message):
                 recommendations = recommend_skills(message, limit=3)
 
-                self.assertEqual(recommendations[0]["skill"], "skill-scout")
-                self.assertEqual(recommendations[0]["next_action"], "prepare_skill_scout")
+                assert_fields(self, recommendations, 0, skill="skill-scout", next_action="prepare_skill_scout")
                 self.assertNotEqual(recommendations[0]["skill"], "skill")
 
     def test_skill_scout_candidate_aliases_do_not_steal_management_or_source_finding(self) -> None:

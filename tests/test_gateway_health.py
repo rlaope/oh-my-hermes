@@ -19,7 +19,7 @@ gateway records are injected).
 from __future__ import annotations
 
 from _assertions import assert_contains
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project_from_name, temporary_root
 from contextlib import redirect_stdout
 from datetime import UTC, datetime
 import hashlib
@@ -456,8 +456,7 @@ class Fleet(unittest.TestCase):
             )
 
     def test_a_gateway_started_before_the_build_is_named_with_hermes_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {".hermes": Gateway("running", True, 4100, active_agents=2,
                                                                  served=("default", "harbor"),
                                                                  started=BUILT_EPOCH - 2 * 86400)})
@@ -467,8 +466,7 @@ class Fleet(unittest.TestCase):
                                 and RESTART_NOTE in action for action in report.next_actions))
 
     def test_the_records_commit_stamp_is_believed_over_its_start_time(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             early = BUILT_EPOCH - 120
             current = self.run_health(root, {".hermes": Gateway("running", True, 4100, started=early, code_sha=COMMIT)})
             self.assertEqual(current.gateways[0].build, BUILD_CURRENT)
@@ -481,8 +479,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(short.gateways[0].build, BUILD_CURRENT)  # a short stamp and a full record agree
 
     def test_unrecorded_processes_and_a_profile_served_twice_are_named_by_pid(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = {
                 ".hermes": Gateway("running", True, 4100, served=("default", "harbor"), code_sha=COMMIT),
                 "harbor": Gateway("running", True, 4200, code_sha=COMMIT),
@@ -504,8 +501,7 @@ class Fleet(unittest.TestCase):
             self.assertNotIn("end that process", actions_text.lower())
 
     def test_an_unrecorded_process_is_never_called_stale_or_this_homes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = {".hermes": Gateway("running", True, 4100, served=("default",), code_sha=COMMIT)}
             report = self.run_health(root, records, (True, [(5100, "default")]), {5100: BUILT_EPOCH - 86400})
             self.assertEqual(report.findings, (FINDING_UNRECORDED,))
@@ -519,8 +515,7 @@ class Fleet(unittest.TestCase):
     def test_a_clients_idle_exit_gateway_is_said_as_ending_itself_and_is_no_finding(self) -> None:
         # One `hermes chat` in a throwaway home (an OMH dispatch's child, a script, a test) auto-starts a detached
         # `gateway run --idle-exit` that Hermes ends once idle: not a stray for the person to stop.
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = {".hermes": Gateway("running", True, 4100, served=("default",), code_sha=COMMIT)}
             report = self.run_health(root, records, (True, [(5100, "default")]), {5100: BUILT_EPOCH + 10},
                                      idle_exit=(5100,), now=BUILT_EPOCH + 70)
@@ -536,8 +531,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(report.next_actions, ())
 
     def test_an_idle_exit_gateway_beside_a_stray_leaves_only_the_stray_to_find(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {}, (True, [(5100, "default"), (5200, "")]), {5100: BUILT_EPOCH},
                                      idle_exit=(5100,), now=BUILT_EPOCH + 60)
             self.assertEqual(report.findings, (FINDING_UNRECORDED,))
@@ -548,8 +542,7 @@ class Fleet(unittest.TestCase):
     def test_an_idle_exit_gateway_past_the_threshold_is_a_stray_again(self) -> None:
         # Hermes keeps such a gateway up when its idle exit is off, a supervisor is detected, or a probe fails
         # closed; past `IDLE_EXIT_STALE_SECONDS` it is reported as a stray, with what may hold it.
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {}, (True, [(5100, "default")]), {5100: BUILT_EPOCH},
                                      idle_exit=(5100,), now=BUILT_EPOCH + 2 * 3600)
             self.assertEqual(report.findings, (FINDING_UNRECORDED,))
@@ -562,8 +555,7 @@ class Fleet(unittest.TestCase):
             self.assertIn("an idle check of its own fails", text)
 
     def test_an_idle_exit_gateway_of_unknown_start_is_said_as_such_and_is_no_finding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             report = self.run_health(root, {}, (True, [(5100, "default")]), idle_exit=(5100,))
             self.assertEqual(report.findings, ())
             self.assertIn("Its start time could not be read.", "\n".join(report.lines))
@@ -586,8 +578,7 @@ class Fleet(unittest.TestCase):
             self.assertIn("no Hermes build stamp", "\n".join(self.run_health(root).lines))
 
     def test_hermes_pending_restart_and_an_incomplete_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "fleet_restart_pending").write_text("expected_sha=abc\n")
             receipt = root / "logs" / "update_receipts" / "latest.json"
             receipt.parent.mkdir(parents=True)
@@ -600,8 +591,7 @@ class Fleet(unittest.TestCase):
                                 for action in report.next_actions))
 
     def test_the_adapter_section_reads_the_host_log_and_a_profiles_own_log(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             lines = fixture_lines()
             cut = next(index for index, line in enumerate(lines) if "15:23:26" in line)
             (root / "logs").mkdir()
@@ -634,8 +624,7 @@ class Fleet(unittest.TestCase):
             self.assertIn("and Server Members too when the profile has a role allowlist", fix)
 
     def test_the_record_decides_now_and_the_log_only_explains(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "logs").mkdir()
             log = root / "logs" / "gateway.log"
             log.write_text("2026-10-14 16:00:00,000 WARNING gateway.run: ✗ slack failed to connect (profile: quay)\n"
@@ -654,8 +643,7 @@ class Fleet(unittest.TestCase):
             self.assertNotIn(("harbor", "telegram"), by_key)  # not this process's entry, and no log line
 
     def test_a_line_from_an_earlier_run_or_for_an_unserved_profile_never_reads_as_now(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "logs").mkdir()
             (root / "logs" / "gateway.log").write_text(
                 "2026-11-08 17:07:26,000 INFO gateway.run: ✓ slack connected (profile: harbor)\n"
@@ -674,8 +662,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(report.findings, ())
 
     def test_record_states_that_are_not_failures_raise_no_finding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             for state, code, message, words in (
                 ("disabled", "multiplex_shared_ingress", "another profile owns this ingress",
                  "harbor discord: disabled by Hermes: another profile owns this ingress"),
@@ -693,8 +680,7 @@ class Fleet(unittest.TestCase):
                     self.assertEqual(report.next_actions, ())
 
     def test_a_retry_hermes_flags_as_needing_attention_is_a_finding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             platforms = (Platform("harbor:discord", "retrying", "", True, True, "discord_websocket_health_stale"),)
             report = self.run_health(root, {".hermes": Gateway("running", True, 4100, served=("default", "harbor"),
                                                                  platforms=platforms)})
@@ -709,8 +695,7 @@ class Fleet(unittest.TestCase):
             self.assertIn("harbor discord: reconnecting; Hermes retries it on its own", "\n".join(calm.lines))
 
     def test_within_one_log_the_line_written_last_wins_whatever_its_stamp(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             (root / "logs").mkdir()
             (root / "logs" / "gateway.log").write_text(
                 "2027-01-01 00:00:00,000 INFO gateway.run: ✓ discord connected (profile: harbor)\n"
@@ -722,8 +707,7 @@ class Fleet(unittest.TestCase):
             self.assertTrue(report.adapters[0].logged.endswith("Z"))  # shown in UTC, as the gateway starts are
 
     def test_a_standalone_profiles_adapter_fix_names_its_own_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             log = root / "profiles" / "harbor" / "logs" / "gateway.log"
             log.parent.mkdir()
             log.write_text("2026-10-14 16:00:00,000 ERROR gateway.run: ✗ discord error: LoginFailure: Improper token "

@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace
 from _local_package import load_local_package
 
 load_local_package()
@@ -197,8 +197,7 @@ class SupersessionProvenanceTests(unittest.TestCase):
     """AC2: revalidating or superseding preserves the prior revision."""
 
     def test_correction_writes_the_prior_revision_with_its_supersession_link(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "deploy.md", "staging first\n")
             record = _approved(paths, "Deploys go through staging first", record_type="decision", source_ref=str(source))
             now = datetime.now(timezone.utc)
@@ -252,8 +251,7 @@ class SupersessionProvenanceTests(unittest.TestCase):
             self.assertIn("newer revision supersedes", warning["detail"])
 
     def test_source_evidence_survives_capture_approve_correct_reapprove(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "runbook.md", "restart the worker\n")
             record = _approved(paths, "Worker restarts are manual", source_ref=str(source))
             now = datetime.now(timezone.utc)
@@ -279,8 +277,7 @@ class SupersessionProvenanceTests(unittest.TestCase):
             )
 
     def test_source_evidence_survives_retire_and_restore(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "policy.md", "two reviewers\n")
             record = _approved(paths, "Merges need two reviewers", ttl_days=30, source_ref=str(source))
             later = datetime.now(timezone.utc) + timedelta(days=60)
@@ -302,8 +299,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
     """AC3: freshness derives from stored metadata and observable source bytes."""
 
     def test_the_same_metadata_and_now_always_yield_the_same_verdict(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "gate.md", "byte exact\n")
             record = _approved(paths, "Doc gates compare bytes", source_ref=str(source))
             stored = json.loads(_record_path(paths, record["record_id"]).read_text(encoding="utf-8"))
@@ -313,12 +309,10 @@ class DeterministicFreshnessTests(unittest.TestCase):
 
             self.assertEqual(verdicts[0], verdicts[1])
             self.assertEqual(verdicts[1], verdicts[2])
-            self.assertEqual(verdicts[0]["state"], "fresh")
-            self.assertEqual(verdicts[0]["source_state"], "unchanged")
+            assert_fields(self, verdicts, 0, state="fresh", source_state="unchanged")
 
     def test_a_changed_source_digest_flips_the_state_and_nothing_else_does(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "schema.md", "one field\n")
             record = _approved(paths, "The schema has one field", source_ref=str(source))
             stored = json.loads(_record_path(paths, record["record_id"]).read_text(encoding="utf-8"))
@@ -332,8 +326,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
             assert_fields(self, after, reason="source_changed", source_state="changed")
 
     def test_an_unreadable_source_is_unknown_and_never_fresh(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "vanishing.md", "here for now\n")
             record = _approved(paths, "The vanishing note still applies", source_ref=str(source))
             stored = json.loads(_record_path(paths, record["record_id"]).read_text(encoding="utf-8"))
@@ -347,8 +340,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
             assert_fields(self, verdict, reason="source_unreadable", source_state="unreadable")
 
     def test_a_source_that_moved_is_kept_out_of_recall_and_named(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "owners.md", "team alpha owns it\n")
             record = _approved(paths, "Team alpha owns the parser", source_ref=str(source))
             self.assertEqual(build_project_memory_recall_pack(paths, "parser owner")["record_count"], 1)
@@ -364,8 +356,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
             self.assertIn("local source it cites changed", warning["detail"])
 
     def test_an_unverifiable_source_is_kept_out_of_recall_and_named(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = _source_file(root, "gone.md", "still here\n")
             record = _approved(paths, "The parser rejects empty input", source_ref=str(source))
 
@@ -378,8 +369,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
             assert_fields(self, warning, state="unknown", reason_code="source_unverifiable")
 
     def test_only_an_absolute_local_path_earns_source_evidence(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _source_file(root, "relative.md", "content\n")
 
             for source_ref in ("relative.md", "PR #123", str(root / "absent.md"), str(root)):
@@ -527,8 +517,7 @@ class DurableRecordsAreActuallyPermanentTests(unittest.TestCase):
             for record_type in ("fact", "decision", "lesson", "procedure"):
                 with self.subTest(record_type):
                     record = self._record(paths, f"durable {record_type}", record_type=record_type, retention_class="durable")
-                    self.assertEqual(record["staleness"]["review_due_at"], "")
-                    self.assertEqual(record["staleness"]["stale_after"], "")
+                    assert_fields(self, record, "staleness", review_due_at="", stale_after="")
                     state = memory_workflow._record_staleness(record, now=datetime.now(timezone.utc) + self.LATER)
                     self.assertEqual(state["state"], "fresh")
 
@@ -559,8 +548,7 @@ class DurableRecordsAreActuallyPermanentTests(unittest.TestCase):
     def test_a_durable_record_is_not_an_immortal_one_by_accident(self) -> None:
         # Durable removes the review prompt, never the other freshness checks:
         # a moved or unreadable cited source still lowers trust.
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             source = root / "cited.md"
             atomic_write_text(source, "the original claim\n")
             record = self._record(paths, "durable with a cited source", retention_class="durable", source_ref=str(source))
@@ -641,8 +629,7 @@ class ReviewDueSoonWarningTests(unittest.TestCase):
         ]
         warnings = memory_workflow._freshness_warnings(advisory_entries, held_back)
         self.assertLessEqual(len(warnings), 12)
-        self.assertEqual(warnings[0]["record_id"], "mem_heldback")
-        self.assertEqual(warnings[0]["reason_code"], "stale_review_required")
+        assert_fields(self, warnings, 0, record_id="mem_heldback", reason_code="stale_review_required")
 
     def test_wrapper_continuity_does_not_count_advisory_notices(self) -> None:
         self.assertEqual(
@@ -1087,8 +1074,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             self.assertEqual(validate_project_memory_record(stored), [])
 
     def test_confirm_refuses_what_a_new_deadline_cannot_fix(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             missing = memory_workflow.confirm_project_memory_record(paths, "mem_ffffffffffffffff")
             self.assertEqual((missing["applied"], missing["reason_code"]), (False, "record_not_found"))
@@ -1176,8 +1162,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             self.assertEqual(second["stale_after_days"], 180)
 
     def test_confirm_all_due_reblesses_only_clean_deadline_records(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             overdue = _approved(paths, "staging runs postgres 15", tags=["staging"])
             fresh = _approved(paths, "we lint with ruff", tags=["lint"])
             source = _source_file(root, "cited.md", "the original claim\n")

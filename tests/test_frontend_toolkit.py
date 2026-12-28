@@ -619,8 +619,7 @@ class BrowserTests(Fixture):
     def test_overflow_fixture(self):
         report = self.measure(OVERFLOW, "--data", ".row", "--measure", "header,.wide")
         self.assertEqual(report["schema"], "omh_phone_check/v1")
-        self.assertEqual(report["emulation"]["mobile"], True)
-        self.assertEqual(report["emulation"]["touch"], True)
+        assert_fields(self, report, "emulation", mobile=True, touch=True)
         self.assertEqual(report["viewport"], {"width": 390, "height": 844, "device_scale_factor": 3})
         self.assertEqual(report["horizontal_overflow_px"], 130)
         self.assertEqual(report["elements_past_right_edge"]["count"], 1)
@@ -678,11 +677,9 @@ class BrowserTests(Fixture):
         page.write_text('<!doctype html><meta name="viewport" content="width=device-width">'
                         f'<style>body{{margin:0}} button,input{{display:block}}</style>{buttons}{fields}{wide}')
         report = self.measure(page, "--timeout", "120")
-        self.assertEqual(report["small_targets"]["checked"], 10002)
-        self.assertEqual(report["small_targets"]["count"], 1)
+        assert_fields(self, report, "small_targets", checked=10002, count=1)
         self.assertEqual(report["small_targets"]["first"][0]["width"], 43)
-        self.assertEqual(report["small_inputs"]["checked"], 5001)
-        self.assertEqual(report["small_inputs"]["count"], 1)
+        assert_fields(self, report, "small_inputs", checked=5001, count=1)
         self.assertEqual(report["small_inputs"]["first"][0]["font_px"], 15)
         self.assertEqual(report["elements_past_right_edge"]["count"], 25)
         self.assertEqual(len(report["elements_past_right_edge"]["first"]), 20)
@@ -694,8 +691,7 @@ class BrowserTests(Fixture):
                         + '<input type="radio" name="r">' * 6
                         + '<input type="checkbox"><input type="range"><input type="text">')
         report = self.measure(page)
-        self.assertEqual(report["small_inputs"]["checked"], 1)
-        self.assertEqual(report["small_inputs"]["count"], 1)
+        assert_fields(self, report, "small_inputs", checked=1, count=1)
         self.assertEqual(report["small_inputs"]["first"][0]["font_px"], 13.3)
 
     def test_skip_link_parked_above_the_page_is_not_the_first_action(self):

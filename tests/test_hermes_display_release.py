@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_contains, assert_excludes
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project, temporary_root
 from _installed_home import InstalledHomeTests
 from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 from _legacy_display import brand_legacy_home, seed_legacy_widget
@@ -103,8 +103,7 @@ def _assert_every_managed_key_landed(case: unittest.TestCase, home: _Home, confi
 
 class FreshInstallTests(unittest.TestCase):
     def test_setup_writes_no_display_key_and_installs_no_widget_or_skin(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.config.write_text(BEFORE, encoding="utf-8", newline="")
 
             status, stdout, stderr = home.run("setup", "--with-plugin", "--yes")
@@ -122,8 +121,7 @@ class FreshInstallTests(unittest.TestCase):
         # OMH never wrote this shape and no record names it, so it is the
         # person's: nothing is held open, nothing is printed, and the
         # release is recorded on the first pass.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.config.write_text(BEFORE + "display: {skin: mytheme}\n", encoding="utf-8", newline="")
 
             for command in ("setup", "update", "update"):
@@ -155,8 +153,7 @@ class FreshInstallTests(unittest.TestCase):
             self.assertEqual((root / "dotfiles" / "skins" / "ares.yaml").read_text(encoding="utf-8"), "mine\n")
 
     def test_setup_reports_config_changed_when_only_plugin_enablement_changes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             self.assertEqual(home.run("setup")[0], 0)
             home.config.write_text(
                 home.config.read_text(encoding="utf-8").replace("plugins:\n  enabled:\n    - omh\n", "plugins:\n"),
@@ -172,8 +169,7 @@ class FreshInstallTests(unittest.TestCase):
             self.assertTrue(apply["changed"])
 
     def test_no_omh_tui_is_still_accepted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             self.assertEqual(home.run("setup", "--no-omh-tui")[0], 0)
             self.assertEqual(home.run("update", "--no-omh-tui", "--yes")[0], 0)
@@ -256,8 +252,7 @@ class UpdateReleaseTests(InstalledHomeTests):
             self.assertIn("kept the saved OMH theme mono over crimson, which display.skin named", stdout)
 
     def test_update_puts_back_the_display_values_consent_replaced(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.legacy_install(before="version: 1\ndisplay:\n  interface: cli\n  skin: ares\n")
             self.assertIn("  skin: omh\n", home.config.read_text(encoding="utf-8"))
 
@@ -299,8 +294,7 @@ class UpdateReleaseTests(InstalledHomeTests):
             assert_contains(self, config_text, "  interface: tui\n", "    thinking: collapsed\n")
 
     def test_a_persons_own_display_choices_survive_update(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.config.write_text(
                 "version: 1\ndisplay:\n  interface: cli\n  skin: ares\n", encoding="utf-8", newline=""
             )
@@ -736,8 +730,7 @@ class UpdateReleaseTests(InstalledHomeTests):
             self.assertIsNone(read_theme_choice(home.omh_home))
 
     def test_uninstall_after_the_migration_restores_the_config_before_setup(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             before = "version: 1\ndisplay:\n  interface: cli\n  compact: true\n"
             home.legacy_install(before=before)
             self.assertEqual(home.run("update")[0], 0)
@@ -751,8 +744,7 @@ class UpdateReleaseTests(InstalledHomeTests):
             self.assertEqual(rows["display.interface"], "kept")
 
     def test_setup_runs_the_same_release(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.legacy_install(skin="omh-mono")
 
             status, stdout, stderr = home.run("setup", output_json=False)
@@ -764,8 +756,7 @@ class UpdateReleaseTests(InstalledHomeTests):
             self.assertIn("saved OMH theme mono for the OMH TUI", stdout)
 
     def test_apply_runs_the_same_release_and_says_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.legacy_install(skin="omh-mono")
 
             status, stdout, stderr = home.run("apply", output_json=False)
@@ -780,8 +771,7 @@ class UninstallTests(unittest.TestCase):
     def test_uninstall_removes_only_the_widget_an_earlier_version_installed(self) -> None:
         # For an install update never reached: uninstall still takes the
         # widget back, by its manifest, and leaves a widget of the person's.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             self.assertEqual(home.run("setup")[0], 0)
             destination = seed_legacy_widget(home.hermes_home)
             unrelated = destination.parent / "personal.mjs"
@@ -828,8 +818,7 @@ class UninstallTests(unittest.TestCase):
             self.assertTrue((root / "elsewhere-primary" / "tui-widgets" / "omh-status.mjs").is_file())
 
     def test_uninstall_after_the_release_leaves_a_skin_file_the_person_put_back(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.legacy_install()
             self.assertEqual(home.run("update")[0], 0)
             for theme in ("omh-crimson", "omh-amber"):
@@ -884,8 +873,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # Installs older than the record carry no attribution at all, and
         # their `omh` is still the default nobody picked: saving it as sky
         # first would block the shared profile's amber.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             shared = home.hermes_home / "profiles" / "shared"
             shared.mkdir(parents=True)
             (shared / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
@@ -901,8 +889,7 @@ class ProfileReleaseTests(unittest.TestCase):
             self.assertNotIn("skin:", home.config.read_text(encoding="utf-8"))
 
     def test_two_picks_in_one_store_keep_the_first_and_name_the_other(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             shared = home.hermes_home / "profiles" / "shared"
             shared.mkdir(parents=True)
             (shared / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
@@ -1014,8 +1001,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # home keeps its config byte for byte. The widget and the skins the
         # main home's config does not name are OMH's own files and still go;
         # a bot profile where OMH is off keeps every file it has.
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             bot = home.create_bot()
             home.legacy_install(skin="omh-crimson")
             home.brand(bot / "config.yaml", skin="omh-amber")

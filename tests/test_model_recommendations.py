@@ -6,6 +6,7 @@ import re
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -520,8 +521,7 @@ class RecommendationResolverTests(unittest.TestCase):
             explicit_model="grok-build-0.1",
             active_models=_ALL_ACTIVE[:-2],
         )
-        self.assertEqual(route["status"], "choice_required")
-        self.assertEqual(route["requested_model"], "grok-build-0.1")
+        assert_fields(self, route, status="choice_required", requested_model="grok-build-0.1")
         self.assertIsNone(route["selected"])
         self.assertIsNone(route["projection"])
         self.assertEqual(route["available_chain"], ["claude-opus-5-6", "kimi-k3.1-pro"])
@@ -578,8 +578,7 @@ class RecommendationResolverTests(unittest.TestCase):
             owner="hermes", role_slot="main", active_models=reversed(_ALL_ACTIVE)
         )
         projection = route["projection"]
-        self.assertEqual(projection["kind"], "hermes_native_binding")
-        self.assertEqual(projection["alias"], "main")
+        assert_fields(self, projection, kind="hermes_native_binding", alias="main")
         # `main` leads with GPT-6.2 Sol, absent here; Opus 5.6 is next.
         self.assertEqual(projection["provider"], "ccapi")
         self.assertEqual(projection["model_id"], "claude-opus-5-6")
@@ -633,8 +632,7 @@ class RecommendationResolverTests(unittest.TestCase):
             active_models=[_active("qwen3-coder", provider="qwen-oauth", family="qwen")],
             overrides=override,
         )
-        self.assertEqual(route["selected"]["model_alias"], "qwen3-coder")
-        self.assertEqual(route["selected"]["recommendation_source"], "user_override")
+        assert_fields(self, route, "selected", model_alias="qwen3-coder", recommendation_source="user_override")
         self.assertEqual(SHIPPED_MODEL_RECOMMENDATIONS["categories"]["deep"][0]["model_alias"], "gemini-4-neon")
 
     def test_resolution_serialization_is_stable_across_active_input_order(self) -> None:
@@ -700,8 +698,7 @@ class LastResortFallbackTests(unittest.TestCase):
             active_models=self._OPUS_ONLY,
             catalog=legacy_catalog,
         )
-        self.assertEqual(route["status"], "owner_default")
-        self.assertEqual(route["source"], "owner_default")
+        assert_fields(self, route, status="owner_default", source="owner_default")
 
         v2_category_only = merge_recommendation_catalog(
             legacy_catalog,
@@ -737,16 +734,14 @@ class LastResortFallbackTests(unittest.TestCase):
         route = resolve_model_recommendation(
             owner="hermes", category="quick", active_models=self._OPUS_ONLY
         )
-        self.assertEqual(route["status"], "resolved")
-        self.assertEqual(route["source"], "last_resort_chain")
+        assert_fields(self, route, status="resolved", source="last_resort_chain")
         self.assertEqual(route["selected"]["model_alias"], "claude-opus-5-6")
         self.assertEqual(route["available_chain"], ["claude-opus-5-6"])
         self.assertEqual(
             route["inactive_candidates"],
             ["glm-5.3-flash", "gemini-3.5-flash-lite", "gpt-6-luna", "claude-haiku-5-5", "kimi-k3.1-pro", "gpt-6.2-sol"],
         )
-        self.assertEqual(route["projection"]["kind"], "hermes_native_binding")
-        self.assertEqual(route["projection"]["apply_state"], "approval_required")
+        assert_fields(self, route, "projection", kind="hermes_native_binding", apply_state="approval_required")
 
     def test_last_resort_never_outranks_an_eligible_selected_chain_candidate(self) -> None:
         route = resolve_model_recommendation(
@@ -827,8 +822,7 @@ class LastResortFallbackTests(unittest.TestCase):
             overrides=override,
         )
         self.assertEqual(route["source"], "last_resort_chain")
-        self.assertEqual(route["selected"]["model_alias"], "gemini-3.1-pro")
-        self.assertEqual(route["selected"]["recommendation_source"], "user_override")
+        assert_fields(self, route, "selected", model_alias="gemini-3.1-pro", recommendation_source="user_override")
         self.assertEqual(
             SHIPPED_MODEL_RECOMMENDATIONS["last_resort"]["any"][0]["model_alias"],
             "claude-opus-5-6",

@@ -662,9 +662,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         first_use = payload["first_use_status_smoke"]
         self.assertEqual(first_use["target_binding"]["omh_home"], "<tempdir>/home/.omh")
         self.assertEqual(first_use["target_binding"]["hermes_home"], "<tempdir>/home/.hermes")
-        self.assertEqual(payload["environment"]["OMH_RUN_SETUP"], "0")
-        self.assertEqual(payload["environment"]["OMH_RUN_DOCTOR"], "1")
-        self.assertEqual(payload["environment"]["OMH_SETUP_ARGS"], "")
+        assert_fields(self, payload, "environment", OMH_RUN_SETUP="0", OMH_RUN_DOCTOR="1", OMH_SETUP_ARGS="")
         self.assertIn("<tempdir>", payload["work_dir"])
         self.assertEqual(payload["steps"][0]["command"], ["sh", str(Path("/tmp/omh-repo/install.sh").resolve())])
         self.assertEqual(payload["steps"][1]["name"], "installed_command_smoke")

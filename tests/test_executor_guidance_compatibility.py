@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 
 
@@ -136,11 +137,8 @@ class HostSpecificLeakageTests(unittest.TestCase):
         codex_axis = _row(payload, "codex")["axes"]["semantic_equivalence"]
         # Claude Code resolves its own tool name, so the instruction still means
         # what OMH meant there -- but the guidance is no longer neutral.
-        self.assertEqual(claude_axis["state"], "partial")
-        self.assertEqual(claude_axis["checked"], ["TodoWrite"])
-        self.assertEqual(claude_axis["unmet"], [])
-        self.assertEqual(codex_axis["state"], "unsupported")
-        self.assertEqual(codex_axis["unmet"], ["TodoWrite"])
+        assert_fields(self, claude_axis, state="partial", checked=["TodoWrite"], unmet=[])
+        assert_fields(self, codex_axis, state="unsupported", unmet=["TodoWrite"])
 
     def test_executor_neutral_guidance_is_not_flagged(self) -> None:
         payload = build_executor_guidance_compatibility(
@@ -148,8 +146,7 @@ class HostSpecificLeakageTests(unittest.TestCase):
             guidance_text=_rendered_executor_guidance(),
         )
 
-        self.assertEqual(payload["leakage"]["status"], "clean")
-        self.assertEqual(payload["leakage"]["findings"], [])
+        assert_fields(self, payload, "leakage", status="clean", findings=[])
         self.assertEqual(payload["summary"]["leakage_finding_count"], 0)
         for owner in SUPPORTED_GUIDANCE_OWNERS:
             with self.subTest(owner=owner):
@@ -302,8 +299,7 @@ class UnknownCapabilityTests(unittest.TestCase):
         # `parallel_agents` is host_observed and `background_work` is unknown,
         # so the axis -- and therefore the row -- cannot read as available.
         claude = _row(payload, "claude-code")
-        self.assertEqual(claude["axes"]["capability"]["state"], "unknown")
-        self.assertEqual(claude["axes"]["capability"]["unmet"], ["background_work"])
+        assert_fields(self, claude, "axes", "capability", state="unknown", unmet=["background_work"])
         self.assertFalse(reads_as_observed_availability(claude["state"]))
         self.assertTrue(claude["fallback"]["required"])
 
@@ -440,8 +436,7 @@ class RecordContractTests(unittest.TestCase):
         self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True))
 
         serialized = json.dumps(first, sort_keys=True)
-        self.assertNotIn("Deliver the requested bounded change", serialized)
-        self.assertNotIn("reviewer/SKILL.md", serialized)
+        assert_excludes(self, serialized, "Deliver the requested bounded change", "reviewer/SKILL.md")
         for forbidden in ("observed_at", "recorded_at", "generated_at", "guidance_text"):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(f'"{forbidden}"', serialized)
@@ -466,8 +461,7 @@ class RecordContractTests(unittest.TestCase):
         for owner in SUPPORTED_GUIDANCE_OWNERS:
             with self.subTest(owner=owner):
                 axis = _row(payload, owner)["axes"]["syntax"]
-                self.assertEqual(axis["state"], "unsupported")
-                self.assertEqual(axis["unmet"], ["Test"])
+                assert_fields(self, axis, state="unsupported", unmet=["Test"])
         self.assertEqual(payload["summary"]["fallback_required_count"], len(SUPPORTED_GUIDANCE_OWNERS))
 
     def test_unsafe_or_unbounded_inputs_are_rejected(self) -> None:

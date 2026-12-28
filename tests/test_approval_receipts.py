@@ -27,6 +27,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from _test_temp_root import temporary_project_from_name
 from _cli_harness import assert_cli_json, run_cli
 from _local_package import load_local_package
 
@@ -272,8 +273,7 @@ class ApprovalLifetimeTests(unittest.TestCase):
     """AC1: an expired or revoked approval cannot satisfy another run."""
 
     def test_an_expired_approval_refuses_at_read_time(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             mint_approval_receipt(paths, now=T0, **GRANT)
             self.assertTrue(approval_satisfies_request(paths, now=T_PLUS_10S, **REQUEST)["satisfied"])
             expired = approval_satisfies_request(paths, now=T_PLUS_2H, **REQUEST)
@@ -286,16 +286,14 @@ class ApprovalLifetimeTests(unittest.TestCase):
             self.assertNotIn("expires_at", stored[0])
 
     def test_an_expired_approval_cannot_satisfy_another_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             mint_approval_receipt(paths, now=T0, **GRANT)
             decision = approval_satisfies_request(paths, now=T_PLUS_2H, **{**REQUEST, "run_id": "run-2"})
             self.assertFalse(decision["satisfied"])
             self.assertEqual(decision["reason_code"], REFUSAL_RUN)
 
     def test_a_revoked_approval_cannot_satisfy_its_own_run_or_another(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             mint_approval_receipt(paths, now=T0, **GRANT)
             mint_approval_receipt(paths, now="2026-08-06T12:00:05Z", **{**GRANT, "decision": "revoked"})
             same_run = approval_satisfies_request(paths, now=T_PLUS_10S, **REQUEST)
@@ -305,8 +303,7 @@ class ApprovalLifetimeTests(unittest.TestCase):
             self.assertEqual(other_run["reason_code"], REFUSAL_ABSENT)
 
     def test_a_denied_confirmation_is_recorded_and_never_satisfies(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             mint_approval_receipt(paths, now=T0, **{**GRANT, "decision": "denied"})
             decision = approval_satisfies_request(paths, now=T_PLUS_10S, **REQUEST)
             self.assertEqual(decision["reason_code"], REFUSAL_DENIED)
@@ -329,8 +326,7 @@ class ApprovalLifetimeTests(unittest.TestCase):
 
 class ApprovalSupersessionTests(unittest.TestCase):
     def test_a_superseded_approval_refuses_and_its_predecessor_stays_byte_identical(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             mint_approval_receipt(paths, now=T0, **GRANT)
             first_line = paths.runtime_approval_receipts_path.read_bytes()
             # The safety profile moved, so the operator answers the same
@@ -366,8 +362,7 @@ class ApprovalSupersessionTests(unittest.TestCase):
             scope_class=GRANT["scope_class"],
             scope_ref=GRANT["scope_ref"],
         )
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             mint_approval_receipt(paths, now=T0, **GRANT)
             mint_approval_receipt(paths, now="2026-08-06T12:00:05Z", **{**GRANT, "decision": "revoked"})
             self.assertEqual(
@@ -379,8 +374,7 @@ class ApprovalSupersessionTests(unittest.TestCase):
 
 class ApprovalStoreValidatorTests(unittest.TestCase):
     def test_the_store_validator_rejects_a_self_cycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             record = _valid_receipt()
             forged = {**record, "supersedes_receipt_ref": record["receipt_id"]}
             path = paths.runtime_approval_receipts_path
@@ -391,8 +385,7 @@ class ApprovalStoreValidatorTests(unittest.TestCase):
             self.assertTrue(any("must not name itself" in error for error in result["errors"]), result["errors"])
 
     def test_the_store_validator_rejects_a_fork(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             first = record_approval_receipt(paths, now=T0, **GRANT)
             # Two answers that both believe they replaced the first one: the
             # store can no longer say which is current.
@@ -410,8 +403,7 @@ class ApprovalStoreValidatorTests(unittest.TestCase):
             self.assertTrue(any("forks the chain" in error for error in result["errors"]), result["errors"])
 
     def test_the_store_validator_rejects_a_link_to_a_receipt_that_does_not_exist(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             append_approval_receipt(
                 paths,
                 build_approval_receipt(**GRANT, decided_at=T0, supersedes_receipt_ref="approval-receipt-nope"),
@@ -431,8 +423,7 @@ class ApprovalStoreValidatorTests(unittest.TestCase):
         and an ambiguous approval is the one thing a consent record must never
         be. Before this wiring `omh runtime validate` reported `ok` over it.
         """
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             first = record_approval_receipt(paths, now=T0, **GRANT)
             for revision in ("rev-2", "rev-3"):
                 append_approval_receipt(
@@ -453,8 +444,7 @@ class ApprovalStoreValidatorTests(unittest.TestCase):
             )
 
     def test_runtime_validate_stays_green_on_a_clean_or_absent_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self.assertTrue(validate_runtime(paths)["approval_receipts"]["ok"])
             record_approval_receipt(paths, now=T0, **GRANT)
             self.assertTrue(validate_runtime(paths)["approval_receipts"]["ok"])
@@ -469,8 +459,7 @@ class ApprovalStoreValidatorTests(unittest.TestCase):
 
 class ApprovalMintTests(unittest.TestCase):
     def test_minting_is_idempotent_while_the_answer_is_live(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             first = mint_approval_receipt(paths, now=T0, **GRANT)
             again = mint_approval_receipt(paths, now="2026-08-06T12:00:05Z", **GRANT)
             third = mint_approval_receipt(paths, now=T_PLUS_10S, **GRANT)
@@ -485,8 +474,7 @@ class ApprovalMintTests(unittest.TestCase):
             self.assertEqual(len(read_approval_receipts(paths)), 1)
 
     def test_consent_re_given_after_expiry_is_new_consent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             first = mint_approval_receipt(paths, now=T0, **GRANT)
             renewed = mint_approval_receipt(paths, now=T_PLUS_2H, **GRANT)
             self.assertEqual(renewed["outcome"], "recorded")
@@ -495,8 +483,7 @@ class ApprovalMintTests(unittest.TestCase):
             self.assertTrue(approval_satisfies_request(paths, now=T_PLUS_2H, **REQUEST)["satisfied"])
 
     def test_a_mint_failure_neither_raises_nor_loses_the_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             # The store path is unwritable: a directory stands where the file
             # belongs, which is what an OS-level failure looks like from here.
             store_path = paths.runtime_approval_receipts_path
@@ -517,8 +504,7 @@ class ApprovalMintTests(unittest.TestCase):
             self.assertEqual(failures[0]["decision"], "granted")
 
     def test_a_refused_mint_is_returned_not_raised(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             refused = mint_approval_receipt(paths, now=T0, **{**GRANT, "approved_action": "research"})
             self.assertEqual(refused["outcome"], "refused")
             self.assertFalse(refused["minted"])
@@ -533,8 +519,7 @@ class ApprovalMintTests(unittest.TestCase):
 
 class ApprovalStoreDurabilityTests(unittest.TestCase):
     def test_concurrent_appends_do_not_interleave(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             writers = 12
             barrier = threading.Barrier(writers)
             failures: list[Exception] = []
@@ -567,8 +552,7 @@ class ApprovalStoreDurabilityTests(unittest.TestCase):
             )
 
     def test_concurrent_answers_to_one_confirmation_keep_an_unbroken_chain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             writers = 8
             barrier = threading.Barrier(writers)
             failures: list[Exception] = []
@@ -599,8 +583,7 @@ class ApprovalStoreDurabilityTests(unittest.TestCase):
             self.assertEqual(links, [receipt["receipt_id"] for receipt in receipts[:-1]])
 
     def test_a_torn_last_line_cannot_swallow_the_next_append(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             record_approval_receipt(paths, now=T0, **GRANT)
             path = paths.runtime_approval_receipts_path
             # A short write: the process died mid-line, so the tail has no
@@ -625,8 +608,7 @@ class ApprovalStoreDurabilityTests(unittest.TestCase):
 
 class ApprovalCliTests(unittest.TestCase):
     def test_the_approvals_view_reads_the_store_in_plain_text_and_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             mint_approval_receipt(paths, now=T0, **GRANT)
 
@@ -646,8 +628,7 @@ class ApprovalCliTests(unittest.TestCase):
             self.assertEqual(payload["claim_boundary"], CLAIM_BOUNDARY)
 
     def test_the_approvals_view_scopes_to_one_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             mint_approval_receipt(paths, now=T0, **GRANT)
             mint_approval_receipt(paths, now=T0, **{**GRANT, "run_id": "run-2"})
@@ -655,8 +636,7 @@ class ApprovalCliTests(unittest.TestCase):
             self.assertEqual([row["run_id"] for row in payload["receipts"]], ["run-2"])
 
     def test_no_cli_path_mints_an_approval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             for attempt in (
                 ["runtime", "approvals", "--grant"],

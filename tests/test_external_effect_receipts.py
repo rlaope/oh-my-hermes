@@ -351,8 +351,7 @@ class PreparedNeverMintsAReceiptTests(unittest.TestCase):
             # Still reportable as attempted -- projected from the run's own
             # record, with no receipt id and no acting surface behind it.
             self.assertEqual(len(attempted), 1)
-            self.assertEqual(attempted[0]["receipt_id"], "")
-            self.assertEqual(attempted[0]["acting_surface"], "")
+            assert_fields(self, attempted, 0, receipt_id="", acting_surface="")
             self.assertEqual(effects["receipt_count"], 0)
 
     def test_an_observed_pending_record_is_the_only_way_to_mint_attempted(self) -> None:
@@ -439,8 +438,7 @@ class ExternalEffectStateReportingTests(unittest.TestCase):
 
             receipts = read_external_effect_receipts(paths, run_id=run_id)
             self.assertEqual(len(receipts), 1)
-            self.assertEqual(receipts[0]["observed_result"], "unknown")
-            self.assertEqual(receipts[0]["external_ref"], "")
+            assert_fields(self, receipts, 0, observed_result="unknown", external_ref="")
 
     def test_show_run_reports_the_run_receipts_and_their_bounds(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -511,8 +509,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
                 status = summarize_delegated_coding_status(paths, run_id)
                 self.assertNotIn("ci_observed", check_runtime_run(paths, run_id)["allowed_claims"])
                 self.assertFalse(status["ci"]["receipt"]["observed"])
-                self.assertEqual(status["ci"]["receipt"]["receipt_id"], "")
-                self.assertEqual(status["ci"]["receipt"]["observed_result"], "unknown")
+                assert_fields(self, status, "ci", "receipt", receipt_id="", observed_result="unknown")
                 self.assertNotIn("CI passed", status["safe_summary"])
                 self.assertNotIn("ci_run receipt", status["safe_summary"])
                 self.assertNotIn("private-marker", json.dumps(status))
@@ -1482,8 +1479,7 @@ class ReceiptStoreDurabilityTests(unittest.TestCase):
             # The failure is on record, not just returned.
             logged = read_external_effect_mint_failures(store_path)
             self.assertEqual(len(logged), 1)
-            self.assertEqual(logged[0]["effect_id"], "delivery:prep-1")
-            self.assertEqual(logged[0]["outcome"], "not_written")
+            assert_fields(self, logged, 0, effect_id="delivery:prep-1", outcome="not_written")
 
             store_path.rmdir()
             recovered = mint_external_effect_receipt(

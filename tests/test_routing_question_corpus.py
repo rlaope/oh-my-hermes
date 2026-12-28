@@ -392,8 +392,7 @@ class RoutingQuestionCorpusTests(unittest.TestCase):
             "answers": {ROUTE_CHOICE_KEY: {"choice": skill}, fit_question_key(skill): {"noul": 0.95}},
         }
         score = score_routing_question_answers(self.corpus, answer_records_from_rows([row]))
-        self.assertEqual(score["arms"]["recorded"]["answered"], 0)
-        self.assertEqual(score["arms"]["recorded"]["overroute"], 0)
+        assert_fields(self, score, "arms", "recorded", answered=0, overroute=0)
         self.assertEqual(score["unmatched"], [])
         self.assertEqual(len(score["ambiguous"]), 1)
         self.assertEqual(score["ambiguous"][0]["question_digest"], digest)
@@ -519,8 +518,7 @@ class RoutingQuestionScoringTests(unittest.TestCase):
         assert_fields(self, arm, answered=5, unanswered=0, overroute=1, missed=1, wrong_workflow=2, band_mismatch=0)
         self.assertEqual(arm["overroute_rate"]["denominator"], 3)
         self.assertEqual(arm["missed_rate"]["denominator"], 2)
-        self.assertEqual(arm["workflow_accuracy"]["denominator"], 2)
-        self.assertEqual(arm["workflow_accuracy"]["numerator"], 0)
+        assert_fields(self, arm, "workflow_accuracy", denominator=2, numerator=0)
         self.assertIn(DETERMINISTIC_ARM, score["arms"])
 
     def test_the_right_workflow_in_the_wrong_band_is_reported_not_missed(self) -> None:
@@ -547,8 +545,7 @@ class RoutingQuestionScoringTests(unittest.TestCase):
         duplicate = _answer_row("neg-1", "model", NO_WORKFLOW_OPTION, {"plan": 0.1})
         records = answer_records_from_rows([good, wrong_schema, no_arm, no_choice, out_of_range, duplicate])
         score = score_routing_question_answers(self.corpus, records)
-        self.assertEqual(score["arms"]["model"]["answered"], 1)
-        self.assertEqual(score["arms"]["model"]["malformed"], 3)
+        assert_fields(self, score, "arms", "model", answered=1, malformed=3)
         self.assertEqual(score["arms"]["unknown"]["malformed"], 2)
         refs = {entry["ref"] for entry in score["malformed"]}
         self.assertEqual(refs, {f"row:{index}" for index in (2, 3, 4, 5, 6)})
@@ -841,16 +838,14 @@ class RoutingQuestionUntrustedInputTests(unittest.TestCase):
         score = score_routing_question_answers(corpus, answer_records_from_rows([row]))
         self.assertEqual(score["ambiguous"], [])
         self.assertEqual(score["arms"]["recorded"]["answered"], 1)
-        self.assertEqual(score["matched"][0]["case_id"], "int-dispatch")
-        self.assertEqual(score["matched"][0]["joined_by"], "question_digest")
+        assert_fields(self, score, "matched", 0, case_id="int-dispatch", joined_by="question_digest")
         self.assertTrue(score["matched"][0]["digest_match"])
         # And: with no digest to narrow it, the same message is ambiguous.
         bare = {key: value for key, value in row.items() if key != "question_digest"}
         reported = score_routing_question_answers(corpus, answer_records_from_rows([bare]))
         self.assertEqual(reported["arms"]["recorded"]["answered"], 0)
         self.assertEqual(len(reported["ambiguous"]), 1)
-        self.assertEqual(reported["ambiguous"][0]["by"], "message_sha256")
-        self.assertEqual(reported["ambiguous"][0]["case_count"], 2)
+        assert_fields(self, reported, "ambiguous", 0, by="message_sha256", case_count=2)
 
     def test_a_row_claiming_the_deterministic_arm_is_refused_by_name(self) -> None:
         # The deterministic tally is assigned after every supplied row is

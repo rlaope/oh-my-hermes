@@ -200,8 +200,7 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
         self.assertNotIn("route_question", off["route"])
         self.assertEqual(len(observations), 1)
         observation = observations[0]
-        self.assertEqual(observation["route_question"]["mode"], "off")
-        self.assertEqual(observation["route_question"]["mode_source"], "omh_config")
+        assert_fields(self, observation, "route_question", mode="off", mode_source="omh_config")
         self.assertTrue(observation["route_question"]["built"])
         self.assertFalse(observation["route_question"]["asked"])
         self.assertEqual(observation["message_sha256"], message_digest(UNDECIDABLE_MESSAGE))
@@ -577,8 +576,7 @@ class ShadowReportTests(unittest.TestCase):
                         sessions_dir=root / "sessions", since=since,
                     )
                     self.assertEqual(report["routes"]["by_lane"]["wrapper_session"], 2)
-                    self.assertEqual(report["answers"]["recorded_before_since"], 1)
-                    self.assertEqual(report["answers"]["joined"], 2)
+                    assert_fields(self, report, "answers", recorded_before_since=1, joined=2)
 
     def test_the_newest_route_for_a_request_wins_the_join(self) -> None:
         for first, second in (
@@ -622,8 +620,7 @@ class ShadowReportTests(unittest.TestCase):
             report = build_route_question_shadow_report(
                 root / "omh" / "runtime" / "route-questions", root / "runs", since=""
             )
-        self.assertEqual(report["rates"]["agreement_rate"]["numerator"], 1)
-        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 1)
+        assert_fields(self, report, "rates", "agreement_rate", numerator=1, denominator=1)
 
     def test_an_empty_window_reports_unmeasured_rates_not_zero(self) -> None:
         with temporary_root() as root:
