@@ -6,7 +6,7 @@ OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已
 
 ---
 
-# omher、OMH Desktop 与 Oh My Hermes（OMH）：Hermes Agent 的应用和插件
+# Oh-My-Hermes：Hermes Agent 的 omher、OMH Desktop 与 OMH
 
 URL: https://omher.app/zh/
 
@@ -410,7 +410,7 @@ OpenGateway
 
 ---
 
-# Oh My Hermes 入门指南：安装、模型路由与工作流
+# Oh-My-Hermes 入门指南：安装、模型路由与工作流
 
 URL: https://omher.app/zh/guide/
 
@@ -833,7 +833,7 @@ OMH 的各项功能围绕 Hermes，将经过审核的上下文、工作流建议
 
 ---
 
-# Oh My Hermes 常见问题｜安装、更新与恢复工作
+# Oh-My-Hermes 常见问题｜安装、更新与恢复工作
 
 URL: https://omher.app/zh/faq/
 
@@ -1411,7 +1411,7 @@ Hermes 将任务规划为图，并通过 OMH 的 omh_dag 工具记录。依赖�
 
 ---
 
-# 技术博客 | Oh My Hermes
+# 技术博客 | Oh-My-Hermes
 
 URL: https://omher.app/zh/blog/
 
@@ -1439,7 +1439,7 @@ URL: https://omher.app/zh/blog/
 
 ---
 
-# 为什么保存一行字要打开一万个文件？ | Oh My Hermes
+# 为什么保存一行字要打开一万个文件？ | Oh-My-Hermes
 
 URL: https://omher.app/zh/blog/first-memory-save/
 

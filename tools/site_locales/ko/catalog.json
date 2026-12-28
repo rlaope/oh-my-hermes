@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "f07eae53d3eb975e519a8112dc2a53b920f5e45b",
+  "source_commit": "21b881e82f808070765c4668abd10692d6850478",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -54,14 +54,14 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "a7ceb353dee93a3c962c2fd29c403e6cc5f580bfc5b091e20efa8b046d19e9f1",
+        "site/index.html": "34dad8c17e371841859a50026d3f44b9adc75775fbdf572de26d7b3c678bea6d",
         "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
       },
       "metadata": {
-        "title": "omher, OMH Desktop, Oh My Hermes(OMH) · Hermes Agent용 앱과 플러그인",
-        "description": "macOS, Windows, Linux용 OMH Desktop을 다운로드해 내 컴퓨터의 Hermes 대화를 이어가고 병렬 작업을 확인하세요. omher로 봇을 관리하거나 Oh My Hermes(OMH) 플러그인으로 Hermes Agent에 모델 체인과 스킬을 추가할 수 있습니다.",
+        "title": "Oh-My-Hermes: Hermes Agent용 omher, OMH Desktop, OMH",
+        "description": "macOS, Windows, Linux용 OMH Desktop을 다운로드해 내 컴퓨터의 Hermes 대화를 이어가고 병렬 작업을 확인하세요. omher로 봇을 관리하거나 Oh-My-Hermes(OMH) 플러그인으로 Hermes Agent에 모델 체인과 스킬을 추가할 수 있습니다.",
         "breadcrumb_name": "홈",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {
           "/0/@graph/0/description": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. omher는 그 데스크톱 앱입니다.",
           "/0/@graph/1/description": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. omher는 그 데스크톱 앱입니다.",
@@ -76,15 +76,15 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "87854b80891f2618285babcfef07b0eafe46c8261e13d0daf16957dafffe8399",
+        "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
         "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
-        "title": "Oh My Hermes 시작 가이드 · 설치, model과 DAG",
-        "description": "Oh My Hermes를 설치하고 모델을 고르는 법, Agents, DAG, Persistent의 차이와 사용 예시를 안내합니다. OMH 터미널과 omher 데스크톱 앱에서 작업을 이어가는 방법도 확인하세요.",
+        "title": "Oh-My-Hermes 시작 가이드 · 설치, model과 DAG",
+        "description": "Oh-My-Hermes를 설치하고 모델을 고르는 법, Agents, DAG, Persistent의 차이와 사용 예시를 안내합니다. OMH 터미널과 omher 데스크톱 앱에서 작업을 이어가는 방법도 확인하세요.",
         "breadcrumb_name": "시작 가이드",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "patches": [
@@ -218,13 +218,13 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "66bd084850989e24eb3cf872e39237808d345062dc4bc637dc6ad7bb8b38c3ba"
+        "site/desktop/index.html": "b4c9e1f8d3aef35053d6782dae25ddf875e92b696331996fdee1b239bdc193a7"
       },
       "metadata": {
-        "title": "omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh My Hermes",
+        "title": "omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh-My-Hermes",
         "description": "omher는 macOS, Windows, Linux에서 Hermes Agent 봇을 사용하는 오픈소스 데스크톱 앱입니다. Hermes profile별 봇, 채팅, 스레드, 터미널, 계획을 한 창에서 살펴보고 읽기 전용 관측의 범위를 확인하세요.",
         "breadcrumb_name": "omher 데스크톱 앱",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {
           "/0/@graph/0/description": "omher는 Oh My Hermes(OMH) 프로젝트의 Hermes Agent 봇용 오픈소스 데스크톱 앱입니다. macOS, Windows, Linux에서 실행됩니다. 같은 컴퓨터에 이미 설치된 Hermes Agent 위에서 동작하며, fork하지 않습니다. Hermes profile 하나가 봇 하나이고, 봇마다 기본 채팅이 하나 있습니다. 앱에서는 봇이 다른 곳에서 하는 일도 확인할 수 있습니다."
         }
@@ -248,13 +248,13 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "3417e1f3eec17f15a9dd621421ade795436d394e13accc2cbced7b4a51228a79"
+        "site/features/index.html": "20e44175eb06329525ec6ac9ba5107633d5231315f5282b61af60dc61ff5769a"
       },
       "metadata": {
-        "title": "OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh My Hermes",
+        "title": "OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh-My-Hermes",
         "description": "OMH의 워크플로 안내, model 선택, 검토된 장기 메모리, 터미널·데스크톱 화면, 작업 그래프를 비교합니다. 각 기능이 준비하는 것, 실행하는 주체, 실제로 관측한 증거의 경계를 구분하세요.",
         "breadcrumb_name": "기능 비교",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/features/main.html",
@@ -263,13 +263,13 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "5455388eb604622d17fed6388e0a8ff4f133026ca47954a631a500e6d3b5c02b"
+        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
       },
       "metadata": {
-        "title": "Oh My Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구",
-        "description": "Hermes Agent에 Oh My Hermes(OMH)를 설치하고 omher 데스크톱 앱에서 작업을 이어가는 방법을 알아보세요. 업데이트가 반영되지 않을 때의 확인 절차, 모델 사용료, 개인정보 보호와 안전한 버그 신고 방법도 안내합니다.",
+        "title": "Oh-My-Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구",
+        "description": "Hermes Agent에 Oh-My-Hermes(OMH)를 설치하고 omher 데스크톱 앱에서 작업을 이어가는 방법을 알아보세요. 업데이트가 반영되지 않을 때의 확인 절차, 모델 사용료, 개인정보 보호와 안전한 버그 신고 방법도 안내합니다.",
         "breadcrumb_name": "자주 묻는 질문",
-        "image_alt": "Oh My Hermes와 Hermes 봇을 관리하는 데스크톱 앱 omher",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",
@@ -421,13 +421,13 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "0c379823ada1630b0c7b88a15609adc1fd69ba65acccbf165094e5c6b2483c26"
+        "site/docs/memory/index.html": "570a2103688e03dd1ab522f80780f883fa676d0285aa710c938b17336bc05267"
       },
       "metadata": {
-        "title": "Hermes Agent용 OMH 장기 프로젝트 메모리 | Oh My Hermes",
+        "title": "Hermes Agent용 OMH 장기 프로젝트 메모리 | Oh-My-Hermes",
         "description": "OMH가 검토된 프로젝트 메모리를 저장하고 범위와 예산에 맞춰 recall 맥락을 선택하는 방식을 설명합니다. Hermes 소유 파일을 직접 쓰지 않는 경계와 host 맥락 전달, model의 실제 사용을 구분하세요.",
         "breadcrumb_name": "장기 프로젝트 메모리",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/docs/memory/main.html",
@@ -445,13 +445,13 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "466962aaadd34528bc8c24b4f90990881ebfbf9e1e7195ed8c050c39189e8c73"
+        "site/docs/skill-router/index.html": "80454cb51a74f5e3f96cc23cc0418b345196cf7146589a3d6218f44ebf88ddab"
       },
       "metadata": {
-        "title": "OMH 스킬라우터: Hermes Agent의 워크플로 선택 | Oh My Hermes",
+        "title": "OMH 스킬라우터: Hermes Agent의 워크플로 선택 | Oh-My-Hermes",
         "description": "OMH skill router의 결정론적 워크플로 후보, dispatch, clarify, fallback을 설명합니다. 후보 안내와 skill 로드, model routing, 실제 도구 실행을 구분하고 잘못된 선택을 진단하세요.",
         "breadcrumb_name": "스킬라우터",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/docs/skill-router/main.html",
@@ -469,13 +469,13 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "e2a465bda604d4bd9662f639f1d1fe5e760736e7e91c41acca0d7f3e91d863d1"
+        "site/docs/plugin/index.html": "70d6962b7ef19c6e8703d64b267eab113996978edddb45da3b2277e3c4c7630f"
       },
       "metadata": {
-        "title": "Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh My Hermes",
+        "title": "Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh-My-Hermes",
         "description": "OMH의 Hermes 확장을 설치하고 진단하는 방법을 안내합니다. 활성화 설정, memory provider 선택, 선언된 호환성, 실제 로드 관측, 기능 실행을 구분하고 도구 누락과 부분 업데이트를 확인하세요.",
         "breadcrumb_name": "플러그인",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/docs/plugin/main.html",
@@ -493,13 +493,13 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "c53fa9559328edc5feb15d80e076bfc2f5778e3f21588c111c184a8e3d5a481b"
+        "site/docs/tui/index.html": "c97b5ebc7fda1bd063eeba91bcf361d7b69e9b1ae60808a3fefdb75d56877edd"
       },
       "metadata": {
-        "title": "OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes",
+        "title": "OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh-My-Hermes",
         "description": "OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다.",
         "breadcrumb_name": "OMH TUI",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/docs/tui/main.html",
@@ -517,13 +517,13 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "1ea93a37bda8fb32cece4048815856601425407f12257805168452cfccc61f0f"
+        "site/docs/dag-ulw/index.html": "be545638022a1afe4078eecfdd3f695ef28744efb0a74151e536076f246575cd"
       },
       "metadata": {
-        "title": "DAG 그래프 엔지니어링 | Oh My Hermes",
+        "title": "DAG 그래프 엔지니어링 | Oh-My-Hermes",
         "description": "OMH의 DAG로 목표를 의존성, 독립된 쓰기 범위, 검증을 갖춘 작업 그래프로 구성하는 방법을 설명합니다. 그래프 준비와 Hermes의 위임 실행을 구분하고 복구·확장 규칙과 사용하지 않아도 되는 경우를 확인하세요.",
         "breadcrumb_name": "DAG",
-        "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/docs/dag-ulw/main.html",
@@ -545,13 +545,13 @@
     "/blog/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/index.html": "1bf9bf942780e16b20e088a35394a96978ffe88f0f0e6868c03dff89f61e012c"
+        "site/blog/index.html": "766d1202e707c95502ca84e52c999ab31f9f4975fc7fc9628cb9cc7aec38dd56"
       },
       "metadata": {
-        "title": "기술 블로그 | Oh My Hermes",
-        "description": "Oh My Hermes를 만들며 마주친 기술적인 문제를 다룹니다. 이상한 동작을 처음 발견한 순간부터, 원인을 좁히고 수정 결과를 검증하기까지의 기록입니다.",
+        "title": "기술 블로그 | Oh-My-Hermes",
+        "description": "Oh-My-Hermes를 만들며 마주친 기술적인 문제를 다룹니다. 이상한 동작을 처음 발견한 순간부터, 원인을 좁히고 수정 결과를 검증하기까지의 기록입니다.",
         "breadcrumb_name": "블로그",
-        "image_alt": "Hermes Agent용 플러그인 Oh My Hermes",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/blog/main.html",
@@ -560,13 +560,13 @@
     "/blog/first-memory-save/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/first-memory-save/index.html": "27d5c00f007af8e299e95c39686b59c8b0d762c9cde46d31fab0ff9adb6fc645"
+        "site/blog/first-memory-save/index.html": "3dca82e536d45ec42fc69faedb01623c1bfdbd1f73df38e5ff7ef5d59a84f0ec"
       },
       "metadata": {
-        "title": "한 줄 저장에 파일 1만 개를 열던 이유 | Oh My Hermes",
-        "description": "Oh My Hermes를 다시 켜고 한 문장을 저장하자 기존 JSON 파일 1만 개를 다시 열었습니다. SQLite에서 어떤 단계가 빠졌는지, 시간을 어디서부터 재야 하는지 추적했습니다.",
+        "title": "한 줄 저장에 파일 1만 개를 열던 이유 | Oh-My-Hermes",
+        "description": "Oh-My-Hermes를 다시 켜고 한 문장을 저장하자 기존 JSON 파일 1만 개를 다시 열었습니다. SQLite에서 어떤 단계가 빠졌는지, 시간을 어디서부터 재야 하는지 추적했습니다.",
         "breadcrumb_name": "프로젝트 기억",
-        "image_alt": "Hermes Agent용 플러그인 Oh My Hermes",
+        "image_alt": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
         "jsonld_strings": {}
       },
       "main_html": "pages/blog/first-memory-save/main.html",

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "de",
-  "source_commit": "165bc92439348b33dc53c30a1ed94962a73ec64b",
+  "source_commit": "b4f791e7d15e751d22e2b4a96cf1df74a0ddb406",
   "common": {
     "home_label": "Startseite",
     "docs_label": "Dokumentation",
@@ -36,13 +36,13 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "5455388eb604622d17fed6388e0a8ff4f133026ca47954a631a500e6d3b5c02b"
+        "site/faq/index.html": "dd812bd51e57c3f92d5b930db345b3d7b27c67eac3117a6ff9f53230d8fe367a"
       },
       "metadata": {
-        "title": "Oh My Hermes FAQ | Installation, Updates und Hilfe",
-        "description": "Erfahre, wie du Oh My Hermes einrichtest, Aufgaben in der Desktop-App omher fortsetzt, Modellkosten prüfst und bei Problemen Hilfe bekommst.",
+        "title": "Oh-My-Hermes FAQ | Installation, Updates und Hilfe",
+        "description": "Erfahre, wie du Oh-My-Hermes einrichtest, Aufgaben in der Desktop-App omher fortsetzt, Modellkosten prüfst und bei Problemen Hilfe bekommst.",
         "breadcrumb_name": "Häufige Fragen",
-        "image_alt": "Oh My Hermes und omher, die Desktop-App für deine Hermes-Bots",
+        "image_alt": "Oh-My-Hermes: Apps und Skills für Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

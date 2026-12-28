@@ -78,7 +78,7 @@ class SiteGeoTests(unittest.TestCase):
             with self.subTest(meta=key):
                 content = re.search(rf'<meta {re.escape(key)} content="([^"]+)"', geo).group(1)
                 self.assertNotIn("⚚", content)
-                self.assertIn("Oh My Hermes (OMH)", content)
+                self.assertIn("Oh-My-Hermes (OMH)", content)
                 self.assertIn("Hermes Agent", content)
                 self.assertIn("omher", content)
         self.assertIn('data-i18n="footer.definition"', geo)
@@ -193,6 +193,8 @@ class SiteGeoTests(unittest.TestCase):
             urls = self.mod.sitemap_urls(site)
             llms = (site / "llms.txt").read_text(encoding="utf-8")
             self.assertTrue(llms.startswith("# Oh My Hermes (OMH) and omher\n\n> Oh My Hermes (OMH) is "))
+            # The list names pages without the "| Oh-My-Hermes" ending of their titles.
+            self.assertNotRegex(llms, r"[|·]\s*Oh.My.Hermes\s*\]")
             self.assertIn("plugin for Hermes Agent", llms)
             self.assertIn("omher is the desktop app", llms)
             self.assertIn("`irm https://omher.app/install.ps1 | iex`, then `omh setup`", llms)

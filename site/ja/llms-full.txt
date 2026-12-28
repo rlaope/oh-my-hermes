@@ -6,7 +6,7 @@ Oh My Hermes は独立したオープンソースプロジェクトです。こ�
 
 ---
 
-# omher・OMH Desktop・Oh My Hermes（OMH）｜Hermes Agent のアプリとプラグイン
+# Oh-My-Hermes｜Hermes Agent のための omher・OMH Desktop・OMH
 
 URL: https://omher.app/ja/
 
@@ -410,7 +410,7 @@ OpenGateway
 
 ---
 
-# スタートガイド｜Oh My Hermes
+# スタートガイド｜Oh-My-Hermes
 
 URL: https://omher.app/ja/guide/
 
@@ -833,7 +833,7 @@ OMH の各機能は、レビュー済みコンテキスト、ワークフロー�
 
 ---
 
-# Oh My Hermes よくある質問｜インストール、更新、作業の再開
+# Oh-My-Hermes よくある質問｜インストール、更新、作業の再開
 
 URL: https://omher.app/ja/faq/
 
@@ -1305,7 +1305,7 @@ Esc が停止キーとして動作するとき、中断を要求するのは親�
 
 ---
 
-# DAG によるグラフエンジニアリング｜Oh My Hermes
+# DAG によるグラフエンジニアリング｜Oh-My-Hermes
 
 URL: https://omher.app/ja/docs/dag-ulw/
 
@@ -1411,7 +1411,7 @@ DAG がノードに変換できる計画を明確にし、承認します。
 
 ---
 
-# 技術ブログ | Oh My Hermes
+# 技術ブログ | Oh-My-Hermes
 
 URL: https://omher.app/ja/blog/
 
@@ -1439,7 +1439,7 @@ URL: https://omher.app/ja/blog/
 
 ---
 
-# なぜ1行の保存に1万個のファイルを開いたのか | Oh My Hermes
+# なぜ1行の保存に1万個のファイルを開いたのか | Oh-My-Hermes
 
 URL: https://omher.app/ja/blog/first-memory-save/
 
