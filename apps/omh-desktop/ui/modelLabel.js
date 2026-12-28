@@ -3,6 +3,12 @@
 const words = tail => tail.replace(/[- ]([a-z])/gi, (_, c) => " " + c.toUpperCase())
   .replace(/-(?=\d{4,})/, " ")
 
+export function levelName(level) {
+  if (level === "none") return "Off"
+  if (level === "xhigh") return "Extra high"
+  return level ? level.charAt(0).toUpperCase() + level.slice(1) : "Default"
+}
+
 export function modelLabel(raw) {
   const name = String(raw ?? "").trim()
   const clean = name.replace(/\s*\[\d+(?:\.\d+)?[km]\]$/i, "") || name

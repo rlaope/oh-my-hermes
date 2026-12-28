@@ -233,6 +233,8 @@ Other sessions in the same folder share the selection.
 
 In the DAG, a corner icon identifies the planned category, such as a pen for
 writing. Colored lines follow the worker models reported for this run.
+Cards and **Layers** show a short task description and the worker's recorded
+reasoning level when available. Select a card to read the unclipped summary.
 **Expand DAG** opens a model legend and a live inspector. Select a node to see
 execution time, output tokens, attempts, tools and dependencies. **Completed**
 describes the worker, **Accepted** describes its result and **Verified** applies
@@ -404,6 +406,12 @@ recognized messaging, productivity and issue tracking tools. Chat messages
 separate groups.
 Failed, blocked or interrupted steps remain visible. A recorded call with
 no result stays unconfirmed.
+
+File actions show the path or search term alongside the action. For example,
+you can follow `Reading src/app.js` and expand it to inspect the line range
+and output. Repeated reads of one path are counted separately from reads of
+different paths. Review, Terminal and Browser use the same activity labels
+as chat. Expand **Raw details** for the original tool name and payload.
 
 For a foreground timer such as `sleep 600`, the chat counts down from the
 observed start. When the timer expires it waits for the tool result. A process

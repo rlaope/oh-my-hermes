@@ -7,11 +7,9 @@ import { details, mark } from "./render.js"
 import { memoryPage } from "./memory.js"
 import { keys } from "./shortcuts.js"
 import { activeRoute, contextControl, familyFor, preferredVariant } from "./modelContext.js"
-import { modelLabel } from "./modelLabel.js"
+import { levelName, modelLabel } from "./modelLabel.js"
 
-export const levelName = (level) =>
-  ({ none: "Off", xhigh: "Extra high" })[level] ||
-  (level ? level.charAt(0).toUpperCase() + level.slice(1) : "Default")
+export { levelName }
 
 export function pickedModel(s) {
   if (s.modelPick) return s.modelPick

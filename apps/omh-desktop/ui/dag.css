@@ -58,7 +58,7 @@
   align-items: stretch;
   gap: 5px;
   width: 100%;
-  height: 68px;
+  height: var(--node-height);
   padding: 6px 12px;
   background: var(--tile);
   border: 1px solid var(--edge);
@@ -98,6 +98,24 @@
   font-size: 13px;
   font-weight: 550;
 }
+.dagCard:has(.dagBrief) .dagName b {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dagBrief, .dagDescription {
+  color: var(--dim);
+  font-weight: 400;
+}
+.dagBrief {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+}
+.dagDescription {
+  margin: 6px 0 12px;
+  line-height: 1.45;
+}
 .dagName .orbit,
 .dagName .emptytick,
 .dagName .i,
@@ -113,18 +131,27 @@
   color: var(--trace-ink);
 }
 .dagRoute {
+  min-width: 0;
   color: var(--dim);
   font-size: 11.5px;
 }
+.dagEffort {
+  flex: 0 0 auto;
+  max-width: 45%;
+  color: var(--dim);
+}
+.dagEffort::before { content: "·"; margin-right: 6px; }
 .assigned .dagRoute {
   color: color-mix(in srgb, var(--trace-ink) 72%, var(--body));
 }
-.dagRoute small {
+.dagName small {
   margin-left: auto;
   flex: none;
+  color: var(--dim);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
+.dagName small + .dagKind { margin-left: 0; }
 
 /* Use the available dock width even with the sidebar and overview open. */
 .graphlayer { container: taskDock / inline-size; }
@@ -161,7 +188,7 @@
 .dagLayer:has(.orbit) h4 { color: var(--pink); }
 .layerNode {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 29%) 84px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 32%) 84px;
   width: 100%;
   min-height: 31px;
   padding: 4px 7px;
@@ -169,6 +196,9 @@
   font-size: 13px;
   line-height: 17px;
 }
+.layerTitle { min-width: 0; }
+.layerTitle .dagBrief { padding: 1px 6px 1px 21px; }
+.layerTitle:has(.dagBrief) { padding-block: 2px; }
 .layerNode:focus-visible { outline-offset: -2px; }
 .layerNode .dagRoute { padding-left: 0; }
 .layerState {
@@ -187,7 +217,7 @@
   .taskheader { gap: 3px; padding-inline: 5px; }
   .taskheader .tasktab { padding-inline: 5px; gap: 4px; }
 }
-@container taskDock (max-width: 450px) {
+@container taskDock (max-width: 540px) {
   .taskheader .counts, .taskheader .tcount { display: none; }
   .layerList { padding-inline: 5px; }
   .dagLayer { grid-template-columns: 58px minmax(0, 1fr); }

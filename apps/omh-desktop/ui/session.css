@@ -249,7 +249,15 @@ nav .profile .clip {
   color: var(--body);
 }
 .table {
+  max-width: 100%;
   overflow: auto;
+}
+/* Let the table size columns to whole words before wrapping. Very long
+   tokens can scroll inside this table without widening the transcript. */
+.prose .table td,
+.prose .table td code {
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 table {
   border-collapse: collapse;
@@ -488,13 +496,9 @@ input {
   border: none;
   border-radius: 7px;
 }
-.toolDetail {
-  padding: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.toolDetail summary {
-  cursor: pointer;
-}
+.dialog .toolFlow { margin-block: 10px 0; }
+.dialog .toolFlow > .toolStep { padding-block: 4px; border-bottom: 1px solid var(--line); }
+.dialog .toolFlow > .toolStep:last-child { border: none; }
 .integration {
   border-bottom: 1px solid var(--line);
 }

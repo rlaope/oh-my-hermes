@@ -5,6 +5,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -18,6 +19,7 @@ _TODO_STATES = {
     "cancelled": "cancelled", "canceled": "cancelled", "blocked": "blocked",
     "active": "in_progress", "done": "completed",
 }
+_SUMMARY_LIMIT = 80  # delegation_graph's first clause can end in the middle of a word.
 
 
 def text(value: Any) -> str:
@@ -116,6 +118,26 @@ class Checklist:
         self.rows = rows
 
 
+def _lane_summary(lane: dict) -> str:
+    """Use only OMH's short task clause. Never fall back to a prompt or a handoff."""
+    summary = text(lane.get("summary"))
+    if not summary or not summary.isprintable() or "```" in summary:
+        return ""
+    # A lone opaque identifier is not a description. Keep unspaced natural-language text.
+    if re.fullmatch(r"[a-zA-Z0-9_./:-]+", summary):
+        return ""
+    if re.search(r"@|/Users/|/home/|/private/|~/|[A-Za-z]:[\\/]|api-key|--(?:pass|key|auth)\b", summary, re.I):
+        return ""
+    summary = " ".join(redact_metadata_text(summary, limit=_SUMMARY_LIMIT).split()).rstrip(".")
+    title = " ".join(text(lane.get("title")).split()).rstrip(".")
+    if summary == "[redacted]" or summary.casefold() == title.casefold():
+        return ""
+    if len(summary) == _SUMMARY_LIMIT:
+        head = summary.rpartition(" ")[0]
+        return (head if len(head) >= _SUMMARY_LIMIT // 2 else summary[:-1]).rstrip() + "…"
+    return summary
+
+
 def dag_view(graph: dict, entry: dict) -> dict | None:
     """Keep real dependency edges. A returned child still awaits its parent's verdict."""
     if (graph.get("missing") or graph.get("dag_run") != entry["run"]
@@ -143,6 +165,8 @@ def dag_view(graph: dict, entry: dict) -> dict | None:
         node = {"id": lane["dag_node"], "title": lane["title"], "status": status,
                 "depends_on": deps[lane["id"]], "role": lane.get("role", ""),
                 "reason": lane.get("wait_reason") or lane.get("status", "")}
+        if summary := _lane_summary(lane):
+            node["summary"] = summary
         if lane["id"] in repairs:
             node["repair_from"] = repairs[lane["id"]]
         if lane.get("session_tail"):

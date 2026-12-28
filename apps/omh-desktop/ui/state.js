@@ -1,5 +1,6 @@
 // Session identity is always a gateway-issued handle. No local transcript cache.
 import { imageList } from "./media.js"
+import { fileActivityStatus } from "./fileActivity.js"
 
 export function conversation(data = {}) {
   return {
@@ -273,7 +274,7 @@ export function observe(c, event, p) {
       // Only use reasoning events as phase signals, never store their text.
       if (stale || !c.running) return false
       const next = event === "tool.generating" ? "Preparing a tool" :
-        event.endsWith(".delta") ? "Thinking" : String(p.text || "").split("\n")[0]
+        event.endsWith(".delta") ? "Thinking" : fileActivityStatus(String(p.text || "").split("\n")[0])
       if (c.activity === next) return false
       c.activity = next
       break
