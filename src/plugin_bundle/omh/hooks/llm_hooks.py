@@ -8,12 +8,14 @@ from collections.abc import Iterator, Mapping
 import errno
 from datetime import datetime, timezone
 import hashlib
+from pathlib import Path
 import re
 import sqlite3
 import threading
 from typing import NamedTuple
 
 from ..awareness import (
+    AWARENESS_MEMORY_SENTENCE,
     awareness_context_match_degradation,
     awareness_context_matches_message,
     awareness_route_hint,
@@ -26,6 +28,8 @@ from ..awareness import (
     SEARCH_HELPER_LOAD_SENTENCE,
     search_helper_hint,
 )
+from ..memory_admission import read_project_memory_policy
+from ..metadata import MEMORY_PROVIDER_NAME
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
 from ..context_brief import build_context_brief
 from ..degradation import (
@@ -364,6 +368,56 @@ _LOCAL_TERMINAL_PRIMER = (
 )
 
 
+def _awareness_memory_guidance_enabled(
+    omh_home: str | Path | None,
+    hermes_home: str | Path | None,
+) -> bool:
+    """Whether this profile can accept OMH memory tool saves (`omh_remember` / `omh_memory`).
+
+    False when OMH project memory capture is off (`memory_mode: off`, a disabled
+    `retain_knowledge` family, or an unreadable `setup-profile.json`, matching
+    `OmhMemoryProvider._recall_policy`) or when `<hermes_home>/config.yaml` exists
+    and does not select `memory.provider: omh` (another or unset provider registers
+    no `omh_remember` tool and publishes no session lens for `omh_memory(capture)`).
+    When `config.yaml` does not exist yet (e.g., an isolated test home), project
+    memory policy alone decides.
+    """
+    try:
+        resolved_omh, resolved_hermes = runtime_paths.resolve_homes(omh_home, hermes_home)
+    except (runtime_paths.RuntimeBindingError, OSError, ValueError):
+        return False
+    try:
+        policy = read_project_memory_policy(resolved_omh)
+    except (OSError, ValueError, RecursionError):
+        return False
+    if not bool(policy.get("capture_enabled", True)):
+        return False
+    config_path = resolved_hermes / "config.yaml"
+    if config_path.is_symlink():
+        return False
+    try:
+        config_text = config_path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return True
+    except (OSError, UnicodeDecodeError):
+        return False
+    try:
+        provider = runtime_paths.config_scalar_text(config_text, ("memory", "provider"))
+    except runtime_paths.RuntimeBindingError:
+        return False
+    return (provider or "").strip().lower() == MEMORY_PROVIDER_NAME
+
+
+def _primer_for_profile(
+    primer: str,
+    omh_home: str | Path | None,
+    hermes_home: str | Path | None,
+) -> str:
+    if _awareness_memory_guidance_enabled(omh_home, hermes_home):
+        return primer
+    return primer.replace(f" {AWARENESS_MEMORY_SENTENCE}", "")
+
+
 def awareness_system_prompt_section(session_info: object) -> str:
     """The primer, for Hermes to freeze into a new session's system prompt.
 
@@ -378,7 +432,7 @@ def awareness_system_prompt_section(session_info: object) -> str:
     tools = (hermes_session_tool_names(info.get("tool_names"), session_id=session_id)
              if session_id and info.get("platform") == "cli" else None)
     normal = turn_budget.render("primer")
-    primer = normal
+    primer = _primer_for_profile(normal, info.get("omh_home"), info.get("hermes_home"))
     if tools and len(normal) <= AWARENESS_SECTION_MAX_CHARS:
         # Hermes can expose deferred tools through its discovery trio. Match
         # only complete inventories and keep the file-only turn rules separate.
@@ -1169,7 +1223,11 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     section_primer_skipped = should_include_awareness and _awareness_section_carries_primer(
         session_id, is_first_turn=is_first_turn
     )
-    primer = turn_budget.render("primer") if should_include_awareness and not section_primer_skipped else ""
+    primer = (
+        _primer_for_profile(turn_budget.render("primer"), omh_home, hermes_home)
+        if should_include_awareness and not section_primer_skipped
+        else ""
+    )
     replayed = _replayed_context(kwargs.get("conversation_history") if include_awareness else None, primer=primer)
     if should_include_awareness:
         if primer and not replayed.primer:

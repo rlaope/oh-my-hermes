@@ -1,0 +1,38 @@
+.tools .mic,
+.tools .micLive button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 50%;
+}
+
+.micLive {
+  flex: none;
+  gap: 2px;
+  padding: 1px 2px 1px 10px;
+  border: 1px solid color-mix(in srgb, var(--pink) 40%, var(--line));
+  border-radius: 17px;
+  color: var(--pink);
+  background: color-mix(in srgb, var(--pink) 12%, var(--side));
+  font-size: 12px;
+}
+
+.micLive [role="status"] {
+  margin-right: 3px;
+  white-space: nowrap;
+}
+
+.tools .micLive .micStop {
+  color: var(--pink);
+}
+
+.micStop .i {
+  fill: currentColor;
+}
+
+.mic:hover,
+.tools .micLive button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}

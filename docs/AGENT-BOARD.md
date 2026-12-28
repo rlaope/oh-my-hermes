@@ -315,6 +315,42 @@ commit. A changed file that git tracks still has to be committed.
 
 #### Where to work on a Handover card
 
+Name a Hermes Project by ID or slug to work from outside its folders, even
+from another project. The chat sees the registered Git roots of one candidate,
+not the project list. OMH looks for literal IDs and slugs in the current
+profile. Multiple matches or an archived match stop the handover. Without
+a match, Hermes looks up the chat directory, not the last active project.
+Ordinary single-folder chats keep their existing handover.
+
+Hermes decides what the person wants changed. A fix and its regression
+test can be one job. A comparison, quote, exclusion or technology name
+is not permission to change a repository. Inspect the candidates read-only;
+for example, only one may contain the invoice calculation. If the intended
+project is missing, the evidence is unclear or more than one repository
+needs changes, ask what would narrow the work. Do not file a partial job.
+
+For `kanban_create`, confirm the offered project with `project` (ID or
+slug). After `Reply:` give two lines:
+
+- `Scope:` a JSON array with `"one"`, a short exact phrase identifying the
+  change and a role for every root in display order. Use `target` for an
+  explicit edit (cite the change with its name, not just the name), `context` for every other
+  mention including exclusions, `owner` for an unmentioned repository found
+  by inspection and `unused` for the remaining roots. OMH removes this line
+  before the board write.
+- `Repository: named` for the single `target`, or `Repository:` and a unique
+  tracked relative file for the single `owner`. Explain the connection in
+  `Known facts:`. For example, `Scope: ["one", "invoice rounding", "unused", "owner"]`
+  with `Repository: billing/rounding.py` selects the second root.
+
+Before a baseline or acceptance check OMH rechecks registration, board,
+root order, literal mentions, citation and evidence. It supplies the project,
+board and absolute root. Linked checkouts, symlink aliases and subdirectories
+are not anchors. Neither a file nor a workspace argument can override the
+declared roles. These checks cannot prove the model understood intent,
+classified a prohibition correctly or picked a relevant file. They do not
+sandbox a worker.
+
 For isolated Git changes, create the card with `workspace_kind: worktree`
 and the absolute repository root as `workspace_path`. Hermes assigns a linked
 checkout at dispatch. Use `workspace_kind: dir` when the work belongs in the

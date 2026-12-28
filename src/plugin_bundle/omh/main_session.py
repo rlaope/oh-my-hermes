@@ -17,7 +17,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths
+from . import card_contract, chat_card, handover_repository, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths
 from .hermes_session_commands import BACKFILL_SEPARATOR, host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
@@ -132,7 +132,9 @@ class _Turn:
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call that wrote a card -> what the chat wrote above it for the person
+    created: set[str] = field(default_factory=set)  # tool calls in this turn that created a new card (`kanban_create`)
     baselines: dict[str, dict[str, Any]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
+    repositories: handover_repository.Project | None = None
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
@@ -171,9 +173,15 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
     return (platform, chat, thread) if free and chat and not host.in_delegated_child() and not host.fork_origin() else None
 
 
-def _hand_over(home: Path) -> str:
+def _repositories(home: Path, profile: str, words: str = "", supplied: str | None = None, *, discover: bool = False) -> handover_repository.Project | None:
+    return _safe(handover_repository.current, home, profile, _safe(runtime_paths.runtime_cwd), words, supplied, discover, failed=handover_repository.UNAVAILABLE)
+
+
+def _hand_over(home: Path, repositories: handover_repository.Project | None = None) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
     place = f" with workspace_path {folder}, or the folder the person names" if folder else ""
+    if repositories:
+        place = repositories.guidance()
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
     return ("[OMH main session] Everyday jobs are yours, now and without a task: apps, the screen, websites, accounts, messages, mail, reminders, "
             "notes, a search or a comparison, the person's own files outside a project. Use your own and connected tools, the shell too; a "
@@ -336,9 +344,12 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     kind, _, whose = key.split(":", 3)[-1].partition(":")  # `build_session_key`: a direct chat is its chat's, a shared one names nobody
     place = ":".join(filter(None, chat[1:]))
     person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
-    turn = _Turn(chat, key, person, profile or current_profile_name("default"), home,
-                 _hand_over(home), turn_origin())
-    turn.persons, order, words, turn.bot = _who(kwargs, chat[0], turn.origin)
+    profile = profile or current_profile_name("default")
+    origin = turn_origin()
+    persons, order, words, bot = _who(kwargs, chat[0], origin)
+    repositories = _repositories(home, profile, words, discover=True) if persons and not order else None
+    turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), origin, repositories=repositories)
+    turn.persons, turn.bot = persons, bot
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
         return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
@@ -597,7 +608,8 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
             inner = {**inner, "description": f"{text}\n\n{inner.get('description') or ''}"}
             for key in {"parameters", "input_schema"} & inner.keys():
                 fields = inner[key].get("properties") or {}
-                fields = {field: fields[field] for field in fields if field in _CARD_FIELDS} if name == _CREATE else {
+                allowed = (*_CARD_FIELDS, "project") if turn.repositories and turn.repositories.roots else _CARD_FIELDS
+                fields = {field: fields[field] for field in fields if field in allowed} if name == _CREATE else {
                     **fields, "body": {"type": "string", "description": _NEW_CARD}}
                 inner[key] = {**inner[key], "properties": fields}
             kept[at] = {**tool, "function": inner} if "function" in tool else inner
@@ -647,6 +659,8 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         said = _card(turn, name, args, call, *head)
         if not said or said["action"] != "block":
             turn.replies[call] = head[0]
+            if name == _CREATE:
+                turn.created.add(call)
         return said
     turn.looks += name in _LOOKUPS
     if name in _LOOKUPS and turn.looks > _LOOKS:
@@ -659,6 +673,21 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
         return _safe(_change, turn, args, title, card, failed=_refuse(
             "Something failed on the way, so the card may be new already. Look at it with kanban_show and tell the person what is true."))
     folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
+    project = turn.repositories
+    if not project and ("project" in args or "project_id" in args):
+        return _refuse("No card created. Ask which registered project the person wants before filing.")
+    if project:
+        if turn.created:
+            return _refuse("One task per request. Check the first card instead of filing another.")
+        if project != _repositories(turn.home, turn.profile, turn.words, args.get("project")) or not (root := _safe(project.select, turn.words, args, card)):
+            return _refuse("No card created. Confirm one registered repository for the whole job. If unclear or several need changes, "
+                           "ask the person to narrow the scope; never default to the primary or file a partial task.")
+        # The scope citation is for this turn only, not worker instructions.
+        card = changed["body"] = card.partition("\n")[2]
+        folder = changed["workspace_path"] = str(root)
+        changed["project"] = project.identity
+        if project.board:
+            changed["board"] = project.board
     if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
         folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
     if "metric" in outcome_card.lines(card):
@@ -789,7 +818,9 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
     if not isinstance(payload, dict) or not (
             tool in _READS or (_safe(_saved, payload, kwargs.get("args") or {}) if tool in _MEMORY else payload.get("ok") is True)):
         if not looked:  # Hermes did not take the card
-            turn.replies.pop(str(kwargs.get("tool_call_id")), None)
+            call = str(kwargs.get("tool_call_id"))
+            turn.replies.pop(call, None)
+            turn.created.discard(call)
         return None
     if looked:
         return json.dumps({**payload, "omh_next": _SAVED if tool in _MEMORY else _NEXT}, ensure_ascii=False)

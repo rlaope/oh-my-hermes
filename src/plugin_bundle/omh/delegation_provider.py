@@ -150,7 +150,7 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     if not node and not review:
         return {}
     category = canonical_mixture_category(node["category"]) if node else "review-deep"
-    chains = effective_mixture_category_chains(omh_home, hermes_home)
+    chains = effective_mixture_category_chains(omh_home, hermes_home, active_project=True)
     chain, authors = chains.get(category, ()), {""}
     # A review chain the person wrote is the one to read by; OMH's own come only where there is none.
     own = [name for name in ("review-deep", "review-wide") if name in map(canonical_mixture_category, load_mixture_chain_overrides(omh_home)[0])]

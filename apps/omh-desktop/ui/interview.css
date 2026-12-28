@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   background: var(--tile);
-  border-color: #514052;
+  border-color: color-mix(in srgb, var(--pink) 22%, var(--line));
   border-radius: 13px;
   max-height: min(40vh, calc(58vh - 140px));
   padding: 0;
@@ -52,7 +52,7 @@
 }
 .interview label:has(input:checked) {
   color: var(--ink);
-  background: #ef9ed714;
+  background: var(--accent-fill);
 }
 .interview .recommended {
   margin-left: 8px;

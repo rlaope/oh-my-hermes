@@ -1,0 +1,68 @@
+.chatTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-inline: contain;
+  padding: 3px;
+}
+.chatTabs::-webkit-scrollbar { display: none; }
+.chatTab {
+  display: flex;
+  flex: 0 1 172px;
+  min-width: 115px;
+  align-items: center;
+  color: var(--dim);
+  border-radius: 7px;
+  padding-right: 4px;
+}
+.chatTab.active {
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+}
+.chatTab:not(.active):hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.chatTab .openTab {
+  flex: 1;
+  font-size: 12.5px;
+  height: 32px;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 0 6px 0 10px;
+}
+.chatTab .openTab:hover { background: transparent; }
+.chatTab .i, .chatTab .orbit { width: 13px; height: 13px; flex: none; }
+.chatTab.active .openTab .i { color: var(--pink); }
+.chatTab .closeTab {
+  padding: 4px;
+  color: var(--faint);
+  opacity: 0;
+}
+.chatTab.active .closeTab, .chatTab:hover .closeTab, .chatTab:focus-within .closeTab { opacity: 1; }
+.chatTab .closeTab:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.top:has(.chatTabs) .space { flex: 1 0 20px; }
+.top:has(.chatTabs) > .icon { flex: none; }
+.top .addTab { padding: 6px; }
+.top .addTab svg { width: 15px; height: 15px; }
+.shortcutSheet { display: grid; grid-template-columns: 1fr 1fr; gap: 21px 32px; }
+.shortcutSheet h3 { color: var(--faint); font-size: 12px; margin-bottom: 5px; }
+.shortcutSheet .row { min-height: 32px; font-size: 13px; }
+.shortcutSheet kbd {
+  white-space: nowrap;
+  font: 12px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  color: var(--body);
+  background: var(--raise);
+  padding: 1px 7px;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+@media (max-width: 970px) {
+  .top:has(.chatTabs) { gap: 3px; }
+  .top:has(.chatTabs) .projectChoice { max-width: 30%; }
+  .chatTab { min-width: 98px; }
+}
+@media (max-width: 700px) {
+  .shortcutSheet { grid-template-columns: 1fr; }
+}

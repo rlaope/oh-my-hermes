@@ -1,0 +1,173 @@
+.newpanel.shopPage {
+  min-height: 0;
+  width: min(100%, 1120px);
+  padding: clamp(16px, 4vh, 40px) clamp(16px, 4vw, 48px) 14px;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.shopHeader {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.shopHeader h2 {
+  white-space: nowrap;
+}
+.shopHeader .soft,
+.shopFilter {
+  font-size: 12px;
+}
+.shopSource {
+  color: var(--dim);
+  font-size: 12px;
+  margin: 2px 0 18px 37px;
+}
+.shopQuery {
+  gap: 9px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--side);
+  border-radius: 9px;
+  color: var(--dim);
+}
+.shopQuery:focus-within {
+  border-color: var(--pink);
+}
+.shopQuery input {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  color: var(--ink);
+}
+.shopQuery input:focus-visible {
+  outline: none;
+}
+.shopFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 10px 0 4px;
+}
+.shopFilter {
+  color: var(--dim);
+  padding: 4px 9px;
+  font-weight: 500;
+  border-radius: 6px;
+}
+.shopFilter[aria-pressed="true"] {
+  background: var(--accent-fill);
+  color: var(--pink);
+}
+#shopResults {
+  flex: 1;
+  min-height: 0;
+  padding-right: 3px;
+  overscroll-behavior: contain;
+}
+.shopCounts {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 3px;
+  padding: 4px 0 8px;
+  color: var(--dim);
+  font-size: 12px;
+  background: var(--bg);
+}
+.shopCounts .icon {
+  padding: 4px;
+}
+.shopGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 284px), 1fr));
+  gap: 10px;
+}
+.shopCard {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--side);
+  padding: 14px 15px 10px;
+}
+.shopTitle {
+  gap: 7px;
+}
+.shopGlyph {
+  color: var(--violet);
+  flex: none;
+}
+.shopTitle strong {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 570;
+}
+.shopTier,
+.shopInstalled,
+.shopCopy {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
+  font-size: 11px;
+  align-items: center;
+}
+.shopTier.community,
+.shopHint {
+  color: var(--dim);
+}
+.shopTier.verified {
+  color: var(--cyan);
+}
+.shopTier.official,
+.shopInstalled {
+  color: var(--green);
+}
+.shopCard p {
+  margin: 9px 0 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.shopFooter {
+  min-height: 28px;
+  margin-top: auto;
+  color: var(--faint);
+  font-size: 11px;
+}
+.shopFooter .i {
+  width: 14px;
+  height: 14px;
+}
+.shopCopy {
+  margin-right: -5px;
+  padding: 5px 6px;
+  color: var(--pink);
+  font-size: 12px;
+}
+.shopEmpty {
+  padding: 28px 0;
+  color: var(--dim);
+  text-align: center;
+}
+.shopHint {
+  flex: none;
+  padding-top: 10px;
+  font-size: 11px;
+}
+@container (max-width: 440px) {
+  .shopFilters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    flex: none;
+  }
+  .shopFilter {
+    white-space: nowrap;
+  }
+}

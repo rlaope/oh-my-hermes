@@ -2126,6 +2126,27 @@
       },
       "result": "Record<string, never>"
     },
+    "apps.add": {
+      "params": {
+        "address": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": true,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
     "apps.install": {
       "params": {
         "bot": {
@@ -2138,6 +2159,36 @@
         }
       },
       "result": "AppRun"
+    },
+    "apps.key_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "apps.keys": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: AppKey[] }"
     },
     "apps.list": {
       "params": {
@@ -2687,6 +2738,39 @@
       },
       "result": "ModelCurrent & { reasoning_levels?: string[]; restore?: \"inherited\" | \"busy\" | \"pending\" | \"partial\" | \"refused\" | \"unconfirmed\" } & ({ status?: never } | { status: \"deferred\"; request_id: string; target_model: string; target_provider: string })"
     },
+    "chat.speed": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "expected": {
+          "optional": false,
+          "type": "string"
+        },
+        "model": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "ticket": {
+          "optional": true,
+          "type": "string"
+        },
+        "value": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ value: string; options: string[]; ticket: string }"
+    },
     "chat.steer": {
       "params": {
         "auto_thread": {
@@ -3165,6 +3249,49 @@
         }
       },
       "result": "{ ok: boolean }"
+    },
+    "keys.model_remove": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.model_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string[]"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.models": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: KeyProvider[] }"
     },
     "links.places": {
       "params": {

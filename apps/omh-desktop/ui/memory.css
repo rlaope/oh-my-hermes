@@ -1,0 +1,385 @@
+.memoryPane {
+  container-type: inline-size;
+}
+.memoryPane > .row:first-child {
+  margin-bottom: 10px;
+}
+.memRow {
+  padding: 12px 2px;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.memRow:hover {
+  background: transparent;
+}
+.memRow:hover b {
+  color: var(--pink);
+}
+.memRow small,
+.memNode small {
+  display: block;
+}
+.memRow b {
+  font-weight: 500;
+}
+.memUsage,
+.memPager {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.memSegments {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.memSegments button {
+  padding: 3px 10px;
+  border-radius: 5px;
+  color: var(--dim);
+}
+.memSegments button[aria-pressed=true] {
+  color: var(--ink);
+  background: var(--raise);
+}
+.memGraphHead {
+  margin: 22px 0 4px;
+}
+.memGraphHead h3 {
+  white-space: nowrap;
+  font-size: 16px;
+}
+.memCounts {
+  margin-bottom: 12px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.memCounts span {
+  color: var(--green);
+}
+.memBox,
+.memEmpty {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--side);
+}
+.memDiagram,
+.memEmpty {
+  position: relative;
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 11%, transparent) 0.8px, transparent 1px);
+  background-size: 16px 16px;
+  background-position: center;
+}
+.memEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: 25px 16px;
+}
+.memEmpty svg {
+  color: var(--violet);
+  margin-bottom: 4px;
+}
+.memDiagram > svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  pointer-events: none;
+}
+.memDiagram path {
+  stroke: color-mix(in srgb, var(--violet) 48%, var(--line));
+  stroke-width: 1.25;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.memDiagram path.active {
+  stroke: var(--pink);
+}
+.memCenter,
+.memNode {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: var(--tile);
+  border: 1px solid color-mix(in srgb, var(--ink) 17%, var(--line));
+  border-radius: 6px;
+  padding: 6px 10px;
+  width: 26%;
+  text-align: center;
+  font-size: 13px;
+}
+.memCenter {
+  padding: 9px;
+  background: color-mix(in srgb, var(--violet) 9%, var(--side));
+  color: var(--violet);
+  border-color: color-mix(in srgb, var(--violet) 48%, var(--line));
+  font-weight: 600;
+  top: 50%;
+  left: 50%;
+}
+.memNode {
+  display: block;
+  line-height: 1.45;
+}
+.memNode span {
+  display: block;
+}
+.memNode small {
+  color: var(--dim);
+  font-size: 11px;
+}
+.memNode[aria-pressed=true] {
+  background: color-mix(in srgb, var(--pink) 12%, var(--side));
+  border-color: color-mix(in srgb, var(--pink) 60%, var(--line));
+  color: var(--pink);
+}
+.memNode:hover {
+  background: var(--raise);
+  border-color: var(--violet);
+}
+.memSource {
+  border-top: 1px solid var(--line);
+  padding: 9px 15px 14px;
+  user-select: text;
+}
+.memSource p {
+  font-size: 14px;
+  color: var(--body);
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.memSource .row {
+  min-height: 26px;
+}
+.memSource .icon {
+  padding: 4px;
+}
+.memMore {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+}
+@container (max-width: 550px) {
+  .memRow {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+  .memRow > span {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .memRow .settingSwitch {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .memUsage,
+  .memRow .memSegments {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .memGraphHead {
+    flex-wrap: wrap;
+  }
+  .memGraphHead small {
+    display: none;
+  }
+  .memCenter,
+  .memNode {
+    width: 29%;
+    padding-inline: 5px;
+  }
+}
+
+.memTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 10px;
+}
+.memTabs button {
+  color: var(--dim);
+  font-size: 13px;
+  gap: 6px;
+}
+.memTabs button .i {
+  width: 14px;
+  height: 14px;
+}
+.memTabs button[aria-pressed=true] {
+  background: var(--raise);
+  color: var(--ink);
+}
+.memTabs button[aria-pressed=true] .i {
+  color: var(--pink);
+}
+.memReader {
+  width: min(100%, 840px);
+  padding-top: 12px;
+}
+.memFileTitle h3 {
+  font-size: 17px;
+}
+.memFileTitle .tag {
+  color: var(--violet);
+}
+.memReader > .mono {
+  display: block;
+  margin-top: 3px;
+  color: var(--dim);
+  user-select: text;
+}
+.memReader .memEmpty {
+  margin-top: 18px;
+}
+.memTools {
+  margin: 18px 0 10px;
+  flex-wrap: wrap;
+}
+.memSearch {
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 11px;
+  color: var(--dim);
+}
+.memSearch input {
+  min-width: 0;
+  flex: 1;
+  color: var(--ink);
+  padding: 0;
+  font-size: 13px;
+}
+.memSearch:focus-within { border-color: var(--violet); }
+.memSearch input:focus-visible { outline: none; }
+.memNotes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.memNotes li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 8px;
+  padding: 15px 6px;
+  line-height: 1.7;
+}
+.memNotes li + li { border-top: 1px solid var(--line); }
+.memNotes li > span {
+  color: var(--faint);
+  font: 12px/2 ui-monospace, Menlo, monospace;
+}
+.memNotes li > div, .memRaw {
+  user-select: text;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.memNotes code {
+  color: var(--pink);
+  padding: 2px 4px;
+  background: var(--tile);
+  border-radius: 4px;
+}
+.memNotes strong { color: var(--ink); }
+.memRaw {
+  font: 13px/1.75 ui-monospace, Menlo, monospace;
+  padding: 15px 18px;
+}
+
+.memCounts .memLink,
+.memFileTitle .end {
+  color: var(--pink);
+  font-size: 13px;
+}
+.memVersion {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.memVersion > .i {
+  color: var(--dim);
+  width: 15px;
+}
+.memDiff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+  overflow: hidden;
+}
+.memDiff > :nth-child(even) {
+  border-left: 1px solid var(--line);
+}
+.memDiff > b {
+  padding: 9px 12px;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--tile);
+}
+.memDiff > div,
+.memDiff > small {
+  padding: 3px 12px;
+  font: 13px/1.65 ui-monospace, Menlo, monospace;
+}
+.memDiff > div,
+.memProposal {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.memRemoved {
+  color: var(--pink);
+  background: var(--accent-fill);
+}
+.memAdded {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+}
+.memProposal {
+  padding: 14px 16px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.memProposal p {
+  margin: 8px 0 4px;
+}
+.memEditHead {
+  margin: 12px 0 4px;
+  text-transform: capitalize;
+  font-weight: 500;
+}
+.memEdit {
+  padding: 6px 10px;
+}
+.memEdit > small {
+  display: block;
+  color: var(--dim);
+}
+.memDecide {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.memDecide .memPrimary {
+  background: var(--pink);
+  color: var(--side);
+  font-weight: 600;
+}
+.memDecide .memPrimary:hover {
+  filter: brightness(1.08);
+}
+@container (max-width: 470px) {
+  .memFileTitle, .memReader .memSegments { flex-wrap: wrap; }
+  .memDecide .space { flex-basis: 100%; }
+  .memDiff > div, .memDiff > b { padding-inline: 6px; }
+}

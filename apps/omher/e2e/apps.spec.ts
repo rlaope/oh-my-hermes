@@ -207,6 +207,9 @@ test("a Hermes without a catalog: the bot's own servers with their state, Sign i
   await page.getByTestId("apps-scope-friren").click();
   await expect(page.getByTestId("apps-none")).toHaveText("Friren has no apps yet.");
   await expect(page.getByTestId("apps-add-cmd")).toContainText("hermes -p friren mcp add");
+  // or with a key, in Settings › Connections, for the same bot
+  await page.getByTestId("apps-add-key").click();
+  await expect(page.getByTestId("app-keys-view")).toContainText("Apps and keys of Friren");
 });
 
 test("two servers whose names read alike: Remove names the config entry and what it cannot undo; the keyboard keeps its place", async ({ page }) => {

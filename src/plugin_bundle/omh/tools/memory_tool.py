@@ -2489,7 +2489,20 @@ def _unavailable(reason: str) -> dict[str, object]:
     }
 
 
+def memory_tool_available(
+    omh_home: str | Path | None = None,
+    hermes_home: str | Path | None = None,
+) -> bool:
+    """`check_fn` for `omh_memory`: False when project memory is off or unreadable."""
+    try:
+        resolved_omh, _ = runtime_paths.resolve_homes(omh_home, hermes_home)
+        policy = read_project_memory_policy(resolved_omh)
+    except (runtime_paths.RuntimeBindingError, OSError, ValueError, RecursionError):
+        return False
+    return bool(policy.get("capture_enabled", True) or policy.get("recall_enabled", True))
+
+
 __all__ = [
-    "MEMORY_ACTIONS", "OMH_MEMORY_SCHEMA", "omh_memory_handler", "read_memory_block",
+    "MEMORY_ACTIONS", "OMH_MEMORY_SCHEMA", "memory_tool_available", "omh_memory_handler", "read_memory_block",
     "REMEMBER_TOOL_NAME", "REMEMBER_TOOL_SCHEMA", "omh_remember_handler",
 ]

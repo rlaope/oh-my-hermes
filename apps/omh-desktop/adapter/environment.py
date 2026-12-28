@@ -9,8 +9,13 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 
+from attachments import IMAGES
+from chat_media import local_image
+from desktop_runtime import packaged_python as _packaged_python
+from omh.system.hermes_install import installed_hermes_commit, installed_hermes_version, read_bounded_text
 from omh.system.paths import resolve_paths
 from omh.tui.bot_board import board_homes
 from omh.tui.gateway import gateway_spawn
@@ -26,8 +31,27 @@ def workspace(value: object) -> Path:
     return path.resolve()
 
 
+def _base(env, key, fallback):
+    value = Path(env.get(key) or "")
+    return value if value.is_absolute() else fallback
+
+
+def _default_root(env):
+    home = Path(env["HOME"])
+    if sys.platform == "win32":
+        return _base(env, "LOCALAPPDATA", home / "AppData/Local") / "hermes"
+    return home / ".hermes"
+
+
 def _workspaces(env) -> Path:
-    return Path(env["HOME"]) / "Library/Application Support/dev.ohmyhermes.desktop/Workspaces"
+    home = Path(env["HOME"])
+    if sys.platform == "win32":
+        folder = _base(env, "LOCALAPPDATA", home / "AppData/Local")
+    elif sys.platform == "darwin":
+        folder = home / "Library/Application Support"
+    else:
+        folder = _base(env, "XDG_DATA_HOME", home / ".local/share")
+    return folder / "dev.ohmyhermes.desktop/Workspaces"
 
 
 def project_kind(env, cwd) -> str:
@@ -75,24 +99,46 @@ def _install(env, root):
     override = env.get("HERMES_PYTHON_SRC_ROOT")
     if override:
         candidates.append(Path(override).expanduser())
-    candidates.extend((root / "hermes-agent", Path.home() / ".hermes" / "hermes-agent"))
+    candidates.extend((root / "hermes-agent", _default_root(env) / "hermes-agent"))
     cli = shutil.which("hermes", path=env.get("PATH"))
     if cli and Path(cli).is_absolute():
         executable = Path(cli).resolve()
         if executable.parent.name in ("bin", "Scripts"):
             candidates.append(executable.parent.parent.parent)
-    for source in candidates:
+    for source in dict.fromkeys(candidates):
         if not source.is_absolute() or not (source / "tui_gateway").is_dir():
             continue
         options = []
         if env.get("HERMES_PYTHON"):
             options.append(Path(env["HERMES_PYTHON"]).expanduser())
-        for venv in (".venv", "venv"):
-            options.append(source / venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+        packaged = _packaged_python(source)
+        if packaged:
+            options.append(packaged)
+        for venv in (".venv", "venv", ".hermes"):
+            options.append(source / venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
         for python in options:
             if python.is_absolute() and python.is_file() and os.access(python, os.X_OK):
                 return source.resolve(), python
     return None
+
+
+def _hermes_version(source: Path) -> str:
+    # Current builds stamp their display version. The source tree's pyproject
+    # may still name an older release. Never launch Hermes during discovery.
+    stamp = source / "install-stamp.json"
+    if not stamp.is_symlink():
+        with suppress(ValueError, RecursionError):
+            data = json.loads((read_bounded_text(stamp) or "{}").removeprefix("\ufeff"))
+            if isinstance(data, dict):
+                for key in ("displayVersion", "baseVersion"):
+                    version = data.get(key)
+                    if isinstance(version, str) and re.fullmatch(r"v?[0-9][A-Za-z0-9.+_-]{0,79}", version):
+                        return version
+    legacy = installed_hermes_version(source)
+    if re.fullmatch(r"v?[0-9][A-Za-z0-9.+_-]{0,79}", legacy):
+        return legacy
+    commit = installed_hermes_commit(source)
+    return f"git.{commit[:7]}" if commit else ""
 
 
 def _model(home):
@@ -118,6 +164,11 @@ class Environment:
     def __init__(self, env=None):
         self.env = dict(os.environ if env is None else env)
         self.env.setdefault("HOME", str(Path.home()))
+        if sys.platform == "win32":
+            self.env["HOME"] = self.env.get("USERPROFILE") or self.env["HOME"]
+        explicit_home = self.env.get("HERMES_HOME")
+        if not explicit_home:
+            self.env["HERMES_HOME"] = str(_default_root(self.env))
         current, homes = board_homes(self.env)
         if not homes:
             raise ValueError("Set HERMES_HOME to your existing Hermes profile.")
@@ -140,7 +191,7 @@ class Environment:
                 "configured": (home / "config.yaml").is_file(),
                 "omh": (home / "plugins" / "omh" / "plugin.yaml").is_file(),
             }
-        if not self.env.get("HERMES_HOME"):
+        if not explicit_home:
             with suppress(OSError, UnicodeError):
                 active = (root / "active_profile").read_text(encoding="utf-8-sig").strip()
                 if active in self.profiles:
@@ -153,6 +204,7 @@ class Environment:
         return {
             "profiles": list(self.profiles.values()), "profile": self.profile,
             "cwd": "", "hermes": bool(self.install), "version": version,
+            "hermes_version": _hermes_version(self.install[0]) if self.install else "",
         }
 
     def connect(self, profile):
@@ -180,6 +232,8 @@ class Environment:
             OMH_HOME=str(resolve_paths(None, home).omh_home), PYTHONDONTWRITEBYTECODE="1",
             HERMES_DISABLE_LAZY_INSTALLS="1",
         )
+        if sys.platform == "win32":
+            env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         result = {"profile": profile, "cwd": "", "model": self.profiles[profile]["model"],
                   "provider": self.profiles[profile]["provider"],
                   "omh": self.profiles[profile]["omh"]}
@@ -224,6 +278,8 @@ def preview(root: Path, relative: str) -> dict:
             or not path.resolve().is_relative_to(root) or path.resolve() != path
             or not _visible(path)):
         raise ValueError("Select a regular file inside the active project.")
+    if path.suffix.lower() in IMAGES:
+        return {"path": relative, **local_image(root, path)}
     with path.open("rb") as source:
         data = source.read(65537)
     if b"\0" in data:

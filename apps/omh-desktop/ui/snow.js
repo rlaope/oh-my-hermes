@@ -1,7 +1,10 @@
+import { pigments as colors } from "./appearance.js"
+import { liveWorking } from "./inbox.js"
+
 // .snowfall extends 20px to either side and 66px above the composer.
 // Leave the canvas empty until the user types or sends a message.
 const RIM = 66
-const colors = ["#cd9be5", "#f19aca", "#f5afbb", "#ffe6f6"]
+
 let active
 
 function mount(canvas) {
@@ -115,4 +118,33 @@ export function snowSpark(field) {
 
 export function sendWave() {
   active?.burst(null)
+}
+
+// The viewport survives transcript refreshes. Keep its attention cue separate
+// from the composer's brief typing bursts, including when particles are off.
+function pausePresence() {
+  document.querySelector("#app")?.classList.toggle("presencePaused", document.hidden)
+}
+
+export function syncPresence(s) {
+  const host = document.querySelector("#app")
+  if (!host?.classList) return
+  const c = s.c
+  const visible = s.connected && !s.offline && !s.page && !c.gap && !c.readOnly
+  const waiting = visible && !!c.decisions?.length
+  host.classList.toggle("needsInput", waiting)
+  const working = visible && !waiting && s.snow !== false && (liveWorking(c) || !!c.activeAgents?.size)
+  const composer = /** @type {HTMLElement | null} */ (document.querySelector(".composer.winter"))
+  composer?.classList.toggle("workingDust", working)
+  if (!working && !waiting) {
+    host.classList.remove("presencePaused")
+    document.removeEventListener("visibilitychange", pausePresence)
+    return
+  }
+  document.addEventListener("visibilitychange", pausePresence)
+  pausePresence()
+  if (working) {
+    // A repaint replaces the composer. Resume the current four-second cycle.
+    composer?.style.setProperty("--dust-delay", -(performance.now() % 4000) + "ms")
+  }
 }

@@ -34,7 +34,9 @@ from .. import delegation_fallback_chain as _fallback_chain
 from ..hermes_delegation import (
     HERMES_MIXTURE_CATEGORY_CHAINS,
     MIXTURE_CATEGORY_ALIASES,
+    MULTI_VENDOR_PROVIDER_KINDS,
     PROVIDER_ENTITLEMENT_SOURCE_RECORDED,
+    PROVIDER_KIND_UNKNOWN,
     append_delegation_route_provenance,
     chain_alias_for,
     load_mixture_chain_overrides,
@@ -42,6 +44,7 @@ from ..hermes_delegation import (
     excluded_among,
     is_excluded,
     effective_provider_entitlements,
+    provider_family_for,
     provider_serves_alias,
     settle_gemini_route,
     provider_block_name,
@@ -597,6 +600,7 @@ def reachable_positions(
     configured = _configured_providers(hermes_home, omh_home)
     session = read_session_provider(hermes_home)
     entitlements, _status, rows = effective_provider_entitlements(omh_home, hermes_home)
+    session_relay = provider_family_for(session, entitlements) in (MULTI_VENDOR_PROVIDER_KINDS - {PROVIDER_KIND_UNKNOWN})
     found = []
     for alias, effort in chain:
         wire_model, provider = resolve_provider_model(alias, routes=routes)
@@ -605,7 +609,11 @@ def reachable_positions(
                 hermes_home, omh_home, alias, wire_model, serving=session, on_endpoint=False,
                 entitlements=entitlements, provider_rows=rows, configured=configured,
             )
-            provider = session if serves else pinnable[0] if len(pinnable) == 1 else ""
+            provider = (
+                session if session and (serves or (serves is None and session_relay))
+                else pinnable[0] if len(pinnable) == 1
+                else ""
+            )
         if provider.casefold() in configured and wire_model not in {item[3] for item in found} and not (
                 _always_thinking_claude(alias) and effort.casefold() in _NO_THINKING_EFFORTS):
             found.append((alias, effort, provider, wire_model))
@@ -964,11 +972,10 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     # Every chain read below honors the user's routing/model-chains.json
     # overrides and the provider reorder (routing/providers.json plus the
     # providers Hermes is linked to); the category vocabulary itself stays
-    # the shipped closed set. One function owns that composition so
-    # `omh model-chains show`, the HUD label projection, and this dispatch
-    # path never disagree on a head.
+    # the shipped closed set. A profile-owned preset can further refine
+    # this project's chain before provider entitlement shaping.
     _overrides, override_status = load_mixture_chain_overrides(omh_home)
-    chains = effective_mixture_category_chains(omh_home, hermes_home)
+    chains = effective_mixture_category_chains(omh_home, hermes_home, active_project=True)
     # Chains name models the way a person says them. A host that reaches
     # models through a provider needs a provider id and that provider's own
     # (often namespaced) model string; routing/model-providers.json supplies

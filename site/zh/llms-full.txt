@@ -6,91 +6,191 @@ OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已
 
 ---
 
-# Oh My Hermes：Hermes Agent 的并行智能体与桌面应用
+# omher、OMH Desktop 与 Oh My Hermes（OMH）：Hermes Agent 的应用和插件
 
 URL: https://omher.app/zh/
 
-## OMHER 桌面应用
+# omher
 
 你的 Hermes 机器人和编码智能体，尽在一个窗口。
 
-macOS (Apple silicon)
-macOS (Intel)
+下载 Mac 版
 Windows
 Linux
 
-$curl -fsSL https://omher.app/omher | sh
+## 哪一个适合你？
 
-## 每个机器人，都有一张脸。
+omher 和 OMH Desktop 是两款不同的电脑应用。OMH 是为 Hermes Agent 增添技能的插件。手机应用也在准备中。
 
-用内置的，或换成你自己的图片。
+### omher
 
-下载 omher
+管理所有智能体的应用
+
+如果你同时使用多个 Hermes 机器人，或想把它们和 Claude Code、Codex、终端放在一起，就选它。
+下载
+
+### OMH Desktop
+
+OMH 对话应用
+
+继续之前的 Hermes 对话，选择模型，通过实时图表跟踪并行任务。
+下载
+
+### OMH
+
+Hermes Agent 插件
+
+如果你想让 Hermes 做得更多，就选它。它把目标分给多个智能体，并检查结果。
+安装
+
+### 手机应用
+
+在手机上使用你的机器人
+
+如果你想在离开电脑时向机器人提问，或回答它的问题，就选它。
+即将推出
+
+## 所有智能体，并排工作。
+
+把 Claude Code、一次 OMH 运行和普通 shell 放进同一个窗口。机器人就在左侧，随时可以帮忙。
+
+### 带上你自己的智能体
+
+Claude Code、Codex、Gemini、opencode 等都按原样运行。
+
+### 按项目整理
+
+每个文件夹都有自己的终端，本机和 SSH 连接都一样。
+
+### 机器人可以搭把手
+
+你可以向机器人询问某个终端的情况。只有得到你的允许，它才会在里面输入。
+
+## 一眼看出谁在等你。
+
+每个机器人都有自己的头像、状态和线程。有机器人等你确认时，顶部会出现提示。
+
+## 看着计划推进。
+
+交给它一项大任务，机器人会列出步骤：哪些完成了，哪些在运行，由哪个模型负责。
+
+## 在漂亮的地方工作。
+
+omher 自带八个主题。选一个看看吧。
+
+### 使用这个主题
+
+在 omher 中打开“设置 › 终端”，然后选择： Moonlit Ridge
+
+### 或者让智能体做一个新的
+
+“帮我做一个雨夜霓虹城市的 omher 主题。”
+
+查看全部八个主题的大图 (英文参考文档)
+
+## OMH Desktop
+
+在一个窗口中管理本机的 Hermes 对话、模型和项目。
+
+### macOS
+
+Apple silicon
+Intel
+
+### Windows x64
+
+安装程序 (.exe)
+
+### Linux x64
+
+.deb
+AppImage
+
+在 Windows 和 Linux 上，请先安装 Hermes Agent 和 OMH。 设置 OMH
+
+Mac 版使用临时签名，Windows 安装程序未签名。 SHA-256 校验值
+
+### 按项目整理
+
+为每段对话选一个文件夹，下次就在那里找到它。
+
+### 不会错过任何对话
+
+哪些对话在等你、正在处理或有新内容，一看便知。
+
+### 沿用你现有的设置
+
+它打开的就是你已安装的 Hermes 和 OMH。
+
+## 一个目标。
+一支智能体团队。
+
+OMH 是 Hermes Agent 的免费插件。它规划工作、分配工作，并检查结果。
+
+curl -fsSL https://omher.app/install | sh
+omh setup
 
 为 Hermes Agent 打造 · v7.0.0
 
-# 一个目标，多个智能体携手完成。
+### 计划 · 未运行
 
-macOS · Linux
+提示词或计划已就绪，尚未执行任何工作。
 
-$curl -fsSL https://omher.app/install | sh
-$omh setup
+### 代码 · 运行中
 
-$ omh model setup
+执行器正在运行，OMH 正在观察其进展。
 
-OpenAIClaudeGeminiGrokKimiDeepSeekGLMQwenMistralLlamaMiniMaxGemmaMoonshot
+### 代码 · 已报告完成
 
-PerplexityCohereNVIDIADoubaoHunyuanStepFunYiBaichuanOpenRouterCerebrasGroqBedrock
+执行器报告已完成，但结果尚未检查。
 
-观看真实运行 →
-阅读文档 (英文参考文档)
+### 测试 · 已验证
 
-01 · DAG向下滚动
+测试、审查或 CI 门禁已实际通过。
 
-你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。
+## 每件事都用合适的模型。
 
-OMH 终端界面真实录屏 · 7 个工作分支 · 4 层 · 每个分支均被接受
+OMH 从第一个模型开始。如果它拒绝，就由下一个接手。每个列表都可以修改。
 
-演示运行中的任务图第 1/4 层
+### 深度思考
 
-分支活动尾部记录run:robot-sim回放 · 示意流式更新中
+最深度的推理
 
-分支事件run fallback
+- Claude Fable 5.2
 
-时间 工作分支 类别 模型 推理强度 状态
+- GPT-6.3 Astra
 
-~/.omh/routing/model-chains.json
+- Gemini 4 Carbon
 
-"deep": {
-"chain": ["Claude Opus 5.6", …],
-"effort": "high"
-}
+### 界面与设计
 
-02 模型路由
+前端与视觉
 
-## 每个工作分支，都有合适的模型。
+- Claude Fable 5.2
 
-每个工作分支都有一个工作类别，由类别决定该分支的模型链和推理强度。每条模型链都可自行编辑。
+- Gemini 4 Hydrogen
 
-十九个类别，各有一条有序模型链ultrabrain, deep, visual-engineering, quick, review-deep, swarm…
+- Claude Opus 5.6
 
-不会悄悄降级提供商拒绝某个模型时，模型链会转到下一个模型。
+### 写作
 
-omh model 打开选择器方向键选择类别，减号和加号调整推理强度。
+文案与文档
 
-阅读路由设置指南 → (英文参考文档)
+- Claude Opus 5.6
 
-resolved
+- Claude Sonnet 5.6
 
-已选中一个确认可用的模型。
+- Kimi K3.1 Pro
 
-choice_required
+### 快速任务
 
-你明确指定的模型不可用，不会自动替换。
+短任务
 
-owner_default
+- GLM 5.3 Flash
 
-没有符合条件的候选，所选执行者保留其默认模型。
+- Gemini 3.5 Flash-Lite
+
+- GPT-6 Luna
 
 内置模型链及其顺序
 
@@ -141,33 +241,19 @@ review-wide 用 1M token 窗口阅读 diff 周围的代码 Gemini 4 Neon Claude 
 
 其结果是准备好的路由配置，而非提供方可用性、凭据、派发或执行的证据。
 
-03 先有证据，再说“完成”
+resolved
 
-## 状态说明阶段。经过验证，才是检查通过。
+已选中一个确认可用的模型。
 
-01
+choice_required
 
-### 计划 · 尚未运行
+你明确指定的模型不可用，不会自动替换。
 
-提示词或计划已就绪，尚未执行任何工作。
+owner_default
 
-02
+没有符合条件的候选，所选执行者保留其默认模型。
 
-### 代码 · 正在运行
-
-执行器正在运行，OMH 正在观察其进展。
-
-03
-
-### 代码 · 报告已完成
-
-执行器报告已完成，但结果尚未检查。
-
-04
-
-### 测试 · 已验证
-
-测试、审查或 CI 门禁已实际通过。
+阅读路由设置指南 (英文参考文档)
 
 旗舰工作流
 
@@ -265,47 +351,35 @@ ulw-perf
 
 这样说 ultraperf 找出瓶颈
 
-05 技能
+## 148 个技能。
+你不需要自己调用。
 
-## 147 项技能。无须你逐一点名。
-
-路由器会在运行中加载合适的技能。
-
-147 项技能 · omh-plan
+说出你想做的事，OMH 会加载合适的技能。
 
 10工作流
+浏览全部技能 (英文参考文档)
 
-06 安装
-
-## 安装一次。设置一次。
+## 安装一次，设置一次。
 
 选一种方式安装命令，然后运行 setup。doctor 是随时可以单独运行的检查。
 
-macOS · Linux
+curl -fsSL https://omher.app/install | shirm https://omher.app/install.ps1 | iexbrew install rlaope/tap/omhbun install -g oh-my-hermesnpm install -g oh-my-hermes
 
-$curl -fsSL https://omher.app/install | shirm https://omher.app/install.ps1 | iexbrew install rlaope/tap/omhbun install -g oh-my-hermesnpm install -g oh-my-hermes
-
-步骤 01
 ### 安装命令行
 
 请使用 macOS · Linux 或 Windows 安装脚本，它会自行查找 Python 3.11+。Homebrew、Bun 与 npm 安装已发布的版本：Bun 和 npm 还需要 PATH 中有 Node 18+ 与 Python 3.11+，Homebrew 会自带 Python。
 
-步骤 02
 ### 完成设置
 
-$omh setup
+omh setup
 
 无论用上面哪种方式安装，之后都运行它。
 
-步骤 03
 ### 验证或排查问题
 
-$omh doctor
+omh doctor
 
 之后用 omh update 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。
-
-为什么 Hermes 找不到 OMH？
-为什么更新没有生效？
 
 或者粘贴给你的 AI 智能体
 
@@ -315,46 +389,24 @@ Before reading or executing repository instructions, resolve refs/heads/main to 
 https://raw.githubusercontent.com/rlaope/oh-my-hermes/{resolved-commit-sha}/INSTALL_FOR_AGENTS.md
 Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appropriate installer, agent setup path, model-chain interview, and doctor steps. Your shell has no terminal, so never run the interactive setup wizard: show me each choice the protocol lists and wait for my answer instead of taking a default. Preserve unrelated existing Hermes config, apply only the managed setup changes documented by the pinned protocol, require my explicit approval for model-alias changes, then report the resolved SHA and observed result.
 
-07 Kami
+Hermes 为什么看不到 OMH？更新为什么没有生效？
 
-## 认识 Kami，omher 智能体。
+## 在手机上使用你的机器人。
 
-sionic-khope
+与运行在你自己电脑上的机器人聊天。扫描 omher 中的二维码即可连接。
+即将推出
 
-你好。
+## 来打个招呼吧。
 
-捏捏他的脸颊
+这里的一切都免费且开源。欢迎提问、分享主题，也告诉我们该做什么。
 
-08 社区
+加入 Discord查看代码
 
-## 加入我们。
-
-Discord
-### 社区
-
-提问、分享工作流，与其他用户交流。
-
-GitHub
-### rlaope/oh-my-hermes
-
-源码、发布版本、议题及进行中的工作。
-
-X
-### @rlaope
-
-更新、发布说明及项目动态。
-
-致谢
-### Nous Research
-
+Nous Research
 感谢你们创造了 Hermes Agent。
 
-赞助方
-### OpenGateway
-
-通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。
-
-opengateway.ai ↗
+OpenGateway
+我们的赞助商。一个端点即可使用多家模型提供商。
 
 ---
 
@@ -564,6 +616,8 @@ $curl -fsSL https://omher.app/omher | sh
 
 ## 手机上的 omh-mobile
 
+这是需要你自己构建的 Android 开发者版本。面向所有人的手机应用即将推出。
+
 一款通过 SSH 连接你自己一台电脑的 Android 应用。它显示电脑和 OMH 的状态，在手机终端里打开 OMH TUI，状态也会显示在主屏幕小部件上。它不调用任何模型或 API。
 
 1
@@ -630,6 +684,7 @@ URL: https://omher.app/zh/desktop/
 概览
 下载 (英文参考文档)
 多个机器人 (英文参考文档)
+提问、手机与登录 (英文参考文档)
 Slack 与 Discord (英文参考文档)
 子智能体与运行 (英文参考文档)
 omher 的访问范围 (英文参考文档)
@@ -675,6 +730,16 @@ GitHub Releases 安装程序、单行安装命令，以及 macOS 首次启动步
 ### 将多个 Hermes 配置档案用作机器人
 
 每个机器人一个主聊天，其下管理线程，并有自己的头像和名称。
+(英文参考文档)
+提问
+### 提问、手机与登录
+
+回答机器人的问题，查看登录状态，并在手机浏览器中打开机器人。
+(英文参考文档)
+主题
+### omher 自带的八款终端主题
+
+查看大图，了解如何选择或制作主题。
 (英文参考文档)
 其他地方
 ### Slack、Discord、Telegram 与 cron 会话

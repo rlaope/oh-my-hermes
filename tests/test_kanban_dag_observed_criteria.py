@@ -767,6 +767,13 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self._write_lifecycle_receipt(receipt)
         self.assertEqual(self._settle_reused()["status"], "ok")
 
+    def test_lifecycle_receipt_does_not_require_local_runner_admission(self) -> None:
+        with patch.object(evidence_tool, "_allowlist", return_value=("git diff --check",)):
+            self._prepare_lifecycle_reuse()
+            result = call(action="settle", run="reused", node="verify", outcome="accepted")
+            self.assertEqual(result["status"], "ok", result)
+            self.assertIsNone(self._complete())
+
     def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
         # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
         self._prepare_lifecycle_reuse()

@@ -1,0 +1,134 @@
+.toolFlow {
+  --tool-glyph: #a8a8a8;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.55;
+  margin-block: -4px;
+}
+[data-palette="light"] .toolFlow { --tool-glyph: #5a5a5a; }
+.toolFlow summary {
+  display: flex;
+  align-items: center;
+  min-height: 29px;
+  width: fit-content;
+  max-width: 100%;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 4px;
+}
+.toolFlow summary::-webkit-details-marker { display: none; }
+.toolFlow summary:hover,
+.toolFlow summary:focus-visible,
+.toolStep[open] > summary { color: var(--ink); }
+.toolFlow summary:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.toolFlow .i { width: 15px; height: 15px; flex: none; }
+.toolFlow .disclose { width: 12px; color: var(--faint); transition: transform 140ms ease; }
+.toolFlow details[open] > summary > .disclose { transform: rotate(90deg); }
+.toolFlow .target { color: var(--body); min-width: 0; }
+.toolFlow .fileTarget {
+  font: 12.5px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  unicode-bidi: isolate;
+}
+.toolFlow .fileRange { color: var(--dim); font-variant-numeric: tabular-nums; }
+.toolFlow .toolStep:has(> summary > .fileTarget) { container-type: inline-size; }
+/* Full path and range remain in the expanded step at every width. */
+@container (max-width: 360px) {
+  .toolFlow summary:has(> .fileTarget) > small:not(.fileRange) { display: none; }
+}
+@container (max-width: 290px) {
+  .toolFlow summary:has(> .fileTarget) > .fileRange { display: none; }
+}
+.toolFlow .cmd {
+  color: var(--subtle-ink);
+  font: 12px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+.toolFlow small { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.toolFlow .waitClock { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.toolFlow .verb {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Keep summaries compact. Reserve space for a target only on rows with one. */
+.toolFlow > :is(.previousSteps, .toolStep) summary:has(> .target) { width: 100%; }
+.toolFlow > :is(.previousSteps, .toolStep) .verb:not(:has(+ .target)) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  font-variant-numeric: tabular-nums;
+}
+.toolFlow > .previousSteps > summary > .verb { white-space: normal; }
+.toolFlow > .previousSteps[open] > summary:not(:hover, :focus-visible) { color: var(--body); }
+.toolFlow > :is(.previousSteps, .toolStep) summary:is(:hover, :focus-visible) > .disclose { color: inherit; }
+/* Service identity stays neutral even when the row changes status or focus. */
+.toolFlow summary > .i:first-child,
+.toolFlow .orbit { color: var(--tool-glyph); }
+.toolFlow .live > summary > .verb.shimmer {
+  background-image: linear-gradient(105deg, var(--dim) 35%, var(--ink) 50%, var(--dim) 65%);
+}
+.presencePaused .toolFlow .shimmer { animation-play-state: paused; }
+.toolFlow small,
+.toolFlow .verb,
+.toolFlow .toolFlag { white-space: nowrap; }
+.toolFlow small,
+.toolFlow .toolFlag { flex: none; }
+.toolFlag { color: var(--amber); }
+.liveAgents .orbit { color: var(--pink); }
+.previousSteps[open] > .toolStep { margin-left: 7px; padding-left: 15px; border-left: 1px solid var(--line); }
+.toolBody {
+  margin: 5px 0 10px 7px;
+  border-left: 1px solid var(--line);
+  padding: 2px 0 2px 15px;
+  font-size: 12px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.toolMeta { margin-bottom: 5px; color: var(--faint); }
+.toolBody pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: min(32vh, 260px);
+  font: 12px/1.6 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color: var(--body);
+}
+.toolBody pre + pre { margin-top: 7px; }
+.toolBody details > summary { margin-top: 6px; color: var(--faint); }
+.toolBody details > summary:hover { color: var(--body); }
+.toolBody details > summary::before { content: "›"; }
+.toolBody details[open] > summary::before { transform: rotate(90deg); }
+.threadCanvas .activity { margin: -3px 0 0; gap: 8px; }
+.liveAgents { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--dim); }
+.activity .shimmer + .liveAgents { margin-left: 9px; }
+@media (prefers-reduced-motion: reduce) {
+  .toolFlow .orbit,
+  .toolFlow .shimmer,
+  .liveAgents .orbit { animation: none; }
+  .toolFlow .disclose { transition: none; }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .toolFlow .live > summary > .verb.shimmer {
+    animation: none;
+    background: none;
+    color: var(--body);
+  }
+}
+
+/* Keep evidence one disclosure away without competing with the images. */
+.imageSteps > summary {
+  margin-left: auto;
+  font-size: 12px;
+  gap: 5px;
+  min-height: 24px;
+}
+.imageSteps[open] > summary { color: var(--body); }
+.toolText {
+  border: 0;
+  margin: 6px 0;
+  border-radius: 5px;
+}
+.toolText > .row { padding: 0 3px 0 10px; }
+.toolText .icon { padding: 6px; }
+.toolText pre { padding: 8px 10px; }
+.toolText code { font: inherit; }

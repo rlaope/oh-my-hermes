@@ -168,6 +168,11 @@ def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]
 # is reachable only from an explicit operator command; none sits on the chat or
 # handoff-preparation path.
 PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
+    "src/install/desktop_app.py": (
+        "Explicit `omh desktop install` or confirmed Desktop maintenance only. Runs fixed macOS codesign verification "
+        "and ps inventory, with no shell, no stdin and bounded time. Replaces only the verified desktop bundle "
+        "in the user Applications directory. Never launches the app or restarts Hermes."
+    ),
     "src/skills/show_reel_toolkit/scripts/mix.py": (
         "explicit host CLI `python toolkit/scripts/mix.py`; optional local FFmpeg audio/video "
         "mixing only. Packaged as inert UTF-8 data, never imported by core, routing, preparation, "
@@ -1172,6 +1177,11 @@ PARSING_ONLY_URLLIB_REQUEST_FILES: dict[str, str] = {
 # the update notice). Each entry must still import from `urllib.request` (stale
 # check), and only its named importer may import it.
 NETWORK_CLIENT_BRIDGES: dict[str, str] = {
+    "src/install/desktop_app.py": (
+        "Explicit `omh desktop install` or confirmed Desktop maintenance only. Downloads one architecture-specific "
+        "official GitHub desktop archive and its SHA256 sidecar, bounded size and time, HTTPS and pinned redirect "
+        "hosts only, proxies off. No credentials, prompts, or profile data sent. Local --from makes no network call."
+    ),
     "src/plugin_bundle/omh/jev_ask_client.py": (
         "omh_jev_ask -- the one opt-in bridge that POSTs typed questions to Jev with the user's own "
         "key; reached only from an explicit tool call, after the user named Jev in that turn and a "
@@ -1230,6 +1240,7 @@ NETWORK_CLIENT_BRIDGE_URLLIB_NAMES = frozenset(
     {"Request", "build_opener", "HTTPSHandler", "HTTPRedirectHandler", "ProxyHandler"}
 )
 NETWORK_CLIENT_BRIDGE_IMPORTERS: dict[str, frozenset[str]] = {
+    "src/install/desktop_app.py": frozenset({"src/commands/desktop.py"}),
     "src/plugin_bundle/omh/jev_ask_client.py": frozenset({"src/plugin_bundle/omh/tools/jev_ask_tool.py"}),
     "src/tui/update_notice.py": frozenset({"src/tui/app.py", "src/commands/setup.py"}),
     "src/commands/local_runtime_probe.py": frozenset({"src/commands/local_setup.py"}),
@@ -2557,6 +2568,12 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "worktree after a symlink is created, to decide whether an allowlisted artifact directory "
         "may be shared; read-only, names no remote, and never runs against anything but the "
         "dispatching repo or the unit worktree it just created"
+    ),
+    ("src/plugin_bundle/omh/handover_repository.py", ("core.fsmonitor=false", "rev-parse")): (
+        "Local read-only --show-toplevel verifies a registered folder is the repository root. No remote or locks."
+    ),
+    ("src/plugin_bundle/omh/handover_repository.py", ("core.fsmonitor=false", "ls-files")): (
+        "Local read-only --literal-pathspecs ls-files --error-unmatch checks the chat's evidence in the index. No remote or writes."
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("ls-tree",)): (
         "Local, read-only git ls-tree -l verifies the mode, size and blob id of one literal deliverable "

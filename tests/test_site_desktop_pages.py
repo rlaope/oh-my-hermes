@@ -19,7 +19,7 @@ import unittest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SITE = PROJECT_ROOT / "site"
 ORIGIN = "https://omher.app"
-PAGES = ("", "download", "multi-bot", "slack-discord", "subagents", "security")
+PAGES = ("", "download", "multi-bot", "questions-phone-logins", "slack-discord", "subagents", "security")
 
 
 class _Page(HTMLParser):
@@ -97,7 +97,7 @@ def _local(ref: str) -> Path:
 
 
 class DesktopPagesTest(unittest.TestCase):
-    def test_six_pages_exist_with_their_canonical_url(self) -> None:
+    def test_every_page_exists_with_their_canonical_url(self) -> None:
         for slug in PAGES:
             with self.subTest(page=slug or "desktop"):
                 self.assertTrue(_path(slug).is_file())

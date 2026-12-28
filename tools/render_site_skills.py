@@ -290,7 +290,7 @@ def page_head(title: str, social_title: str, description: str, url: str, up: str
     <link rel="icon" type="image/png" sizes="96x96" href="{up}assets/favicon-96.png">
     <link rel="apple-touch-icon" href="{up}assets/omh-logo-pinklight-180.png">
     <link rel="manifest" href="{up}site.webmanifest">
-    <meta name="theme-color" content="#04070c">
+    <meta name="theme-color" content="#ec8fba">
     <link rel="stylesheet" href="{up}styles.css">
 {blocks}  </head>
 """
@@ -326,6 +326,7 @@ def site_header() -> str:
         <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
           {GITHUB_ICON}
         </a>
+        <a class="nav__dl" href="/desktop/download/">Download</a>
       </nav>
     </header>
 """
@@ -466,6 +467,7 @@ def render(recs: list[dict]) -> str:
         <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
           {GITHUB_ICON}
         </a>
+        <a class="nav__dl" href="/desktop/download/">Download</a>
       </nav>
     </header>
 

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "f07eae53d3eb975e519a8112dc2a53b920f5e45b",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -54,12 +54,12 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "2901df0d7cddc83f24994aef915c8290ad26afc161bf9d30c99d698a68377df1",
-        "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01"
+        "site/index.html": "a7ceb353dee93a3c962c2fd29c403e6cc5f580bfc5b091e20efa8b046d19e9f1",
+        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
       },
       "metadata": {
-        "title": "Oh My Hermes(OMH) · Hermes용 병렬 에이전트와 데스크톱 앱",
-        "description": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 연결합니다. omher는 Hermes 봇과 코딩 에이전트를 한 창에 보여 주는 데스크톱 앱입니다.",
+        "title": "omher, OMH Desktop, Oh My Hermes(OMH) · Hermes Agent용 앱과 플러그인",
+        "description": "macOS, Windows, Linux용 OMH Desktop을 다운로드해 내 컴퓨터의 Hermes 대화를 이어가고 병렬 작업을 확인하세요. omher로 봇을 관리하거나 Oh My Hermes(OMH) 플러그인으로 Hermes Agent에 모델 체인과 스킬을 추가할 수 있습니다.",
         "breadcrumb_name": "홈",
         "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
         "jsonld_strings": {
@@ -69,607 +69,16 @@
           "/0/@graph/2/description": "omher는 Oh My Hermes 프로젝트의 Hermes Agent 봇용 오픈소스 데스크톱 앱입니다. Hermes 봇과 코딩 에이전트를 한 창에 보여 줍니다."
         }
       },
-      "patches": [
-        {
-          "selector": "#h1",
-          "expect": {
-            "text": "One goal. A team of agents working together."
-          },
-          "inner_html": "하나의 목표를 위해 <span class=\"spec\">여러 에이전트가</span> 함께 일합니다.",
-          "data_tw": [
-            [
-              "하나의 목표를 위해 ",
-              ""
-            ],
-            [
-              "여러 에이전트가",
-              "spec"
-            ],
-            [
-              " 함께 일합니다.",
-              ""
-            ]
-          ]
-        },
-        {
-          "selector": "#lanes-t",
-          "expect": {
-            "text": "The right model for every lane."
-          },
-          "inner_html": "lane마다 <span class=\"dim\">맞는 model을 사용하세요.</span>",
-          "data_tw": [
-            [
-              "lane마다 ",
-              ""
-            ],
-            [
-              "맞는 model을 사용하세요.",
-              "dim"
-            ]
-          ]
-        },
-        {
-          "selector": "#ev-t",
-          "expect": {
-            "text": "Every status names its stage. Verified means a check passed."
-          },
-          "inner_html": "모든 상태는 단계를 밝힙니다. <span class=\"dim\">검사를 통과해야 verified입니다.</span>",
-          "data_tw": [
-            [
-              "모든 상태는 단계를 밝힙니다. ",
-              ""
-            ],
-            [
-              "검사를 통과해야 verified입니다.",
-              "dim"
-            ]
-          ]
-        },
-        {
-          "selector": "#sk-t",
-          "expect": {
-            "text": "{skill_count} skills. You never call them."
-          },
-          "inner_html": "{skill_count}개 skill. <span class=\"dim\">직접 호출할 필요는 없습니다.</span>",
-          "data_tw": [
-            [
-              "{skill_count}개 skill. ",
-              ""
-            ],
-            [
-              "직접 호출할 필요는 없습니다.",
-              "dim"
-            ]
-          ]
-        },
-        {
-          "selector": "#in-t",
-          "expect": {
-            "text": "Install once. Set up once."
-          },
-          "inner_html": "설치도 한 번. <span class=\"dim\">설정도 한 번.</span>",
-          "data_tw": [
-            [
-              "설치도 한 번. ",
-              ""
-            ],
-            [
-              "설정도 한 번.",
-              "dim"
-            ]
-          ]
-        },
-        {
-          "selector": "#km-t",
-          "expect": {
-            "text": "Meet Kami, omher agent."
-          },
-          "inner_html": "omher 에이전트 <span class=\"spec\">Kami를 만나 보세요.</span>",
-          "data_tw": [
-            [
-              "omher 에이전트 ",
-              ""
-            ],
-            [
-              "Kami를 만나 보세요.",
-              "spec"
-            ]
-          ]
-        },
-        {
-          "selector": "#co-t",
-          "expect": {
-            "text": "Be with us."
-          },
-          "inner_html": "함께해 주세요.",
-          "data_tw": [
-            [
-              "함께해 주세요.",
-              ""
-            ]
-          ]
-        },
-        {
-          "selector": "#omher-t",
-          "expect": {
-            "text": "OMHER Desktop"
-          },
-          "inner_html": "OMHER <span>데스크톱</span>"
-        },
-        {
-          "selector": "#macdlg-t",
-          "expect": {
-            "text": "Install omher on your Mac"
-          },
-          "text": "Mac에 omher 설치하기"
-        },
-        {
-          "selector": ".macdlg__d",
-          "expect": {
-            "text": "Run this in Terminal and omher installs."
-          },
-          "text": "터미널에서 이 명령을 실행하면 omher가 설치됩니다."
-        },
-        {
-          "selector": "[data-copy-text=\"curl -fsSL https://omher.app/omher | sh\"]",
-          "expect": {
-            "text": "Copy"
-          },
-          "text": "복사"
-        },
-        {
-          "selector": ".macdlg__cmd button",
-          "expect": {
-            "text": "Copy"
-          },
-          "text": "복사"
-        },
-        {
-          "selector": ".hero__in .copy",
-          "expect": {
-            "text": "Copy"
-          },
-          "text": "복사"
-        },
-        {
-          "selector": "#install > .inst > .inst__box > .copy",
-          "expect": {
-            "text": "Copy"
-          },
-          "text": "복사"
-        },
-        {
-          "selector": ".copy--agent",
-          "expect": {
-            "text": "Copy"
-          },
-          "text": "복사"
-        },
-        {
-          "selector": ".macdlg__f span",
-          "expect": {
-            "text": "Copied to your clipboard."
-          },
-          "text": "클립보드에 복사했습니다."
-        },
-        {
-          "selector": ".macdlg__x",
-          "expect": {
-            "text": "Done"
-          },
-          "text": "완료"
-        },
-        {
-          "selector": ".ctas .btn--ghost",
-          "expect": {
-            "text": "Read the docs"
-          },
-          "text": "문서 읽기"
-        },
-        {
-          "selector": ".btn--spec",
-          "expect": {
-            "text": "Watch a real run →"
-          },
-          "inner_html": "실제 실행 보기 <span class=\"arr\">→</span>"
-        },
-        {
-          "selector": "[style=\"font-size:9.5px\"]",
-          "expect": {
-            "text": "Lane events"
-          },
-          "text": "lane 이벤트"
-        },
-        {
-          "selector": ".tg",
-          "expect": {
-            "text": "Each lane is tagged with a work category. The category picks that lane's model chain and reasoning effort, and you can edit every chain."
-          },
-          "text": "각 lane에는 작업 category가 붙습니다. category가 해당 lane의 model chain과 reasoning effort를 정합니다. 모든 chain을 직접 편집할 수 있습니다."
-        },
-        {
-          "selector": "[style=\"--c:var(--violet);transition-delay:.1s\"] b",
-          "expect": {
-            "text": "Nineteen categories, an ordered chain each"
-          },
-          "text": "category 19개, 각각 순서가 있는 chain"
-        },
-        {
-          "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] b",
-          "expect": {
-            "text": "No silent downgrade"
-          },
-          "text": "알리지 않고 낮은 등급으로 바꾸지 않습니다"
-        },
-        {
-          "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] span",
-          "expect": {
-            "text": "When a provider rejects a model, the chain moves to the next one instead."
-          },
-          "text": "provider가 model을 거절하면 chain의 다음 model로 넘어갑니다."
-        },
-        {
-          "selector": "[style=\"--c:var(--peach);transition-delay:.42s\"] b",
-          "expect": {
-            "text": "omh model opens the picker"
-          },
-          "inner_html": "<code>omh model</code>이 선택기를 엽니다"
-        },
-        {
-          "selector": "[style=\"--c:var(--peach);transition-delay:.42s\"] span",
-          "expect": {
-            "text": "Arrow keys pick the category; minus and plus change the effort."
-          },
-          "text": "화살표 키로 category를 고르고, -/+로 effort를 바꿉니다."
-        },
-        {
-          "selector": ".rv [href=\"docs/model-routing/\"]",
-          "expect": {
-            "text": "Read the routing setup guide →"
-          },
-          "text": "routing 설정 가이드 읽기 →"
-        },
-        {
-          "selector": "[style=\"--c:var(--violet)\"] h3",
-          "expect": {
-            "text": "Plan · not run"
-          },
-          "text": "계획 · 실행 전"
-        },
-        {
-          "selector": "[style=\"--c:var(--pink)\"] h3",
-          "expect": {
-            "text": "Code · running"
-          },
-          "text": "코드 · 실행 중"
-        },
-        {
-          "selector": "[style=\"--c:var(--amber)\"] h3",
-          "expect": {
-            "text": "Code · reported done"
-          },
-          "text": "코드 · 완료 보고됨"
-        },
-        {
-          "selector": "[style=\"--c:var(--lime)\"] h3",
-          "expect": {
-            "text": "Test · verified"
-          },
-          "text": "테스트 · 검증됨"
-        },
-        {
-          "selector": ".skillrain__in .body",
-          "expect": {
-            "text": "The router loads the right ones into the run."
-          },
-          "text": "router가 맞는 skill을 실행에 불러옵니다."
-        },
-        {
-          "selector": ".meet__tag",
-          "expect": {
-            "text": "say hi ↓"
-          },
-          "text": "인사해 보세요 ↓"
-        },
-        {
-          "selector": ".meet__say",
-          "expect": {
-            "text": "hi."
-          },
-          "text": "안녕하세요."
-        },
-        {
-          "selector": ".meet__hint",
-          "expect": {
-            "text": "Grab his cheek"
-          },
-          "text": "볼을 잡아 보세요"
-        },
-        {
-          "selector": "[href=\"https://discord.gg/SuwJxE84j\"] h3",
-          "expect": {
-            "text": "Community"
-          },
-          "text": "커뮤니티"
-        },
-        {
-          "selector": "[href=\"https://discord.gg/SuwJxE84j\"] p",
-          "expect": {
-            "text": "Ask questions, share workflows, and talk with other users."
-          },
-          "text": "질문하고 워크플로를 공유하며 다른 사용자와 이야기해 보세요."
-        },
-        {
-          "selector": "[href=\"https://github.com/rlaope/oh-my-hermes\"] p",
-          "expect": {
-            "text": "Source, releases, issues and ongoing work."
-          },
-          "text": "소스, 릴리스, issue와 진행 중인 작업입니다."
-        },
-        {
-          "selector": "[href=\"https://x.com/rlaope\"] p",
-          "expect": {
-            "text": "Updates, release notes and project news."
-          },
-          "text": "업데이트, 릴리스 노트, 프로젝트 소식입니다."
-        },
-        {
-          "selector": "[href=\"https://nousresearch.com\"] .caps",
-          "expect": {
-            "text": "Thanks"
-          },
-          "text": "감사합니다"
-        },
-        {
-          "selector": "[href=\"https://nousresearch.com\"] p",
-          "expect": {
-            "text": "Thank you for creating Hermes Agent."
-          },
-          "text": "Hermes Agent를 만들어 주셔서 감사합니다."
-        },
-        {
-          "selector": ".sponsor .caps",
-          "expect": {
-            "text": "Sponsor"
-          },
-          "text": "후원"
-        },
-        {
-          "selector": ".sponsor p",
-          "expect": {
-            "text": "One OpenAI-compatible endpoint for many model providers, with automatic failover. Thank you for backing open source."
-          },
-          "text": "여러 model provider를 OpenAI 호환 endpoint 하나로 연결하고 자동 failover를 제공합니다. 오픈소스를 후원해 주셔서 감사합니다."
-        },
-        {
-          "selector": ".nav",
-          "expect": {
-            "text": "Docs Start Guide Blog EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count} Download app"
-          },
-          "attrs": {
-            "aria-label": "주요 메뉴"
-          }
-        },
-        {
-          "selector": ".rail",
-          "expect": {
-            "text": "01DAG 02Lanes 03Evidence 04Workflows 05Skills 06Install 07Kami 08Community"
-          },
-          "attrs": {
-            "aria-label": "섹션 목차"
-          },
-          "inner_html": "\n  <a href=\"#run\">01<i>DAG</i></a>\n  <a href=\"#lanes\">02<i>lane</i></a>\n  <a href=\"#evidence\">03<i>증거</i></a>\n  <a href=\"#workflows\">04<i>워크플로</i></a>\n  <a href=\"#skills\">05<i>skill</i></a>\n  <a href=\"#install\">06<i>설치</i></a>\n  <a href=\"#kami\">07<i>Kami</i></a>\n  <a href=\"#community\">08<i>커뮤니티</i></a>\n"
-        },
-        {
-          "selector": "[src=\"assets/omher-app.webp\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "alt": "omher: Kami가 릴리스 당일 요청을 자기 이름 아래 스레드 세 개로 나눴습니다. 하나는 Claude Code로 실행 중이고, 하나는 사용자 응답을 기다리며, 하나는 완료됐습니다. 아래 TERMINALS에는 이름, 경로, branch가 있는 폴더가 보입니다. api-server에는 나란히 배치한 Codex와 Claude Code, oh-my-hermes에는 DAG 계획을 실행하는 OMH 세션이 각 CLI 로고와 함께 있습니다. Tasks는 위에 있습니다."
-          }
-        },
-        {
-          "selector": "[aria-label=\"Soft 3D characters in the style of omher's bot faces, bouncing and blinking on lilac dunes under a pink sky: a clover, a star, a heart, a ghost, a cloud and four round blobs.\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "omher 봇 얼굴 스타일의 부드러운 3D 캐릭터가 분홍 하늘 아래 연보라 모래 언덕에서 통통 뛰며 눈을 깜박입니다. 클로버, 별, 하트, 유령, 구름, 둥근 캐릭터 네 개가 있습니다."
-          }
-        },
-        {
-          "selector": "[aria-label=\"omher with terminals side by side: Claude Code auditing with subagents, oh-my-hermes running a five-lane graph, a shell running tests, then a bot asked about a terminal and allowed to type into it.\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "터미널이 나란히 열린 omher: Claude Code가 subagent로 감사하고, oh-my-hermes가 lane 다섯 개의 그래프를 실행하며, 셸이 테스트를 실행합니다. 이어서 봇이 터미널에 관한 질문을 받고 입력 권한을 얻습니다."
-          }
-        },
-        {
-          "selector": "[src=\"assets/omh-logo-pinklight.png\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "alt": "Oh My Hermes 로고: Kami"
-          }
-        },
-        {
-          "selector": "#run",
-          "expect": {
-            "text": "01 · DAGscroll A real recording of the OMH TUI · 7 lanes · 4 layers · every lane acceptedPause The graph from the demo runLayer 1 of 4"
-          },
-          "attrs": {
-            "aria-label": "실제 DAG 실행"
-          }
-        },
-        {
-          "selector": ".tail",
-          "expect": {
-            "text": "TimeLaneCategoryModelEffortState"
-          },
-          "attrs": {
-            "aria-label": "lane 활동"
-          },
-          "inner_html": "\n          <thead><tr><th>시간</th><th>lane</th><th>category</th><th>model</th><th>effort</th><th>상태</th></tr></thead>\n          <tbody data-tail></tbody>\n        "
-        },
-        {
-          "selector": ".codecard",
-          "expect": {
-            "text": "~/.omh/routing/model-chains.json \"deep\": { \"chain\": [\"Claude Opus 5.6\", …], \"effort\": \"high\" }"
-          },
-          "attrs": {
-            "aria-label": "model chain 설정"
-          },
-          "inner_html": "\n        <div class=\"fbar\"><span class=\"chip\">~/.omh/routing/model-chains.json</span></div>\n<pre><span class=\"k\">\"<span data-swcat>deep</span>\"</span>: {\n  <span class=\"k\">\"chain\"</span>: [<span class=\"s\">\"<span class=\"swap\" data-swap>Claude Opus 5.6</span>\"</span>, …],\n  <span class=\"k\">\"effort\"</span>: <span class=\"s\">\"<span data-sweff>high</span>\"</span>\n}</pre>\n      "
-        },
-        {
-          "selector": ".meet__gh",
-          "expect": {
-            "text": "sionic-khope"
-          },
-          "attrs": {
-            "aria-label": "Kami의 GitHub: sionic-khope"
-          }
-        },
-        {
-          "selector": ".meet__kami",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "OH-MY-HERMES 워드마크 위로 얼굴을 내밀고 손을 흔드는 Kami"
-          }
-        },
-        {
-          "selector": "[class=\"skillcount mono\"]",
-          "expect": {
-            "text": "{skill_count} skills · omh-plan"
-          },
-          "inner_html": "<b data-skn=\"{skill_count}\">{skill_count}</b>개 skill · <span data-skpick>omh-plan</span>"
-        },
-        {
-          "selector": "[class=\"lw lw--tilt\"] [class=\"fbar\"]",
-          "expect": {
-            "text": "LANE TAILrun:robot-simreplay · illustrativeStreaming"
-          },
-          "inner_html": "<span class=\"chip\">LANE 실행 기록</span><span class=\"chip\">run:robot-sim</span><span class=\"illus\">재생 · 설명용</span><span class=\"live\">스트리밍 중</span>"
-        },
-        {
-          "selector": "[class=\"steps rv\"]",
-          "expect": {
-            "text": "Step 01Install the commandUse the macOS · Linux or Windows installer; it finds Python 3.11+ itself. Homebrew, Bun, and npm install the published release: Bun and npm also need Node 18+ and Python 3.11+ on PATH, and Homebrew brings its own Python. Step 02Set it up$omh setupCopyRun it after any of the installs above. Step 03Verify or troubleshoot$omh doctorCopyRefresh later with omh update: it upgrades the command through the installer that owns it, then refreshes the managed skills, the plugin bundle, and the Hermes registration."
-          },
-          "inner_html": "\n    <div class=\"step\"><span class=\"caps\">단계 01</span><h3 data-i18n=\"install.step1\">명령어 설치</h3><p data-i18n=\"install.prereq.note\">macOS · Linux 또는 Windows 설치 스크립트를 사용하세요. Python 3.11 이상을 스스로 찾습니다. Homebrew, Bun, npm은 공개 릴리스를 설치합니다. Bun과 npm은 PATH에 Node 18 이상과 Python 3.11 이상이 더 필요하고, Homebrew는 자체 Python을 설치합니다.</p></div>\n    <div class=\"step\"><span class=\"caps\">단계 02</span><h3 data-i18n=\"install.step2\">설정하기</h3><div class=\"mini\"><span><span class=\"p\">$</span><code id=\"cmd-setup\">omh setup</code></span><button class=\"copy\" data-copy-text=\"omh setup\">복사</button></div><p data-i18n=\"install.step2.note\">위의 어느 방법으로 설치했든 다음에 실행합니다.</p></div>\n    <div class=\"step\"><span class=\"caps\">단계 03</span><h3 data-i18n=\"install.doctor.title\">확인과 문제 해결</h3><div class=\"mini\"><span><span class=\"p\">$</span><code id=\"cmd-doctor\">omh doctor</code></span><button class=\"copy\" data-copy-text=\"omh doctor\">복사</button></div><p data-i18n-html=\"install.doctor.note\">나중에 <code>omh update</code>로 갱신합니다. 명령을 설치한 installer로 업그레이드한 뒤, 관리 skill과 플러그인 번들, Hermes 등록을 새로 고칩니다.</p></div>\n  "
-        },
-        {
-          "selector": "[class=\"fcols\"]",
-          "expect": {
-            "text": "ResourcesDocsBlogFeaturesArchitectureModel routingFAQWorkflow referenceInstallation guide ProjectReleasesChangelogIssuesContributing"
-          },
-          "inner_html": "\n    <div><span class=\"caps\">자료</span><a href=\"docs/\">문서</a><a href=\"/blog/\">블로그</a><a href=\"/features/\">기능</a><a href=\"docs/hermes-agent-architecture/\" title=\"Hermes와 OMH의 역할 경계를 확인하세요.\" data-i18n=\"footer.architecture\">Architecture</a><a href=\"docs/model-routing/\">model routing</a><a href=\"faq/\">자주 묻는 질문</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md\">워크플로 참고 문서</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md\">설치 가이드</a></div>\n    <div><span class=\"caps\">프로젝트</span><a href=\"https://github.com/rlaope/oh-my-hermes/releases\">릴리스</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md\">변경 이력</a><a href=\"https://github.com/rlaope/oh-my-hermes/issues\">issue</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md\">기여 안내</a></div>\n  "
-        },
-        {
-          "selector": ".nav [aria-label=\"Discord: Oh-My-Hermes Community\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "Discord: Oh-My-Hermes 커뮤니티"
-          }
-        },
-        {
-          "selector": ".nav [aria-label=\"Star oh-my-hermes on GitHub\"]",
-          "expect": {
-            "text": "{star_count}"
-          },
-          "attrs": {
-            "aria-label": "GitHub에서 oh-my-hermes에 Star 주기"
-          }
-        },
-        {
-          "selector": "#graph",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "네 계층에 lane 일곱 개가 있으며, 모든 lane이 accepted로 끝났습니다."
-          }
-        },
-        {
-          "selector": ".install-help [href=\"/faq/#setup-check\"]",
-          "expect": {
-            "text": "Why can’t Hermes see OMH?"
-          },
-          "text": "Hermes에서 OMH가 보이지 않나요?"
-        },
-        {
-          "selector": ".install-help [href=\"/faq/#update-stale\"]",
-          "expect": {
-            "text": "Why hasn’t my update taken effect?"
-          },
-          "text": "업데이트가 반영되지 않나요?"
-        }
-      ],
+      "patches": [],
       "faq": [],
-      "runtime_strings": {
-        "hi.": "안녕하세요.",
-        "i run the lanes.": "제가 lane을 실행해요.",
-        "need something?": "필요한 게 있나요?",
-        "{skill_count} skills. i know them all.": "{skill_count}개 skill. 모두 알고 있어요.",
-        "hm?": "음?",
-        "oh, hi.": "아, 안녕하세요.",
-        "can i help?": "도와드릴까요?",
-        "you can poke me.": "저를 콕 눌러 보세요.",
-        "go on, i won’t bite.": "괜찮아요. 물지 않아요.",
-        "hey.": "저기요.",
-        "wait—": "잠깐만요—",
-        "h-hey.": "저, 저기요.",
-        "ouch!": "아야!",
-        "owww—": "아야야—",
-        "not that far!": "그렇게 멀리는 안 돼요!",
-        "@_@": "@_@",
-        "the room is spinning…": "방이 빙빙 돌아요…",
-        "too… many… lanes…": "lane이… 너무… 많아요…",
-        "stop shaking me.": "그만 흔들어 주세요.",
-        "thanks.": "고마워요.",
-        "my face, please.": "제 얼굴 좀 놔주세요.",
-        "hmph.": "흥.",
-        "!": "!",
-        "hi!": "안녕하세요!",
-        "oh, hello.": "아, 반가워요.",
-        "again?": "또요?",
-        "you like that, huh.": "이게 마음에 드시나 봐요.",
-        "okay, last time.": "좋아요. 이번이 마지막이에요.",
-        "phew.": "휴.",
-        "Pause": "일시정지",
-        "Play": "재생",
-        "scroll": "아래로 스크롤",
-        "the real run": "실제 실행",
-        "what OMH does": "OMH가 하는 일",
-        "Every lane accepted": "모든 lane이 수락되었습니다",
-        "Replaying": "다시 재생 중",
-        "Just say": "이렇게 말하세요",
-        "Workflows": "워크플로",
-        "You keep talking to Hermes. OMH picks the skill and a model for each lane, and runs the work in parallel.": "계속 Hermes와 대화하세요. OMH가 skill과 lane별 model을 고르고 작업을 병렬로 실행합니다.",
-        "Physics core": "물리 코어",
-        "Droid assets": "Droid 자산",
-        "URDF rig": "URDF 리그",
-        "3D sim viewer": "3D 시뮬레이션 뷰어",
-        "Gait controller": "보행 제어기",
-        "Sim UI": "시뮬레이션 UI",
-        "Integration": "통합",
-        "DAG? i got it.": "DAG요? 맡겨 주세요."
-      }
+      "runtime_strings": {}
     },
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "cfb163a61cbf1db792cc6428377083bacc6c188ee2a7426979dd965583a2a7c4",
-        "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01",
-        "site/guide/guide-i18n.js": "4c632e74b40a5486c62761943d1d20aaf2d71e536dca4e19043d60caf9d1eb37"
+        "site/guide/index.html": "87854b80891f2618285babcfef07b0eafe46c8261e13d0daf16957dafffe8399",
+        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
+        "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
         "title": "Oh My Hermes 시작 가이드 · 설치, model과 DAG",
@@ -703,7 +112,7 @@
         {
           "selector": ".nav",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count}"
+            "text": "Docs Start Guide Download EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count}"
           },
           "attrs": {
             "aria-label": "주요 메뉴"
@@ -752,7 +161,7 @@
             "text": ""
           },
           "attrs": {
-            "alt": "omher 데스크톱 앱: 봇 Kami의 작업 스레드 세 개 중 하나는 Claude Code로 실행 중이고, 하나는 사용자 응답을 기다리며, 하나는 완료됐습니다. 아래 TERMINALS에는 경로와 branch를 표시한 폴더가 있습니다. api-server의 Codex·Claude Code 분할 화면, oh-my-hermes에서 DAG 계획을 실행하는 OMH 세션, tern-web의 Claude Code가 보입니다. 가운데 Kami 채팅은 단계별 소요 시간과 함께 후속 질문에 답합니다."
+            "alt": "omher 창: 왼쪽에 봇 네 개와 각 봇의 스레드, 가운데에 Kami와의 채팅, 오른쪽에 끝난 작업을 보여 주는 Kami의 계획"
           }
         },
         {
@@ -809,7 +218,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "6661b9d353108709cd0667d89ed1728901a6437a117fd721d55dc536ab03155d"
+        "site/desktop/index.html": "66bd084850989e24eb3cf872e39237808d345062dc4bc637dc6ad7bb8b38c3ba"
       },
       "metadata": {
         "title": "omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh My Hermes",
@@ -839,7 +248,7 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "c4a663bc57281aad32cd60ddba780a2f96bd7a9345a267b71a597004432f148b"
+        "site/features/index.html": "3417e1f3eec17f15a9dd621421ade795436d394e13accc2cbced7b4a51228a79"
       },
       "metadata": {
         "title": "OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh My Hermes",
@@ -854,7 +263,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "5455388eb604622d17fed6388e0a8ff4f133026ca47954a631a500e6d3b5c02b"
       },
       "metadata": {
         "title": "Oh My Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구",
@@ -1012,7 +421,7 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "b4dacaaf13c0e5d0d35f769d9485ba9f673ef2d16ab2844d7ac05acb234074a9"
+        "site/docs/memory/index.html": "0c379823ada1630b0c7b88a15609adc1fd69ba65acccbf165094e5c6b2483c26"
       },
       "metadata": {
         "title": "Hermes Agent용 OMH 장기 프로젝트 메모리 | Oh My Hermes",
@@ -1036,7 +445,7 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "34ee6c3467ad5c872e9d5a8f672946df064a5e3c72ef8d53d0b1534ca9812420"
+        "site/docs/skill-router/index.html": "466962aaadd34528bc8c24b4f90990881ebfbf9e1e7195ed8c050c39189e8c73"
       },
       "metadata": {
         "title": "OMH 스킬라우터: Hermes Agent의 워크플로 선택 | Oh My Hermes",
@@ -1060,7 +469,7 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "3f7681d62b1d0814d64b29924faeabeb217ca4e280d07ad8d6831f47f3637469"
+        "site/docs/plugin/index.html": "e2a465bda604d4bd9662f639f1d1fe5e760736e7e91c41acca0d7f3e91d863d1"
       },
       "metadata": {
         "title": "Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh My Hermes",
@@ -1084,7 +493,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "587a2b24741066f55f4ceea3f313371b1d1efe455db734a7d8eac5d53f55b433"
+        "site/docs/tui/index.html": "c53fa9559328edc5feb15d80e076bfc2f5778e3f21588c111c184a8e3d5a481b"
       },
       "metadata": {
         "title": "OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes",
@@ -1108,7 +517,7 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "2806f8e245b5471dd34114cc5088b0ccf923fc7b9aa8de677eb157732e32f6c0"
+        "site/docs/dag-ulw/index.html": "1ea93a37bda8fb32cece4048815856601425407f12257805168452cfccc61f0f"
       },
       "metadata": {
         "title": "DAG 그래프 엔지니어링 | Oh My Hermes",
@@ -1136,7 +545,7 @@
     "/blog/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/index.html": "50e10e59c0c63db3cfc38fb654d45024c92cc92a028c3cec2a244a4e5e295ea9"
+        "site/blog/index.html": "1bf9bf942780e16b20e088a35394a96978ffe88f0f0e6868c03dff89f61e012c"
       },
       "metadata": {
         "title": "기술 블로그 | Oh My Hermes",
@@ -1151,7 +560,7 @@
     "/blog/first-memory-save/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/first-memory-save/index.html": "1910dd246f4a0d4380096c5b5b56053e7e434fd14b6b9e2b78fc4aab7560b50a"
+        "site/blog/first-memory-save/index.html": "27d5c00f007af8e299e95c39686b59c8b0d762c9cde46d31fab0ff9adb6fc645"
       },
       "metadata": {
         "title": "한 줄 저장에 파일 1만 개를 열던 이유 | Oh My Hermes",
