@@ -18,6 +18,7 @@ import json
 import threading
 import unittest
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -94,6 +95,9 @@ from omh.runtime_artifacts import (
     write_review_record,
     write_wrapper_contract,
 )
+
+
+_ci_receipt = partial(build_external_effect_receipt, action="ci_run", acting_surface="runtime_ci_record")
 
 
 def _prepared_run(paths: OmhPaths) -> str:
@@ -197,10 +201,8 @@ def _remove_receipt_store(paths: OmhPaths) -> None:
 
 
 def _valid_receipt(**overrides: object) -> dict[str, object]:
-    record = build_external_effect_receipt(
+    record = _ci_receipt(
         effect_id="ci:run-1",
-        action="ci_run",
-        acting_surface="runtime_ci_record",
         observed_result="succeeded",
         run_id="run-1",
         external_ref="github-actions",
@@ -260,10 +262,8 @@ class ExternalEffectVocabularyTests(unittest.TestCase):
 class PreparedNeverMintsAReceiptTests(unittest.TestCase):
     def test_requested_result_is_refused_by_build_and_by_validation(self) -> None:
         with self.assertRaises(ExternalEffectReceiptError) as raised:
-            build_external_effect_receipt(
+            _ci_receipt(
                 effect_id="ci:run-1",
-                action="ci_run",
-                acting_surface="runtime_ci_record",
                 observed_result="requested",
                 external_ref="github-actions",
             )
@@ -649,10 +649,8 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
 
     def test_a_receipt_for_another_effect_or_surface_satisfies_nothing(self) -> None:
         run_id = "run-1"
-        succeeded = build_external_effect_receipt(
+        succeeded = _ci_receipt(
             effect_id=external_effect_id("ci", run_id),
-            action="ci_run",
-            acting_surface="runtime_ci_record",
             observed_result="succeeded",
             run_id=run_id,
             external_ref="github-actions",
@@ -679,10 +677,8 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
     def test_validation_and_the_claim_ladder_share_one_predicate(self) -> None:
         """`contradicts` is defined against `satisfies`, so they cannot disagree."""
         run_id = "run-1"
-        base = build_external_effect_receipt(
+        base = _ci_receipt(
             effect_id=external_effect_id("ci", run_id),
-            action="ci_run",
-            acting_surface="runtime_ci_record",
             observed_result="succeeded",
             run_id=run_id,
             external_ref="github-actions",
@@ -896,10 +892,8 @@ class ReceiptFieldGuardTests(unittest.TestCase):
             # And the build path cannot mint one, because the value the id is
             # derived from goes through the same guard.
             with self.assertRaises(ExternalEffectReceiptError):
-                build_external_effect_receipt(
+                _ci_receipt(
                     effect_id="ci:run-1",
-                    action="ci_run",
-                    acting_surface="runtime_ci_record",
                     observed_result="succeeded",
                     run_id="run-1",
                     external_ref="github-actions",
@@ -1084,10 +1078,8 @@ class ReceiptHistoryTests(unittest.TestCase):
             failures: list[Exception] = []
 
             def append(index: int) -> None:
-                record = build_external_effect_receipt(
+                record = _ci_receipt(
                     effect_id=f"ci:run-{index}",
-                    action="ci_run",
-                    acting_surface="runtime_ci_record",
                     observed_result="succeeded",
                     run_id=f"run-{index}",
                     external_ref=f"github-actions-{index}",
@@ -1159,10 +1151,8 @@ class ReceiptRedactionTests(unittest.TestCase):
 
     def test_a_url_reference_is_refused(self) -> None:
         with self.assertRaises(ExternalEffectReceiptError) as raised:
-            build_external_effect_receipt(
+            _ci_receipt(
                 effect_id="ci:run-1",
-                action="ci_run",
-                acting_surface="runtime_ci_record",
                 observed_result="succeeded",
                 external_ref="https://github.example/checks/dco",
             )
@@ -1171,26 +1161,20 @@ class ReceiptRedactionTests(unittest.TestCase):
     def test_a_secret_shaped_reference_is_refused(self) -> None:
         for candidate in ("slack-token-abcdefgh", "ghp_abcdefghijklmnopqrstuvwxyz012345", "my-api_key-1"):
             with self.subTest(candidate=candidate), self.assertRaises(ExternalEffectReceiptError):
-                build_external_effect_receipt(
+                _ci_receipt(
                     effect_id="ci:run-1",
-                    action="ci_run",
-                    acting_surface="runtime_ci_record",
                     observed_result="succeeded",
                     external_ref=candidate,
                 )
 
     def test_free_text_is_bounded_and_secrets_are_redacted(self) -> None:
-        long_summary = build_external_effect_receipt(
+        long_summary = _ci_receipt(
             effect_id="ci:run-1",
-            action="ci_run",
-            acting_surface="runtime_ci_record",
             observed_result="failed",
             summary="a" * (MAX_SUMMARY_CHARS * 4),
         )
-        secret_summary = build_external_effect_receipt(
+        secret_summary = _ci_receipt(
             effect_id="ci:run-2",
-            action="ci_run",
-            acting_surface="runtime_ci_record",
             observed_result="failed",
             summary="failed with authorization bearer abcdef",
         )
@@ -1212,10 +1196,8 @@ class ReceiptRedactionTests(unittest.TestCase):
         }
         for label, text in unsafe.items():
             with self.subTest(label=label):
-                built = build_external_effect_receipt(
+                built = _ci_receipt(
                     effect_id="ci:run-1",
-                    action="ci_run",
-                    acting_surface="runtime_ci_record",
                     observed_result="failed",
                     summary=text,
                 )
@@ -1232,10 +1214,8 @@ class ReceiptRedactionTests(unittest.TestCase):
                 )
 
     def test_a_safe_summary_survives_bounded_and_intact(self) -> None:
-        built = build_external_effect_receipt(
+        built = _ci_receipt(
             effect_id="ci:run-1",
-            action="ci_run",
-            acting_surface="runtime_ci_record",
             observed_result="failed",
             summary="  unit suite failed on 2 of 40 checks  ",
         )
@@ -1252,10 +1232,8 @@ class ReceiptRedactionTests(unittest.TestCase):
         ):
             with self.subTest(unsafe=unsafe):
                 with self.assertRaises(ExternalEffectReceiptError):
-                    build_external_effect_receipt(
+                    _ci_receipt(
                         effect_id="ci:run-1",
-                        action="ci_run",
-                        acting_surface="runtime_ci_record",
                         observed_result="failed",
                         supersedes_receipt_ref=unsafe,
                     )

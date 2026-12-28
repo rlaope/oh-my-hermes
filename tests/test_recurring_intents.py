@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -68,6 +69,11 @@ COMPLETE_FAILURE_POLICY_CLI_ARGS = [
     "--failure-pause-threshold",
     "3",
 ]
+
+
+_record_hermes_occurrence = partial(
+    record_recurring_intent_occurrence, runtime_surface="hermes-runtime", observer="hermes-runtime",
+)
 
 
 class RecurringIntentCronBindingTests(unittest.TestCase):
@@ -243,12 +249,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
         with self.assertRaises(ValueError) as caught:
-            record_recurring_intent_occurrence(
-                intent,
-                runtime_run_ref="run-1",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-            )
+            _record_hermes_occurrence(intent, runtime_run_ref="run-1")
 
         self.assertIn("a paused recurring intent cannot record an occurrence", str(caught.exception))
 
@@ -411,11 +412,9 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
     def test_occurrence_names_the_exact_revision_it_ran_under(self) -> None:
         activated = _activated_intent()
 
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             activated,
             runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             observed_at="2026-06-17T00:00:00Z",
         )
 
@@ -429,11 +428,9 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertEqual(validate_recurring_intent(recorded), [])
 
     def test_a_changed_intent_produces_a_new_revision_that_the_old_occurrence_does_not_cover(self) -> None:
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             _activated_intent(),
             runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             observed_at="2026-06-17T00:00:00Z",
         )
         original_revision = recorded["revision"]["revision_id"]
@@ -465,12 +462,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertFalse(revised["required_approval"]["granted"])
         self.assertEqual(revised["required_approval"]["approval_ref"], "")
         with self.assertRaises(ValueError):
-            record_recurring_intent_occurrence(
-                revised,
-                runtime_run_ref="run-43",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-            )
+            _record_hermes_occurrence(revised, runtime_run_ref="run-43")
 
     def test_a_revision_that_changes_nothing_is_refused(self) -> None:
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
@@ -481,11 +473,9 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertIn("must change at least one meaningful field", str(caught.exception))
 
     def test_occurrence_naming_an_unknown_revision_is_refused(self) -> None:
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             _activated_intent(),
             runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             observed_at="2026-06-17T00:00:00Z",
         )
         recorded["occurrences"][0]["intent_revision_id"] = "rev-0000000000000000"
@@ -499,20 +489,13 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         activated = _activated_intent()
 
         with self.assertRaises(ValueError) as caught:
-            record_recurring_intent_occurrence(
-                activated,
-                runtime_run_ref="",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-            )
+            _record_hermes_occurrence(activated, runtime_run_ref="")
 
         self.assertIn("occurrence requires a runtime run reference", str(caught.exception))
 
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             activated,
             runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             observed_at="2026-06-17T00:00:00Z",
         )
         recorded["occurrences"][0]["runtime_run"] = {"surface": "hermes-runtime", "run_ref": ""}
@@ -523,20 +506,16 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         )
 
     def test_the_same_runtime_run_cannot_be_linked_twice(self) -> None:
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             _activated_intent(),
             runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             observed_at="2026-06-17T00:00:00Z",
         )
 
         with self.assertRaises(ValueError) as caught:
-            record_recurring_intent_occurrence(
+            _record_hermes_occurrence(
                 recorded,
                 runtime_run_ref="run-42",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
                 observed_at="2026-06-18T00:00:00Z",
             )
 
@@ -545,11 +524,9 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
     def test_retained_occurrences_are_bounded_without_losing_the_recorded_total(self) -> None:
         record = _activated_intent()
         for index in range(RETAINED_OCCURRENCE_LIMIT + 5):
-            record = record_recurring_intent_occurrence(
+            record = _record_hermes_occurrence(
                 record,
                 runtime_run_ref=f"run-{index}",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
                 observed_at="2026-06-17T00:00:00Z",
             )
 

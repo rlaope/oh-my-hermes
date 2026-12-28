@@ -28,6 +28,7 @@ import json
 import os
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,6 +69,9 @@ STORY_PHASES = (
 )
 
 
+_story_record = partial(build_todo_record, source="omh_todo", template=CODE_STORY_TEMPLATE)
+
+
 class _TodoHomeTest(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -90,9 +94,7 @@ class StampShapeTest(_TodoHomeTest):
     """What a stamp with no items of its own produces."""
 
     def test_the_template_declares_the_ten_phases_in_delivery_order(self):
-        record = build_todo_record(
-            "story", None, source="omh_todo", template=CODE_STORY_TEMPLATE
-        )
+        record = _story_record("story", None)
 
         self.assertEqual(
             tuple(item["phase"] for item in record["items"]), STORY_PHASES
@@ -110,9 +112,7 @@ class StampShapeTest(_TodoHomeTest):
         # The point of the whole change: a downstream reader answers "is this
         # a story plan" by reading a key, never by matching the phase labels
         # back out of the item text.
-        record = build_todo_record(
-            "story", None, source="omh_todo", template=CODE_STORY_TEMPLATE
-        )
+        record = _story_record("story", None)
 
         self.assertEqual(record["template"], CODE_STORY_TEMPLATE)
 
@@ -120,9 +120,7 @@ class StampShapeTest(_TodoHomeTest):
         # `validate_todo_items` refuses an empty list, and a writer that sends
         # `items: []` alongside a template means the same thing as one that
         # omits the field.
-        record = build_todo_record(
-            "story", [], source="omh_todo", template=CODE_STORY_TEMPLATE
-        )
+        record = _story_record("story", [])
 
         self.assertEqual(len(record["items"]), 10)
 
@@ -131,9 +129,10 @@ class StampShapeTest(_TodoHomeTest):
         # `set` replaces the whole record -- so a re-declaration would drop
         # the template because nothing showed it was there.
         todo = self.project(
-            build_todo_record(
-                "story", None, source="omh_todo", session_ref=SESSION,
-                template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                None,
+                session_ref=SESSION,
             )
         )
 
@@ -179,9 +178,10 @@ class UnstampedPlansAreUnchangedTest(_TodoHomeTest):
         )
         # And the stamp is the ONE key that separates the two records, so
         # nothing else this change added rides along into a plain write.
-        stamped = build_todo_record(
-            "plan", None, source="omh_todo", session_ref=SESSION,
-            template=CODE_STORY_TEMPLATE,
+        stamped = _story_record(
+            "plan",
+            None,
+            session_ref=SESSION,
         )
         self.assertEqual(set(stamped) - set(record), {"template"})
         del stamped["template"]
@@ -202,12 +202,11 @@ class UnstampedPlansAreUnchangedTest(_TodoHomeTest):
         # The digest covers ITEM fields, and the stamp is record-level. If it
         # leaked in, stamping a plan would lapse a live deferral for no
         # reason the person did anything about.
-        items = build_todo_record(
-            "story", None, source="omh_todo", template=CODE_STORY_TEMPLATE
-        )["items"]
-        stamped = build_todo_record(
-            "story", items, source="omh_todo", deferred_reason="owner asked for the hotfix",
-            template=CODE_STORY_TEMPLATE,
+        items = _story_record("story", None)["items"]
+        stamped = _story_record(
+            "story",
+            items,
+            deferred_reason="owner asked for the hotfix",
         )
 
         self.assertEqual(
@@ -226,9 +225,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
         ]
 
         with self.assertRaises(TodoValidationError) as raised:
-            build_todo_record(
-                "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
-            )
+            _story_record("story", items)
 
         message = str(raised.exception)
         self.assertIn("'VI. Manual test guide'", message)
@@ -245,9 +242,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
             "blocked_reason": "no UI in this change",
         }
 
-        record = build_todo_record(
-            "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
-        )
+        record = _story_record("story", items)
 
         assert_fields(self, record, "items", 5, state="done", blocked_reason="no UI in this change")
 
@@ -260,9 +255,10 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
         }
         write_todo(
             self.home,
-            build_todo_record(
-                "story", items, source="omh_todo", session_ref=SESSION,
-                template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                items,
+                session_ref=SESSION,
             ),
         )
 
@@ -290,9 +286,10 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
         items[5] = {**items[5], "blocked_reason": "no UI in this change"}
 
         todo = self.project(
-            build_todo_record(
-                "story", items, source="omh_todo", session_ref=SESSION,
-                template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                items,
+                session_ref=SESSION,
             )
         )
 
@@ -302,9 +299,10 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
     def test_the_skip_is_reachable_through_advance(self):
         write_todo(
             self.home,
-            build_todo_record(
-                "story", None, source="omh_todo", session_ref=SESSION,
-                template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                None,
+                session_ref=SESSION,
             ),
         )
 
@@ -343,9 +341,10 @@ class SkippedPhasesStayVisibleTest(_TodoHomeTest):
                 item["state"] = "done"
                 item["blocked_reason"] = f"phase {index + 1} does not apply"
         return self.project(
-            build_todo_record(
-                "story", items, source="omh_todo", session_ref=SESSION,
-                template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                items,
+                session_ref=SESSION,
             )
         )
 
@@ -356,9 +355,10 @@ class SkippedPhasesStayVisibleTest(_TodoHomeTest):
         items[2] = {**items[2], "state": "active", "blocked_reason": "owner approval"}
 
         counts = self.project(
-            build_todo_record(
-                "story", items, source="omh_todo", session_ref=SESSION,
-                template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                items,
+                session_ref=SESSION,
             )
         )["counts"]
 
@@ -443,9 +443,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         items[3] = {**items[3], "phase": "IV. Testing"}
 
         with self.assertRaises(TodoValidationError) as raised:
-            build_todo_record(
-                "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
-            )
+            _story_record("story", items)
 
         self.assertIn("'IV. Testing'", str(raised.exception))
 
@@ -454,9 +452,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         items[1], items[2] = items[2], items[1]
 
         with self.assertRaises(TodoValidationError) as raised:
-            build_todo_record(
-                "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
-            )
+            _story_record("story", items)
 
         self.assertIn("out of order", str(raised.exception))
 
@@ -465,9 +461,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         items.append({"text": "something else entirely", "state": "pending"})
 
         with self.assertRaises(TodoValidationError) as raised:
-            build_todo_record(
-                "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
-            )
+            _story_record("story", items)
 
         self.assertIn("item 11", str(raised.exception))
 
@@ -477,9 +471,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         items = template_items(CODE_STORY_TEMPLATE)
         items.insert(2, {"text": "write the failing test", "state": "pending", "depth": 1})
 
-        record = build_todo_record(
-            "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
-        )
+        record = _story_record("story", items)
 
         self.assertEqual(len(record["items"]), 11)
         self.assertNotIn("phase", record["items"][2])
@@ -487,9 +479,10 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
     def test_an_advance_keeps_the_stamp(self):
         write_todo(
             self.home,
-            build_todo_record(
-                "story", None, source="omh_todo", session_ref=SESSION,
-                template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                None,
+                session_ref=SESSION,
             ),
         )
 
@@ -513,9 +506,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
             {"text": "re-review the fix", "state": "pending", "phase": "III. Review"}
         )
 
-        record = build_todo_record(
-            "story", items, source="omh_todo", template=CODE_STORY_TEMPLATE
-        )
+        record = _story_record("story", items)
 
         self.assertEqual(len(record["items"]), 11)
         self.assertEqual(record["items"][10]["phase"], "III. Review")
@@ -526,9 +517,10 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         # the writer to send a different `template`, and action=advance has
         # no such argument -- so the refusal is relabelled with the one thing
         # that does clear it.
-        record = build_todo_record(
-            "story", None, source="omh_todo", session_ref=SESSION,
-            template=CODE_STORY_TEMPLATE,
+        record = _story_record(
+            "story",
+            None,
+            session_ref=SESSION,
         )
         record["template"] = "spec-story"
         write_todo(self.home, record)
@@ -551,9 +543,10 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         # A hand edit can put anything there, including a value that is not
         # hashable. The relabel must not raise while deciding whether to
         # relabel.
-        record = build_todo_record(
-            "story", None, source="omh_todo", session_ref=SESSION,
-            template=CODE_STORY_TEMPLATE,
+        record = _story_record(
+            "story",
+            None,
+            session_ref=SESSION,
         )
         record["template"] = {"code": "story"}
         write_todo(self.home, record)
@@ -629,19 +622,13 @@ class ItemCapTest(_TodoHomeTest):
         self.assertEqual(len(template_items(CODE_STORY_TEMPLATE)), 10)
         self.assertEqual(MAX_TODO_ITEMS, 20)
 
-        record = build_todo_record(
-            "story", self._with_subtasks(10), source="omh_todo",
-            template=CODE_STORY_TEMPLATE,
-        )
+        record = _story_record("story", self._with_subtasks(10))
 
         self.assertEqual(len(record["items"]), MAX_TODO_ITEMS)
 
     def test_the_first_item_past_the_cap_is_refused_with_the_template_arithmetic(self):
         with self.assertRaises(TodoValidationError) as raised:
-            build_todo_record(
-                "story", self._with_subtasks(11), source="omh_todo",
-                template=CODE_STORY_TEMPLATE,
-            )
+            _story_record("story", self._with_subtasks(11))
 
         self.assertEqual(
             str(raised.exception),
@@ -655,9 +642,10 @@ class ItemCapTest(_TodoHomeTest):
         # moves, and a person assumes the first. The record is untouched and
         # no file appears, which is what the message claims.
         with self.assertRaises(TodoValidationError):
-            build_todo_record(
-                "story", self._with_subtasks(11), source="omh_todo",
-                session_ref=SESSION, template=CODE_STORY_TEMPLATE,
+            _story_record(
+                "story",
+                self._with_subtasks(11),
+                session_ref=SESSION,
             )
 
         todo = read_omh_hud(self.home, self.hermes, session_ref=SESSION)["todo"]
@@ -731,9 +719,10 @@ class OlderReadersTest(_TodoHomeTest):
     def test_the_stamp_changes_no_other_projected_value(self):
         items = template_items(CODE_STORY_TEMPLATE)
         items[0] = {**items[0], "state": "active"}
-        stamped = build_todo_record(
-            "story", items, source="omh_todo", session_ref=SESSION,
-            template=CODE_STORY_TEMPLATE,
+        stamped = _story_record(
+            "story",
+            items,
+            session_ref=SESSION,
         )
         unstamped = dict(stamped)
         del unstamped["template"]

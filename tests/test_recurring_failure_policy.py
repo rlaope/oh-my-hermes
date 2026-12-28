@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -66,6 +67,11 @@ POLICY_KEYWORD_BY_DECISION = {
     "backfill": "backfill_posture",
     "failure_pause": "failure_pause_posture",
 }
+
+
+_record_hermes_occurrence = partial(
+    record_recurring_intent_occurrence, runtime_surface="hermes-runtime", observer="hermes-runtime",
+)
 
 
 def _activation_args(intent_id: str) -> list[str]:
@@ -239,10 +245,8 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
             now="2026-06-17T09:00:00Z",
         )
 
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             intent,
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome=decision["record_occurrence_as"],
             reason=decision["reason"],
             overlapped_run_ref=decision["overlapped_run_ref"],
@@ -263,31 +267,22 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
 
         with self.assertRaises(ValueError) as borrowed:
-            record_recurring_intent_occurrence(
+            _record_hermes_occurrence(
                 intent,
                 runtime_run_ref="run-1",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
                 outcome="skipped",
                 reason="overlap",
             )
         with self.assertRaises(ValueError) as silent:
-            record_recurring_intent_occurrence(
-                intent,
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-                outcome="missed",
-            )
+            _record_hermes_occurrence(intent, outcome="missed")
 
         self.assertIn("must not carry a runtime run reference", str(borrowed.exception))
         self.assertIn("must record why the policy did not run it", str(silent.exception))
 
     def test_a_forged_skipped_occurrence_with_a_run_reference_is_refused_by_the_validator(self) -> None:
         intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             intent,
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="skipped",
             reason="a prior run was still active",
             observed_at="2026-06-17T09:00:00Z",
@@ -306,19 +301,15 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
                 **{**SAFE_POLICY, "overlap_posture": "allow_concurrent"},
             )
         )
-        first = record_recurring_intent_occurrence(
+        first = _record_hermes_occurrence(
             intent,
             runtime_run_ref="run-1",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             observed_at="2026-06-17T09:00:00Z",
         )
 
-        second = record_recurring_intent_occurrence(
+        second = _record_hermes_occurrence(
             first,
             runtime_run_ref="run-2",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             overlapped_run_ref="run-1",
             observed_at="2026-06-17T09:05:00Z",
         )
@@ -326,11 +317,9 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         self.assertEqual(second["occurrences"][1]["overlapped_run_ref"], "run-1")
         self.assertEqual(second["occurrences_recorded_total"], 2)
         with self.assertRaises(ValueError):
-            record_recurring_intent_occurrence(
+            _record_hermes_occurrence(
                 second,
                 runtime_run_ref="run-1",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
                 observed_at="2026-06-17T09:10:00Z",
             )
 
@@ -494,19 +483,15 @@ class DeterministicFailurePauseTests(unittest.TestCase):
     def test_a_success_resets_the_streak_so_the_pause_is_about_consecutive_failures(self) -> None:
         record = _fail_times(2)
 
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
             runtime_run_ref="run-ok",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="ran",
             observed_at="2026-06-17T12:00:00Z",
         )
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
             runtime_run_ref="run-after",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="failed",
             observed_at="2026-06-17T13:00:00Z",
         )
@@ -517,10 +502,8 @@ class DeterministicFailurePauseTests(unittest.TestCase):
     def test_a_skipped_occurrence_neither_breaks_nor_extends_the_failure_streak(self) -> None:
         record = _fail_times(2)
 
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="skipped",
             reason="a prior run was still active",
             observed_at="2026-06-17T12:00:00Z",
@@ -628,11 +611,9 @@ class PolicyRevisionEvidenceTests(unittest.TestCase):
         self.assertEqual(recurring_failure_pause_state(reactivated)["consecutive_failures"], 0)
         self.assertEqual(reactivated["lifecycle"]["state"], "activated")
 
-        failed_once = record_recurring_intent_occurrence(
+        failed_once = _record_hermes_occurrence(
             reactivated,
             runtime_run_ref="run-new-1",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="failed",
             observed_at="2026-06-19T09:00:00Z",
         )
@@ -949,11 +930,9 @@ def _fail_times(count: int) -> dict:
     """An activated intent with `count` consecutive failed occurrences recorded."""
     record = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
     for index in range(count):
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
             runtime_run_ref=f"run-{index}",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="failed",
             observed_at=f"2026-06-17T0{index}:00:00Z",
         )

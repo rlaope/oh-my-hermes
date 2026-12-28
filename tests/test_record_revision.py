@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import unittest
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -77,14 +78,17 @@ def _bump(current: dict[str, object]) -> dict[str, object]:
     return {**current, "value": int(current.get("value", 0)) + 1}
 
 
+_bump_record = partial(guarded_record_update, mutate=_bump, operation="probe", lock_name="record.json")
+
+
 class RecordRevisionHelperTests(unittest.TestCase):
     def test_revision_starts_at_one_and_increments_once_per_mutation(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
 
-            first = guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
-            second = guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json")
-            third = guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json")
+            first = _bump_record(path, default={})
+            second = _bump_record(path)
+            third = _bump_record(path)
 
             self.assertEqual(first[RECORD_REVISION_KEY], 1)
             self.assertEqual(second[RECORD_REVISION_KEY], 2)
@@ -103,18 +107,12 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_stale_mutation_is_rejected_and_leaves_the_file_byte_identical(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json")
+            _bump_record(path, default={})
+            _bump_record(path)
             before = path.read_bytes()
 
             with self.assertRaises(StaleRecordMutation) as caught:
-                guarded_record_update(
-                    path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
-                    expected_revision=1,
-                )
+                _bump_record(path, expected_revision=1)
 
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(caught.exception.expected_revision, 1)
@@ -124,7 +122,7 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_stale_rejection_never_runs_the_mutate_callable(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            _bump_record(path, default={})
             calls: list[int] = []
 
             def mutate(current: dict[str, object]) -> dict[str, object]:
@@ -139,15 +137,9 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_matching_expected_revision_applies_the_mutation(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            first = guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            first = _bump_record(path, default={})
 
-            second = guarded_record_update(
-                path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
-                expected_revision=first[RECORD_REVISION_KEY],
-            )
+            second = _bump_record(path, expected_revision=first[RECORD_REVISION_KEY])
 
             self.assertEqual(second[RECORD_REVISION_KEY], 2)
             self.assertEqual(second["value"], 2)
@@ -155,21 +147,15 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_replayed_mutation_id_returns_the_original_outcome_without_a_write(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            applied = guarded_record_update(
+            applied = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 mutation_id="mutation-1",
                 default={},
             )
             after_first = path.read_bytes()
 
-            replay = guarded_record_update(
+            replay = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 mutation_id="mutation-1",
                 on_replay=lambda record, entry: {"digest": entry["result_digest"]},
             )
@@ -187,8 +173,8 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_distinct_mutation_ids_each_apply_once(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", mutation_id="a", default={})
-            final = guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", mutation_id="b")
+            _bump_record(path, mutation_id="a", default={})
+            final = _bump_record(path, mutation_id="b")
 
             self.assertEqual(final["value"], 2)
             self.assertEqual(final[RECORD_REVISION_KEY], 2)
@@ -200,11 +186,8 @@ class RecordRevisionHelperTests(unittest.TestCase):
             total = APPLIED_MUTATIONS_LIMIT + 12
             record: dict[str, object] = {}
             for index in range(total):
-                record = guarded_record_update(
+                record = _bump_record(
                     path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
                     mutation_id=f"mutation-{index:03d}",
                     default={},
                 )
@@ -239,7 +222,7 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_mutate_returning_none_skips_the_write_and_the_revision_bump(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            _bump_record(path, default={})
             before = path.read_bytes()
 
             unchanged = guarded_record_update(path, mutate=lambda current: None, operation="probe", lock_name="record.json")
@@ -250,14 +233,14 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_validate_failure_leaves_the_record_untouched(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            _bump_record(path, default={})
             before = path.read_bytes()
 
             def reject(record: dict[str, object]) -> None:
                 raise ValueError("record failed validation")
 
             with self.assertRaisesRegex(ValueError, "record failed validation"):
-                guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", validate=reject)
+                _bump_record(path, validate=reject)
 
             self.assertEqual(path.read_bytes(), before)
 
@@ -271,7 +254,7 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_lock_file_is_a_sibling_dotfile_and_never_the_record(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            _bump_record(path, default={})
 
             self.assertEqual(read_json_object(path), {**{"value": 1}, RECORD_REVISION_KEY: 1, APPLIED_MUTATIONS_KEY: {}})
             self.assertTrue((Path(tmp) / ".record.json.lock").exists())
@@ -280,28 +263,16 @@ class RecordRevisionHelperTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
             with mock.patch("omh.system.local_store.fcntl", None):
-                guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+                _bump_record(path, default={})
                 before = path.read_bytes()
 
                 with self.assertRaises(StaleRecordMutation):
-                    guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", expected_revision=99)
+                    _bump_record(path, expected_revision=99)
 
                 self.assertEqual(path.read_bytes(), before)
-                replay = guarded_record_update(
-                    path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
-                    mutation_id="only-once",
-                )
+                replay = _bump_record(path, mutation_id="only-once")
                 self.assertEqual(replay[RECORD_REVISION_KEY], 2)
-                second = guarded_record_update(
-                    path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
-                    mutation_id="only-once",
-                )
+                second = _bump_record(path, mutation_id="only-once")
                 self.assertIsInstance(second, DuplicateMutationReplay)
 
     def test_stale_rejection_fires_against_a_record_that_does_not_exist_yet(self) -> None:
@@ -309,11 +280,8 @@ class RecordRevisionHelperTests(unittest.TestCase):
             path = Path(tmp) / "record.json"
 
             with self.assertRaises(StaleRecordMutation) as caught:
-                guarded_record_update(
+                _bump_record(
                     path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
                     default={},
                     expected_revision=1,
                 )
@@ -325,11 +293,8 @@ class RecordRevisionHelperTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
 
-            created = guarded_record_update(
+            created = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 default={},
                 expected_revision=0,
             )
@@ -366,7 +331,7 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_mutate_raising_mid_transaction_leaves_the_record_byte_identical(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            _bump_record(path, default={})
             before = path.read_bytes()
 
             def explode(current: dict[str, object]) -> dict[str, object]:
@@ -384,24 +349,18 @@ class RecordRevisionHelperTests(unittest.TestCase):
     def test_a_retry_carrying_both_its_mutation_id_and_a_stale_revision_replays(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            first = guarded_record_update(
+            first = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 mutation_id="turn-1",
                 default={},
             )
             # Another writer moves the record on, so the retry's rendered
             # revision is now stale as well as already applied.
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json")
+            _bump_record(path)
             after_second_write = path.read_bytes()
 
-            retry = guarded_record_update(
+            retry = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 mutation_id="turn-1",
                 expected_revision=int(first[RECORD_REVISION_KEY]),
             )
@@ -552,11 +511,8 @@ class MutationHistoryFloorTests(unittest.TestCase):
     def _fill(self, path: Path, count: int) -> dict[str, object]:
         record: dict[str, object] = {}
         for index in range(count):
-            record = guarded_record_update(
+            record = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 mutation_id=f"mutation-{index:03d}",
                 default={},
             )
@@ -592,11 +548,8 @@ class MutationHistoryFloorTests(unittest.TestCase):
             before = path.read_bytes()
 
             with self.assertRaises(MutationHistoryEvicted) as caught:
-                guarded_record_update(
+                _bump_record(
                     path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
                     mutation_id="mutation-000",
                     expected_revision=1,
                 )
@@ -612,11 +565,8 @@ class MutationHistoryFloorTests(unittest.TestCase):
             path = Path(tmp) / "record.json"
             record = self._fill(path, APPLIED_MUTATIONS_LIMIT + 5)
 
-            applied = guarded_record_update(
+            applied = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 mutation_id="fresh",
                 expected_revision=int(record[RECORD_REVISION_KEY]),
             )
@@ -631,13 +581,7 @@ class MutationHistoryFloorTests(unittest.TestCase):
 
             # Documented boundary: without a rendered revision there is nothing
             # to compare against the floor, so the call applies normally.
-            applied = guarded_record_update(
-                path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
-                mutation_id="mutation-000",
-            )
+            applied = _bump_record(path, mutation_id="mutation-000")
 
             self.assertNotIsInstance(applied, DuplicateMutationReplay)
             self.assertEqual(applied[RECORD_REVISION_KEY], int(record[RECORD_REVISION_KEY]) + 1)
@@ -649,11 +593,8 @@ class BoundedMutationIdTests(unittest.TestCase):
             path = root / "record.json"
 
             with self.assertRaises(ValueError) as caught:
-                guarded_record_update(
+                _bump_record(
                     path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
                     mutation_id="x" * (MAX_MUTATION_ID_CHARS + 1),
                     default={},
                 )
@@ -668,11 +609,8 @@ class BoundedMutationIdTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
 
-            record = guarded_record_update(
+            record = _bump_record(
                 path,
-                mutate=_bump,
-                operation="probe",
-                lock_name="record.json",
                 mutation_id="x" * MAX_MUTATION_ID_CHARS,
                 default={},
             )
@@ -780,7 +718,7 @@ class GuardedLockReportingTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
 
-            record = guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            record = _bump_record(path, default={})
 
             self.assertTrue(record.lock_enforced)
             self.assertIn(record.lock_mechanism, ("fcntl", "msvcrt"))
@@ -792,21 +730,12 @@ class GuardedLockReportingTests(unittest.TestCase):
                 mock.patch("omh.system.local_store.fcntl", None),
                 mock.patch("omh.system.local_store.msvcrt", None),
             ):
-                record = guarded_record_update(
+                record = _bump_record(
                     path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
                     mutation_id="turn-1",
                     default={},
                 )
-                replay = guarded_record_update(
-                    path,
-                    mutate=_bump,
-                    operation="probe",
-                    lock_name="record.json",
-                    mutation_id="turn-1",
-                )
+                replay = _bump_record(path, mutation_id="turn-1")
 
             self.assertFalse(record.lock_enforced)
             self.assertEqual(record.lock_mechanism, "none")
@@ -822,7 +751,7 @@ class GuardedLockReportingTests(unittest.TestCase):
         worker_count = 16
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
-            guarded_record_update(path, mutate=_bump, operation="probe", lock_name="record.json", default={})
+            _bump_record(path, default={})
             barrier = threading.Barrier(worker_count)
             applied: list[object] = []
             stale: list[BaseException] = []
@@ -832,11 +761,8 @@ class GuardedLockReportingTests(unittest.TestCase):
             def worker() -> None:
                 barrier.wait()
                 try:
-                    result = guarded_record_update(
+                    result = _bump_record(
                         path,
-                        mutate=_bump,
-                        operation="probe",
-                        lock_name="record.json",
                         expected_revision=1,
                         timeout_seconds=30.0,
                     )
@@ -1009,11 +935,8 @@ class GuardedUpdateConcurrencyTests(unittest.TestCase):
             def worker() -> None:
                 barrier.wait()
                 try:
-                    guarded_record_update(
+                    _bump_record(
                         path,
-                        mutate=_bump,
-                        operation="probe",
-                        lock_name="record.json",
                         mutation_id="retried-once",
                         timeout_seconds=30.0,
                     )

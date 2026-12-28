@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import json
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -47,6 +48,9 @@ from omh.wrapper.native_commands import build_native_command_surface, render_nat
 from omh.wrapper.route_hints import build_chat_route_hint_payload
 from omh.wrapper.orchestration_guidance import build_omh_orchestration_guidance
 from omh.coding.pi_family_interop import RUNTIME_CONFIG_FILES, RUNTIME_HOME
+
+
+_discord_delegation = partial(build_chat_interaction_payload, source="discord", mode="delegate")
 
 
 def _canonical_bytes(value: object) -> bytes:
@@ -524,17 +528,13 @@ class DomainContextAttachmentTests(unittest.TestCase):
             root = _repository(Path(tmp) / "delegate-project")
             _approve_profile(root, domain_id="sales", phrase="feels off")
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            baseline = build_chat_interaction_payload(
+            baseline = _discord_delegation(
                 message,
-                source="discord",
-                mode="delegate",
                 source_metadata={},
                 paths=paths,
             )
-            contextual = build_chat_interaction_payload(
+            contextual = _discord_delegation(
                 message,
-                source="discord",
-                mode="delegate",
                 source_metadata={},
                 paths=paths,
                 _host_project_binding_factory=lambda: _binding(root),
@@ -1141,11 +1141,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("Target topology is setup evidence only", rendering["claim_boundary"])
 
     def test_delegate_mode_adds_continuity_briefing_to_chat_response(self) -> None:
-        payload = build_chat_interaction_payload(
-            "implement a focused parser fix in src/omh/parser.py and update tests",
-            source="discord",
-            mode="delegate",
-        )
+        payload = _discord_delegation("implement a focused parser fix in src/omh/parser.py and update tests")
 
         briefing = payload["chat_response"]["continuity_briefing"]
         self.assertEqual(
@@ -1200,11 +1196,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("continuity_briefing", payload)
 
     def test_retained_business_clarify_route_omits_continuity_briefing(self) -> None:
-        payload = build_chat_interaction_payload(
-            "prepare a meeting agenda and record template for leadership sync",
-            source="discord",
-            mode="delegate",
-        )
+        payload = _discord_delegation("prepare a meeting agenda and record template for leadership sync")
 
         self.assertEqual(payload["delegation"]["delegation"]["action"], "clarify")
         self.assertNotIn("executor_handoff", payload["delegation"])
@@ -1213,10 +1205,8 @@ class WrapperContractTests(unittest.TestCase):
 
     def test_continuity_memory_summary_is_bounded_and_private(self) -> None:
         hostile_token = "raw-message-private-token-9f431"
-        baseline = build_chat_interaction_payload(
+        baseline = _discord_delegation(
             "implement a focused parser fix in src/omh/parser.py and update tests",
-            source="discord",
-            mode="delegate",
             executor_target="hermes",
         )
         delegation = baseline["delegation"]
@@ -1247,12 +1237,7 @@ class WrapperContractTests(unittest.TestCase):
             "omh.wrapper.contract.build_coding_delegation_payload",
             return_value=delegation,
         ):
-            payload = build_chat_interaction_payload(
-                hostile_token,
-                source="discord",
-                mode="delegate",
-                source_metadata={},
-            )
+            payload = _discord_delegation(hostile_token, source_metadata={})
 
         briefing = payload["chat_response"]["continuity_briefing"]
         memory = briefing["memory"]
@@ -1282,10 +1267,8 @@ class WrapperContractTests(unittest.TestCase):
             "omh.wrapper.contract.build_coding_delegation_payload",
             return_value=malformed,
         ):
-            malformed_payload = build_chat_interaction_payload(
+            malformed_payload = _discord_delegation(
                 "implement a focused parser fix in src/omh/parser.py and update tests",
-                source="discord",
-                mode="delegate",
                 source_metadata={},
             )
 
@@ -1301,10 +1284,8 @@ class WrapperContractTests(unittest.TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             write_setup_profile(paths, default_executor="codex")
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_delegation(
                 "implement a focused parser fix in src/omh/parser.py and update tests",
-                source="discord",
-                mode="delegate",
                 paths=paths,
             )
 
@@ -1328,10 +1309,8 @@ class WrapperContractTests(unittest.TestCase):
                 ]
             })
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_delegation(
                 "implement a focused parser fix in src/omh/parser.py and update tests",
-                source="discord",
-                mode="delegate",
                 executor_target="hermes",
                 paths=paths,
             )
@@ -1351,10 +1330,8 @@ class WrapperContractTests(unittest.TestCase):
         with temporary_root() as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_delegation(
                 "implement a focused parser fix in src/omh/parser.py and update tests",
-                source="discord",
-                mode="delegate",
                 executor_target="hermes",
                 paths=paths,
             )
@@ -1373,10 +1350,8 @@ class WrapperContractTests(unittest.TestCase):
                 "omh.coding.hermes_model_recommendation.discover_local_models",
                 side_effect=AssertionError("external handoffs must not run Hermes discovery"),
             ):
-                payload = build_chat_interaction_payload(
+                payload = _discord_delegation(
                     "implement a focused parser fix in src/omh/parser.py and update tests",
-                    source="discord",
-                    mode="delegate",
                     executor_target="claude-code",
                     paths=paths,
                 )
@@ -1662,7 +1637,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("executor_handoff", payload["delegation"])
 
     def test_delegate_mode_exposes_executor_neutral_action_for_codex_handoff(self) -> None:
-        payload = build_chat_interaction_payload("risky refactor", mode="delegate", source="discord", executor_target="codex")
+        payload = _discord_delegation("risky refactor", executor_target="codex")
 
         actions = {action["id"] for action in payload["chat_response"]["actions"] if action["enabled"]}
         readiness = payload["delegation"]["executor_readiness"]
@@ -1681,7 +1656,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_contains(self, actions, "send_to_executor", "send_to_codex")
 
     def test_delegate_mode_attaches_prepared_agentic_playbook_projection(self) -> None:
-        payload = build_chat_interaction_payload("risky refactor", mode="delegate", source="discord", executor_target="codex")
+        payload = _discord_delegation("risky refactor", executor_target="codex")
 
         playbook = payload["agentic_playbook"]
         response = payload["chat_response"]
@@ -1736,14 +1711,14 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("agentic_playbook", payload["chat_response"]["state"])
 
     def test_explicit_delegate_trackpad_question_does_not_attach_agentic_playbook(self) -> None:
-        payload = build_chat_interaction_payload("why does my trackpad scroll feel reversed?", mode="delegate", source="discord")
+        payload = _discord_delegation("why does my trackpad scroll feel reversed?")
 
         self.assertNotIn("agentic_playbook", payload)
         self.assertNotIn("agentic_playbook", payload["delegation"])
         self.assertNotIn("agentic_playbook", payload["chat_response"]["state"])
 
     def test_delegate_mode_defaults_to_executor_choice(self) -> None:
-        payload = build_chat_interaction_payload("risky refactor", mode="delegate", source="discord")
+        payload = _discord_delegation("risky refactor")
 
         actions = {action["id"] for action in payload["chat_response"]["actions"] if action["enabled"]}
         readiness = payload["delegation"]["executor_readiness"]
@@ -1762,7 +1737,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("choose_executor", actions)
 
     def test_delegate_mode_can_prepare_prompt_only_handoff(self) -> None:
-        payload = build_chat_interaction_payload("risky refactor", mode="delegate", source="discord", executor_target="claude-code")
+        payload = _discord_delegation("risky refactor", executor_target="claude-code")
 
         actions = {action["id"] for action in payload["chat_response"]["actions"] if action["enabled"]}
         readiness = payload["delegation"]["executor_readiness"]
@@ -1780,7 +1755,7 @@ class WrapperContractTests(unittest.TestCase):
         # DELEGATE_PROMPT_DISPLAY_RULE: the user must see WHAT was asked, not
         # just that something was, and a long prompt truncates with the
         # documented `... [truncated, N chars total]` marker inside the fence.
-        payload = build_chat_interaction_payload("risky refactor", mode="delegate", source="discord", executor_target="claude-code")
+        payload = _discord_delegation("risky refactor", executor_target="claude-code")
 
         body = payload["chat_response"]["body"]
         self.assertIn("I prepared a copyable claude-code prompt.", body)
@@ -1792,9 +1767,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertRegex(body, r"\.\.\. \[truncated, \d+ chars total\]")
 
     def test_prompt_handoff_body_fence_outgrows_backticks_in_the_prompt(self) -> None:
-        payload = build_chat_interaction_payload(
-            "risky refactor with a ``` fence inside", mode="delegate", source="discord", executor_target="claude-code"
-        )
+        payload = _discord_delegation("risky refactor with a ``` fence inside", executor_target="claude-code")
 
         body = payload["chat_response"]["body"]
         fence_lines = [line for line in body.splitlines() if set(line.strip()) == {"`"}]
@@ -1803,7 +1776,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(fence_lines[0], fence_lines[1])
 
     def test_delegate_mode_can_prepare_runtime_handoff(self) -> None:
-        payload = build_chat_interaction_payload("risky refactor", mode="delegate", source="discord", executor_target="omx-runtime")
+        payload = _discord_delegation("risky refactor", executor_target="omx-runtime")
 
         actions = {action["id"] for action in payload["chat_response"]["actions"]}
         runtime = payload["delegation"]["runtime_handoff"]
@@ -1828,10 +1801,8 @@ class WrapperContractTests(unittest.TestCase):
     def test_executor_local_workflow_projects_all_handoff_lanes(self) -> None:
         for executor, handoff_key in (("codex", "executor_handoff"), ("omx-runtime", "runtime_handoff")):
             with self.subTest(executor=executor):
-                payload = build_chat_interaction_payload(
+                payload = _discord_delegation(
                     "$ultrawork implement a focused parser fix with tests",
-                    mode="delegate",
-                    source="discord",
                     executor_target=executor,
                 )
 
@@ -1845,34 +1816,19 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertEqual(binding["status"], "unknown")
                 self.assertFalse(binding["dispatchability"]["candidate_invocation_dispatchable"])
 
-        prompt_payload = build_chat_interaction_payload(
-            "risky refactor",
-            mode="delegate",
-            source="discord",
-            executor_target="claude-code",
-        )
+        prompt_payload = _discord_delegation("risky refactor", executor_target="claude-code")
         self.assertNotIn("executor_local_workflow", prompt_payload["delegation"]["prompt_handoff"])
         self.assertNotIn("executor_local_workflow", prompt_payload["chat_response"]["state"])
 
     def test_legacy_handoff_omits_local_workflow_projection(self) -> None:
-        payload = build_chat_interaction_payload(
-            "risky refactor",
-            mode="delegate",
-            source="discord",
-            executor_target="codex",
-        )
+        payload = _discord_delegation("risky refactor", executor_target="codex")
         payload["delegation"]["executor_handoff"].pop("executor_local_workflow", None)
 
         response = build_chat_response_from_delegation(payload["delegation"], thread_key="discord:legacy")
 
         self.assertNotIn("executor_local_workflow", response["state"])
 
-        unsafe_payload = build_chat_interaction_payload(
-            "risky refactor",
-            mode="delegate",
-            source="discord",
-            executor_target="codex",
-        )
+        unsafe_payload = _discord_delegation("risky refactor", executor_target="codex")
         unsafe_payload["delegation"]["executor_handoff"]["executor_local_workflow"]["raw_prompt"] = "private-token-123"
         unsafe_payload["delegation"]["executor_handoff"]["executor_local_workflow"]["local_path"] = "/private/secret/repository"
         unsafe_response = build_chat_response_from_delegation(unsafe_payload["delegation"], thread_key="discord:unsafe")
@@ -1882,7 +1838,10 @@ class WrapperContractTests(unittest.TestCase):
         assert_excludes(self, serialized_response, "private-token-123", "/private/secret/repository")
 
     def test_delegate_mode_can_prepare_hermes_coding_team_path(self) -> None:
-        payload = build_chat_interaction_payload("coordinate a safe coding team for a risky refactor", mode="delegate", source="discord", executor_target="hermes")
+        payload = _discord_delegation(
+            "coordinate a safe coding team for a risky refactor",
+            executor_target="hermes",
+        )
 
         actions = {action["id"] for action in payload["chat_response"]["actions"]}
         runtime = payload["delegation"]["runtime_handoff"]
