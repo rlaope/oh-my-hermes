@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, replace
+from functools import partial as _partial
 import shlex
 import sqlite3
 import time
@@ -65,134 +66,127 @@ class OperationSpec:
     limitation: str = ""
 
 
+# Confirmed bulk writes and copy-only handoffs are distinct policies.
+_read_only = _partial(OperationSpec, category="diagnostics", disposition="read_only")
+_bulk_write = _partial(OperationSpec, category="bulk", disposition="guarded_write", requires_confirm=True)
+_handoff = _partial(OperationSpec, category="handoff", disposition="supported_native_handoff")
+_board_handoff = _partial(
+    _handoff,
+    category="board_admin",
+    limitation="No atomic board guard; run separately in Hermes if appropriate.",
+)
+_worker_handoff = _partial(
+    _handoff,
+    category="worker_recovery",
+    limitation="Claim-sensitive recovery is copy-only (non-executing handoff): stock Hermes cannot pin the worker run.",
+)
+_async_handoff = _partial(
+    _handoff,
+    category="async",
+    limitation="Long-running AI spend stays a non-executing native handoff.",
+)
+_system_owned = _partial(OperationSpec, category="system_owned", disposition="system_owned")
+_unsupported = _partial(
+    OperationSpec,
+    category="unsupported",
+    disposition="unsupported",
+    limitation="Unsupported on this Hermes host: no guarded CLI command exists.",
+)
+
+
 OPERATIONS_CATALOG: tuple[OperationSpec, ...] = (
     # Read-only stats & diagnostics
-    OperationSpec(
+    _read_only(
         key="stats",
         label="Board stats",
-        category="diagnostics",
-        disposition="read_only",
         description="Aggregate status counts and queue totals for the pinned board.",
         cli_template="hermes kanban --board {board} stats --json",
     ),
-    OperationSpec(
+    _read_only(
         key="assignees",
         label="Assignees & workers",
-        category="diagnostics",
-        disposition="read_only",
         description="Assigned bots and workload breakdown on the pinned board.",
         cli_template="hermes kanban --board {board} assignees --json",
     ),
-    OperationSpec(
+    _read_only(
         key="diagnostics",
         label="Board diagnostics",
-        category="diagnostics",
-        disposition="read_only",
         description="Read-only health check for stale claims, orphaned runs, and DB state.",
         cli_template="hermes kanban --board {board} diagnostics --json",
     ),
-    OperationSpec(
+    _handoff(
         key="dispatch_dry_run",
         label="Board dispatch preview (dry-run handoff)",
         category="diagnostics",
-        disposition="supported_native_handoff",
         description="Copy-only command to preview what a board-wide dispatch tick would admit.",
         cli_template="hermes kanban --board {board} dispatch --dry-run --json",
         limitation="Copy-only native handoff: board-wide dispatch dry-run uses Hermes scheduling rules.",
     ),
     # Board administration (no atomic native board-level preconditions)
-    OperationSpec(
+    _board_handoff(
         key="board_create",
         label="Create board",
-        category="board_admin",
-        disposition="supported_native_handoff",
         description="Create a new named board under HERMES_KANBAN_HOME without switching global default.",
         cli_template="hermes kanban boards create {new_board}",
-        limitation="No atomic board guard; run separately in Hermes if appropriate.",
     ),
-    OperationSpec(
+    _board_handoff(
         key="board_rename",
         label="Rename board",
-        category="board_admin",
-        disposition="supported_native_handoff",
         description="Update the display name of the pinned board.",
         cli_template="hermes kanban boards rename {board} {name}",
-        limitation="No atomic board guard; run separately in Hermes if appropriate.",
     ),
-    OperationSpec(
+    _board_handoff(
         key="board_set_workdir",
         label="Set default workdir",
-        category="board_admin",
-        disposition="supported_native_handoff",
         description="Set or clear the default workspace directory for the pinned board.",
         cli_template="hermes kanban boards set-default-workdir {board} {path}",
-        limitation="No atomic board guard; run separately in Hermes if appropriate.",
     ),
-    OperationSpec(
+    _board_handoff(
         key="board_archive",
         label="Archive board",
-        category="board_admin",
-        disposition="supported_native_handoff",
         description="Move the pinned board to _archived (recoverable on disk; no hard delete). Archiving the active board clears the global board selection.",
         cli_template="hermes kanban boards rm {board}",
-        limitation="No atomic board guard; run separately in Hermes if appropriate.",
     ),
-    OperationSpec(
+    _board_handoff(
         key="board_export",
         label="Export board",
         category="import_export",
-        disposition="supported_native_handoff",
         description="Export the pinned board tasks, comments, links, and attachments to an archive.",
         cli_template="hermes kanban boards export {board} -o {output} --json",
-        limitation="No atomic board guard; run separately in Hermes if appropriate.",
     ),
-    OperationSpec(
+    _handoff(
         key="board_import",
         label="Import board archive",
         category="import_export",
-        disposition="supported_native_handoff",
         description="Import a .tar.gz archive as a new board without changing global kanban/current.",
         cli_template="hermes kanban boards import {archive} --json",
         limitation="Never passes --switch so global kanban/current remains unchanged.",
     ),
     # Bulk operations on frozen explicit selection
-    OperationSpec(
+    _bulk_write(
         key="bulk_comment",
         label="Bulk comment (frozen selection)",
-        category="bulk",
-        disposition="guarded_write",
         description="Post a comment to each frozen selected ticket via guarded CLI.",
-        requires_confirm=True,
     ),
-    OperationSpec(
+    _bulk_write(
         key="bulk_assign",
         label="Bulk assign (frozen selection)",
-        category="bulk",
-        disposition="guarded_write",
         description="Assign each frozen selected ticket to a local profile via guarded CLI.",
-        requires_confirm=True,
     ),
-    OperationSpec(
+    _bulk_write(
         key="bulk_set_model",
         label="Bulk set next-run model (frozen selection)",
-        category="bulk",
-        disposition="guarded_write",
         description="Set next-run model override for each frozen selected ticket.",
-        requires_confirm=True,
     ),
-    OperationSpec(
+    _bulk_write(
         key="bulk_promote",
         label="Bulk promote (frozen selection)",
-        category="bulk",
-        disposition="guarded_write",
         description="Promote each frozen selected ticket with precondition pins.",
-        requires_confirm=True,
     ),
-    OperationSpec(
+    _handoff(
         key="bulk_archive",
         label="Bulk archive (handoff)",
         category="bulk",
-        disposition="supported_native_handoff",
         description="Prepare a copy-only archive command for the frozen selection after typed confirmation.",
         cli_template="hermes kanban --board {board} archive {task_ids}",
         requires_confirm=True,
@@ -200,117 +194,88 @@ OPERATIONS_CATALOG: tuple[OperationSpec, ...] = (
         limitation="Handoff-only (copy-only): stock Hermes archive_task terminates active workers if claimed after preflight.",
     ),
     # Worker recovery (copy-only handoff; stock CLI cannot pin active worker run)
-    OperationSpec(
+    _worker_handoff(
         key="worker_reclaim",
         label="Reclaim stalled worker (handoff)",
-        category="worker_recovery",
-        disposition="supported_native_handoff",
         description="Copy-only handoff to release a claim and signal worker termination in Hermes.",
         cli_template="hermes kanban --board {board} reclaim {task_id}",
-        limitation="Claim-sensitive recovery is copy-only (non-executing handoff): stock Hermes cannot pin the worker run.",
     ),
-    OperationSpec(
+    _worker_handoff(
         key="worker_reassign",
         label="Reassign claimed worker (handoff)",
-        category="worker_recovery",
-        disposition="supported_native_handoff",
         description="Copy-only handoff to reclaim and reassign a claimed task in Hermes.",
         cli_template="hermes kanban --board {board} reassign --reclaim {task_id} {profile}",
-        limitation="Claim-sensitive recovery is copy-only (non-executing handoff): stock Hermes cannot pin the worker run.",
     ),
     # Non-executing native handoffs
-    OperationSpec(
+    _handoff(
         key="board_switch_global",
         label="Switch global default board (handoff)",
-        category="handoff",
-        disposition="supported_native_handoff",
         description="Change global kanban/current outside this TUI session.",
         cli_template="hermes kanban boards switch {board}",
         limitation="Local session pinning never mutates global kanban/current.",
     ),
-    OperationSpec(
+    _handoff(
         key="board_delete",
         label="Hard delete board (handoff)",
-        category="handoff",
-        disposition="supported_native_handoff",
         description="Permanently delete a board and its database.",
         cli_template="hermes kanban boards rm --delete {board}",
         limitation="Irreversible hard delete stays a non-executing native handoff.",
     ),
-    OperationSpec(
+    _handoff(
         key="dispatch_tick",
         label="Board-wide dispatch tick (handoff)",
-        category="handoff",
-        disposition="supported_native_handoff",
         description="Run a board-wide dispatch tick (not single-ticket execution).",
         cli_template="hermes kanban --board {board} dispatch",
         limitation="Board tick is dispatcher-owned; OMH provides dry-run preview and non-executing handoff.",
     ),
-    OperationSpec(
+    _handoff(
         key="notify_subscribe",
         label="Subscribe ticket notifications (handoff)",
         category="notifications",
-        disposition="supported_native_handoff",
         description="Subscribe a messaging chat/thread to ticket notifications.",
         cli_template="hermes kanban --board {board} notify-subscribe --platform {platform} --chat-id {chat_id} {task_id}",
         limitation="Requires messaging platform/chat target; non-executing handoff.",
     ),
-    OperationSpec(
+    _handoff(
         key="notify_unsubscribe",
         label="Unsubscribe ticket notifications (handoff)",
         category="notifications",
-        disposition="supported_native_handoff",
         description="Unsubscribe a messaging chat/thread from ticket notifications.",
         cli_template="hermes kanban --board {board} notify-unsubscribe --platform {platform} --chat-id {chat_id} {task_id}",
     ),
-    OperationSpec(
+    _async_handoff(
         key="async_specify",
         label="AI specify task (handoff)",
-        category="async",
-        disposition="supported_native_handoff",
         description="Run LLM-backed specification on a ticket (incurs AI spend).",
         cli_template="hermes kanban --board {board} specify {task_id}",
-        limitation="Long-running AI spend stays a non-executing native handoff.",
     ),
-    OperationSpec(
+    _async_handoff(
         key="async_decompose",
         label="AI decompose task (handoff)",
-        category="async",
-        disposition="supported_native_handoff",
         description="Run LLM-backed task decomposition (incurs AI spend).",
         cli_template="hermes kanban --board {board} decompose {task_id}",
-        limitation="Long-running AI spend stays a non-executing native handoff.",
     ),
-    OperationSpec(
+    _async_handoff(
         key="async_swarm",
         label="Swarm launch (handoff)",
-        category="async",
-        disposition="supported_native_handoff",
         description="Launch multi-ticket swarm execution (incurs AI spend).",
         cli_template="hermes kanban --board {board} swarm",
-        limitation="Long-running AI spend stays a non-executing native handoff.",
     ),
-    OperationSpec(
+    _handoff(
         key="maintenance_init",
         label="Initialize kanban home (handoff)",
-        category="handoff",
-        disposition="supported_native_handoff",
         description="Initialize a Hermes Kanban board database.",
         cli_template="hermes kanban init",
     ),
-    OperationSpec(
+    _handoff(
         key="maintenance_repair",
         label="Repair board database (handoff)",
-        category="handoff",
-        disposition="supported_native_handoff",
         description="Run native board database repair.",
         cli_template="hermes kanban --board {board} repair",
     ),
-    OperationSpec(
+    _handoff(
         key="maintenance_gc",
         label="Garbage-collect board (handoff)",
-        category="handoff",
-        disposition="supported_native_handoff",
         description="Clean up orphaned workspaces and stale artifacts.",
         cli_template="hermes kanban --board {board} gc",
     ),
@@ -323,37 +288,27 @@ OPERATIONS_CATALOG: tuple[OperationSpec, ...] = (
         limitation="Permanent ticket deletion is not offered by the OMH workspace.",
     ),
     # System-owned and unsupported (explicitly mapped, never executed)
-    OperationSpec(
+    _system_owned(
         key="worker_claim",
         label="Claim task (system-owned)",
-        category="system_owned",
-        disposition="system_owned",
         description="Worker reservation lock owned by Hermes workers/dispatcher.",
         limitation="System-owned: OMH operator UI never impersonates worker claim locks.",
     ),
-    OperationSpec(
+    _system_owned(
         key="worker_heartbeat",
         label="Worker heartbeat (system-owned)",
-        category="system_owned",
-        disposition="system_owned",
         description="Live worker lease heartbeat owned by running Hermes workers.",
         limitation="System-owned: OMH operator UI never emits worker heartbeats.",
     ),
-    OperationSpec(
+    _unsupported(
         key="set_reasoning_effort",
         label="Set reasoning effort (unsupported)",
-        category="unsupported",
-        disposition="unsupported",
         description="Per-task reasoning_effort override.",
-        limitation="Unsupported on this Hermes host: no guarded CLI command exists.",
     ),
-    OperationSpec(
+    _unsupported(
         key="restore_archived",
         label="Restore archived task (unsupported)",
-        category="unsupported",
-        disposition="unsupported",
         description="Restore an archived task back to active status.",
-        limitation="Unsupported on this Hermes host: no guarded CLI command exists.",
     ),
 )
 
