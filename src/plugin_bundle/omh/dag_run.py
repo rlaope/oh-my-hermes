@@ -2664,9 +2664,16 @@ def _barred_children(attempts: Sequence[Mapping[str, Any]]) -> list[str]:
     return barred[-MAX_STOP_TARGETS:]
 
 
+def _remote(record: Mapping[str, Any]) -> bool:
+    """Whether the run's reports are written in a Docker or SSH terminal: their paths name no file of this host."""
+    return bool(record.get("handoff_root") or record.get("backend"))
+
+
 def own_name(record: Mapping[str, Any], node: Mapping[str, Any], attempt: dict[str, Any], omh_home: Path) -> None:
     """Move the report of an attempt that is over from ``<node>.md`` to its number, before the next goes out: an older OMH
     looks only there, and must not take it for the newest one's. Never over a file that is there; done before the record says so, and found if that broke off."""
+    if "report" in attempt or _remote(record):
+        return
     path = handoff_path(omh_home, str(record["session_id"]), str(record["run"]), str(node["id"]))
     target = path.with_name(report_name(node, {"report": attempt["n"]}))
     with suppress(OSError):
@@ -2678,7 +2685,7 @@ def own_name(record: Mapping[str, Any], node: Mapping[str, Any], attempt: dict[s
 
 def publish_report(record: Mapping[str, Any], node: Mapping[str, Any], omh_home: Path) -> None:
     """An accepted retry's report also under ``<node>.md``, the one name an OMH before `report_name` reads."""
-    if node["attempts"][-1]["outcome"] == "accepted" and not is_verification(node):
+    if node["attempts"][-1]["outcome"] == "accepted" and not is_verification(node) and not _remote(record):
         own, path = (Path(node_handoff(record, omh_home, node["id"], attempt)) for attempt in (None, {"n": 1}))
         with suppress(OSError):
             if own != path and own.is_file():
@@ -2715,9 +2722,9 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
                "settled_at": None, "outcome": "", "reason": "", "provider_error": False}
     if attempts:
         attempt["report"] = attempt["n"]
-        if record is not None and (record.get("handoff_root") or record.get("backend")):
+        if record is not None and _remote(record):
             node["contract"] = NUMBERED_REPORT_CONTRACT
-        elif record is not None and omh_home is not None and "report" not in attempts[-1]:
+        elif record is not None and omh_home is not None:
             own_name(record, node, attempts[-1], omh_home)
     handle = resume_handle_for(attempts)
     if handle:

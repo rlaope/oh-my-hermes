@@ -6775,7 +6775,7 @@ def dag_report_name(node: dict) -> str:
     attempts = node.get("attempts")
     last = attempts[-1] if isinstance(attempts, list) and attempts else None
     number = last.get("report") if isinstance(last, dict) else None
-    return f"{node['id']}.{number}.md" if isinstance(number, int) and number > 1 else f"{node['id']}.md"
+    return f"{node['id']}.{number}.md" if type(number) is int and number > 0 else f"{node['id']}.md"
 
 
 def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:

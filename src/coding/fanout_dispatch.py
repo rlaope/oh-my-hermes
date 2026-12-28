@@ -179,8 +179,8 @@ from .fanout_journal import (
     never_started,
     plan_fanout_resume,
     resume_counts,
-    stored_base,
     stored_rows,
+    stored_summary,
     write_fanout_run_journal,
 )
 from .fanout_review_budget import (
@@ -2682,7 +2682,7 @@ def dispatch_fanout(
         return remote_pr_refusal
     selected_capability_invalid = bool(invalid_units)
     if selected_capability_invalid:  # nothing is built, so the stored verdicts stay, on the commit they were stored for
-        base_sha = stored_base(paths, contract) or base_sha
+        base_sha = str(stored_summary(paths, contract).get("base_sha") or base_sha)
     capability_valid_units = [
         unit
         for unit_id, unit in units.items()
