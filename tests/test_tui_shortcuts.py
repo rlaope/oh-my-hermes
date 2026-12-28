@@ -306,6 +306,44 @@ class CtrlNPNavigationTests(unittest.TestCase):
         self.assertEqual(list_nav_step(Paste("n")), 0)
         self.assertEqual(list_nav_step(Key(CHAR, "x", ctrl=True)), 0)
 
+    def _assert_picker_steps(self, arrow, ctrl, *, down: str, up: str) -> None:
+        arrow.handle_key(Key(DOWN))
+        ctrl.handle_key(Key(CHAR, down, ctrl=True))
+        self.assertEqual(arrow.index, ctrl.index)
+        self.assertEqual(ctrl.index, 1)
+        arrow.handle_key(Key(UP))
+        ctrl.handle_key(Key(CHAR, up, ctrl=True))
+        self.assertEqual(arrow.index, ctrl.index)
+        self.assertEqual(ctrl.index, 0)
+
+    def _assert_roster_steps(self, app_arrow: App, app_ctrl: App, main_id: str, *, down: str, up: str) -> None:
+        app_arrow._agent_list_key(Key(DOWN))
+        app_ctrl._agent_list_key(Key(CHAR, down, ctrl=True))
+        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
+        self.assertEqual(app_ctrl.list_selected, "sub1")
+
+        app_arrow._agent_list_key(Key(UP))
+        app_ctrl._agent_list_key(Key(CHAR, up, ctrl=True))
+        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
+        self.assertEqual(app_ctrl.list_selected, main_id)
+
+    def _assert_tree_steps(self, *, down: str, up: str) -> None:
+        from test_tui_dag_tree import tree_app
+        app_tree_arrow, _ = tree_app()
+        app_tree_ctrl, _ = tree_app()
+        app_tree_arrow._on_input(Key(DOWN))
+        app_tree_ctrl._on_input(Key(DOWN))
+        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+
+        app_tree_arrow._tree_key(Key(DOWN))
+        app_tree_ctrl._tree_key(Key(CHAR, down, ctrl=True))
+        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+        self.assertIsNotNone(app_tree_ctrl.tree_selected)
+
+        app_tree_arrow._tree_key(Key(UP))
+        app_tree_ctrl._tree_key(Key(CHAR, up, ctrl=True))
+        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+
     def test_ctrl_np_step_matches_arrows(self) -> None:
         """A1: Parity across ModelPicker, SessionPicker, RewindPicker, LaunchPicker, and AgentView (both modes)."""
         from omh.tui.launch_picker import LaunchPicker, LAUNCH_PRESETS
@@ -318,52 +356,24 @@ class CtrlNPNavigationTests(unittest.TestCase):
         m_rows = [ModelRow("m1", "p1", "Provider 1", True), ModelRow("m2", "p2", "Provider 2", False), ModelRow("m3", "p3", "Provider 3", False)]
         mp_arrow = ModelPicker(m_rows, current="m1")
         mp_ctrl = ModelPicker(m_rows, current="m1")
-        mp_arrow.handle_key(Key(DOWN))
-        mp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 1)
-        mp_arrow.handle_key(Key(UP))
-        mp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 0)
+        self._assert_picker_steps(mp_arrow, mp_ctrl, down="n", up="p")
 
         # 2. SessionPicker
         s_rows = [SessionRow("s1", "Session 1", "preview 1", 100.0, 5), SessionRow("s2", "Session 2", "preview 2", 90.0, 3), SessionRow("s3", "Session 3", "preview 3", 80.0, 1)]
         sp_arrow = SessionPicker(s_rows, current="s1")
         sp_ctrl = SessionPicker(s_rows, current="s1")
-        sp_arrow.handle_key(Key(DOWN))
-        sp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 1)
-        sp_arrow.handle_key(Key(UP))
-        sp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 0)
+        self._assert_picker_steps(sp_arrow, sp_ctrl, down="n", up="p")
 
         # 3. RewindPicker
         r_rows = [RewindRow(1, "prompt 1", 1, 0, 100.0), RewindRow(2, "prompt 2", 2, 1, 101.0), RewindRow(3, "prompt 3", 3, 2, 102.0)]
         rp_arrow = RewindPicker(r_rows)
         rp_ctrl = RewindPicker(r_rows)
-        rp_arrow.handle_key(Key(DOWN))
-        rp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 1)
-        rp_arrow.handle_key(Key(UP))
-        rp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 0)
+        self._assert_picker_steps(rp_arrow, rp_ctrl, down="n", up="p")
 
         # 4. LaunchPicker
         lp_arrow = LaunchPicker(LAUNCH_PRESETS[0])
         lp_ctrl = LaunchPicker(LAUNCH_PRESETS[0])
-        lp_arrow.handle_key(Key(DOWN))
-        lp_ctrl.handle_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 1)
-        lp_arrow.handle_key(Key(UP))
-        lp_ctrl.handle_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 0)
+        self._assert_picker_steps(lp_arrow, lp_ctrl, down="n", up="p")
 
         # LaunchPicker preserves legacy modified-arrow navigation
         for mod in ("ctrl", "alt", "shift"):
@@ -382,32 +392,10 @@ class CtrlNPNavigationTests(unittest.TestCase):
             a.roster.apply("subagent.start", {"subagent_id": "sub2", "goal": "Sub2"}, 2.0)
             a.list_selected = MAIN_ID
 
-        app_arrow._agent_list_key(Key(DOWN))
-        app_ctrl._agent_list_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, "sub1")
-
-        app_arrow._agent_list_key(Key(UP))
-        app_ctrl._agent_list_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, MAIN_ID)
+        self._assert_roster_steps(app_arrow, app_ctrl, MAIN_ID, down="n", up="p")
 
         # 6. AgentView - DAG tree mode
-        from test_tui_dag_tree import tree_app
-        app_tree_arrow, _ = tree_app()
-        app_tree_ctrl, _ = tree_app()
-        app_tree_arrow._on_input(Key(DOWN))
-        app_tree_ctrl._on_input(Key(DOWN))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(DOWN))
-        app_tree_ctrl._tree_key(Key(CHAR, "n", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-        self.assertIsNotNone(app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(UP))
-        app_tree_ctrl._tree_key(Key(CHAR, "p", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+        self._assert_tree_steps(down="n", up="p")
 
     def test_ctrl_np_history_skip_moves_match(self) -> None:
         """A2: HistorySearch skip oracle parity."""
@@ -593,52 +581,24 @@ class CtrlNPNavigationTests(unittest.TestCase):
         m_rows = [ModelRow("m1", "p1", "Provider 1", True), ModelRow("m2", "p2", "Provider 2", False), ModelRow("m3", "p3", "Provider 3", False)]
         mp_arrow = ModelPicker(m_rows, current="m1")
         mp_ctrl = ModelPicker(m_rows, current="m1")
-        mp_arrow.handle_key(Key(DOWN))
-        mp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 1)
-        mp_arrow.handle_key(Key(UP))
-        mp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(mp_arrow.index, mp_ctrl.index)
-        self.assertEqual(mp_ctrl.index, 0)
+        self._assert_picker_steps(mp_arrow, mp_ctrl, down="j", up="k")
 
         # 2. SessionPicker
         s_rows = [SessionRow("s1", "Session 1", "preview 1", 100.0, 5), SessionRow("s2", "Session 2", "preview 2", 90.0, 3), SessionRow("s3", "Session 3", "preview 3", 80.0, 1)]
         sp_arrow = SessionPicker(s_rows, current="s1")
         sp_ctrl = SessionPicker(s_rows, current="s1")
-        sp_arrow.handle_key(Key(DOWN))
-        sp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 1)
-        sp_arrow.handle_key(Key(UP))
-        sp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(sp_arrow.index, sp_ctrl.index)
-        self.assertEqual(sp_ctrl.index, 0)
+        self._assert_picker_steps(sp_arrow, sp_ctrl, down="j", up="k")
 
         # 3. RewindPicker
         r_rows = [RewindRow(1, "prompt 1", 1, 0, 100.0), RewindRow(2, "prompt 2", 2, 1, 101.0), RewindRow(3, "prompt 3", 3, 2, 102.0)]
         rp_arrow = RewindPicker(r_rows)
         rp_ctrl = RewindPicker(r_rows)
-        rp_arrow.handle_key(Key(DOWN))
-        rp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 1)
-        rp_arrow.handle_key(Key(UP))
-        rp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(rp_arrow.index, rp_ctrl.index)
-        self.assertEqual(rp_ctrl.index, 0)
+        self._assert_picker_steps(rp_arrow, rp_ctrl, down="j", up="k")
 
         # 4. LaunchPicker
         lp_arrow = LaunchPicker(LAUNCH_PRESETS[0])
         lp_ctrl = LaunchPicker(LAUNCH_PRESETS[0])
-        lp_arrow.handle_key(Key(DOWN))
-        lp_ctrl.handle_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 1)
-        lp_arrow.handle_key(Key(UP))
-        lp_ctrl.handle_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(lp_arrow.index, lp_ctrl.index)
-        self.assertEqual(lp_ctrl.index, 0)
+        self._assert_picker_steps(lp_arrow, lp_ctrl, down="j", up="k")
 
         # 5. HistorySearch
         entries = ["cmd 1", "cmd 2", "cmd 3", "cmd 4"]
@@ -662,32 +622,10 @@ class CtrlNPNavigationTests(unittest.TestCase):
             a.roster.apply("subagent.start", {"subagent_id": "sub2", "goal": "Sub2"}, 2.0)
             a.list_selected = MAIN_ID
 
-        app_arrow._agent_list_key(Key(DOWN))
-        app_ctrl._agent_list_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, "sub1")
-
-        app_arrow._agent_list_key(Key(UP))
-        app_ctrl._agent_list_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(app_arrow.list_selected, app_ctrl.list_selected)
-        self.assertEqual(app_ctrl.list_selected, MAIN_ID)
+        self._assert_roster_steps(app_arrow, app_ctrl, MAIN_ID, down="j", up="k")
 
         # 7. AgentView - DAG tree mode
-        from test_tui_dag_tree import tree_app
-        app_tree_arrow, _ = tree_app()
-        app_tree_ctrl, _ = tree_app()
-        app_tree_arrow._on_input(Key(DOWN))
-        app_tree_ctrl._on_input(Key(DOWN))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(DOWN))
-        app_tree_ctrl._tree_key(Key(CHAR, "j", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
-        self.assertIsNotNone(app_tree_ctrl.tree_selected)
-
-        app_tree_arrow._tree_key(Key(UP))
-        app_tree_ctrl._tree_key(Key(CHAR, "k", ctrl=True))
-        self.assertEqual(app_tree_arrow.tree_selected, app_tree_ctrl.tree_selected)
+        self._assert_tree_steps(down="j", up="k")
 
     def test_ctrl_jk_menu_moves(self) -> None:
         """B2: Slash and @path completion menus move with Ctrl+J/Ctrl+K matching Down/Up."""

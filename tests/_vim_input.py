@@ -56,6 +56,15 @@ def type_and_escape(app: App, text: str, *, then: str = "") -> None:
         type_text(app, then)
 
 
+def assert_object_span(
+    case: TestCase, composer: Composer, command: str, after: str, caret: int, captured: str,
+) -> None:
+    send_keys(composer, command)
+    case.assertEqual(composer.text, after)
+    case.assertEqual(composer.caret, caret)
+    case.assertEqual(composer._register.text, captured)
+
+
 def assert_object_edit(
     case: TestCase, text: str, caret: int, command: str, after: str, captured: str, *, escape: bool = False,
 ) -> None:

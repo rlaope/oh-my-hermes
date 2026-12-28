@@ -73,6 +73,20 @@ def ctrl(char: str) -> Key:
     return Key(CHAR, char, ctrl=True)
 
 
+def _open_model_explorer(app, client) -> None:
+    send(app, "/model")
+    answer(app, client, RICH_OPTIONS)
+    assert app.model_picker is not None
+    drawn(app)
+
+
+def _open_deepseek_key_entry(app) -> None:
+    app._on_input(Key(LEFT))
+    for _ in range(4):
+        app._on_input(Key(DOWN))
+    app._on_input(Key(ENTER))
+
+
 # ── Phase 2A: Roles view ──────────────────────────────────────────────────────────────────────────
 
 
@@ -365,16 +379,10 @@ class Phase3InlineConnectDisconnectTests(unittest.TestCase):
 
     def test_app_inline_connect_merges_live_provider_and_handles_older_hermes_error(self) -> None:
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)  # activates explorer mode
+        _open_model_explorer(app, client)  # activates explorer mode
 
         # Navigate to deepseek and submit masked API key.
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_deepseek_key_entry(app)
         app._on_input(Paste("sk-live-deepseek-key"))
         app._on_input(Key(ENTER))
 
@@ -423,10 +431,7 @@ class Phase3InlineConnectDisconnectTests(unittest.TestCase):
 
     def test_two_press_ctrl_d_disconnect_arm_cancel_and_live_flip(self) -> None:
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
 
         # Select anthropic in sidebar (All models -> anthropic).
         app._on_input(Key(LEFT))
@@ -603,16 +608,10 @@ class ReviewRegressionTests(unittest.TestCase):
 
     def test_respawn_session_switch_and_failed_send_clear_picker_lifecycle(self) -> None:
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
 
         # Start an inline connect call, then simulate gateway respawn (`_settle_lost_calls`).
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_deepseek_key_entry(app)
         app._on_input(Paste("sk-respawn-key"))
         app._on_input(Key(ENTER))
         self.assertEqual(app.model_picker.busy_provider, "deepseek")
@@ -728,14 +727,8 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         app.terminal.read = lambda timeout=0.0: chunks.pop(0) if chunks else b""  # type: ignore[method-assign]
 
         # Open `/model` and start masked API-key entry for deepseek.
-        send(app, "/model")
-        answer(app, old, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_model_explorer(app, old)
+        _open_deepseek_key_entry(app)
         self.assertEqual(app.model_picker.key_entry_slug, "deepseek")
         app._on_input(Paste("sk-already-buffered"))
         picker = app.model_picker
@@ -785,14 +778,8 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         app, old, _spawner, _now = crashing(rows=36, cols=120, spawner=spawner)
         app.terminal.read = lambda timeout=0.0: chunks.pop(0) if chunks else b""  # type: ignore[method-assign]
 
-        send(app, "/model")
-        answer(app, old, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_model_explorer(app, old)
+        _open_deepseek_key_entry(app)
         self.assertEqual(app.model_picker.key_entry_slug, "deepseek")
 
         crash(app, old)
@@ -806,14 +793,8 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
     def test_direct_lose_gateway_during_key_entry_clears_secret_and_held_input(self) -> None:
         secret = "sk-secret-do-not-leak"
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_model_explorer(app, client)
+        _open_deepseek_key_entry(app)
         app._on_input(Paste(secret))
         # Even if held_input somehow had captured events while key entry was active, _lose_gateway must drop them.
         app.held_input.append(Paste(secret))
@@ -1018,10 +999,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
 
     def test_refresh_from_options_does_not_stomp_active_key_entry(self) -> None:
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
 
         # Disconnect `nous` (non-active), triggering follow-up `model.options`.
         app._on_input(Key(LEFT))
@@ -1049,16 +1027,10 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
 
     def test_esc_while_inflight_emits_transcript_feedback_and_prevents_duplicates(self) -> None:
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
 
         # Start connecting `deepseek`, then press Esc to close `/model` while RPC is in flight.
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_deepseek_key_entry(app)
         app._on_input(Paste("sk-bg-key"))
         app._on_input(Key(ENTER))
         self.assertIn("deepseek", app._provider_ops_inflight)
@@ -1087,10 +1059,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         self.assertTrue(any("Connected DeepSeek (1 models)." in line for line in notices(app)), notices(app))
 
         # Test Esc while `model.disconnect` is in flight -> error & expiry emit transcript notices!
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
         app._on_input(Key(LEFT))
         app._on_input(Key(DOWN))  # anthropic (active)
         app._on_input(ctrl("d"))
@@ -1105,10 +1074,7 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         self.assertTrue(any("vault locked" in line.lower() for line in notices(app)), notices(app))
 
         # Test Esc while `model.disconnect` is in flight -> success emits active-model transcript notice!
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
         app._on_input(Key(LEFT))
         app._on_input(Key(DOWN))  # anthropic (active)
         app._on_input(ctrl("d"))
@@ -1121,14 +1087,8 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         # Test Esc while `model.save_key` is in flight -> timeout (`on_expiry`) emits transcript notice!
         now = [100.0]
         exp_app, exp_client = make_app(rows=36, cols=120, clock=lambda: now[0])
-        send(exp_app, "/model")
-        answer(exp_app, exp_client, RICH_OPTIONS)
-        assert exp_app.model_picker is not None
-        drawn(exp_app)
-        exp_app._on_input(Key(LEFT))
-        for _ in range(4):
-            exp_app._on_input(Key(DOWN))
-        exp_app._on_input(Key(ENTER))
+        _open_model_explorer(exp_app, exp_client)
+        _open_deepseek_key_entry(exp_app)
         exp_app._on_input(Paste("sk-timeout-key"))
         exp_app._on_input(Key(ENTER))
         exp_app._on_input(Key(ESCAPE))
@@ -1277,16 +1237,10 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         from omh.tui.gateway import Response
 
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
 
         # Start `model.save_key` for deepseek in session 1.
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_deepseek_key_entry(app)
         app._on_input(Paste("sk-s1"))
         app._on_input(Key(ENTER))
         s1_req_id = next(req_id for req_id, call in app.pending.items() if call.method == "model.save_key")
@@ -1294,14 +1248,8 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
         # Switch to session 2 and start a NEW `model.save_key` for deepseek.
         app._adopt_session({"session_id": "live-2", "info": {"model": "claude-opus-5-5", "provider": "anthropic"}})
         self.assertEqual(app._provider_ops_inflight, {})
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_model_explorer(app, client)
+        _open_deepseek_key_entry(app)
         app._on_input(Paste("sk-s2"))
         app._on_input(Key(ENTER))
         s2_token = app._provider_ops_inflight["deepseek"][0]
@@ -1323,15 +1271,9 @@ class ConnectSyncAndSecretSafetyTests(unittest.TestCase):
     def test_refresh_model_picker_preserves_pane_switch_and_decoder_clear_pending_resets_all_state(self) -> None:
         # 1) Pressing `←` before follow-up `model.options` returns must NOT yank focus back to PANE_MODELS.
         app, client = make_app(rows=36, cols=120)
-        send(app, "/model")
-        answer(app, client, RICH_OPTIONS)
-        assert app.model_picker is not None
-        drawn(app)
+        _open_model_explorer(app, client)
 
-        app._on_input(Key(LEFT))
-        for _ in range(4):
-            app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))
+        _open_deepseek_key_entry(app)
         app._on_input(Paste("sk-pane-test"))
         app._on_input(Key(ENTER))
         answer(app, client, {

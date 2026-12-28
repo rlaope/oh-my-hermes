@@ -24,6 +24,7 @@ import uuid
 from test_tui_modes import make_app
 
 from omh.tui.profile_sessions import Inventory, RenderedRowProof, ack_rendered_rows
+from _tui_session_receipts import ack_default_rows
 from omh.tui.session_seen_store import (
     SeenScope,
     SeenWatermark,
@@ -330,15 +331,10 @@ class StockContractRedTests(unittest.TestCase):
                 self.assertIsInstance(di1, bytes)
                 self.assertEqual(len(di2), 32)
 
-            acked = ack_rendered_rows(
-                env,
-                profile="default",
-                session_id="sess-default-1",
-                row_ids=[id1, id2],
-                row_proofs=[
-                    RenderedRowProof(row_id=id1, role="user", text="Hello default"),
-                    RenderedRowProof(row_id=id2, role="assistant", text="Hi from default"),
-                ],
+            acked = ack_default_rows(
+                env, "sess-default-1", [id1, id2],
+                (id1, "user", "Hello default"),
+                (id2, "assistant", "Hi from default"),
             )
             self.assertTrue(acked, "F1: ack_rendered_rows must accept stock 32-byte BLOB display_identity")
 
@@ -414,15 +410,10 @@ class StockContractRedTests(unittest.TestCase):
                 stock_append_message(db, "sess-default-1", role="user", content="[System: Model switched to gpt-5]", timestamp=1002.0)
 
             # Ack visible rows 1..2 using default active env
-            acked = ack_rendered_rows(
-                default_env,
-                profile="default",
-                session_id="sess-default-1",
-                row_ids=[id1, id2],
-                row_proofs=[
-                    RenderedRowProof(row_id=id1, role="user", text="Hello"),
-                    RenderedRowProof(row_id=id2, role="assistant", text="Hi"),
-                ],
+            acked = ack_default_rows(
+                default_env, "sess-default-1", [id1, id2],
+                (id1, "user", "Hello"),
+                (id2, "assistant", "Hi"),
             )
             self.assertTrue(acked)
 
@@ -477,15 +468,10 @@ class StockContractRedTests(unittest.TestCase):
                 )
                 id2, _, _ = stock_append_message(db, "sess-mm", role="assistant", content="Looks good", timestamp=1001.0)
 
-            acked = ack_rendered_rows(
-                env,
-                profile="default",
-                session_id="sess-mm",
-                row_ids=[id1, id2],
-                row_proofs=[
-                    RenderedRowProof(row_id=id1, role="user", text="Inspect this"),
-                    RenderedRowProof(row_id=id2, role="assistant", text="Looks good"),
-                ],
+            acked = ack_default_rows(
+                env, "sess-mm", [id1, id2],
+                (id1, "user", "Inspect this"),
+                (id2, "assistant", "Looks good"),
             )
             self.assertTrue(acked, "F5: ack_rendered_rows must decode \\x00json: multimodal content")
 
@@ -499,18 +485,11 @@ class StockContractRedTests(unittest.TestCase):
                 id1, _, _ = stock_append_message(db, "sess-starve", role="user", content="Hello", timestamp=1000.0)
                 id2, _, _ = stock_append_message(db, "sess-starve", role="assistant", content="Acked reply", timestamp=1001.0)
 
-            self.assertTrue(
-                ack_rendered_rows(
-                    default_env,
-                    profile="default",
-                    session_id="sess-starve",
-                    row_ids=[id1, id2],
-                    row_proofs=[
-                        RenderedRowProof(row_id=id1, role="user", text="Hello"),
-                        RenderedRowProof(row_id=id2, role="assistant", text="Acked reply"),
-                    ],
-                )
-            )
+            self.assertTrue(ack_default_rows(
+                default_env, "sess-starve", [id1, id2],
+                (id1, "user", "Hello"),
+                (id2, "assistant", "Acked reply"),
+            ))
 
             with closing(sqlite3.connect(db_path)) as db:
                 # Append 1 genuine visible assistant reply, then >64 model_only / [System: rows
@@ -550,15 +529,10 @@ class StockContractRedTests(unittest.TestCase):
                 )
                 self.assertEqual(di1, di2)
 
-            self.assertTrue(
-                ack_rendered_rows(
-                    default_env,
-                    profile="default",
-                    session_id="sess-compact",
-                    row_ids=[id2],
-                    row_proofs=[RenderedRowProof(row_id=id2, role="user", text="Protected tail")],
-                )
-            )
+            self.assertTrue(ack_default_rows(
+                default_env, "sess-compact", [id2],
+                (id2, "user", "Protected tail"),
+            ))
 
             # A second compaction copies the same protected tail again without any new visible message
             with closing(sqlite3.connect(db_path)) as db:
@@ -625,30 +599,16 @@ class StockContractRedTests(unittest.TestCase):
                 lit_init_u, _, _ = stock_append_message(db, "sess-lit-prefix", role="user", content="Init L", timestamp=1000.0)
                 lit_init_a, _, _ = stock_append_message(db, "sess-lit-prefix", role="assistant", content="Init LA", timestamp=1001.0)
 
-            self.assertTrue(
-                ack_rendered_rows(
-                    env,
-                    profile="default",
-                    session_id="sess-mm-resume",
-                    row_ids=[id1, id2],
-                    row_proofs=[
-                        RenderedRowProof(row_id=id1, role="user", text="Init Q"),
-                        RenderedRowProof(row_id=id2, role="assistant", text="Init A"),
-                    ],
-                )
-            )
-            self.assertTrue(
-                ack_rendered_rows(
-                    env,
-                    profile="default",
-                    session_id="sess-lit-prefix",
-                    row_ids=[lit_init_u, lit_init_a],
-                    row_proofs=[
-                        RenderedRowProof(row_id=lit_init_u, role="user", text="Init L"),
-                        RenderedRowProof(row_id=lit_init_a, role="assistant", text="Init LA"),
-                    ],
-                )
-            )
+            self.assertTrue(ack_default_rows(
+                env, "sess-mm-resume", [id1, id2],
+                (id1, "user", "Init Q"),
+                (id2, "assistant", "Init A"),
+            ))
+            self.assertTrue(ack_default_rows(
+                env, "sess-lit-prefix", [lit_init_u, lit_init_a],
+                (lit_init_u, "user", "Init L"),
+                (lit_init_a, "assistant", "Init LA"),
+            ))
 
             lit_json_str = "\x00json:[{\"type\": \"text\", \"text\": \"spoof\"}]"
             lit_nonstock_str = "\x00hermes_content_v1:[{\"type\": \"text\", \"text\": \"literal\"}]"
@@ -744,18 +704,11 @@ class StockContractRedTests(unittest.TestCase):
                     app_lit.seen_store.close(wait=True)
 
             # 3. Corrupt/unsupported \x00json: rows stay conservative (not ackable)
-            self.assertFalse(
-                ack_rendered_rows(
-                    env,
-                    profile="default",
-                    session_id="sess-corrupt",
-                    row_ids=[bad1, bad2],
-                    row_proofs=[
-                        RenderedRowProof(row_id=bad1, role="assistant", text="\x00json:{bad json"),
-                        RenderedRowProof(row_id=bad2, role="assistant", text="\x00json:[{\"type\": \"unknown_future_part\"}]"),
-                    ],
-                )
-            )
+            self.assertFalse(ack_default_rows(
+                env, "sess-corrupt", [bad1, bad2],
+                (bad1, "assistant", "\x00json:{bad json"),
+                (bad2, "assistant", "\x00json:[{\"type\": \"unknown_future_part\"}]"),
+            ))
 
 
 if __name__ == "__main__":

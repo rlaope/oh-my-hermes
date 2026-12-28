@@ -7,7 +7,9 @@ from __future__ import annotations
 import unittest
 
 from test_tui_modes import make_app, type_text
-from _vim_input import ESC, assert_object_edit, assert_text_after, make_vim_composer, send_keys, type_and_escape
+from _vim_input import (
+    ESC, assert_object_edit, assert_object_span, assert_text_after, make_vim_composer, send_keys, type_and_escape,
+)
 from omh.tui.composer import Composer, VIM_INSERT, _Register
 from omh.tui.keys import CHAR, ENTER, TAB, Key, KeyDecoder, Paste
 
@@ -19,55 +21,37 @@ class VimBracketObjectsTests(unittest.TestCase):
             for target in (open_ch, close_ch):
                 # y inner
                 c = make_vim_composer(f"x {open_ch}abc{close_ch} z", caret=4)
-                send_keys(c, f"yi{target}")
-                self.assertEqual(c.text, f"x {open_ch}abc{close_ch} z")
-                self.assertEqual(c.caret, 3)
-                self.assertEqual(c._register.text, "abc")
+                assert_object_span(self, c, f"yi{target}", f"x {open_ch}abc{close_ch} z", 3, "abc")
                 self.assertFalse(c._register.linewise)
                 self.assertTrue(c.normal)
                 self.assertFalse(c.pending)
 
                 # d inner
                 c = make_vim_composer(f"x {open_ch}abc{close_ch} z", caret=4)
-                send_keys(c, f"di{target}")
-                self.assertEqual(c.text, f"x {open_ch}{close_ch} z")
-                self.assertEqual(c.caret, 3)
-                self.assertEqual(c._register.text, "abc")
+                assert_object_span(self, c, f"di{target}", f"x {open_ch}{close_ch} z", 3, "abc")
                 self.assertTrue(c.normal)
                 self.assertFalse(c.pending)
 
                 # c inner
                 c = make_vim_composer(f"x {open_ch}abc{close_ch} z", caret=4)
-                send_keys(c, f"ci{target}")
-                self.assertEqual(c.text, f"x {open_ch}{close_ch} z")
-                self.assertEqual(c.caret, 3)
-                self.assertEqual(c._register.text, "abc")
+                assert_object_span(self, c, f"ci{target}", f"x {open_ch}{close_ch} z", 3, "abc")
                 self.assertFalse(c.normal)
                 self.assertEqual(c.vim_label, VIM_INSERT)
                 self.assertFalse(c.pending)
 
                 # y around
                 c = make_vim_composer(f"x {open_ch}abc{close_ch} z", caret=4)
-                send_keys(c, f"ya{target}")
-                self.assertEqual(c.text, f"x {open_ch}abc{close_ch} z")
-                self.assertEqual(c.caret, 2)
-                self.assertEqual(c._register.text, f"{open_ch}abc{close_ch}")
+                assert_object_span(self, c, f"ya{target}", f"x {open_ch}abc{close_ch} z", 2, f"{open_ch}abc{close_ch}")
                 self.assertTrue(c.normal)
 
                 # d around
                 c = make_vim_composer(f"x {open_ch}abc{close_ch} z", caret=4)
-                send_keys(c, f"da{target}")
-                self.assertEqual(c.text, "x  z")
-                self.assertEqual(c.caret, 2)
-                self.assertEqual(c._register.text, f"{open_ch}abc{close_ch}")
+                assert_object_span(self, c, f"da{target}", "x  z", 2, f"{open_ch}abc{close_ch}")
                 self.assertTrue(c.normal)
 
                 # c around
                 c = make_vim_composer(f"x {open_ch}abc{close_ch} z", caret=4)
-                send_keys(c, f"ca{target}")
-                self.assertEqual(c.text, "x  z")
-                self.assertEqual(c.caret, 2)
-                self.assertEqual(c._register.text, f"{open_ch}abc{close_ch}")
+                assert_object_span(self, c, f"ca{target}", "x  z", 2, f"{open_ch}abc{close_ch}")
                 self.assertFalse(c.normal)
                 self.assertEqual(c.vim_label, VIM_INSERT)
 
