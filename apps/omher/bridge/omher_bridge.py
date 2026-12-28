@@ -18026,7 +18026,7 @@ PEER_FORWARD = frozenset({
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
     "subagents.roster", "delegation.status", "delegation.pause",
     "approval.respond", "clarify.respond", "clarify.save", "device.declare", "device.respond", "chat.attach",
-    "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
+    "chat.speed", "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
     "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "projects.list", "her.open",
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
     "runs.node_session",
@@ -18047,7 +18047,7 @@ PEER_SESSION_OPS = frozenset({
     "chat.compress", "chat.reset", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
-    "approval.respond", "clarify.respond", "clarify.save", "chat.set_model", "chat.attach",
+    "approval.respond", "clarify.respond", "clarify.save", "chat.set_model", "chat.speed", "chat.attach",
 })
 # Ops that need this computer: refused for a peer's bot, with the reason the person reads.
 PEER_REFUSED = {
@@ -20588,6 +20588,7 @@ class FolderChat:
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by this session
         self.next = NextStream()  # rule 96: the reply segment streaming now
         self.pending_model: DeferredModel | None = None
+        self.speed_offer = None  # last speed menu for this runtime and gateway
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
         self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
@@ -20871,6 +20872,7 @@ class Conn:
         self.bg_watch: asyncio.Task | None = None  # rule 100: polls process.list only while bg_waiting > 0
         self.next = NextStream()  # rule 96: the reply segment streaming now
         self.pending_model: DeferredModel | None = None
+        self.speed_offer = None  # last speed menu for this runtime and gateway
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
         self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
@@ -21113,7 +21115,7 @@ class Bridge:
             "device.declare": self.op_device_declare, "device.respond": self.op_device_respond,
             "elsewhere.list": self.op_elsewhere_list,
             "routines.list": self.op_routines_list, "models.options": self.op_models_options,
-            "chat.set_model": self.op_set_model, "bots.ready": self.op_bots_ready,
+            "chat.speed": self.op_speed, "chat.set_model": self.op_set_model, "bots.ready": self.op_bots_ready,
             "bots.rename": self.op_bots_rename, "bots.avatar": self.op_bots_avatar,
             "bots.set_avatar": self.op_bots_set_avatar, "bots.info": self.op_bots_info,
             "bots.page": self.op_bots_page, "bots.platforms": self.op_bots_platforms,
@@ -26954,6 +26956,60 @@ class Bridge:
         await self._chat_emit(conn, chat, "model.outcome", **pending.fields, status=status, model=model,
                               provider=provider, reasoning_levels=self._route_levels(conn, provider, model),
                               **({"message": _one_line(mask_secrets(message), 1024)} if isinstance(message, str) else {}))
+
+    async def op_speed(self, p) -> dict:
+        """Rule 128. The owner supplies the menu and rechecks eligibility on an explicit pick."""
+        bot = p.get("bot")
+        conn = self.conns.get(bot) if isinstance(bot, str) else None
+        if not conn or not conn.connected or (p.get("session") is None and not conn.main_id):
+            raise BridgeError("changed", "Reopen the chat")
+        sid, chat = await self._target(conn, p)
+        target, client = chat or conn, conn.client
+        if not sid or (chat and chat.kind != "thread") or p.get("expected") != (chat.id if chat else sid):
+            raise BridgeError("changed", "Chat changed")
+        route = (p.get("model"), p.get("provider"))
+        words = ("normal", "fast", "auto", "cold", "ultrafast")
+
+        def check():
+            detached = chat and (conn.folders.get(chat.id) is not chat or chat.runtime_id != sid)
+            if (self.conns.get(bot) is not conn or detached or (not chat and conn.main_id != sid)
+                    or conn.client is not client
+                    or target.pending_model or target.in_turn):
+                raise BridgeError("changed", "Chat changed")
+
+        async def read():
+            check()
+            data = await self._call(conn, "config.get", session_id=sid, key="service_tier")
+            value, options = data.get("value"), data.get("options")
+            if (value not in words or not isinstance(options, list) or not all(v in words for v in options)
+                    or "normal" not in options or "fast" not in options or len(set(options)) != len(options)):
+                raise BridgeError("unsupported", "Speed unavailable")
+            check()
+            info = await self._call(conn, "session.info", session_id=sid)
+            check()
+            if not all(route) or (info.get("model"), info.get("provider")) != route:
+                raise BridgeError("changed", "Chat changed")
+            return value, options
+
+        async with target.model_lock:
+            try:
+                value, options = await read()
+                if "value" in p or "ticket" in p:
+                    pick = p.get("value")
+                    if (not target.speed_offer or pick not in options or pick == value or
+                            target.speed_offer != (p.get("ticket"), client, sid, route, value, options)):
+                        raise BridgeError("changed", "Speed choices changed")
+                    target.speed_offer = None  # never retry an ambiguous write
+                    receipt = await self._call(conn, "config.set", session_id=sid, key="fast", value=pick)
+                    value, options = await read()
+                    if receipt.get("key") != "fast" or receipt.get("value") != pick or value != pick or pick not in options:
+                        raise BridgeError("unconfirmed", "Speed not confirmed")
+                ticket = uuid.uuid4().hex
+                target.speed_offer = (ticket, client, sid, route, value, options)
+                return {"ticket": ticket, "value": value, "options": options}
+            except Exception:
+                # Never forward owner diagnostics (which may describe an endpoint) to the page.
+                raise BridgeError("unconfirmed", "Speed not confirmed") from None
 
     async def op_set_model(self, p) -> dict:
         model, provider, reasoning = p.get("model"), p.get("provider"), p.get("reasoning")

@@ -1914,6 +1914,10 @@ export interface OpMap {
   /** `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then read back. 0: no limit. Refused (`older_key`)
    *  while the older `clarify.timeout` counts. */
   "clarify.limit_set": { params: { bot: string; seconds: 90 | 300 | 900 | 0 }; result: ClarifyLimitSet };
+  "chat.speed": {
+    params: { bot: string; session?: string; expected: string; model: string; provider: string; ticket?: string; value?: string };
+    result: { value: string; options: string[]; ticket: string };
+  };
   "models.options": { params: { bot: string }; result: ModelOptions };
   /** Can the bot answer (read-only)? With `provider` (openai-codex, anthropic or nous) the strict check for it. */
   "bots.ready": { params: { bot: string; provider?: string }; result: BotReady };
