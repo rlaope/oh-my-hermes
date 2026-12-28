@@ -2,6 +2,7 @@
 // stands in for the updater (as in update.spec.ts), and a reload stands in for omher restarting (the page loads
 // again with the same storage, and the mock session host starts empty, as the shell does after a restart).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
@@ -65,15 +66,13 @@ async function setup(page: Page, folders: string[] = []) {
       localStorage.removeItem("omher.resume");
     }
   }, folders);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A terminal session on `agent` in the picker's next folder: the + menu starts the agent in the folder it shows. */
 async function startTerminal(page: Page, agent: string) {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId(`session-agent-${agent}`).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
 }
@@ -81,14 +80,10 @@ async function startTerminal(page: Page, agent: string) {
 /** A New session chat on `agent` in the picker's next folder, started: a chat agent by its first message
  *  (`first`), Grok by Start. */
 async function start(page: Page, agent: string, first = "/status") {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   if (agent === "grok") await page.getByTestId("session-go").click();
   else {
-    await page.getByTestId("composer").fill(first);
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, first);
   }
   await expect(page.getByTestId("session-chat").or(page.getByTestId("terminal"))).not.toHaveAttribute("data-draft", "true");
 }
@@ -221,8 +216,7 @@ test("a saved bot that is gone, or a bad snapshot, opens the app as a fresh star
         JSON.stringify({ v: 1, at: 1, bot: "ghost", view: "chat", session: null, panelOpen: true, panelTab: "runs", runsFull: true, runId: null, drafts: { ghost: "x" }, sessions: [] }),
       );
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-open\b/);
   await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-max\b/);
   await page.evaluate(() => sessionStorage.setItem("__step", "2"));
@@ -243,8 +237,7 @@ test.skip("after a restart: Claude Code and Codex continue by themselves, pi wai
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await start(page, "codex");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("/exit");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/exit");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   // a draft in a session chat, and the Claude Code session open
   await page.locator("[data-testid=session-list] .ss-row").filter({ hasText: "web-app" }).locator(".ss-open").click();
@@ -329,10 +322,7 @@ test("a terminal session that was running and cannot continue by itself comes ba
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("a New session chat that never started comes back as a draft after a restart, and nothing starts", async ({ page }) => {
   await setup(page, ["/home/you/code/web-app"]);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-codex").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, "codex");
   await expect(page.getByTestId("session-folder")).toHaveText("web-app");
   await page.getByTestId("composer").fill("half a thought");
   await expect.poll(async () => (await saved(page))?.sessions?.[0]).toMatchObject({ agent: "codex", cwd: "/home/you/code/web-app", draft: true, running: false });

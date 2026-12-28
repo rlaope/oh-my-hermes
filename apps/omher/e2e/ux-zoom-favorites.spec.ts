@@ -1,10 +1,8 @@
 // Global UI zoom (Settings + keyboard + layout.json), Model Picker favorites, bulk Add all for bots, and feedback link.
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "u1", "checked-result");
+const mock = mockReply(mockPort(), "u1", "checked-result");
 
 test.use({ colorScheme: "dark" });
 

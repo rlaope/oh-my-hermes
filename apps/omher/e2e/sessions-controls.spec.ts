@@ -2,6 +2,7 @@
 // effort next to the model, the agent's own `/` commands, the branch and context line, a message sent while a
 // turn runs, and the model menu's search and provider groups.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
 import { mockResetHook, openBridge } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
@@ -40,12 +41,8 @@ async function running(page: Page, agent: "claude" | "codex" | "omo" = "claude",
     [folder, agent],
   );
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
@@ -151,10 +148,8 @@ test("the line under the box shows the branch and the context the agent counted"
   await page.getByTestId("session-new").click();
   await page.getByTestId("session-agent-codex").click();
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/notes"));
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await chooseSessionFolder(page);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("session-usage")).toBeVisible();
   await expect(page.getByTestId("session-branch")).toHaveCount(0);

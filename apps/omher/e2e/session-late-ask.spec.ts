@@ -5,6 +5,7 @@
 // with its answer. With OMHER_SHOTS=<dir> it also writes orch-late-ask-<tag>-{dark,light}.png (OMHER_SHOT_TAG,
 // default "after") of the live card.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -25,16 +26,11 @@ async function lateAsk(page: Page, theme: "dark" | "light", shot = false) {
     localStorage.removeItem("omher.sessions.recent");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/web-app";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   // staged shots never show a bot named after the product
   await mock("bots.rename", { bot: "default", name: "Mira" });
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/lateask");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "/lateask");
   // the turn ends first ("started", Ready) with the subagent still out in the background
   // (it reads "1 still running in the background" until the subagent asks, then "1 waiting in the background")
   await expect(page.getByTestId("session-background")).toHaveText(/^1 (still running|waiting) in the background$/);
@@ -88,8 +84,7 @@ test("a late ask reads as not answered once its session's program has gone", asy
   await lateAsk(page, "dark");
   await expect(page.getByTestId("session-status")).toHaveText("Needs you");
   // the person sends something else and the program dies (mock `/die`): nobody is left to take the answer
-  await page.getByTestId("composer").fill("/die");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/die");
   await expect(page.getByTestId("card-line").filter({ hasText: "echo gamma > c.txt" })).toContainText("Not answered");
   await expect(page.getByTestId("card-approval")).toHaveCount(0);
   await expect(page.getByTestId("session-status")).not.toHaveText("Needs you");

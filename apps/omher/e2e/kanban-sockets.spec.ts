@@ -2,11 +2,9 @@
 // exactly the sockets it held before the board views came (main: 2 opened, none closed), and the Needs-you poll asks
 // the board only after its first minute.
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "ks1", "result");
+const mock = mockReply(mockPort(), "ks1", "result");
 const boardAsks = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "bots.kanban_board").length;
 
 test("after boot: two sockets as on main, none closed, and no board read until the first minute's poll", async ({ page }) => {

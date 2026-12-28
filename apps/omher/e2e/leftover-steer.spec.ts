@@ -1,7 +1,7 @@
 // A steer buffered after the last tool batch comes back in the CLI receipt, not the transcript.
 // The Python contract is tested in test_steer_queue.py; these are the bridge events it emits to the real UI.
 import { expect, test } from "@playwright/test";
-import { sendComposer as say } from "./chat-actions";
+import { sendComposer as say, openKami } from "./chat-actions";
 
 const port = Number(process.env.OMHER_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -25,8 +25,7 @@ test.beforeEach(async () => {
 
 for (const thread of [false, true]) {
   test(`${thread ? "thread" : "main"}: an unread steer after a tool batch is sent once, with no waiting controls`, async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     let session: string | undefined;
     if (thread) {
       const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Steer recovery", cwd: "/work/recovery", ago: 1 }] });
@@ -56,8 +55,7 @@ for (const thread of [false, true]) {
   });
 
   test(`${thread ? "thread" : "main"}: an unreadable receipt shows a retry and never resends by itself`, async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     let session: string | undefined;
     if (thread) {
       const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Retry recovery", cwd: "/work/retry", ago: 1 }] });

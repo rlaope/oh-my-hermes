@@ -2,23 +2,21 @@
 // number, so it never reads as unread), a "N need you" strip above BOTS that expands in place and jumps to the card, 1/2/3 on a focused approval card only, a 3-question
 // interview answered with one clarify.respond, timeout clears the dot, and the row menu (pin / remove from list).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (NEEDS_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.NEEDS_SHOTS || "test-results";
 
-const mock = mockReply(MOCK, "n1", "checked-result");
+const mock = mockReply(mockPort(), "n1", "checked-result");
 
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op);
 const mod = async (page: Page) => ((await page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control");
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   // every other bot's chat is loaded too, so its asks can show in the sidebar
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
 }

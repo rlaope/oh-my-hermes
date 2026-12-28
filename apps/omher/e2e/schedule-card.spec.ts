@@ -1,6 +1,7 @@
 // One approval card for several scheduled jobs (Hermes v1.1.0): each job has a checkbox, an allow sends the ticked
 // ones and nothing else can allow the card.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { join } from "node:path";
 import { answer } from "./answer";
@@ -11,9 +12,7 @@ const SHOTS = process.env.CARDS_SHOTS || "test-results";
 const answers = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "approval.respond").map((c: any) => c.params);
 
 async function ask(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   const { request_id } = await mock("mock.ask", { bot: "kami", kind: "schedule" });
   const card = page.getByTestId("timeline").getByTestId("card-approval");
   await expect(card).toBeVisible();

@@ -9,6 +9,7 @@
 // person, and the needs strip never ends on a lone " · ". With OMHER_SHOTS=<dir> it writes
 // orch-stop-bg-<tag>-{dark,light}.png (OMHER_SHOT_TAG, default "after").
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -29,16 +30,11 @@ async function session(page: Page, agent: "claude" | "codex", first: string, the
     localStorage.removeItem("omher.sessions.recent");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/web-app";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   // staged shots never show a bot named after the product
   await mock("bots.rename", { bot: "default", name: "Mira" });
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, first);
 }
 
 test.beforeEach(mockResetHook(mock));

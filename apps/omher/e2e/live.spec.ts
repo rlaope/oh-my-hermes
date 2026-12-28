@@ -4,24 +4,22 @@
 // with the ringed face in the chat until the first delta, the same ring on a working away session's mark, and
 // a still ring and still dots under reduced motion.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply, mockResetHook } from "./bridge-client";
+import { openKamiWithHistory, sendWithKeyboard } from "./chat-actions";
+import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (LIVE_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.LIVE_SHOTS || "test-results/live-shots";
 
-const mock = mockReply(MOCK, "l1", "checked-result");
+const mock = mockReply(mockPort(), "l1", "checked-result");
 
 const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
 }
 
@@ -449,14 +447,12 @@ test("chat: a message sent while the answer is written joins that turn: it stays
   await open(page);
   const tl = page.getByTestId("timeline");
   await mock("mock.manual", { bot: "kami" });
-  await page.getByTestId("composer").fill("first question");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "first question");
   await emit(ev("kami", "turn.start"), ev("kami", "delta", { text: "Line one.\nline tw" }));
   const writing = tl.getByTestId("bubble-streaming");
   await expect(writing).toContainText("Line one.");
   const before = (await writing.boundingBox())!.y;
-  await page.getByTestId("composer").fill("sent mid-answer");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "sent mid-answer");
   const sent = tl.getByTestId("bubble-user").filter({ hasText: "sent mid-answer" });
   await expect(sent).toBeVisible();
   // steered into the running turn (messenger style): the bot's live answer now reads under it
@@ -482,11 +478,9 @@ test("chat: an answer to several messages quotes each one's first line; a click 
   await mock("mock.manual", { bot: "kami" });
   // the first message starts a turn; the second, typed while it runs, is steered into that same turn at once, so one
   // answer replies to both
-  await page.getByTestId("composer").fill("the spinner looks stuck\nalso count seconds");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "the spinner looks stuck\nalso count seconds");
   await expect(page.getByTestId("stop")).toBeVisible();
-  await page.getByTestId("composer").fill("and too many bubbles per answer");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "and too many bubbles per answer");
   const steered = tl.getByTestId("bubble-user").filter({ hasText: "and too many bubbles per answer" });
   await expect(steered.getByTestId("bubble-read")).toBeVisible();
   await emit(ev("kami", "message", { id: "q-a1", text: "Fixed both." }), ev("kami", "turn.end", { outcome: "done" }));
@@ -505,8 +499,7 @@ test("chat: an answer to several messages quotes each one's first line; a click 
   await expect(tl.locator(".row-user.lit")).toContainText("the spinner looks stuck");
 
   // one message, one answer right under it: plain, no quote
-  await page.getByTestId("composer").fill("thanks");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "thanks");
   await emit(ev("kami", "turn.start"), ev("kami", "message", { id: "q-a2", text: "Sure." }), ev("kami", "turn.end", { outcome: "done" }));
   await expect(tl.getByTestId("bubble-bot").last()).toHaveText("Sure.");
   await expect(tl.getByTestId("bubble-quote")).toHaveCount(1);
@@ -518,8 +511,7 @@ test("chat: one message, then a card, then the answer: no quote header", async (
   await emit(ev("kami", "message", { id: "qc-a0", text: "Will do." }));
   await expect(tl.getByTestId("bubble-bot").last()).toContainText("Will do.");
   await mock("mock.manual", { bot: "kami" });
-  await page.getByTestId("composer").fill("di");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "di");
   await expect(page.getByTestId("stop")).toBeVisible();
   await emit(ev("kami", "clarify.request", { request_id: "qc-ask", question: "Which environment?", choices: ["staging", "production"] }));
   await expect(tl.getByTestId("card-clarify")).toBeVisible();

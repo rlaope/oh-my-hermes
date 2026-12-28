@@ -4,6 +4,7 @@
 // out as typed. The bubble keeps the text as typed with a monospace pill. A SESSIONS chat keeps its agent's own
 // `/` and `$` menu and never gets this picker.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -256,10 +257,7 @@ test.skip("a SESSIONS chat keeps its agent's own / menu and never gets the bot s
     w.__omherMockAgents = ["claude", "codex", "omo", "omh"];
   });
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, "claude");
   const box = page.getByTestId("composer");
   await box.fill("/status");
   await page.keyboard.press("Enter");

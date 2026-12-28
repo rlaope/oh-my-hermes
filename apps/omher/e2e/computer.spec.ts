@@ -3,6 +3,7 @@
 // grant is missing), each bot's computer_use switch flipped with only the bot and on/off sent and the state read back,
 // a failed flip showing Hermes' words, and a bot on another computer off with its reason.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
@@ -11,8 +12,7 @@ type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
 async function openComputer(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-settings").click();
   // the page is built: its nav entry no longer says Soon
   await expect(page.getByTestId("settings-nav-computer")).toHaveText("Computer");
@@ -177,8 +177,7 @@ test("a switch the profile's agent.disabled_toolsets turns off reads off with wh
 });
 
 test("a computer_use step in the chat reads as its action and app", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
   await mock("mock.emit", {
     events: [ev("turn.start"), ev("tool.start", { tool_id: "c1", name: "computer_use", detail: "Safari", action: "click" })],
@@ -242,8 +241,7 @@ test("a status Hermes could not give says omher can't tell, and Check again read
 });
 
 test("the bot page's computer row opens the Computer page", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-nav-bot-friren").click();
   await page.getByTestId("bot-computer").click();
@@ -256,10 +254,8 @@ test("the bot page's computer row opens the Computer page", async ({ page }) => 
 const NEEDS = "I can't control your screen from here, so I can't click that button for you.";
 async function askKami(page: Page, answer: string) {
   await mock("mock.answer", { bot: "kami", text: answer });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("Click the Export button in Numbers");
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await sendWithKeyboard(page, "Click the Export button in Numbers");
   await expect(page.getByTestId("bubble-bot").last()).toContainText(answer.slice(0, 20));
 }
 
@@ -325,8 +321,7 @@ test("chat line: the x hides it for that bot until omher starts again", async ({
   await expect(page.getByTestId("computer-line")).toHaveCount(0);
   // the next answer with the signal stays quiet too
   await mock("mock.answer", { bot: "kami", text: "Computer use is off for me, so I can't open it." });
-  await page.getByTestId("composer").fill("Then open Numbers");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Then open Numbers");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("Computer use is off");
   await expect(page.getByTestId("computer-line")).toHaveCount(0);
   expect(await calls("computer.toggle")).toEqual([]);

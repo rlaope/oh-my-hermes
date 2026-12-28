@@ -2,6 +2,7 @@
 // button, the collapsed Needs-you strip names the newest ask, same-named folders show their parent, a clean exit
 // reads "Ended" in grey, and a missing agent's tooltip carries its install line.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -17,18 +18,13 @@ async function open(page: Page, installed = ["claude", "codex", "omh"]) {
     localStorage.removeItem("omher.hidden");
     (window as unknown as { __omherMockAgents: string[] }).__omherMockAgents = agents;
   }, installed);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function start(page: Page, agent: string, folder: string) {
   await page.evaluate((f) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = f), folder);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-chat")).not.toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
@@ -110,8 +106,7 @@ test.skip("U12: two sessions in folders of the same name show their parent folde
 test.skip("U13: an agent that exits with code 0 reads Ended in grey, never Failed", async ({ page }) => {
   await open(page);
   await start(page, "claude", "/home/you/code/web-app");
-  await page.getByTestId("composer").fill("/exit");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/exit");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   const act = page.getByTestId("activity").last();
   await expect(act).toHaveAttribute("data-state", "ended");

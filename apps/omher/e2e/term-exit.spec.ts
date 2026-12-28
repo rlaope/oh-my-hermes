@@ -13,6 +13,7 @@
 // Shots (dark, 1440x900) when OMHER_SHOTS=<dir>: termexit-back-to-shell.png, termexit-codex-after.png,
 // termexit-korean-font.png.
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalInFolder } from "./terminal-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -53,17 +54,7 @@ const screen = (page: Page) => page.locator('[data-testid="terminal"] .xterm-row
 /** Start `agent` (or `shell`) from the TERMINALS + menu in `folder`; its session id once its program printed. */
 async function newTerm(page: Page, agent: string, folder: string): Promise<string> {
   const before = (await list(page)).map((r) => r.id);
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  const recent = page.locator(`[data-testid=session-folder-pick][title="${folder}"]`);
-  if (await recent.count()) await recent.click();
-  else {
-    await page.evaluate((f) => ((window as unknown as Record<string, unknown>).__omherPickFolder = f), folder);
-    await page.getByTestId("session-choose").click();
-  }
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await openTerminalInFolder(page, agent, folder);
   await expect.poll(async () => (await list(page)).find((r) => !before.includes(r.id))?.id ?? null).not.toBeNull();
   const id = (await list(page)).find((r) => !before.includes(r.id))!.id;
   await expect(screen(page)).toContainText("(mock)");

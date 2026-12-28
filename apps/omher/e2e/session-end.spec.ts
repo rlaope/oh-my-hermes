@@ -6,6 +6,7 @@
 // back as they were. A cancelled logoff resumes saving with one save. Without the notice the same deaths do reach
 // what was saved (the control case), which is why the stop is needed.
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalInFolder } from "./terminal-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockAck(mockPort(), "x1", "op-only");
@@ -39,17 +40,7 @@ const screen = (page: Page) => page.locator('[data-testid="terminal"] .xterm-row
 
 async function newShell(page: Page, folder: string): Promise<string> {
   const before = (await list(page)).map((r) => r.id);
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  const recent = page.locator(`[data-testid=session-folder-pick][title="${folder}"]`);
-  if (await recent.count()) await recent.click();
-  else {
-    await page.evaluate((f) => ((window as unknown as Record<string, unknown>).__omherPickFolder = f), folder);
-    await page.getByTestId("session-choose").click();
-  }
-  await page.getByTestId("session-agent-shell").click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await openTerminalInFolder(page, "shell", folder);
   await expect.poll(async () => (await list(page)).find((r) => !before.includes(r.id))?.id ?? null).not.toBeNull();
   const id = (await list(page)).find((r) => !before.includes(r.id))!.id;
   await expect(screen(page)).toContainText("(mock)");

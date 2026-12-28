@@ -3,6 +3,7 @@
 // Controls: the tab row's button, a double click on the tab row, ⌘⇧G, Esc; closing the panel restores too. No
 // dialog, no second header. Set OMHER_SHOTS=<dir> to also write the panelmax-*.png shots.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 import { dockPanel } from "./panel-dock";
@@ -34,8 +35,7 @@ const settled = (page: Page) =>
   );
 
 async function openPanel(page: Page, tab: "details" | "runs" | "terminal" = "runs") {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
   await dockPanel(page);
@@ -140,8 +140,7 @@ test("a dragged width comes back exactly after maximise and restore, for Details
 });
 
 test("⌘⇧G toggles (opening Plans when the panel is closed), Esc restores, double-click on the tab row toggles, closing restores", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-open\b/);
   const m = await mod(page);
   await page.keyboard.press(`${m}+Shift+G`);

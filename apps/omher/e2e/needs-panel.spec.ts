@@ -4,6 +4,7 @@
 // view on a new question while a closed one stays closed. Screenshots go to OMHER_SHOTS_DIR (else e2e/__shots__,
 // git-ignored).
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dirname, join } from "node:path";
@@ -19,9 +20,7 @@ const responds = async () => (await mock("mock.calls")).calls.filter((c: any) =>
 
 async function open(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
 }
 
 async function openPanel(page: Page) {

@@ -2,7 +2,7 @@
 // refresh, and a refresh with data already on screen never flashes "Loading…" or an empty list.
 // Every case here failed on a5ee635a7 (the base of the omher work-status PR).
 import { expect, test, type Page } from "@playwright/test";
-import { openKamiWithHistory as openKami } from "./chat-actions";
+import { openKamiWithHistory as openKami, sendComposer } from "./chat-actions";
 import { dockPanel } from "./panel-dock";
 import { mock, mockResetHook } from "./term-find-helpers";
 import { motionDone } from "./motion";
@@ -19,8 +19,7 @@ const tl = (page: Page) => page.getByTestId("timeline");
 async function finishedTurn(page: Page, n: number, answer = "All checks ran.", split = false) {
   await mock("mock.manual", { bot: "kami" });
   await openKami(page);
-  await page.getByTestId("composer").fill("run every check");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "run every check");
   await expect(page.getByTestId("stop")).toBeVisible();
   const events: Record<string, unknown>[] = [];
   for (let i = 0; i < n; i++) {

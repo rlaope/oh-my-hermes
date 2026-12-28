@@ -3,6 +3,7 @@
 // with the size it ended on. In the app the shell reads a program only as far ahead of the page as these
 // acknowledgements allow (src-tauri/src/sessions.rs FLOW_HIGH / FLOW_LOW).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -31,11 +32,9 @@ async function terminal(page: Page) {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omh", "grok"];
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-grok").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   // the banner has been printed, taken by the terminal and acknowledged

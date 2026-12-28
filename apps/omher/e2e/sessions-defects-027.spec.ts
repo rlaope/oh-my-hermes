@@ -4,6 +4,7 @@
 // string); an edit Codex hands to its subagent opens to its diff (it had none). Streams: src-tauri/tests/fixtures/real
 // claude-14-plan-*.jsonl and codex-15-sub-edit*.jsonl.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
@@ -18,12 +19,8 @@ async function session(page: Page, agent: "claude" | "codex", first: string) {
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/calc";
   });
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, first);
 }
 
 test("a Codex session that closed in order says Ended, without its start-up warning as the reason", async ({ page }) => {

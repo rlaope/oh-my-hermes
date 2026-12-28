@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
 import { mock, usePlatform } from "./term-find-helpers";
 
 test("an interim-only final remains passive after settlement", async ({ page }) => {
@@ -52,9 +53,7 @@ for (const inThread of [false, true]) {
     await usePlatform(page);
     const bot = "kami";
     if (inThread) await mock("mock.threads", { bot, threads: [{ title: "Progress check" }] });
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-    await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+    await openKamiWithHistory(page);
     let session: string | null = null;
     if (inThread) {
       await page.getByText("Progress check", { exact: true }).click();
@@ -104,9 +103,7 @@ for (const inThread of [false, true]) {
 
 test("live activity follows underneath interim progress notes with muted left-bar styling and one avatar per turn", async ({ page }) => {
   await mock("mock.reset");
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   const timeline = page.getByTestId("timeline");
   const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events: events.map((e) => ({ bot: "kami", ...e })) });
 

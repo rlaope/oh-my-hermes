@@ -3,6 +3,7 @@
 // send of a draft carries its files; the sent bubble shows them, also after a reload; a file that cannot be saved
 // sends nothing and keeps the chips. A file dropped on a terminal is saved and its path typed at the prompt.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -25,22 +26,19 @@ async function open(page: Page) {
     localStorage.removeItem("omher.sessions.recent");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function draft(page: Page, agent: string) {
   await page.getByTestId("session-new").click();
   await page.getByTestId(`session-agent-${agent}`).click();
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
 }
 
 async function running(page: Page, agent = "claude") {
   await draft(page, agent);
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 

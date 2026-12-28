@@ -1,6 +1,7 @@
 // The sidebar's thread rows across a reload (thread-list-reload.md P0-1, P0-2, P1-4): the rows saved from the last
 // listing are drawn before thread.list answers and its answer replaces them; a failing thread.list is asked again a
 // few times, keeps the rows held, then shows the failed line (and stops asking); the thread that was open opens again.
+import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, THREAD_RETRY_MS, type BridgeLike } from "./store";
 import type { ThreadCache, ThreadCacheMap } from "../threads/listCache";
@@ -27,9 +28,7 @@ function fixture(o: { saved?: ThreadCacheMap; listed?: ThreadRow[]; fails?: numb
     save: (bot, rows) => void (saves[bot] = [...rows]),
   };
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: () => () => {},
-    onStatus: () => () => {},
+    ...testConnection(),
     request: (async (op: string, p: { thread?: string }) => {
       calls.push(op);
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
@@ -52,11 +51,7 @@ function fixture(o: { saved?: ThreadCacheMap; listed?: ThreadRow[]; fails?: numb
         if (o.openError) throw { code: "gateway_error", message: o.openError };
         return { thread: p.thread, session_id: p.thread, title: "", cwd: "/w", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "" };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const resume = o.resume

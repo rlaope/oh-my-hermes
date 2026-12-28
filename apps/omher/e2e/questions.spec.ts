@@ -1,5 +1,6 @@
 // A bot's question card on the mock bridge: picks are kept as they are made, and the time left is on the card.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -31,8 +32,7 @@ test.beforeEach(async () => void (await mock("mock.reset")));
 
 test("picks are saved as they are made and are back after a reload", async ({ page }) => {
   const sent = saved(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   await expect(card.getByTestId("ask-left")).toHaveText(/^1:[23]\d left$/);
@@ -55,8 +55,7 @@ test("picks are saved as they are made and are back after a reload", async ({ pa
 });
 
 test("without a known end the card does not say that picks go to the bot", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview" });
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   await expect(card).toBeVisible();
@@ -65,8 +64,7 @@ test("without a known end the card does not say that picks go to the bot", async
 
 test("nothing answered is sent only as Skip all", async ({ page }) => {
   const sent = saved(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   const submit = card.getByRole("button", { name: "Submit" });
@@ -127,8 +125,7 @@ test("a pick the bridge refuses is said to be not saved, and still goes with Sub
       ws.send(JSON.stringify({ id: m.id, ok: false, error: { code: "forbidden", message: "not here" } }));
     });
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   await expect(card).toContainText("go to the bot when time runs out");
@@ -147,8 +144,7 @@ test("the end passed while the link was down: Answer anyway is there, and it say
     ws.connectToServer();
     link.close.push(() => void ws.close());
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 5_000 });
   const timeline = page.getByTestId("timeline");
   await timeline.getByTestId("card-interview").getByRole("radio", { name: "Users" }).click();
@@ -228,8 +224,7 @@ test("half-typed text is not sent when time runs out: the field opens again with
     const m = JSON.parse(String(f.payload));
     if (/^(clarify\.|chat\.send)/.test(m.op)) sent.push(m);
   }));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 5_000 });
   const timeline = page.getByTestId("timeline");
   const card = timeline.getByTestId("card-interview");
@@ -255,8 +250,7 @@ test("half-typed text is not sent when time runs out: the field opens again with
 
 test("a text field left by a change of chat counts as left, and the end takes nothing from the message box", async ({ page }) => {
   const sent = saved(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 8_000 });
   const timeline = page.getByTestId("timeline");
   await timeline.getByTestId("card-interview").locator("input.card-in").last().fill("the beta");
@@ -277,8 +271,7 @@ test("a text field left by a change of chat counts as left, and the end takes no
 for (const where of ["chat", "Needs you"])
   test(`one question with only a text field keeps half-typed text to itself (${where})`, async ({ page }) => {
     const sent = saved(page);
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     if (where === "Needs you") await page.getByTestId("places").click(); // the open panel turns to the question
     await mock("mock.emit", { held: true, events: [{ event: "clarify.request", bot: "kami", request_id: "one", question: "What is the title?", qid: "q0", saves: "timeout", left_s: 90 }] });
     const field = (where === "chat" ? page.getByTestId("card-clarify") : page.locator(".nd-line")).locator("input.card-in");
@@ -291,8 +284,7 @@ for (const where of ["chat", "Needs you"])
   });
 
 test("with every answer picked the time ending is a Submit: answered, and nothing left to send again", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 5_000 });
   const timeline = page.getByTestId("timeline");
   const card = timeline.getByTestId("card-interview");
@@ -311,8 +303,7 @@ test("after the time ran out the answers can still go, as a message and only on 
     const m = JSON.parse(String(f.payload));
     if (m.op === "chat.send" || m.op === "clarify.respond") sent.push(m);
   }));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 4_000 });
   const timeline = page.getByTestId("timeline");
   const box = page.getByTestId("composer");

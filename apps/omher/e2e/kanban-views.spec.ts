@@ -2,15 +2,15 @@
 // bridge. The board comes from rule 77's `bots.kanban_board` (mock.board sets it); the plans from `runs.list`.
 // Shots (the board and the Needs-you entry, dark and light): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockReply(MOCK, "kv1", "checked-result");
+const mock = mockReply(mockPort(), "kv1", "checked-result");
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -56,8 +56,7 @@ const ITEMS = {
 
 async function openItems(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("tasks-open").click();
   await page.getByTestId("tasks-scope-items").click();
   await expect(page.getByTestId("items-view")).toBeVisible();
@@ -359,8 +358,7 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
   await mock("mock.board", { board: { ...BOARD, tasks: TASKS.filter((x) => x.id !== "t_1a2b3c0d") }, items: ITEMS });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   // nothing is read at boot; the first minute's poll reads the board
   expect(await calls("bots.kanban_board")).toEqual([]);
   await page.clock.runFor(61_000);
@@ -427,8 +425,7 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
 test("Needs you: a legacy block with no kind is listed as not typed, in the strip and the panel's tab", async ({ page }) => {
   await mock("mock.board", { board: { ...BOARD, tasks: TASKS.filter((x) => x.id === "t_1a2b3c0d") } });
   await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.waitForTimeout(500);
   expect(await calls("bots.kanban_board")).toEqual([]);
   await page.clock.runFor(61_000);
@@ -449,8 +446,7 @@ test("Needs you: a legacy block with no kind is listed as not typed, in the stri
 test("Needs you: nothing from a board that is not ok", async ({ page }) => {
   await mock("mock.board", { board: { ...BOARD, state: "needs_hermes", hermes_version_ok: false } });
   await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.clock.runFor(61_000);
   await expect.poll(async () => (await calls("bots.kanban_board")).length).toBeGreaterThanOrEqual(1);
   await expect(page.getByTestId("needs-blocked")).toHaveCount(0);

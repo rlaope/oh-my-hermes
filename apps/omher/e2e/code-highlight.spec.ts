@@ -3,6 +3,7 @@
 // colours in both themes, an alias (`py`, `sh`) reads as its language, an unknown language stays plain, and the copy
 // control still copies the code as it was written.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
 import { mockResetHook, openBridge } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -60,9 +61,7 @@ for (const theme of ["dark", "light"] as const)
       if (/refractor/.test(r.url())) loaded.push(r.url());
     });
     await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-    await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+    await openKamiWithHistory(page);
     // the chat painted with no code block: nothing of the highlighter was asked for
     expect(loaded).toEqual([]);
 

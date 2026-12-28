@@ -2,6 +2,7 @@
 // restart from a terminal) comes back as `bot.restarted`, which the bridge now sends for that too. The open chat
 // then reads its history again and drops the error it showed while the gateway was away: the 2026-11-21 run showed
 // only the message sent after the update and kept "Kami is not reachable (… Gateway draining: update_paused)".
+import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, selectSidebarBots, selectTimeline, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
@@ -18,12 +19,7 @@ function fixture() {
   let messages = HISTORY;
   const calls: string[] = [];
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (event = h)),
     request: (async (op: string, params: any) => {
       calls.push(`${op}:${params?.bot ?? ""}`);
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
@@ -33,12 +29,8 @@ function fixture() {
         if (draining) throw { code: "bot_offline", message: "kami is offline: Gateway draining: update_paused" };
         return { session_id: "s-kami", messages, running: false, model: "m", provider: "p", reasoning: "high" };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
       if (op === "thread.list") return { threads: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);
@@ -137,11 +129,7 @@ function coldBootFixture(opts: {
         if (offlineThreads.has(b)) throw { code: "bot_offline", message: `${b} is offline` };
         return { threads: threadsByBot[b] ?? [] };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);

@@ -1,3 +1,4 @@
+import { testConnection } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, initialState, reduce, type BridgeLike } from "./store";
 import type { BridgeEvent, ModelOptions } from "../lib/protocol";
@@ -43,12 +44,7 @@ it("refreshes models.options for the selected bot after bot.restarted(ok: true)"
   let emit!: (e: BridgeEvent) => void;
   let version = 1;
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      emit = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (emit = h)),
     request: (async (op: string) => {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
@@ -83,12 +79,7 @@ it("drops stale out-of-order loadModels replies and pre-restart in-flight replie
   let emit!: (e: BridgeEvent) => void;
   const pending: Array<(v: ModelOptions) => void> = [];
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      emit = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (emit = h)),
     request: (async (op: string) => {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
@@ -146,12 +137,7 @@ it("loadModels with maxAgeMs skips fresh fetches, coalesces in-flight, and inval
   let calls = 0;
   let clock = 1_000;
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      emit = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (emit = h)),
     request: (async (op: string) => {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")

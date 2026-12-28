@@ -1,7 +1,7 @@
 // Appearance: colour sets, bubble styles and text size change the chat live and are remembered.
 import { expect, test, type Page } from "@playwright/test";
 import { openBridge } from "./bridge-client";
-import { openKamiWithHistory as open } from "./chat-actions";
+import { openKamiWithHistory as open, sendComposer } from "./chat-actions";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -272,8 +272,7 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
   mkdirSync(SHOTS, { recursive: true });
   await page.setViewportSize({ width: 1200, height: 760 });
   await open(page);
-  await page.getByTestId("composer").fill("Check the 502s please");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Check the 502s please");
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "expired keep-alive" })).toBeVisible({ timeout: 10_000 });
   await page.getByTestId("composer").blur();
   const set = (look: Record<string, string>, theme: string) =>

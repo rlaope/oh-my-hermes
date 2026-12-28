@@ -2,23 +2,9 @@
 // scrolled to and pressed, on a phone and in a desktop window down to its least height (520px); the Room settings
 // popover ends inside the window with Save in reach.
 import { expect, test, type Page } from "@playwright/test";
-import { openBridge } from "./bridge-client";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const { ws, opened } = openBridge(MOCK);
-  await opened;
-  const reply = await new Promise<{ ok: boolean }>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-}
+const mock = mockReply(mockPort(), "x1", "checked-ack");
 
 async function rooms(n: number) {
   for (let i = 0; i < n; i++) await mock("mock.roomSeed", { room_id: `room-short-${i}`, name: `Room ${i + 1}` });

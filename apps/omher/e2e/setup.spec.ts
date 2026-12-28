@@ -2,28 +2,14 @@
 // `window.__OMHER_GATE__` stands in for the Tauri shell: it reports Hermes missing and plays a scripted
 // installer run. The page never names the command; the stand-in records what the page asked for.
 import { expect, test, type Page } from "@playwright/test";
-import { openBridge } from "./bridge-client";
+import { mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const SHOTS = process.env.OMHER_SHOTS;
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 /** One request to the mock bridge over its own websocket. */
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<unknown> {
-  const { ws, opened } = openBridge(MOCK);
-  await opened;
-  const reply = await new Promise<{ ok: boolean; result: unknown }>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply<unknown>(mockPort(), "x1", "checked-result");
 const CMD = "curl -fsSL https://raw.githubusercontent.com/rlaope/oh-my-hermes/main/install.sh | OMH_WITH_DESKTOP=0 sh -s -- omher";
 
 type Plan = { exit: number; lines: string[]; holdMs?: number; reject?: string };

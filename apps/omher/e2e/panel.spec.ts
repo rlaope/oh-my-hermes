@@ -1,5 +1,6 @@
 // Right panel tabs: Details · Terminal · Schedule · Worktrees · Diff · Runs, all read-only. Plus the default faces.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, openKami } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
@@ -8,9 +9,7 @@ const mock = mockReply(mockPort(), "p1", "result");
 const WRITES = ["chat.send", "chat.interrupt", "approval.respond", "clarify.respond", "chat.set_model", "bots.rename", "bots.set_avatar"];
 
 async function open(page: Page, opts: { dock?: boolean } = { dock: true }) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await page.getByTestId("places").click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-tab", "details");
   if (opts.dock !== false) await dockPanel(page);
@@ -19,8 +18,7 @@ async function open(page: Page, opts: { dock?: boolean } = { dock: true }) {
 test.beforeEach(mockResetHook(mock));
 
 test("opening Details starts as a floating Overview window without shrinking chat, then morphs into the docked sidebar", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const mainBefore = Math.round((await page.locator("main.main").boundingBox())!.width);
   await page.getByTestId("places").click();
   const panel = page.getByTestId("details-panel");
@@ -182,8 +180,7 @@ test("Worktrees and Diff share one worktree list; Terminal reads once on open", 
 });
 
 test("the closed panel takes no focus; it comes after the chat in tab order", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
   // from the composer (focused on open), Tab walks the composer's action bar (+ attach, model chip, microphone, voice call, voice call mode),
   // then leaves the page instead of entering the hidden panel

@@ -17,6 +17,7 @@
 //    and the Hand card closed with Escape, Cancel or Open thread, give the keyboard back to the row's or cell's face;
 //    a press outside the card leaves it where that press put it.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dragRowOnto } from "./split-drag-helpers";
@@ -34,14 +35,12 @@ async function open(page: Page, folder: string) {
     w.__omherPickFolder = f;
     w.__omherMockAgents = ["claude", "codex", "omh"];
   }, folder);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function newShell(page: Page): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-shell").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   return (await page.getByTestId("terminal").getAttribute("data-session"))!;

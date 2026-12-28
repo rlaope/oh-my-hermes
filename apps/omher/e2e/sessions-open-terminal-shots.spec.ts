@@ -1,6 +1,7 @@
 // Shots and fit checks for the New session Chat | Terminal choice (dark and light). Run with
 // OMHER_SHOTS=<dir>; without it only the fit checks run.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -22,15 +23,11 @@ async function open(page: Page, theme: string) {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omh", "dsh", "grok", "opencode"];
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   await expect(page.getByTestId("session-way")).toBeVisible();
 }
 
@@ -165,8 +162,7 @@ for (const theme of ["dark", "light"] as const) {
         await folder("/home/you/code/docs-site");
         await draft(page, "claude");
         await page.getByTestId("session-way-chat").click();
-        await page.getByTestId("composer").fill("Summarize the README");
-        await page.keyboard.press("Enter");
+        await sendWithKeyboard(page, "Summarize the README");
         await expect(page.getByTestId("session-status")).toHaveText("Ready");
         await folder("/home/you/code/infra");
         await draft(page, "codex");
@@ -212,14 +208,12 @@ for (const theme of ["dark", "light"] as const) {
         await folder("/home/you/code/docs-site");
         await draft(page, "claude");
         await page.getByTestId("session-way-chat").click();
-        await page.getByTestId("composer").fill("Summarize the README");
-        await page.keyboard.press("Enter");
+        await sendWithKeyboard(page, "Summarize the README");
         await page.getByTestId("bot-kami").click();
         await folder("/home/you/code/infra");
         await draft(page, "codex");
         await page.getByTestId("session-way-chat").click();
-        await page.getByTestId("composer").fill("/approve clean the build folder");
-        await page.keyboard.press("Enter");
+        await sendWithKeyboard(page, "/approve clean the build folder");
         await page.getByTestId("bot-kami").click();
         await folder("/home/you/code/mobile-app");
         await terminal("claude", "(mock)");

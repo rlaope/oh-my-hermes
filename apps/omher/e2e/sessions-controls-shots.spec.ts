@@ -2,6 +2,7 @@
 // under the box (branch, context) and a message sent while a turn runs, in a Claude Code chat.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -21,12 +22,8 @@ async function running(page: Page, theme: string) {
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
   }, theme);
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("Look at the README and tell me what this repo does");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "Look at the README and tell me what this repo does");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
@@ -65,11 +62,9 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByTestId("composer").fill("");
 
     // a message sent while a turn runs
-    await page.getByTestId("composer").fill("/slow");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "/slow");
     await expect(page.getByTestId("session-status")).toHaveText("Working");
-    await page.getByTestId("composer").fill("Also check the CHANGELOG when you are done");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "Also check the CHANGELOG when you are done");
     await page.waitForTimeout(400);
     await shot(page, "queued", theme);
     await page.getByTestId("stop").click();

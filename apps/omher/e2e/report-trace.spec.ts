@@ -8,6 +8,7 @@
 // 5. the input trace is off by default; on, typing a known secret into a terminal leaves lines that name the row, the
 //    writer, the byte count and the kinds of the bytes, never the text; it turns itself off after 30 minutes and says so.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, openBotList, chooseSessionFolder } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "r1", "checked-result");
@@ -32,8 +33,7 @@ async function open(page: Page, report: MockReport = PLAIN): Promise<string[]> {
     w.__omherMockAgents = ["claude", "codex"];
     w.__omherPickFolder = "/w/report-check";
   }, report);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   return opened;
 }
 
@@ -47,8 +47,7 @@ const bodyOf = (url: string) => decodeURIComponent(new URL(url).search.split("&b
 
 async function newShell(page: Page): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-shell").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   return (await page.getByTestId("terminal").getAttribute("data-session"))!;
@@ -329,8 +328,7 @@ test("over the restore card only the topmost dialog takes Esc, and each keeps it
     w.__omherMockAgents = ["claude", "codex"];
     w.__OMHER_LAST_END__ = { unclean: true, loop: false, from: null, launch: 1_900_000_000_000 };
   }, at);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   const card = page.getByTestId("restore-picker");
   await expect(card).toBeVisible();
   await page.evaluate(() => (window as unknown as { __omherMenuReport: () => void }).__omherMenuReport());

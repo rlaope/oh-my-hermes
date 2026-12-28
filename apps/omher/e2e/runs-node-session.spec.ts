@@ -6,6 +6,7 @@
 // (breadcrumb Kami › child › grandchild). The answer is the last left bubble. The chat's own subagent cards open the
 // same view. Mock data: e2e/mock-bridge.mjs `runs.node_session`.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
 import { mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
@@ -33,8 +34,7 @@ test.beforeEach(async () => {
 async function openFull(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("places").click();
   await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
@@ -186,10 +186,8 @@ test("graph nodes keep one mark each from the registry: Codex and Claude Code la
 
 test("the chat's own subagent rows open the same chat view", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill("/delegate two lookups");
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await sendWithKeyboard(page, "/delegate two lookups");
   const card = page.getByTestId("fanout-card");
   await expect(card.getByTestId("subagent-row")).toHaveCount(2);
   // each row: Hermes's mark, its model's mark beside it

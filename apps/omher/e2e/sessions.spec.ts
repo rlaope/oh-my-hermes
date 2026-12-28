@@ -3,6 +3,7 @@
 // Grok is the agent that opens as a terminal (the others open as chats: e2e/sessions-chat.spec.ts), so
 // these tests install it in the mock host.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openKami, draftSession } from "./chat-actions";
 import { mockAck, mockResetHook, trackRequests } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -25,8 +26,7 @@ async function open(page: Page, folder = "/home/you/code/oh-my-hermes", installe
     },
     [folder, installed] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** Row backgrounds fade (0.12s) and the pointer must not hover a row before a screenshot. */
@@ -40,10 +40,7 @@ const calls = (page: Page) =>
 
 /** A New session chat on `agent` in the dialog's folder, started with Start (a terminal agent gets no prompt). */
 async function startSession(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   await page.getByTestId("session-go").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");

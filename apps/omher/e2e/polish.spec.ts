@@ -1,7 +1,7 @@
 // The v0.2 polish pass: what each fix promises, measured. (The sidebar split is in sessions.spec.ts, the graph in
 // runs.spec.ts.)
 import { expect, test, type Page } from "@playwright/test";
-import { openKami as open } from "./chat-actions";
+import { openKami as open, draftSession } from "./chat-actions";
 import { mockAck, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
@@ -409,10 +409,7 @@ test.skip("a running terminal session's dot: 6px, solid, inside its tile, readab
       theme,
     );
     await open(page);
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-grok").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    await draftSession(page, "grok");
     await page.getByTestId("session-go").click();
     const dot = page.locator("[data-testid=session-list] [data-testid=live-dot]").first();
     await expect(dot).toBeVisible();

@@ -1,10 +1,11 @@
 // Rows whose programs kept running across Restart to update (BOUNDARY rule 69): what the page takes from the shell's
 // initialization script, and how the restore treats them (attached, never started, continued, typed into or paused).
+import { quietBridge } from "../state/__fixtures__/bridge";
 import { afterEach, describe, expect, it } from "vitest";
 import { dropKept, isKept, parseKept, resetKept } from "./kept";
 import { createSessions } from "./sessions";
 import { MockHost } from "./host";
-import { createStore, type BridgeLike } from "../state/store";
+import { createStore } from "../state/store";
 import { parseTermSettings } from "./term/settings";
 import type { SavedSession } from "../app/resume";
 
@@ -14,15 +15,6 @@ const OTHER = "bcdefgh234";
 const CONV = "22222222-2222-4333-8444-555555555555";
 
 const g = globalThis as { __OMHER_KEPT__?: unknown };
-
-function quietBridge(): BridgeLike {
-  return {
-    connect: async () => {},
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
 
 afterEach(() => {
   delete g.__OMHER_KEPT__;

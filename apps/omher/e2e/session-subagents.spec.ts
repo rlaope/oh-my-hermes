@@ -4,6 +4,7 @@
 // Claude adapter emitted for a real run (src-tauri/tests/fixtures/real/claude-9-*.jsonl). Read-only: nothing in
 // these views assigns, steers or stops a subagent.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
@@ -27,14 +28,9 @@ async function session(page: Page, first: string) {
     localStorage.removeItem("omher.sessions.recent");
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, first);
 }
 
 test.beforeEach(mockResetHook(mock));
@@ -269,8 +265,7 @@ test("shots: a session's subagents, the subagent's ask, and its Plans", async ({
   await page.getByTestId("composer").focus();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("/subask");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/subask");
   await expect(page.getByTestId("card-subagent")).toBeVisible();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "B4-subagent-ask.png") });

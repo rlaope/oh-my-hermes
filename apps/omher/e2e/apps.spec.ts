@@ -3,6 +3,7 @@
 // `apps.login` and `apps.remove` with the bot and the catalog name only; Hermes' own words when a run did not work; the
 // terminal command up front for an app whose install only a terminal can answer; a run's end never paints another bot.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
@@ -12,8 +13,7 @@ const calls = async (prefix: string): Promise<Call[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op.startsWith(prefix));
 
 async function openApps(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-apps").click();
   await expect(page.getByTestId("apps-sec-work")).toBeVisible();
 }
@@ -167,8 +167,7 @@ test("the page translates (ko) with no raw keys", async ({ page }) => {
 test("a Hermes without a catalog: the bot's own servers with their state, Sign in and Remove, and how to add one", async ({ page }) => {
   await mock("mock.appsNoCatalog");
   await mock("mock.apps", { bot: "kami", name: "team-wiki", state: "installed" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-apps").click();
   const own = page.getByTestId("apps-sec-live-mcp");
   await expect(own.getByTestId("app-state-team-wiki")).toHaveText("Added, not checked");
@@ -194,8 +193,7 @@ test("two servers whose names read alike: Remove names the config entry and what
   await mock("mock.appsNoCatalog");
   await mock("mock.apps", { bot: "kami", name: "team-wiki", state: "installed" });
   await mock("mock.apps", { bot: "kami", name: "team_wiki", state: "installed" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-apps").click();
   await expect(page.getByTestId("app-name-team-wiki")).toHaveText("team-wiki");
   await expect(page.getByTestId("app-name-team_wiki")).toHaveText("team_wiki");
@@ -252,8 +250,7 @@ test("servers omher cannot name are counted, never called no apps; one with only
   await mock("mock.appsNoCatalog");
   await mock("mock.appsHidden", { n: 1 });
   await mock("mock.apps", { bot: "kami", name: "wiki", state: "installed", row: { auth: "none", login_cmd: true } });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-apps").click();
   await expect(page.getByTestId("app-cmd-wiki")).toHaveText(/hermes -p kami mcp login wiki/);
   await expect(page.getByTestId("app-login-wiki")).toHaveCount(0);
@@ -271,8 +268,7 @@ test("a failed server keeps its own state beside one whose name only reads like 
   await mock("mock.appsHidden", { n: 1 });
   const failed = { name: "linear", transport: "http", tools: 0, connected: false, disabled: false, needs_auth: false, status: "failed", source: "config", plugin: null, description: "", auth: "oauth", oauth_tokens_present: true, env_keys: [] };
   await mock("mock.mcp", { supported: true, servers: { kami: [failed] }, probes: {}, hidden: 1 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-apps").click();
   await expect(page.getByTestId("mcp-live-status-linear")).toHaveText("Failed");
   await expect(page.getByTestId("app-card-linear")).not.toContainText("Connected");

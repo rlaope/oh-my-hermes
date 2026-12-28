@@ -4,6 +4,7 @@
 // adapter emits), whose view says once that approvals follow the agent's own settings; Remove asks once, then ends
 // its open session. Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -31,8 +32,7 @@ async function open(page: Page, opts: { theme?: string; lang?: string; file?: un
     },
     [opts.theme ?? "dark", opts.lang ?? "", opts.file ?? null] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function agentsPage(page: Page) {
@@ -133,8 +133,7 @@ test.skip("Add writes it; it appears in the + menu after the generic ACP agents 
   await page.getByTestId("session-agent-stub-acp").click();
   await expect(page.getByTestId("session-agent-fixed")).toContainText("Stub ACP");
   await expect(page.getByTestId("session-own-approvals")).toHaveText("Approvals follow this agent's own settings");
-  await page.getByTestId("composer").fill("hello");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "hello");
   await expect(page.locator("[data-testid=timeline]")).toContainText("(mock Stub ACP) You said: hello", { timeout: 10_000 });
   expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "stub-acp" });
   // said once in the session view

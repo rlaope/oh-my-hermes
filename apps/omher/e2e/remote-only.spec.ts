@@ -8,6 +8,7 @@
 // peers_hosts); its mode lives in localStorage so a reload keeps it, as the mode file does. The "server" is the mock
 // bridge itself: Check returns its URL, and after Connect the page dials it as it would the forwarded port.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
 import { openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -254,8 +255,7 @@ test("a key the server refuses names ssh-copy-id; an unknown host says so with s
 
 test("on a server: Settings shows the Server block; Use this computer goes back to the first screen", async ({ page }) => {
   await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
   await page.getByTestId("settings-nav-general").click();
   const block = page.getByTestId("server-block");
@@ -277,8 +277,7 @@ test("on a server: Settings shows the Server block; Use this computer goes back 
 
 test("a link lost after the app was up is said in the bar, not the install screen", async ({ page }) => {
   await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.evaluate(() => (window as unknown as { __loseLink: (v: boolean) => void }).__loseLink(true));
   const bar = page.getByTestId("bridge-bar");
   await expect(bar).toContainText("Connection to VPS lost, reconnecting", { timeout: 5000 });
@@ -306,14 +305,12 @@ test("on a server a terminal row offers no Hand to <bot>", async ({ page }) => {
     w.__omherPickFolder = "/w/here";
     w.__omherMockAgents = ["claude", "codex", "omh"];
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   // no Hermes chat in a folder of this computer either
   await expect(page.getByTestId("session-agent-claude")).toBeVisible();
   await expect(page.getByTestId("session-agent-omh")).toHaveCount(0);
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-shell").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   const id = (await page.getByTestId("terminal").getAttribute("data-session"))!;
@@ -358,8 +355,7 @@ test("on a server a saved folder chat of this computer is not resumed, by itself
       }),
     );
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   // the saved chat opens as it was left: paused, saying why, never attached
   const paused = page.getByTestId("session-paused");
   await expect(paused).toContainText("omher uses a server");
@@ -408,8 +404,7 @@ test("on a server no oh-my-hermes install is offered and the installer is never 
     w.__omherMockAgents = ["claude", "codex"];
     w.__omherMockNoOmh = true;
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-agent-claude")).toBeVisible();
   await expect(page.getByTestId("session-add-omh")).toHaveCount(0);
@@ -569,8 +564,7 @@ test("on a server Settings › Computer sets nothing up: it says why and sends n
   const ops = sentOps(page);
   await mockOp("mock.reset");
   try {
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toBeVisible();
+    await openBotList(page);
     await page.getByTestId("nav-settings").click();
     await page.getByTestId("settings-nav-computer").click();
     await expect(page.getByTestId("computer-remote")).toContainText("computer use would act on the server’s screen");
@@ -588,16 +582,14 @@ test("on a server voice is off: the microphone and read aloud say why and no voi
   await mockOp("mock.reset");
   try {
     await mockOp("mock.answer", { bot: "kami", text: "The server's nightly job finished." });
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toBeVisible();
+    await openBotList(page);
     await page.getByTestId("bot-kami").click();
     const mic = page.getByTestId("mic");
     await expect(mic).toHaveAttribute("aria-disabled", "true");
     await expect(mic).toHaveAttribute("title", /omher uses a server: voice works only with a Hermes on this computer/);
     await mic.click({ force: true });
     await expect(page.getByTestId("mic-error")).toContainText("omher uses a server");
-    await page.getByTestId("composer").fill("nightly job?");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "nightly job?");
     const said = page.getByTestId("bubble-bot").filter({ hasText: "nightly job finished" }).last();
     await expect(said).toBeVisible();
     await said.hover();

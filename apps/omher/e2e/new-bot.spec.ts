@@ -3,6 +3,7 @@
 // template the new bot's main chat gets exactly one message, the template's `/omh-bot-template` line. A bot that has no
 // oh-my-hermes skills yet waits for Apply template; no template, or no oh-my-hermes, still makes a bot.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -14,8 +15,7 @@ const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls"))
 const APPLY = { name: "omh-bot-template", description: "Apply one OMH bot template in this bot's own chat." };
 
 async function openNewBot(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByRole("button", { name: "Add a bot" }).click();
   await expect(page.getByTestId("addbot-new")).toBeVisible();
 }
@@ -231,8 +231,7 @@ test("Add a bot has a visible label and remains reachable at the minimum sidebar
 });
 
 test("clearing a sidebar search restores the list and keeps keyboard focus", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const input = page.getByTestId("bot-search");
   await input.fill("unlikely-bot-name");
   await expect(page.getByTestId("bot-kami")).toHaveCount(0);

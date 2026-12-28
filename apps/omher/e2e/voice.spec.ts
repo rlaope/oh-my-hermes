@@ -5,6 +5,7 @@
 // aloud plays an answer's parts, Stop stops, and a second answer stops the first; a bot on another computer is off with
 // the reason; and the bridge's refusal shows Hermes' own words.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -103,8 +104,7 @@ const voice = (page: Page) => page.evaluate(() => (window as unknown as { __voic
 
 async function open(page: Page, opts: Fakes = {}) {
   await fake(page, opts);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** One answer from Kami in the main chat (the mock answers a sent message with `text`). */
@@ -548,8 +548,7 @@ test("a bot on another computer has voice off with the reason, and nothing is as
   await expect(page.getByTestId("mic-error")).toContainText("Voice works with bots on this computer only.");
   // an answer of that bot: its read aloud is off with the same reason
   await mock("mock.answer", { bot: "mac:mini", text: "The Mac mini finished its backup." });
-  await page.getByTestId("composer").fill("backup done?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "backup done?");
   const said = page.getByTestId("bubble-bot").filter({ hasText: "finished its backup" }).last();
   await expect(said).toBeVisible();
   await said.hover();

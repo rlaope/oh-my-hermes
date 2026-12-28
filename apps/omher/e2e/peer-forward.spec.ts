@@ -9,24 +9,12 @@
 // 6. a bot on this computer: its localhost link opens as written, with no question.
 // A real peer cannot be reached from a test: the shell's forward is covered by forward.rs's tests against a stand-in.
 import { expect, test, type Page } from "@playwright/test";
+import { catchOpens, openSshCard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { modKey } from "./term-find-helpers";
 
 const mock = mockReply(mockPort(), "fw1", "envelope");
 const KEY = "mac-mini:mini";
-
-/** What the app asked the opener to open (window.open in the browser build). */
-async function catchOpens(page: Page): Promise<string[]> {
-  const opened: string[] = [];
-  await page.exposeFunction("__omherOpened", (u: string) => opened.push(u));
-  await page.addInitScript(() => {
-    window.open = ((u: string) => {
-      (window as unknown as { __omherOpened: (u: string) => void }).__omherOpened(String(u));
-      return null;
-    }) as typeof window.open;
-  });
-  return opened;
-}
 
 async function open(page: Page) {
   await page.goto("/");
@@ -38,9 +26,7 @@ async function open(page: Page) {
 
 /** Connect the Mac mini through the sidebar `+`; its bot is then the one shown. */
 async function attachMini(page: Page) {
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
   await card.getByTestId("peer-check").click();
@@ -64,6 +50,7 @@ const link = (bubble: ReturnType<Page["getByTestId"]>, href: string) => bubble.l
 test.beforeEach(mockResetHook(mock));
 
 test("a peer bot's localhost link asks first; Cancel opens nothing, Open here instead opens it as written", async ({ page }) => {
+  /** What the app asked the opener to open (window.open in the browser build). */
   const opened = await catchOpens(page);
   await open(page);
   await attachMini(page);

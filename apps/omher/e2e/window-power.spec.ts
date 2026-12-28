@@ -6,6 +6,7 @@
 // 3. the first time the close hides the window, one notification says omher still runs; the next hide says nothing.
 // Shots (dark and light) when OMHER_SHOTS=<dir>: kwin-settings-system-dark.png, kwin-settings-system-light.png.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -39,8 +40,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
     }
     w.Notification = FakeNotification;
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 async function openGeneral(page: Page) {
@@ -109,8 +109,7 @@ test("a mock agent printing then going quiet sends one busy and one idle edge", 
   ]);
   const after = async () => (await powerCalls(page)).slice(2);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows')).toContainText("(mock)");
   const id = await page.evaluate(() => (window as any).__omherSessions.getState().list.at(-1).id as string);

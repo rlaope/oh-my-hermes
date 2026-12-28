@@ -4,6 +4,7 @@
 // - a thread that finished during the outage reads done, not "Connection to Hermes lost"
 // - a thread's held message waits for the thread's re-read (it went out before thread.list and failed)
 // - a thread Hermes runs or that waits on the person, never opened in this run, is read without a click
+import { emptyWorkspaceReply } from "./__fixtures__/bridge";
 import { expect, it, vi } from "vitest";
 import { createStore, selectAsks, type BridgeLike } from "./store";
 import type { BridgeEvent, Msg, WorkLog } from "../lib/protocol";
@@ -108,11 +109,7 @@ function fixture(o: Opts = {}) {
         if (params.session && !listed) throw { code: "not_found", message: "no such folder chat" };
         return {};
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);

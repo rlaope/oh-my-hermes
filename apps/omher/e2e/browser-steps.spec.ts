@@ -8,6 +8,7 @@
 // these tests cover the page side: what the page does with the events the bridge sends. They cannot catch a bridge
 // regression; that guarantee is pinned in `bridge/tests/test_browser_steps.py` and `tests/test_omher_boundary.py`.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, openKami, sendComposer } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -18,11 +19,8 @@ const mock = mockReply(MOCK, "x1", "checked-result");
 
 /** Runs the scripted browser turn in Kami's chat and opens its step list once it is done. */
 async function browserTurn(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-  await page.getByTestId("composer").fill("/browser log in to the shop");
-  await page.getByTestId("composer").press("Enter");
+  await openKamiWithHistory(page);
+  await sendComposer(page, "/browser log in to the shop");
   const act = page.locator('[data-testid=activity][data-state=done]').last();
   await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await act.getByTestId("activity-toggle").click();
@@ -106,16 +104,14 @@ test("a computer_use capture shows a thumbnail too", async ({ page }) => {
 });
 
 test("what the bot typed into the page never appears in it", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   // every text the live line shows on the way, recorded from inside the page
   await page.evaluate(() => {
     const seen: string[] = [];
     (window as any).__seen = seen;
     new MutationObserver(() => seen.push(document.body.innerText)).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  await page.getByTestId("composer").fill("/browser log in to the shop");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "/browser log in to the shop");
   const act = page.locator('[data-testid=activity][data-state=done]').last();
   await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await act.getByTestId("activity-toggle").click();

@@ -3,6 +3,7 @@
 // has the keyboard again. It does nothing in a chat session or a bot chat, and on Windows and Linux a full-screen
 // program keeps its Ctrl+F (Ctrl+Shift+F is always find).
 import { expect, test, type Page } from "@playwright/test";
+import { chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
 import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle, typed, mockResetHook } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
@@ -149,12 +150,10 @@ test("the counter is not clipped and the bar stays inside a narrow window", asyn
 test.skip("the shortcut does nothing in a chat session", async ({ page }) => {
   await openApp(page);
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await page.getByTestId("composer").click();
   await find(page);

@@ -5,6 +5,7 @@
 // kept (never a text-only bubble that would go out without the picture), and the words go back to the box.
 // Shots (light, 2x): OMHER_SHOTS=<dir> OMHER_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, sendComposer } from "./chat-actions";
 import { mockReply } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,11 +28,8 @@ test.beforeEach(async () => {
 /** kami's chat with a turn running (the test ends it). */
 async function running(page: Page) {
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-  await page.getByTestId("composer").fill("Refactor the gateway retry code");
-  await page.getByTestId("composer").press("Enter");
+  await openKamiWithHistory(page);
+  await sendComposer(page, "Refactor the gateway retry code");
   await expect(page.getByTestId("stop")).toBeVisible();
 }
 /** A real PNG pasted into the box, as a screenshot from the clipboard arrives. */
@@ -54,8 +52,7 @@ async function shoot(page: Page, name: string) {
 test("a picture sent mid-turn goes to Hermes' queue at once with its attachment_ids, before the turn ends", async ({ page }) => {
   await running(page);
   await pastePng(page);
-  await page.getByTestId("composer").fill("wiper photo, take a look");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "wiper photo, take a look");
   // out while the turn still runs: attached, then sent queued with its attachment id
   await expect.poll(async () => (await sendOps()).map((c) => [c.op, c.params.name ?? c.params.text])).toEqual([
     ["chat.send", "Refactor the gateway retry code"],
@@ -78,8 +75,7 @@ test("a picture sent mid-turn goes to Hermes' queue at once with its attachment_
 test("after a reload the bubble shows the words as typed and the picture Hermes saved, no model-only text", async ({ page }) => {
   await running(page);
   await pastePng(page);
-  await page.getByTestId("composer").fill("여기 잘림");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "여기 잘림");
   await expect.poll(async () => (await sendOps()).length).toBe(3);
   await mock("mock.endTurn", { bot: "kami", outcome: "done" });
   await page.reload();
@@ -97,11 +93,9 @@ test("after a reload the bubble shows the words as typed and the picture Hermes 
 test("behind a message the app holds, a picture waits too; a reload keeps its file row and says the files were not kept", async ({ page }) => {
   await running(page);
   // a `/` command typed mid-turn is held by the app (Hermes runs it itself, after the turn)
-  await page.getByTestId("composer").fill("/help");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "/help");
   await pastePng(page);
-  await page.getByTestId("composer").fill("wiper photo, take a look");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "wiper photo, take a look");
   await expect(page.locator("[data-testid=bubble-user][data-held]")).toHaveCount(2);
   expect((await sendOps()).map((c) => c.op)).toEqual(["chat.send"]); // nothing jumps ahead of the held command
   await page.reload();

@@ -2,6 +2,7 @@
 // host): the choice and its memory, Start running the program in a terminal and never a chat, how a session opened
 // as a terminal ends, restarts and comes back after omher restarts, and OpenCode both ways.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
@@ -28,16 +29,12 @@ async function open(page: Page, installed = ["claude", "codex", "omh", "dsh", "g
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = list;
   }, installed);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A New session draft on `agent`, in the picker's folder (nothing is started). */
 async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   await expect(page.getByTestId("session-way")).toBeVisible();
 }
 
@@ -75,8 +72,7 @@ test("Claude Code: pick Terminal, press Start: its terminal runs and no chat sta
 test("OpenCode both ways: Chat sends a first message and starts the chat; a second draft as Terminal starts the program", async ({ page }) => {
   await open(page);
   await draft(page, "opencode");
-  await page.getByTestId("composer").fill("Add a dark mode toggle");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Add a dark mode toggle");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("(mock OpenCode) You said: Add a dark mode toggle");
   expect(await count(page, "chat.start", "opencode")).toBe(1);
   expect(await count(page, "start")).toBe(0);
@@ -184,8 +180,7 @@ test("a terminal-opened session has no Chat toggle and its row shows the live do
 
   await draft(page, "claude");
   await page.getByTestId("session-way-chat").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("session-terminal-toggle")).toBeVisible();
   await expect(page.getByTestId("model-pill")).toBeVisible();
@@ -244,8 +239,7 @@ test("a session row carries a mark for its view: a draft shows the picked way, a
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/api-server"));
   await draft(page, "claude");
   await page.getByTestId("session-way-chat").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   const chat = rowOf("hello").getByTestId("session-view");
   await expect(chat).toHaveAttribute("data-view", "chat");

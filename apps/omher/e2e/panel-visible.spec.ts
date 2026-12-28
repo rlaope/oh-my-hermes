@@ -4,6 +4,7 @@
 // re-reads on its own, says plainly what it is for when empty, never opens on someone else's CLI run, and a run quiet
 // for a day is not live.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook, trackRequests } from "./bridge-client";
 import { motionDone } from "./motion";
 
@@ -14,8 +15,7 @@ const isOpen = async (page: Page) => /\bpanel-open\b/.test((await page.getByTest
 const runsListCalls = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "runs.list").length;
 
 async function load(page: Page, bot = "kami") {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   if (bot !== "kami") await page.getByTestId(`bot-${bot}`).click();
   await expect(page.getByTestId("header")).toBeVisible();
 }
@@ -191,8 +191,7 @@ test("narrower than 1100px a delegate_task leaves the panel closed (it would cov
 
 test("/delegate opens the run in Plans and keeps both steps inside the work log", async ({ page }) => {
   await load(page);
-  await page.getByTestId("composer").fill("/delegate two lookups");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/delegate two lookups");
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
   await expect(page.getByTestId("panel-tab-runs")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("run-graph-box")).toHaveAttribute("data-run", LIVE);

@@ -4,15 +4,15 @@
 // The mock host plays "Hermes, no omh" through `__omherMockNoOmh`; `__OMHER_GATE__` stands in for the shell's fixed
 // installer (nothing is installed). One fresh page per shot. Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { openKami, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-const mock = mockAck(MOCK, "s1", "with-params");
+const mock = mockAck(mockPort(), "s1", "with-params");
 
 test.beforeEach(async ({ page }) => {
   test.skip(!SHOTS, "OMHER_SHOTS unset");
@@ -60,8 +60,7 @@ async function open(page: Page, theme: string, o: { run?: Run; fresh?: boolean }
     },
     [theme, o.run ?? "hold", !!o.fresh] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 const shot = async (page: Page, what: string, theme: string) => {
@@ -137,11 +136,9 @@ for (const theme of ["dark", "light"] as const) {
     }
     await row.click();
     await expect(page.getByTestId("session-folder")).toBeVisible();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    await chooseSessionFolder(page);
     await expect(page.getByTestId("session-folder")).toContainText("web-app");
-    await page.getByTestId("composer").fill("What is in this folder?");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "What is in this folder?");
     await expect(page.getByTestId("session-agent")).toBeVisible();
     await expect(page.getByTestId("session-status")).toHaveText("Ready");
     await shot(page, "session", theme);

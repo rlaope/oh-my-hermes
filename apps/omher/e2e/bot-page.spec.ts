@@ -4,7 +4,7 @@
 // already reads. Edit never writes: it opens the bot's main chat with a request in the composer, and nothing is sent
 // (BOUNDARY rule 42). Each section's empty and error states, a bot on another computer, keyboard use, and Korean.
 import { expect, test, type Page } from "@playwright/test";
-import { openKami as open } from "./chat-actions";
+import { openKami as open, openSshCard } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -189,9 +189,7 @@ test("a bot on another computer is read there, and its page says so", async ({ p
   await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("user@host.example");
   await card.getByTestId("peer-label").fill("Build box");
   await card.getByTestId("peer-check").click();
@@ -282,8 +280,7 @@ test("a bot with no history: one quiet line instead of four empty numbers", asyn
 
 test("ko: the scheduled-jobs place is in Korean, the memory row and empty facts read in Korean", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await open(page);
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-nav-bot-kami").click();
   await expect(page.getByTestId("bot-places")).toContainText("예약 작업15");

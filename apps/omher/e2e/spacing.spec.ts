@@ -3,6 +3,7 @@
 // measure: list area, whole bot / thread rows and whole session cards at 900 and 760pt windows, with the few-rows
 // seed and the many-rows seed (12 bots x 6 threads, 15 terminals); OMHER_MEASURE=<file> appends them as JSON lines.
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalInFolder } from "./terminal-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { appendFileSync } from "node:fs";
 
@@ -34,17 +35,7 @@ async function open(page: Page, o: { roster?: string[] } = {}) {
 
 async function newTerm(page: Page, agent: string, folder: string): Promise<string> {
   const before = await page.evaluate(() => (window as any).__omherSessions.getState().list.map((r: { id: string }) => r.id));
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  const recent = page.locator(`[data-testid=session-folder-pick][title="${folder}"]`);
-  if (await recent.count()) await recent.click();
-  else {
-    await page.evaluate((f) => ((window as unknown as Record<string, unknown>).__omherPickFolder = f), folder);
-    await page.getByTestId("session-choose").click();
-  }
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await openTerminalInFolder(page, agent, folder);
   await expect.poll(() => page.evaluate((b) => (window as any).__omherSessions.getState().list.find((r: { id: string }) => !b.includes(r.id))?.id ?? null, before)).not.toBeNull();
   const id = await page.evaluate((b) => (window as any).__omherSessions.getState().list.find((r: { id: string }) => !b.includes(r.id)).id as string, before);
   await expect.poll(() => pty(page, id)).not.toBeNull();

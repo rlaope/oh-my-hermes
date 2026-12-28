@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, sendWithKeyboard } from "./chat-actions";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,8 +11,7 @@ async function open(page: Page, theme = "dark") {
     localStorage.removeItem("omher.resume");
     localStorage.removeItem("omher.sessions.recent");
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 async function background(page: Page) {
@@ -81,8 +81,7 @@ for (const theme of ["dark", "light"]) {
   test(`render compact view marks and populated background (${theme})`, async ({ page }) => {
     await open(page, theme);
     await draft(page);
-    await page.getByTestId("composer").fill("Review the web-app layout");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "Review the web-app layout");
     await expect(page.getByTestId("session-status")).toHaveText("Ready");
     // A terminal draft gives both view marks without starting a second agent.
     await page.getByTestId("session-new").click();
@@ -119,8 +118,7 @@ for (const theme of ["dark", "light"]) {
 test("row, rename input, buttons and chooser keep their own context; filter-empty still offers New session", async ({ page }) => {
   await open(page);
   await draft(page);
-  await page.getByTestId("composer").fill("Review web-app");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Review web-app");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   const row = page.locator(".ss-row").first();
   await row.click({ button: "right" });

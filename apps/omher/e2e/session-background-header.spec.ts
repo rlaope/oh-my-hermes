@@ -11,6 +11,7 @@
 // "after"), each before the first assertion on the new parts, so the same spec on the unfixed tree writes the
 // before shots.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -53,16 +54,11 @@ async function session(page: Page, first: string, theme: Theme = "dark", lang: L
     },
     [lang, `claude:${CLAUDE_SESSION}`, NAME] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   // staged shots never show a bot named after the product
   await mock("bots.rename", { bot: "default", name: "Mira" });
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, first);
   await expect(page.getByTestId("session-title")).toHaveText(NAME);
 }
 
@@ -219,8 +215,7 @@ for (const theme of ["dark", "light"] as const) {
         before.push((await parts(page)).model.client);
       }
       await at(page, 1280, false);
-      await page.getByTestId("composer").fill("/lateask");
-      await page.keyboard.press("Enter");
+      await sendWithKeyboard(page, "/lateask");
       await asked(page);
       for (const [i, { width, open }] of CELLS.entries()) {
         await at(page, width, open);

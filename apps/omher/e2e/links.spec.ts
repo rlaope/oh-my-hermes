@@ -2,25 +2,12 @@
 // their channel when the bot knows it), a link with its own text keeps it after the mark, a lookalike host
 // stays a plain link, clicks go through the opener, and a chip never makes its line taller.
 import { expect, test, type Page } from "@playwright/test";
-import { openKami as open } from "./chat-actions";
+import { openKami as open, catchOpens } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import LINKS from "./fixtures/links.json" with { type: "json" };
 
 const mock = mockReply(mockPort(), "lk1", "checked-result");
-
-/** Records what the app asked the opener to open (window.open in the browser build). */
-async function catchOpens(page: Page): Promise<string[]> {
-  const opened: string[] = [];
-  await page.exposeFunction("__omherOpened", (u: string) => opened.push(u));
-  await page.addInitScript(() => {
-    window.open = ((u: string) => {
-      (window as unknown as { __omherOpened: (u: string) => void }).__omherOpened(String(u));
-      return null;
-    }) as typeof window.open;
-  });
-  return opened;
-}
 
 const slackBubble = (page: Page) => page.getByTestId("bubble-bot").filter({ hasText: "항목별 Slack 스레드 링크입니다." });
 const servicesBubble = (page: Page) => page.getByTestId("bubble-bot").filter({ hasText: "Links from today's work:" });

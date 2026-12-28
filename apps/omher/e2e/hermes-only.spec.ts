@@ -5,23 +5,12 @@
 // runs the same installer and the row then reads oh-my-hermes, (4a) a third first-run card recommends it,
 // (5) Plans says what is missing in plain words, (6) the new strings come in every language.
 import { expect, test, type Page } from "@playwright/test";
-import { mockResetHook, openBridge } from "./bridge-client";
+import { openKami, draftSession, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
+import { mockResetHook, mockReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<{ calls?: { op: string; params: Record<string, unknown> }[] }> {
-  const { ws, opened } = openBridge(MOCK);
-  await opened;
-  const reply = await new Promise<{ result: unknown }>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "h1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "h1", op, ...params }));
-  });
-  ws.close();
-  return reply.result as { calls?: { op: string; params: Record<string, unknown> }[] };
-}
+const mock = mockReply<{ calls?: { op: string; params: Record<string, unknown> }[] }>(MOCK, "h1", "result");
 
 test.beforeEach(mockResetHook(mock));
 
@@ -69,8 +58,7 @@ async function open(page: Page, o: { omh?: boolean; plan?: Plan; onboarding?: bo
     },
     [!!o.omh, o.plan ?? { exit: 0, lines: ["[ok] omh installed"] }, !!o.onboarding, o.lang ?? ""] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 const installs = (page: Page) => page.evaluate(() => ((window as unknown as { __installCalls: string[] }).__installCalls ?? []).length);
@@ -88,10 +76,8 @@ test.skip("1. Hermes without omh: the + row reads Hermes with Hermes' mark and o
   await expect(row).not.toContainText("Not installed");
   await expect(row.locator('[data-mark="hermes"]')).toHaveCount(1);
   await row.click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("What is in this folder?");
-  await page.keyboard.press("Enter");
+  await chooseSessionFolder(page);
+  await sendWithKeyboard(page, "What is in this folder?");
   await expect(page.getByTestId("session-agent")).toHaveText("Hermes");
   await expect(page.getByTestId("session-cwd")).toHaveText("~/code/web-app");
   const opened = (await mock("mock.calls")).calls!.find((c) => c.op === "folder.open")!;
@@ -115,12 +101,8 @@ test.skip("2. Hermes and omh: the row reads oh-my-hermes as before, and nothing 
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("3. a Hermes session without omh has no Terminal toggle (it would start omh); its model and panel stay", async ({ page }) => {
   await open(page);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-omh").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "omh");
+  await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("session-agent")).toHaveText("Hermes");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
@@ -133,12 +115,8 @@ test.skip("3. a Hermes session without omh has no Terminal toggle (it would star
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("3b. with omh the same session keeps its Terminal toggle", async ({ page }) => {
   await open(page, { omh: true });
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-omh").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "omh");
+  await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("session-agent")).toHaveText("oh-my-hermes");
   await expect(page.getByTestId("session-terminal-toggle")).toBeVisible();
 });

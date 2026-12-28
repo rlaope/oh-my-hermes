@@ -4,6 +4,7 @@
 // gets the Ended line with Restart, which starts the program again (Grok: a new conversation); an ended DSH chat's
 // Restart continues DeepSeek Harness's own session.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -25,20 +26,15 @@ async function open(page: Page, installed = ["claude", "codex", "omh", "omo", "g
     w.__omherPickFolder = "/home/you/code/omher";
     w.__omherMockAgents = a;
   }, installed);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
 }
 
 async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, text);
 }
 
 test.beforeEach(mockResetHook(mock));

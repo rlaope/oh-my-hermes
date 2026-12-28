@@ -5,7 +5,7 @@
 // `__omherPromptDelays` shortens the minute of re-reads. With OMHER_SHOTS set, each case also saves its shot before
 // its first assertion (OMHER_SHOT_TAG=before|after), so the same spec on the old tree writes the before shots.
 import { expect, test, type Page } from "@playwright/test";
-import { mockResetHook, openBridge } from "./bridge-client";
+import { mockResetHook, mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,19 +13,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<{ calls?: { op: string; params: Record<string, unknown> }[] }> {
-  const { ws, opened } = openBridge(MOCK);
-  await opened;
-  const reply = await new Promise<{ result: unknown }>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "p1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "p1", op, ...params }));
-  });
-  ws.close();
-  return reply.result as { calls?: { op: string; params: Record<string, unknown> }[] };
-}
+const mock = mockReply<{ calls?: { op: string; params: Record<string, unknown> }[] }>(MOCK, "p1", "result");
 
 const MODEL_SETUP = { name: "omh-model-setup", description: "[omh] Model and provider configuration changes" };
 const ASK = {

@@ -4,28 +4,15 @@
 // text line, and goes out after the turn, in order.
 // Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
-import { openBridge } from "./bridge-client";
-import { sendComposer as say } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
+import { sendComposer as say, openKamiWithHistory, openKami } from "./chat-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const { ws, opened } = openBridge(MOCK);
-  await opened;
-  // the mock also broadcasts events to this socket: wait for the reply to this request
-  const out = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return out.result;
-}
+// the mock also broadcasts events to this socket: wait for the reply to this request
+const mock = mockReply(mockPort(), "x1", "result");
 const calls = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op);
 const sent = async () => (await calls("chat.send")).map((c) => c.params.text as string);
 
@@ -36,9 +23,7 @@ test.beforeEach(async () => {
 
 /** kami's chat with a turn running (the mock runs no script: the test ends it). */
 async function running(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await say(page, "Refactor the gateway retry code");
   await expect(page.getByTestId("stop")).toBeVisible();
 }
@@ -104,8 +89,7 @@ test("steer refused: it waits with queue actions and no text line under it, then
 
 test("Ctrl+Enter while running queues without steering; FIFO, edit, delete, send-now, and idle Ctrl+Enter work", async ({ page }) => {
   // Idle: Ctrl+Enter sends normally.
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("composer").fill("Refactor the gateway retry code");
   await page.getByTestId("composer").press("Control+Enter");
   await expect(page.getByTestId("stop")).toBeVisible();
@@ -330,9 +314,7 @@ test.describe("steer ack shots", () => {
         localStorage.setItem("omher.theme", t);
         localStorage.setItem("omher.lang", "ko");
       }, [theme]);
-      await page.goto("/");
-      await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-      await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+      await openKamiWithHistory(page);
       await say(page, "게이트웨이 재시도 코드 리팩터링해줘");
       await expect(page.getByTestId("stop")).toBeVisible();
       await say(page, "기존 타임아웃 값은 그대로 둬");

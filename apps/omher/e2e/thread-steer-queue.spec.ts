@@ -2,7 +2,7 @@
 // with no buttons, never "Not sent · a turn is running"), goes out after that turn with `chat.send {session, queued}`,
 // and one typed mid-turn is steered into that thread's running turn (`chat.steer {session}`). Main-chat cases: steer-queue.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { sendComposer as say } from "./chat-actions";
+import { sendComposer as say, openKami } from "./chat-actions";
 import { mockReply, mockPort } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
@@ -14,8 +14,7 @@ const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls"))
 async function runningThread(page: Page): Promise<string> {
   await mock("mock.reset");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.manual", { bot: "kami" });
   const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Steer neighbour", cwd: "/work/steer", ago: 1 }] });
   const id = threads[0] as string;
@@ -92,8 +91,7 @@ test("typed during a thread's turn it is steered into that turn at once (chat.st
 test("removing a thread that holds messages never sends them; the main chat and another thread still drain", async ({ page }) => {
   await mock("mock.reset");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.manual", { bot: "kami" });
   const { threads } = await mock("mock.threads", {
     bot: "kami",

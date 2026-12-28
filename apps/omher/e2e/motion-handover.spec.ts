@@ -2,13 +2,12 @@
 // (every bot row jumped up a row at once), and the Plans panel closing (the graph vanished, then an empty panel shrank).
 // Each test samples every animation frame and pins that the change is spread over several frames.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { blobPlan, BLOB_BOT, BLOB_RUN } from "./blob-plan";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "m1", "checked-result");
+const mock = mockReply(mockPort(), "m1", "checked-result");
 const mod = async (page: Page) => ((await page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control");
 
 test.beforeEach(async ({ page }) => {
@@ -41,8 +40,7 @@ const sampleRows = (page: Page, ms: number) =>
   );
 
 async function askAndFocus(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
   await mock("mock.ask", { bot: "friren", kind: "approval" });
   await expect(page.getByTestId("needs-strip")).toBeVisible();
@@ -80,8 +78,7 @@ test("with reduced motion the line goes at once and leaves nothing behind", asyn
 
 test("closing the Plans panel: the graph stays in the panel while it narrows, and fades with it", async ({ page }) => {
   await mock("mock.runSet", { bot: BLOB_BOT, run: blobPlan([]) });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
   await page.keyboard.press(`${await mod(page)}+Period`);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);

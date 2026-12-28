@@ -6,12 +6,12 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.CW_SHOTS || "";
 
-const mock = mockReply(MOCK, "u1", "checked-result");
+const mock = mockReply(mockPort(), "u1", "checked-result");
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (prefix: string): Promise<Call[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op.startsWith(prefix));
@@ -31,8 +31,7 @@ async function openAutomations(page: Page, opts: { lang?: string; theme?: string
     },
     { lang: opts.lang ?? "", theme: opts.theme ?? "" },
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("nav-automations").click();
   await expect(page.getByTestId("auto-list")).toBeVisible();
   await expect(page.getByTestId(`auto-row-${UNREAD}`)).toBeVisible();
@@ -135,8 +134,7 @@ test("+ New watch sends one sentence to that bot's chat, opens it, and makes no 
 
 test("Not useful on a watch result sends one message naming the watch and quoting the item", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.roster", JSON.stringify(["kami", "friren"])));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.watchRun", { bot: "kami", name: "og-outage", kind: "hit", text: "og down: `__init__` failed in #og\nsee the thread" });
   await expect(page.getByTestId("watch-line")).toHaveCount(1);
   await page.getByTestId("watch-not-useful").click();

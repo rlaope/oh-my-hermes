@@ -1,12 +1,13 @@
 // A New session chat (draft): which agent and folder it opens on, that nothing starts until the first message,
 // that the first message becomes the agent's first prompt in the folder chosen, and that closing a draft starts
 // nothing.
+import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { AGENTS, draftAgent, draftFolder, folderChoices, INSTALL, installLine, lastAgent, menuOrder, menuParts, missingNote, registerAcp, rowModel, type AcpRow, type AgentInfo, type Recent, type SessionRec } from "./agents";
 import shellList from "./mockAcpAgents.json";
 import { MockHost, type MockCall } from "./host";
 import { createSessions } from "./sessions";
-import { createStore, type BridgeLike } from "../state/store";
+import { createStore } from "../state/store";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 
 /** The shell's look-up: the built-ins, then the generic ACP agents with their rows (the copy a Rust test pins). */
@@ -107,15 +108,6 @@ describe("draft defaults", () => {
 });
 
 // ---- the sessions store with the mock host ------------------------------------------------------
-
-function bridgeStub(): BridgeLike {
-  return {
-    connect: async () => undefined,
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
 
 function setup(installed = ["claude", "codex", "omh", "grok"], recent: Recent[] = []) {
   const g: Record<string, unknown> = { __omherMockAgents: installed };

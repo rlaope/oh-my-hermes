@@ -3,6 +3,7 @@
 // live tail, messages that arrived meanwhile included; sending from a restored reading position follows the message
 // down again.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, sendComposer } from "./chat-actions";
 import { mock, usePlatform, mockResetHook } from "./term-find-helpers";
 
 const ASK = "Walk me through the whole retry design, every piece of it";
@@ -17,12 +18,9 @@ const gap = (page: Page) => tl(page).evaluate((el) => Math.round(el.scrollHeight
 async function longAnswer(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await usePlatform(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await mock("mock.answer", { bot: "kami", text: LONG });
-  await page.getByTestId("composer").fill(ASK);
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, ASK);
   await expect(tl(page).getByText("Paragraph 40:")).toBeVisible();
   await expect(page.getByTestId("stop")).toHaveCount(0);
   await expect.poll(() => gap(page)).toBeLessThan(40);
@@ -87,8 +85,7 @@ test("sending from a restored reading position jumps back to the bottom", async 
   await expect.poll(async () => Math.abs((await top(page)) - before)).toBeLessThan(4);
   await expect(page.getByTestId("jump-bottom")).toBeVisible();
   // send from that restored position: the view follows the message down and the pill goes away
-  await page.getByTestId("composer").fill("A follow-up from the reading position");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "A follow-up from the reading position");
   await expect(tl(page).getByText("A follow-up from the reading position")).toBeVisible();
   await expect.poll(() => gap(page)).toBeLessThan(40);
   await expect(page.getByTestId("jump-bottom")).toHaveCount(0);

@@ -2,7 +2,7 @@
 // answer does (testId copy-prompt), it puts exactly the typed text on the clipboard, an answer's copy-answer
 // still works beside it, and a thread's prompt (the same Bubble) has it too. A held prompt (not sent yet) has none.
 import { expect, test, type Page } from "@playwright/test";
-import { openKami } from "./chat-actions";
+import { openKami, sendWithKeyboard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
@@ -22,8 +22,7 @@ const PROMPT = "복사해 둘 프롬프트: v1.2 릴리스 노트 정리";
 test("a sent prompt has a copy control that puts exactly that text on the clipboard", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
-  await page.getByTestId("composer").fill(PROMPT);
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, PROMPT);
 
   const user = page.getByTestId("bubble-user").last();
   await expect(user.locator(".b")).toHaveText(PROMPT);
@@ -49,8 +48,7 @@ test("an answer's copy-answer still works beside the prompt's control", async ({
   const ANSWER = "릴리스 노트는 이미 정리해 두었어요.";
   await mock("mock.answer", { bot: "kami", text: ANSWER });
   await open(page);
-  await page.getByTestId("composer").fill("릴리스 노트 정리됐어?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "릴리스 노트 정리됐어?");
 
   const answer = page.getByTestId("bubble-bot").last();
   await expect(answer.locator(".b")).toContainText(ANSWER);

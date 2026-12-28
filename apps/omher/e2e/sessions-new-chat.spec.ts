@@ -4,17 +4,17 @@
 // the first message, which goes to the agent as its first prompt, in the folder shown. A draft closes without
 // starting anything.
 import { expect, test, type Page } from "@playwright/test";
-import { mockAck, mockResetHook } from "./bridge-client";
+import { openKami, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 /** Where the PR shots go (unset: none are taken). */
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockAck(MOCK, "x1", "with-params");
+const mock = mockAck(mockPort(), "x1", "with-params");
 
 /** Seven folders, newest first, as the app saves them (the chip offers five). */
 const RECENT = [
@@ -39,8 +39,7 @@ async function open(page: Page, { theme = "dark", recent = RECENT as unknown[], 
     },
     [theme, JSON.stringify(recent), installed] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -130,8 +129,7 @@ for (const theme of ["dark", "light"] as const) {
     expect(await started(page)).toEqual([]);
 
     // the first message starts Claude Code in ~/work/api-server and is its first prompt
-    await page.getByTestId("composer").fill("run the tests");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "run the tests");
     await expect(chat).not.toHaveAttribute("data-draft", "true");
     await expect(page.getByTestId("bubble-user")).toHaveText("run the tests");
     // the sent text leaves the composer (it is not kept as unsent text)
@@ -306,8 +304,7 @@ test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat wit
   await page.getByTestId("session-agent-omo").click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("OmO");
   await expect(page.getByTestId("draft-note")).toHaveText("OmO starts in you with your first message");
-  await page.getByTestId("composer").fill("hi");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hi");
   await expect(page.getByTestId("bubble-bot")).toHaveText("(mock OmO) You said: hi");
   expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "omo", cwd: "/home/you" });
 
@@ -315,12 +312,10 @@ test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat wit
   await page.getByTestId("session-agent-dsh").click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("DSH");
   await expect(page.getByTestId("draft-note")).toHaveText("DSH starts in you with your first message");
-  await page.getByTestId("composer").fill("Remember PLUM-42.");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Remember PLUM-42.");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: Remember PLUM-42.");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("What was the codeword?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "What was the codeword?");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: What was the codeword?");
   // a chat, never a terminal: no Terminal toggle, no PTY start, and one chat that the second message continued
   await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);

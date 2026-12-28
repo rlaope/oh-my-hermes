@@ -11,20 +11,31 @@ export function openBridge(port: number) {
   return { ws, opened };
 }
 
+type ReplyMode = "checked-result" | "result" | "envelope" | "first-result" | "checked-ack";
+type Request<Result> = (op: string, params?: Record<string, unknown>) => Promise<Result>;
+
 /** Wait for the matching reply, preserving the spec's choice of validation and return value. */
-export function mockReply(port: number, requestId: string, mode: "checked-result" | "result" | "envelope") {
+export function mockReply(port: number, requestId: string, mode: "checked-ack"): Request<void>;
+export function mockReply<Result = any>(
+  port: number,
+  requestId: string,
+  mode: Exclude<ReplyMode, "checked-ack">,
+): Request<Result>;
+export function mockReply(port: number, requestId: string, mode: ReplyMode) {
   return async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
     const { ws, opened } = openBridge(port);
     await opened;
     const reply = await new Promise<any>((res) => {
       ws.onmessage = (m) => {
         const msg = JSON.parse(String(m.data));
-        if (msg.id === requestId) res(msg);
+        // The first-result specs deliberately take the first frame, even if it is a broadcast.
+        if (mode === "first-result" || msg.id === requestId) res(msg);
       };
       ws.send(JSON.stringify({ id: requestId, op, ...params }));
     });
     ws.close();
-    if (mode === "checked-result") expect(reply.ok, JSON.stringify(reply)).toBe(true);
+    if (mode === "checked-result" || mode === "checked-ack") expect(reply.ok, JSON.stringify(reply)).toBe(true);
+    if (mode === "checked-ack") return;
     return mode === "envelope" ? reply : reply.result;
   };
 }

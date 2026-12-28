@@ -1,6 +1,7 @@
 // The terminal engine on the mock host: the GPU renderer (lazy chunk, off/on/auto), a lost context, terminals that
 // leave the page, Unicode 11 widths and `feed`'s `done` callbacks. Chromium; the WebKit numbers are in bench/render.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -30,15 +31,13 @@ async function open(page: Page, gpu: Gpu) {
     const body = (await r.text()).replace("const fit = new FitAddon();", "const fit = new FitAddon(); (globalThis.__termTerms ??= []).push(term);");
     await route.fulfill({ response: r, body });
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A new Claude Code session opened as a terminal; returns its session id. */
 async function newTerminal(page: Page): Promise<string> {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   const term = page.getByTestId("terminal");
   await expect(term).toBeVisible();

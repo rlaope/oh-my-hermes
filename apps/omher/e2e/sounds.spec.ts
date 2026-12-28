@@ -2,14 +2,13 @@
 // on the machine's speakers; the tests count the contexts made and the oscillators started.
 import { expect, test, type Page } from "@playwright/test";
 import { openKamiWithHistory as open, sendComposer as send } from "./chat-actions";
-import { mockReply, mockResetHook } from "./bridge-client";
+import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (SOUNDS_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.SOUNDS_SHOTS || "test-results";
 
-const mock = mockReply(MOCK, "s1", "checked-result");
+const mock = mockReply(mockPort(), "s1", "checked-result");
 
 /** A counting AudioContext (and webkitAudioContext); `sounds` presets the switch. The window is out of sight. */
 async function fakeAudio(page: Page, sounds?: "on" | "off") {

@@ -2,7 +2,7 @@
 // session) and never the bot's main chat; a slow press on a thread row or its × does not lift the bot row it sits
 // in, and ⌥↓ on a focused thread row does not reorder the bots. Unread and notifications: store.threadScope.test.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { sendComposer as say } from "./chat-actions";
+import { sendComposer as say, openKami } from "./chat-actions";
 import { mockReply, mockPort } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "g2", "checked-result");
@@ -16,8 +16,7 @@ const listed = (page: Page) =>
 async function withThread(page: Page): Promise<string> {
   await mock("mock.reset");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.manual", { bot: "kami" });
   const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Scoped work", cwd: "/work/scope", ago: 1 }] });
   await page.reload();

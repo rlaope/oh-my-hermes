@@ -1,6 +1,7 @@
 // steer queue sessions: in a SESSIONS chat, a message sent while the agent answers waits as a plain "Waiting" bubble
 // with no buttons, and goes out after the turn. Runs on the mock host (src/sessions/host.ts MockChat).
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockResetHook, openBridge } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
@@ -39,12 +40,8 @@ async function running(page: Page, agent: "claude" | "codex" | "omo" | "dsh") {
   // shots are 900x600, laid out at that size from the start
   if (process.env.OMHER_SHOTS) await page.setViewportSize({ width: 900, height: 600 });
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 

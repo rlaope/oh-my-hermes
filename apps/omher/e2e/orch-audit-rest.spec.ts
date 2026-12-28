@@ -5,6 +5,7 @@
 // (`orch-audit-<what>-<OMHER_SHOT_TAG>-<theme>.png`), taken before its first assertion so the old tree writes the
 // before shots too. omher only shows what the agent does: nothing here picks a mode or steers a subagent.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -28,13 +29,9 @@ async function session(page: Page, agent: string, theme: string, first?: string,
     [theme, globals] as const,
   );
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   if (first !== undefined) {
-    await page.getByTestId("composer").fill(first);
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, first);
   }
 }
 
@@ -105,8 +102,7 @@ for (const theme of themes) {
   // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
   test.skip(`O13 Codex running its own config with no approvals says so where the mode is (${theme})`, async ({ page }) => {
     await session(page, "codex", theme, undefined, { __omherMockCodexUnguarded: true });
-    await page.getByTestId("composer").fill("/status");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "/status");
     await expect(page.getByTestId("session-status")).toHaveText("Ready");
     const mode = page.getByTestId("session-mode");
     await shot(page, "noapproval", theme);
@@ -138,8 +134,7 @@ for (const theme of themes) {
   // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
   test.skip(`O13 a new Codex session says it from its first session.info, before any turn, whole at 900-1280px (${theme})`, async ({ page }) => {
     await session(page, "codex", theme, undefined, { __omherMockCodexUnguarded: true });
-    await page.getByTestId("composer").fill("Look at the README");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "Look at the README");
     // its first session.info comes before the turn's first event
     const mode = page.getByTestId("session-mode");
     await expect(mode).toHaveText("No approvals · full disk access");

@@ -1,5 +1,6 @@
 // On `chat.resync` (emitted after the bridge recovers from `session.replay_gap`), loaded main chats, threads,
 // and oh-my-her chats re-read their transcripts without duplicating messages or affecting other chats.
+import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, folderKey, selectTimeline, type BridgeLike } from "./store";
 import { threadKey } from "../threads/types";
@@ -22,12 +23,7 @@ function fixture() {
   ];
 
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (event = h)),
     request: (async (op: string, params: Record<string, unknown>) => {
       calls.push(`${op}:${String(params?.bot ?? "")}:${String(params?.thread ?? "")}`);
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
@@ -55,11 +51,7 @@ function fixture() {
       if (op === "her.open") {
         return { session: "her-1", session_id: "her-1", messages: herMessages, running: false, model: "m", provider: "p", reasoning: "high" };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
 
@@ -141,12 +133,7 @@ it("schedules a follow-up reload when a second chat.resync arrives while a reloa
     firstStarted = r;
   });
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (event = h)),
     request: (async (op: string, params: Record<string, unknown>) => {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list") {
@@ -177,11 +164,7 @@ it("schedules a follow-up reload when a second chat.resync arrives while a reloa
         };
       }
       if (op === "thread.list") return { threads: [] };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
 

@@ -1,11 +1,12 @@
 // Files in a SESSIONS chat: the pure helpers (which pictures go to the agent as its image input, the message that
 // names the other files, the shell quoting of a dropped path, the restart book), and the sessions store sending
 // files with the mock host, in a running chat and in a draft, failing without sending, and closing removing them.
+import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { bytesOf, inlinePicture, INLINE_MAX, parseSentFiles, pathsTyped, putSentFiles, shellQuote, wireText } from "./attach";
 import { MockHost, type MockCall } from "./host";
 import { createSessions } from "./sessions";
-import { createStore, type BridgeLike, type OutFile } from "../state/store";
+import { createStore, type OutFile } from "../state/store";
 
 describe("attach helpers", () => {
   it("pictures the agents read themselves, up to 5 MB; everything else is named by path", () => {
@@ -56,15 +57,6 @@ describe("attach helpers", () => {
 });
 
 // ---- the sessions store with the mock host ------------------------------------------------------
-
-function bridgeStub(): BridgeLike {
-  return {
-    connect: async () => undefined,
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
 
 function setup() {
   const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omo", "omh"] };

@@ -10,6 +10,7 @@
 // page's storage) and written back, dimmed, under a "--- restored <time> ---" line before the new output; closing
 // removes it; Settings > Terminal turns it off. The bottom panel's tabs come back with their folders and scrollback.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockAck(mockPort(), "x1", "op-only");
@@ -32,16 +33,14 @@ async function open(page: Page) {
     w.__omherMockAgents = ["claude", "codex", "grok", "omh", "pi", "agy", "omp", "copilot", "gemini"];
     if (sessionStorage.getItem("__oldGemini")) w.__omherMockNoSessionId = ["gemini"];
   }, FOLDER);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 /** Start `agent` from the TERMINALS + menu in FOLDER; its session id. */
 async function newTerm(page: Page, agent: string): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId(`session-agent-${agent}`).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");

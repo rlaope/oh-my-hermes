@@ -62,6 +62,14 @@ async function onMini(page: Page): Promise<string> {
   return (await list(page)).find((r) => r.on === "mini")!.id;
 }
 
+async function connectedMini(page: Page) {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  return { id, row };
+}
+
 async function typeLine(page: Page, text: string) {
   await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
   await page.keyboard.type(text);
@@ -105,10 +113,7 @@ test("tmux missing there ends the row saying so, and nothing is tried again", as
 });
 
 test("End session asks first and ends it there; Close only detaches; the menu has none of a local folder's items", async ({ page }) => {
-  await open(page);
-  const id = await onMini(page);
-  const row = page.getByTestId(`session-${id}`);
-  await expect(row).toHaveAttribute("data-remote", "connected");
+  const { id, row } = await connectedMini(page);
   await row.click({ button: "right" });
   const menu = page.getByTestId("session-row-menu");
   await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Copy link", "End session…", "Close session"]);
@@ -182,10 +187,7 @@ test("the switch is a row of Settings › Terminal, on by default, and search fi
 });
 
 test("End session that finds no such session there closes the row and says nothing was ended", async ({ page }) => {
-  await open(page);
-  const id = await onMini(page);
-  const row = page.getByTestId(`session-${id}`);
-  await expect(row).toHaveAttribute("data-remote", "connected");
+  const { id, row } = await connectedMini(page);
   await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermEndNone = ["mini"]));
   await row.click({ button: "right" });
   await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
@@ -263,10 +265,7 @@ test("a row whose computer is gone after a restart comes back paused saying so, 
 });
 
 test("the reconnect countdown steps, and End session during a wait leaves no try behind", async ({ page }) => {
-  await open(page);
-  const id = await onMini(page);
-  const row = page.getByTestId(`session-${id}`);
-  await expect(row).toHaveAttribute("data-remote", "connected");
+  const { id, row } = await connectedMini(page);
   // from now on the mock ssh cannot connect: waits of 1, 2, then 4 seconds
   await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermExit = { mini: 255 }));
   await typeLine(page, "after 10 exit 255");
@@ -282,10 +281,7 @@ test("the reconnect countdown steps, and End session during a wait leaves no try
 });
 
 test("End session while a try waits leaves no try behind, even when the wait runs out before End answers", async ({ page }) => {
-  await open(page);
-  const id = await onMini(page);
-  const row = page.getByTestId(`session-${id}`);
-  await expect(row).toHaveAttribute("data-remote", "connected");
+  const { id, row } = await connectedMini(page);
   await page.evaluate(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__omherMockRtermExit = { mini: 255 };
@@ -304,10 +300,7 @@ test("End session while a try waits leaves no try behind, even when the wait run
 });
 
 test("the End card keeps the keyboard: Esc after an error closes it and the row gets the focus back", async ({ page }) => {
-  await open(page);
-  const id = await onMini(page);
-  const row = page.getByTestId(`session-${id}`);
-  await expect(row).toHaveAttribute("data-remote", "connected");
+  const { id, row } = await connectedMini(page);
   await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermEndFail = { mini: "demo@mini: Permission denied (publickey)." }));
   await row.click({ button: "right" });
   await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
@@ -323,10 +316,7 @@ test("the End card keeps the keyboard: Esc after an error closes it and the row 
 });
 
 test("the countdown of an 8-second wait is smaller 3 seconds later (review probe E3)", async ({ page }) => {
-  await open(page);
-  const id = await onMini(page);
-  const row = page.getByTestId(`session-${id}`);
-  await expect(row).toHaveAttribute("data-remote", "connected");
+  const { id, row } = await connectedMini(page);
   await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermExit = { mini: 255 }));
   await typeLine(page, "after 10 exit 255");
   await expect(row.getByTestId("term-line")).toContainText("try 4", { timeout: 15_000 });
@@ -337,10 +327,7 @@ test("the countdown of an 8-second wait is smaller 3 seconds later (review probe
 });
 
 test("a click outside the End card closes it without pulling the keyboard back to the row", async ({ page }) => {
-  await open(page);
-  const id = await onMini(page);
-  const row = page.getByTestId(`session-${id}`);
-  await expect(row).toHaveAttribute("data-remote", "connected");
+  const { id, row } = await connectedMini(page);
   await row.click({ button: "right" });
   await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
   await expect(page.getByTestId("rterm-end-cancel")).toBeFocused();

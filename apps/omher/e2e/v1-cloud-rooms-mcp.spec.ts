@@ -3,6 +3,7 @@
 // 1B: Multi-Bot Rooms live member editing preserving prior message history & disabled state while busy
 // 1C: Unified live MCP management in AppsPage (live status badges, configured server card, tool probe, Reload MCP)
 import { expect, test } from "@playwright/test";
+import { openBotList } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
@@ -45,8 +46,7 @@ test("1A: Hermes Cloud machines auto-discover in Settings, sidebar, and Cmd+N la
     ],
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 
   // Sidebar shows the Cloud machine device group when Cloud machines exist
   const cloudGroup = page.getByTestId("term-cloud-group").first();
@@ -92,8 +92,7 @@ test("1B: Multi-Bot Rooms live member editing preserves history and appends syst
     ],
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 
   // Open Rooms page via sidebar room entry
   await expect(page.getByTestId("side-room-room-design")).toBeVisible();
@@ -462,8 +461,7 @@ test("1C: Unified live MCP management shows live badges, probes tools with safet
     },
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("nav-apps").click();
   await expect(page.getByTestId("apps")).toBeVisible();
 

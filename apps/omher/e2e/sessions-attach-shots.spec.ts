@@ -1,6 +1,7 @@
 // Shots for the SESSIONS attach work: paste a picture, drop a file, and the sent bubble, in a Claude Code chat.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,12 +25,8 @@ async function running(page: Page, theme: string) {
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
   }, theme);
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 

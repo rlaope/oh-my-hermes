@@ -2,6 +2,7 @@
 // a terminal command's `# comment` is its title with the command one click away, a failed step says why in one line
 // and whether the turn went on, and a parallel batch's steps keep their own times. `/steps` is a long working turn.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -11,10 +12,8 @@ test.use({ colorScheme: "dark" });
 const mock = mockReply(MOCK, "x1", "checked-result");
 
 async function send(page: Page, text: string) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
+  await openKami(page);
+  await sendComposer(page, text);
 }
 
 test.beforeEach(mockResetHook(mock));
@@ -130,8 +129,7 @@ test("Korean: the summary counts failures and times read in seconds", async ({ p
 });
 
 test("a labelled step keeps keyboard focus when it becomes a group, with only bounded, masked previews", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events: events.map((e) => ({ ...e, bot: "kami" })) });
   await emit(
     { event: "turn.start" },
@@ -165,8 +163,7 @@ test("a labelled step keeps keyboard focus when it becomes a group, with only bo
 });
 
 test("the live trail is bounded, stable on expansion and still under reduced motion", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const events: Record<string, unknown>[] = [{ event: "turn.start" }];
   for (const [i, name] of ["web_search", "read_file", "read_file", "patch"].entries()) {
     events.push({ event: "tool.start", tool_id: String(i), name, detail: "private-argument" },

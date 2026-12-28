@@ -5,6 +5,7 @@
 // has nothing left. A row with no record says nothing; records of rows that are gone are dropped. Settings › Terminal
 // "Programs may ask to restart" (on by default) turned off: no row is told it may ask and no record is read.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -28,15 +29,13 @@ async function open(page: Page) {
     }
     (window as unknown as Record<string, unknown>).__omherPickFolder = folder;
   }, FOLDER);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 async function newShell(page: Page): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-shell").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");

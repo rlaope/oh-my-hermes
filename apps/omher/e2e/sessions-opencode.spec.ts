@@ -2,6 +2,7 @@
 // OpenCode run): the + menu row with its mark, the Not installed line, a chat turn with the model, and the
 // approval card that offers only Deny and Allow once (OpenCode's "always" is a saved project rule, never shown).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
@@ -20,8 +21,7 @@ async function open(page: Page, installed: string[]) {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = list;
   }, installed);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 test("OpenCode not installed: the + menu row is dimmed and its tooltip names OpenCode's own install line", async ({ page }) => {
@@ -39,20 +39,15 @@ test("OpenCode not installed: the + menu row is dimmed and its tooltip names Ope
 
 test("an OpenCode chat: a turn with its model, then an approval card with Deny and Allow once only", async ({ page }) => {
   await open(page, ["claude", "opencode"]);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-opencode").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("Add a dark mode toggle");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "opencode");
+  await sendWithKeyboard(page, "Add a dark mode toggle");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("(mock OpenCode) You said: Add a dark mode toggle");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("model-pill")).toContainText("OpenCode/Big Pickle");
   const start = (await calls(page)).find((c) => c.op === "chat.start")!;
   expect(start.agent).toBe("opencode");
 
-  await page.getByTestId("composer").fill("/approve clean the build folder");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve clean the build folder");
   const card = page.getByTestId("card-approval");
   await expect(card).toBeVisible();
   expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once"]);

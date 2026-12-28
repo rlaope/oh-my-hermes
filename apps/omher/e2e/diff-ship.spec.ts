@@ -2,6 +2,7 @@
 // bridge. Each step's result line is what the bridge said; a failure shows git's own words; a protected branch offers
 // no Push.
 import { expect, test, type Page } from "@playwright/test";
+import { openSshCard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
@@ -85,9 +86,7 @@ test("an SSH peer bot gets no ship row in the Diff tab", async ({ page }) => {
   await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await expect(card).toBeVisible();
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");

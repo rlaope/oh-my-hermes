@@ -1,17 +1,17 @@
 // Shots of the three session defects (exit reason, plan card, a subagent's edit), dark and light, on the mock host.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after; without OMHER_SHOTS every test is skipped.
 import { test, type Page } from "@playwright/test";
-import { mockAck } from "./bridge-client";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-const mock = mockAck(MOCK, "x1", "with-params");
+const mock = mockAck(mockPort(), "x1", "with-params");
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -26,12 +26,8 @@ async function session(page: Page, theme: string, agent: "claude" | "codex", fir
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/calc";
   }, theme);
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, first);
 }
 
 const shot = (page: Page, what: string, theme: string) =>

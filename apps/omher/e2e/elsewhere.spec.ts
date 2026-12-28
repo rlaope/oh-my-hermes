@@ -1,6 +1,6 @@
 // Elsewhere: header places chip, away lines that link to their thread, Details panel (where + routines).
 import { expect, test, type Page } from "@playwright/test";
-import { openKamiWithHistory as open } from "./chat-actions";
+import { openKamiWithHistory as open, sendComposer, catchOpens } from "./chat-actions";
 import { mockReply, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
@@ -59,14 +59,7 @@ test("header chip counts the other places and toggles the panel", async ({ page 
 });
 
 test("other places stay out of the chat: the timeline has no away line, the panel links each thread", async ({ page }) => {
-  const opened: string[] = [];
-  await page.exposeFunction("__omherOpened", (u: string) => opened.push(u));
-  await page.addInitScript(() => {
-    window.open = ((u: string) => {
-      (window as unknown as { __omherOpened: (u: string) => void }).__omherOpened(String(u));
-      return null;
-    }) as typeof window.open;
-  });
+  const opened = await catchOpens(page);
   await open(page);
   // demo: answers from other channels in this chat, with nothing saying where they came from, were hard to follow
   await expect(page.getByTestId("places")).toHaveText("3 other places");
@@ -139,8 +132,7 @@ test("elsewhere.update re-fetches the list; no request names another session", a
   await expect(page.getByTestId("where-row")).toHaveCount(4);
 
   // send a message to the main chat
-  await page.getByTestId("composer").fill("status?");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "status?");
   await expect(page.getByTestId("bubble-user").filter({ hasText: "status?" })).toBeVisible();
 
   const all = await calls();

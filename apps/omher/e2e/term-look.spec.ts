@@ -2,6 +2,7 @@
 // terminal and outlives a restart, a font size changes how many columns fit (and the program is told), the search
 // field filters the list, the preview is a real terminal, and the page fits a 900x700 window.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { feed } from "./term-find-helpers";
 
@@ -50,15 +51,13 @@ async function open(page: Page) {
     // the Option row is macOS's: the same page on every machine that runs this spec
     Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A Claude Code session opened as a terminal, its program's first output on screen. */
 async function terminalClaude(page: Page) {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");

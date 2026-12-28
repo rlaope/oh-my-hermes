@@ -1,5 +1,6 @@
 // Shell: sidebar, timeline bubbles, composer send/stop, theme, header right side, screenshots.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, sendComposer } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,8 +23,7 @@ async function setTheme(page: Page, theme: "system" | "dark" | "light") {
 }
 
 async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   // init selects the first bot and opens its chat
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
@@ -96,8 +96,7 @@ test("Enter sends: user bubble, Stop during the turn, reply bubble arrives", asy
 
 test("Stop interrupts the running turn", async ({ page }) => {
   await open(page);
-  await page.getByTestId("composer").fill("long job");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "long job");
   await page.getByTestId("stop").click();
   await expect(page.getByTestId("stop")).toHaveCount(0);
   const ops = (await mock("mock.calls")).calls.map((c: any) => c.op);
@@ -141,8 +140,7 @@ test("theme follows the store; dark and light screenshots", async ({ page }) => 
   await open(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   // a finished turn in the timeline makes the shot closer to the sketch
-  await page.getByTestId("composer").fill("Check the 502s please");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Check the 502s please");
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "expired keep-alive" })).toBeVisible({ timeout: 10_000 });
   await page.getByTestId("composer").blur();
   await page.screenshot({ path: join(SHOTS, "shell-dark.png") });

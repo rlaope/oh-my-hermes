@@ -4,27 +4,15 @@
 // nothing; a refused draft's chip is disabled with the reason; a SESSIONS agent's reply with a draft shows no chip;
 // "Ask the bot" fills the composer and sends nothing. Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default).
 import { expect, test, type Page } from "@playwright/test";
-import { mockResetHook, openBridge } from "./bridge-client";
+import { openKamiWithHistory, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockResetHook, mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, args: Record<string, unknown> = {}): Promise<any> {
-  const { ws, opened } = openBridge(MOCK);
-  await opened;
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "bc1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "bc1", op, ...args }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "bc1", "result");
 
 test.beforeEach(mockResetHook(mock));
 
@@ -43,9 +31,7 @@ async function open(page: Page, theme = "dark") {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omh", "opencode", "gemini"];
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
 }
 
 /** Kami answers with `text` in its main chat. */
@@ -143,12 +129,8 @@ test("Cancel writes nothing; two blocks make two chips; a refused draft's chip i
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("a SESSIONS agent's reply with a draft shows no chip", async ({ page }) => {
   await open(page);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/draft");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "/draft");
   const chat = page.getByTestId("session-chat");
   await expect(chat.locator("pre")).toContainText('"program": "stub-acp"', { timeout: 10_000 });
   await expect(chat.getByTestId("agent-chip")).toHaveCount(0);

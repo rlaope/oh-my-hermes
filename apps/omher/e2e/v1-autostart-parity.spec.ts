@@ -1,5 +1,6 @@
 // PR 3 E2E (rule 91): Start at login toggle in Settings › General › System + SubagentsTab delegation controls
 import { expect, test } from "@playwright/test";
+import { openBotList } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
@@ -7,8 +8,7 @@ const mock = mockReply(mockPort(), "x1", "checked-result");
 test.beforeEach(mockResetHook(mock));
 
 test("3A: Start at login toggle persists in Settings › General › System", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("nav-settings").click();
   const toggle = page.getByTestId("set-autostart");
   await expect(toggle).toBeVisible();
@@ -45,8 +45,7 @@ test("3B: SubagentsTab displays profile-wide active delegation and toggles spawn
     ],
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("panel-button").click();
   await page.getByTestId("panel-tab-details").click();
   await page.getByTestId("details-tool-subagents").click();

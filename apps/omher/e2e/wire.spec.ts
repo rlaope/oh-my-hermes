@@ -15,6 +15,7 @@
 // Shots: OMHER_SHOTS=<dir> (1440x900) -> sidebar-dark, sidebar-light, plus-menu, many-rows-scroll, terminal-open,
 // threads-chat, terminals-folders-collapsed, bot-reveal-before, bot-reveal-after, sidebar-dark-scrolled (the dock).
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalInFolder } from "./terminal-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -61,17 +62,7 @@ async function open(page: Page, o: { theme?: "dark" | "light"; roster?: string[]
 /** Start `agent` (or `shell`) from the TERMINALS + menu in `folder`; its session id. */
 async function newTerm(page: Page, agent: string, folder: string): Promise<string> {
   const before = await page.evaluate(() => (window as any).__omherSessions.getState().list.map((r: { id: string }) => r.id));
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  const recent = page.locator(`[data-testid=session-folder-pick][title="${folder}"]`);
-  if (await recent.count()) await recent.click();
-  else {
-    await page.evaluate((f) => ((window as unknown as Record<string, unknown>).__omherPickFolder = f), folder);
-    await page.getByTestId("session-choose").click();
-  }
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await openTerminalInFolder(page, agent, folder);
   const id = await expect
     .poll(() => page.evaluate((b) => (window as any).__omherSessions.getState().list.find((r: { id: string }) => !b.includes(r.id))?.id ?? null, before))
     .not.toBeNull()

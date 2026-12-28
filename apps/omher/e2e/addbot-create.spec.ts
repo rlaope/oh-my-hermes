@@ -7,15 +7,14 @@
 // "Create and make another" keeps role and style and picks the next face; a double click creates once. Screenshots
 // dark and light at 1280x800 and 1024x700.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply, mockResetHook } from "./bridge-client";
+import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (OMHER_SHOTS_DIR, else Playwright's ignored test-results).
 const SHOTS = process.env.OMHER_SHOTS_DIR || "test-results/addbot-create-shots";
 
-const mock = mockReply(MOCK, "c1", "checked-result");
+const mock = mockReply(mockPort(), "c1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);

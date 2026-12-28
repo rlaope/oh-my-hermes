@@ -1,7 +1,7 @@
 // Usability: notifications while omher is in the background, keyboard shortcuts, the risk line on an
 // approval card, and the sidebar's Automations and Plugins rows opening their pages.
 import { expect, test, type Page } from "@playwright/test";
-import { sendComposer as send } from "./chat-actions";
+import { sendComposer as send, openKamiWithHistory } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { usePlatform } from "./term-find-helpers";
 
@@ -33,9 +33,7 @@ const watched = (page: Page, v: boolean) => page.evaluate((x) => ((window as any
 
 async function open(page: Page) {
   await usePlatform(page);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
 }
 
 test.beforeEach(mockResetHook(mock));

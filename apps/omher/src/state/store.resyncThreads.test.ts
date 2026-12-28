@@ -2,6 +2,7 @@
 // bridge knows no thread until `thread.list` has listed it and answers `thread.open` of one before then with
 // not_found. The re-read of an open thread ran beside `thread.list`, lost that race, and left a false "not reachable"
 // line on the thread (and its lost turn unseen). It now waits for `thread.list`.
+import { emptyWorkspaceReply } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
@@ -39,11 +40,7 @@ function fixture() {
         if (!listed) throw { code: "not_found", message: "no such thread" };
         return { thread: "th1", session_id: "th1", title: "Build", cwd: "/w", messages: [], running: false, lost: [{ id: "a1", text: "build it" }], model: "m", provider: "p", reasoning: "" };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);

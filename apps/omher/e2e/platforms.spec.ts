@@ -4,6 +4,7 @@
 // Hermes' restart command to copy. Nothing on either changes anything. Connected, unknown and "OMH could not say"
 // show nothing on the row.
 import { expect, test, type Page } from "@playwright/test";
+import { openSshCard } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -121,9 +122,7 @@ test("a bot with no messaging platform shows none, and Korean says it in Korean"
 async function attachPeer(page: Page): Promise<string> {
   await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
   await page.reload();
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("build-box");
   await card.getByTestId("peer-label").fill("Build box");
   await card.getByTestId("peer-check").click();

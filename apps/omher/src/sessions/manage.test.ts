@@ -1,22 +1,14 @@
 // Finding, opening and switching sessions: the row menu's items, the sidebar search over sessions, ages, the
 // ⌘N / ⌘⇧] / ⌘⇧[ shortcuts and the asks count.
+import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { MockHost, type MockCall } from "./host";
 import { createSessions } from "./sessions";
 import { ageOf, rowMenuItems, sessionMatches } from "./SessionsSection";
-import { createStore, type BridgeLike } from "../state/store";
+import { createStore } from "../state/store";
 import { shortcutFor, stepSession } from "../app/shortcuts";
 import { badgeCount } from "../app/badge";
 import type { SessionRec } from "./agents";
-
-function bridgeStub(): BridgeLike {
-  return {
-    connect: async () => undefined,
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
 
 function setup() {
   const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omh"] };

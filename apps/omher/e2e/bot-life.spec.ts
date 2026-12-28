@@ -7,6 +7,7 @@
 // on the name field, cancels on Esc, hides the command behind Show command, sends one `bots.delete` and the bot leaves the
 // sidebar; it is never offered for `default`; a pending step left by an earlier New bot still retries once.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -22,8 +23,7 @@ const sends = async () => (await calls("chat.send")).map((c) => [c.params.bot, c
 const SLACK_ON = { platform: "slack", status: "connected", attention: false, since: "", logged: "", reason_kind: "", unknown_why: "", reason: "", guidance: "", restart: "", intents: [] };
 
 async function botPage(page: Page, bot: string) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId(`bot-${bot}`).click({ button: "right" });
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
   await expect(page.getByTestId("bot-sections")).toBeVisible();
@@ -400,8 +400,7 @@ test("a connect step an earlier New bot left pending stays on the bot's page, an
       localStorage.setItem("omher.pendingSteps.seeded", "1");
     }
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByRole("button", { name: "Add a bot" }).click();
   await page.getByTestId("addbot-name").fill("ops-bot");
   await page.getByTestId("addbot-create").click();

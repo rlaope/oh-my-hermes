@@ -1,4 +1,5 @@
 // End-to-end lifecycle tests for terminals whose folder lives on an external drive that is not mounted at launch (#4223).
+import { testConnection } from "../state/__fixtures__/bridge";
 import { Terminal } from "@xterm/xterm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "../state/store";
@@ -85,9 +86,7 @@ function stubTerminalDom() {
 function makeSessions() {
   const host = new MockHost({});
   const store = createStore({
-    connect: async () => {},
-    onAny: () => () => {},
-    onStatus: () => () => {},
+    ...testConnection(),
     request: (async () => ({})) as never,
   });
   const ss = createSessions(host, () => store);

@@ -9,6 +9,7 @@
 // 5. folder chats and Restart refuse a bot on another computer; Settings › Remote machines removes one after asking.
 // Shots (dark and light, animations off): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { openSshCard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -34,9 +35,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
 
 /** The whole attach flow through the sidebar `+`, ending with the remote bot in the list. */
 async function attachMini(page: Page, label = "Mac mini") {
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await expect(card).toBeVisible();
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill(label);
@@ -240,9 +239,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("connecting a computer without Hermes saves it as an SSH-only terminal peer", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("bare");
   await card.getByTestId("peer-label").fill("Lab Mac");
   await card.getByTestId("peer-check").click();
@@ -327,9 +324,7 @@ test("Settings › Remote machines shows when the link was up, the next try, and
 
 test("the card warns when the host names this computer, and not for another one", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   const warn = card.getByTestId("peer-this-computer");
   for (const host of ["localhost", "me@127.0.0.1", "mybox", "MyBox.local"]) {
     await card.getByTestId("peer-host").fill(host);
@@ -437,9 +432,7 @@ test("cancelling the card while Check runs closes the tunnel the check opened", 
     const orig = h.checkClose.bind(h);
     h.checkClose = (id: string) => (closed.push(id), orig(id));
   });
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
   await card.getByTestId("peer-check").click();
@@ -450,9 +443,7 @@ test("cancelling the card while Check runs closes the tunnel the check opened", 
 
 test("Windows OpenSSH never offers a POSIX terminal when Hermes is missing", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   const windows = card.getByRole("checkbox", { name: /Windows OpenSSH/ });
   await expect(windows).toBeVisible();
   await expect(windows).not.toBeChecked();
@@ -551,9 +542,7 @@ test("a stalled bot lookup times out and releases the Check exactly once", async
 
 test("a computer that finishes connecting does not take the chat the person went on to", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
   await card.getByTestId("peer-check").click();

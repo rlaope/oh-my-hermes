@@ -3,6 +3,7 @@
 // Working forever; a Codex chat reopened onto a thread that is gone starts a new conversation, says so, and answers.
 // Shots: OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -31,17 +32,12 @@ async function setup(page: Page, theme: string, globals: Record<string, unknown>
     },
     [theme, globals] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function start(page: Page, agent: string, first: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, first);
 }
 
 async function shot(page: Page, what: string, theme: string) {
@@ -77,8 +73,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.addInitScript(() => ((window as unknown as Record<string, unknown>).__omherMockGoneThreads = true));
     await page.reload();
     await expect(page.getByTestId("system-line").last()).toHaveText("The earlier conversation was not found, so a new one started here.");
-    await page.getByTestId("composer").fill("Reply with exactly: ok");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "Reply with exactly: ok");
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: Reply with exactly: ok");
     await expect(page.getByTestId("session-status")).toHaveText("Ready");
     // nothing about it in the model popover
@@ -93,8 +88,7 @@ test("a Claude Code model picked mid-turn shows as next turn's until that turn s
   await setup(page, "dark", {});
   await start(page, "claude", "/status");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("/slow");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/slow");
   await expect(page.getByTestId("session-status")).toHaveText("Working");
   await page.getByTestId("model-pill").click();
   await page.getByTestId("model-opt").filter({ hasText: "Sonnet 5.5" }).click();
@@ -103,8 +97,7 @@ test("a Claude Code model picked mid-turn shows as next turn's until that turn s
   await page.keyboard.press("Escape");
   await page.getByTestId("stop").click();
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("again");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "again");
   await expect(page.getByTestId("model-label")).toHaveText("Sonnet 5.5");
   await expect(page.getByTestId("model-next")).toHaveCount(0);
 });

@@ -1,13 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS_DIR = process.env.OVERVIEW_SHOTS || "";
 const TAG = process.env.OVERVIEW_TAG || "after";
 
-const mock = mockReply(MOCK, "x1", "result");
+const mock = mockReply(mockPort(), "x1", "result");
 
 async function seedScene(page: Page, theme: "dark" | "light") {
   await mock("mock.reset");

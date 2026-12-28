@@ -1,6 +1,7 @@
 // Fit checks and shots for Settings > Terminal and a themed terminal (dark and light). The fit checks always run;
 // the shots are written when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
 import { openTerminalSettings as settings } from "./terminal-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
@@ -24,14 +25,12 @@ async function open(page: Page, theme: string, lang = "en") {
     },
     [theme, lang],
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function terminalClaude(page: Page) {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }

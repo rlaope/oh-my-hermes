@@ -12,6 +12,7 @@
 // Shots (taken first): OMHER_SHOTS=<dir> -> termsessions-{sidebar-dark,sidebar-light,many-scroll,plus-menu}.png,
 // sidebar-dock-{dark,light}.png, terminals-groups-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList } from "./chat-actions";
 import { captureShots } from "./screenshots";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
@@ -38,8 +39,7 @@ async function open(page: Page, o: { theme?: "dark" | "light"; roster?: string[]
     },
     [o.theme ?? null, FOLDERS, o.roster ?? null, !!o.keep] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 /** Start `agent` (or `shell`) from the TERMINALS + menu in `folder` (one of the recent folders, else the picker's). */
@@ -277,8 +277,7 @@ test("a saved chat-mode session is not listed; a saved terminal one is", async (
       sessionStorage.setItem("__seeded", "1");
     }
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await expect(page.getByTestId("session-s2")).toBeVisible();
   await expect(page.getByTestId("session-s1")).toHaveCount(0);
 });

@@ -1,6 +1,7 @@
 // Markdown in bot bubbles: GFM tables with alignment, code blocks that wrap, task lists without a second
 // marker, headings by size, and nothing (links, code) poking out of the bubble.
 import { expect, test } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "md1", "checked-result");
@@ -39,9 +40,7 @@ const TEXT = [
 test.beforeEach(mockResetHook(mock));
 
 test("tables, code blocks, task lists and headings render inside the bubble", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "md-spec", text: TEXT }] });
   const bubble = page.getByTestId("bubble-bot").last();
   await expect(bubble.locator("table")).toBeVisible();

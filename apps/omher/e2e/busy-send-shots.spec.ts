@@ -2,15 +2,15 @@
 // `steer`: the default, steered in at once (a plain sent bubble, Read beside it, the live dots under it).
 // `refused`: Hermes refused the steer, so it waits as a muted bubble with no buttons and no text line.
 import { expect, test } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory, sendComposer } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const DIR = process.env.BUSY_SEND_SHOTS || "";
 const TAG = process.env.BUSY_SEND_TAG || "after";
 
-const mock = mockReply(MOCK, "x1", "result");
+const mock = mockReply(mockPort(), "x1", "result");
 
 test.describe("busy send shots", () => {
   test.use({ deviceScaleFactor: 2, viewport: { width: 1280, height: 820 } });
@@ -26,12 +26,9 @@ test.describe("busy send shots", () => {
           localStorage.setItem("omher.theme", t);
           localStorage.setItem("omher.lang", "ko");
         }, [theme]);
-        await page.goto("/");
-        await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-        await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+        await openKamiWithHistory(page);
         const say = async (text: string) => {
-          await page.getByTestId("composer").fill(text);
-          await page.getByTestId("composer").press("Enter");
+          await sendComposer(page, text);
         };
         await say("게이트웨이 재시도 코드 리팩터링해줘");
         await expect(page.getByTestId("stop")).toBeVisible();

@@ -7,6 +7,7 @@
 // hook `window.__omherSessionEnding`, which the page answers once it saved; a failed install where omher still runs
 // calls that end off again.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList } from "./chat-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -470,8 +471,7 @@ test("an install that failed at quit is said as a failure on the next launch, wi
 
 test("Windows: an install that fails after the shell stopped everything relaunches into what was saved and says why, once", async ({ page }) => {
   await stub(page, { version: "0.1.2", installFailsWindows: true });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByTestId("composer").first().fill("kept across the failed update");
   await toReady(page);
   await page.getByTestId("update-btn").click();
@@ -544,8 +544,7 @@ test("the confirm names only work a restart would break, measured again while it
     localStorage.setItem("omher.term", JSON.stringify({ keepOnUpdate: false }));
     (window as unknown as Record<string, unknown>).__omherMockAgents = ["claude", "codex", "omh"];
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   // two idle terminals: a Shell at its prompt and Claude Code waiting at its own
   const [shell, claude] = await page.evaluate(async () => {
     const s = (window as any).__omherSessions;

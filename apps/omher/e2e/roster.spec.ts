@@ -4,11 +4,10 @@
 // cannot be removed. An ask from a bot outside the list shows in Needs you and opens that bot. The connect block has
 // no Claude sign-in.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami, openBotList } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "r1", "checked-result");
+const mock = mockReply(mockPort(), "r1", "checked-result");
 
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op).map((c: any) => c.params);
 const listed = (page: Page) => page.locator(".bot-list button.bot").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
@@ -72,8 +71,7 @@ test("resume saved Kami: Kami alone; Remove from list puts a bot back under +; t
     localStorage.setItem("omher.resume", JSON.stringify(snap));
     localStorage.setItem("omher.hidden", JSON.stringify(["friren"]));
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   expect(await listed(page)).toEqual(["bot-kami"]);
   expect(await roster(page)).toEqual(["kami"]);
 
@@ -111,8 +109,7 @@ test("resume saved Kami: Kami alone; Remove from list puts a bot back under +; t
 
 test("+ with every bot already listed says so in one line, with where to make another", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.roster", JSON.stringify(["kami", "friren", "default", "omh-tui"])));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   await page.getByRole("button", { name: "Add a bot" }).click();
   await page.getByTestId("addbot-tab-here").click();
   const empty = page.getByTestId("addbot-empty");

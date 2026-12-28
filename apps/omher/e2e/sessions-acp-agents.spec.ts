@@ -6,6 +6,7 @@
 // gives its whole install line as copyable text. An installed agent that is not signed in ends in one plain line
 // with its own sign-in command and Open in Terminal, never a raw error or a field that takes a key.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { INSTALL } from "../src/sessions/agents";
@@ -39,8 +40,7 @@ async function open(page: Page, installed: string[], theme = "dark", signedIn: s
     },
     [installed, theme, signedIn] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function plus(page: Page) {
@@ -280,10 +280,8 @@ for (const [id, label, cmd] of [
     await open(page, ["claude", id]);
     await plus(page);
     await page.getByTestId(`session-agent-${id}`).click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
-    await page.getByTestId("composer").fill("Add a dark mode toggle");
-    await page.keyboard.press("Enter");
+    await chooseSessionFolder(page);
+    await sendWithKeyboard(page, "Add a dark mode toggle");
     const ended = page.getByTestId("session-ended");
     await expect(ended).toBeVisible({ timeout: 10_000 });
     const line = `${label} is not signed in. Run ${cmd} in a terminal and sign in.`;
@@ -323,12 +321,8 @@ for (const [lang, line] of [
   test(`the not-signed-in line is in the person's language, the command as inline code (${lang})`, async ({ page }) => {
     await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
     await open(page, ["claude", "gemini"]);
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-gemini").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
-    await page.getByTestId("composer").fill("hi");
-    await page.keyboard.press("Enter");
+    await draftSession(page, "gemini");
+    await sendWithKeyboard(page, "hi");
     const ended = page.getByTestId("session-ended");
     await expect(ended).toContainText(line, { timeout: 10_000 });
     await expect(ended.locator("code")).toHaveText("gemini");
@@ -341,10 +335,8 @@ test("a generic ACP agent signed in: a chat whose card offers Deny and Allow onc
   await open(page, ["claude", "qwen"], "dark", ["qwen"]);
   await plus(page);
   await page.getByTestId("session-agent-qwen").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/approve clean the build folder");
-  await page.keyboard.press("Enter");
+  await chooseSessionFolder(page);
+  await sendWithKeyboard(page, "/approve clean the build folder");
   const card = page.getByTestId("card-approval");
   await expect(card).toBeVisible();
   expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once"]);
@@ -384,8 +376,7 @@ test("each of the five starts only as its own id: the UI sends no command line",
   for (const a of FIVE) {
     await plus(page);
     await page.getByTestId(`session-agent-${a}`).click();
-    await page.getByTestId("composer").fill("hi");
-    await page.keyboard.press("Enter");
+    await sendWithKeyboard(page, "hi");
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
   }
   const starts = (await calls(page)).filter((c) => c.op === "chat.start");

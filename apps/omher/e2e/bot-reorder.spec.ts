@@ -2,11 +2,9 @@
 // follow it. A quick press still opens the bot. Escape while holding puts the row back. ⌥↑/⌥↓ moves a focused row.
 // Pinned bots move only among the pinned; dragging another bot above them stops below them (nothing gets pinned).
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "r1", "result");
+const mock = mockReply(mockPort(), "r1", "result");
 
 const listed = (page: Page) =>
   page.locator(".bot-list button.bot").evaluateAll((els) => els.map((e) => (e.getAttribute("data-testid") ?? "").replace(/^bot-/, "")));

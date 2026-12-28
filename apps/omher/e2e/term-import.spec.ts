@@ -3,6 +3,7 @@
 // open terminal draws with (and it outlives a restart), a font that is not installed leaves the font as it was, a
 // profile that cannot be read is greyed out, and the button is macOS's only. Shots when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
 import { openTerminalSettings as settings } from "./terminal-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
@@ -29,14 +30,12 @@ async function open(page: Page, { platform = "MacIntel", theme = "dark" }: { pla
     },
     [platform, theme],
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function terminalClaude(page: Page) {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }

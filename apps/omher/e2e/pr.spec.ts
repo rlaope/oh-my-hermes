@@ -4,7 +4,8 @@
 // the node. The demo plan (mock.demo): Color tokens merged #2353, Theme toggle merged #2352, Page styles open
 // #2359, Code block colors draft #2360, the rest none.
 import { expect, test, type Page } from "@playwright/test";
-import { openBridge, trackRequests } from "./bridge-client";
+import { catchOpens } from "./chat-actions";
+import { trackRequests, mockReply } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 
@@ -25,16 +26,7 @@ const COLORS: Record<string, [string, string]> = {
   draft: ["rgb(139, 150, 168)", "rgb(89, 99, 110)"],
 };
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const { ws, opened } = openBridge(MOCK);
-  await opened;
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => res(JSON.parse(String(m.data)));
-    ws.send(JSON.stringify({ id: "p1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "p1", "first-result");
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -43,14 +35,7 @@ test.beforeEach(async () => {
 
 async function openDemo(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
-  const opened: string[] = [];
-  await page.exposeFunction("__omherOpened", (u: string) => opened.push(u));
-  await page.addInitScript(() => {
-    window.open = ((u: string) => {
-      (window as unknown as { __omherOpened: (u: string) => void }).__omherOpened(String(u));
-      return null;
-    }) as typeof window.open;
-  });
+  const opened = await catchOpens(page);
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();

@@ -3,14 +3,14 @@
 // /model opens the header's model picker, which says a pick applies from the next turn; any other command waits in
 // the steer queue and goes out after the turn. Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKamiWithHistory } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-const mock = mockReply(MOCK, "x1", "result");
+const mock = mockReply(mockPort(), "x1", "result");
 const calls = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op);
 
 test.beforeEach(async () => {
@@ -20,9 +20,7 @@ test.beforeEach(async () => {
 });
 
 async function running(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await say(page, "Refactor the gateway retry code");
   await expect(page.getByTestId("stop")).toBeVisible();
 }

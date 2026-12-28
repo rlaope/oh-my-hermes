@@ -1,6 +1,7 @@
 // "Reply there": a row in the side panel's "Where Kami is" puts a thread reference in the composer; the bot gets it as context in an
 // ordinary turn and posts with its own tools. omher itself never writes to Slack or Discord.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
 import { mockReply, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
@@ -74,8 +75,7 @@ async function shot(page: Page, name: string) {
 }
 
 async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("places").click();
   await dockPanel(page);
   await expect(page.getByTestId("details-panel").getByTestId("where-row")).toHaveCount(4);
@@ -154,8 +154,7 @@ test("Reply there on a Discord row; the chip is removable (× and Backspace)", a
   await expect(chip).toHaveCount(0);
 
   // a removed chip sends a plain turn
-  await page.getByTestId("composer").fill("status?");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "status?");
   await expect.poll(async () => (await submits()).length).toBe(1);
   const sub = await submits();
   expect(sub[0].text).toBe("status?");
@@ -165,8 +164,7 @@ test("Reply there on a Discord row; the chip is removable (× and Backspace)", a
 test("'there' without a chip is an ordinary turn: nothing is guessed", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await open(page);
-  await page.getByTestId("composer").fill("거기 슬랙에 남겨줘");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "거기 슬랙에 남겨줘");
   await expect.poll(async () => (await submits()).length).toBe(1);
   expect((await submits())[0].text).toBe("거기 슬랙에 남겨줘");
   expect((await calls()).filter((c) => c.op === "chat.send")[0].params).toEqual({ bot: "kami", text: "거기 슬랙에 남겨줘" });

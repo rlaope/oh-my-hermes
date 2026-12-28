@@ -2,6 +2,7 @@
 // events (mock `/delegate` sends them in the order the real kami turn did), on after its turn ends; done it folds
 // to "Ran 2 subagents · …". The run name opens that run in Plans. Read-only.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 
@@ -9,10 +10,8 @@ const mock = mockReply(mockPort(), "cs1", "checked-result");
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
 
 async function send(page: Page, text: string) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill(text);
-  await page.keyboard.press("Enter");
+  await openKami(page);
+  await sendWithKeyboard(page, text);
 }
 
 /** A parent can finish while the children still run. Open its log so the card stays available
@@ -227,8 +226,7 @@ test("the chat stays at the bottom as the panel opens and the card grows after i
   );
   expect(rows).toEqual([true, true]);
   // the person scrolls up: a later card update does not pull them down
-  await page.getByTestId("composer").fill("/delegate again");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/delegate again");
   await expect(page.getByTestId("fanout-card")).toHaveCount(2);
   // once the turn is over (its own messages are in), the person scrolls up while the subagents still work
   await expect(page.getByTestId("activity").last()).toHaveAttribute("data-state", "done");
@@ -271,8 +269,7 @@ test("a row says its step in words, has its own last-heard time and a bar segmen
 
 test("a subagent nothing moved for minutes reads 'no news', still and dashed; the head counts it", async ({ page }) => {
   await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
   const sub = (state: string, extra: Record<string, unknown> = {}) =>
     ev("subagent", { id: "sa-q", index: 0, count: 2, goal: "Check the e2e suite", model: "claude-opus-5-5", delegation: "dq", state, ...extra });

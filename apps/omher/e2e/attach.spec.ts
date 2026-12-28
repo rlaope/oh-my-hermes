@@ -1,6 +1,7 @@
 // Files the person sends: the + at the composer's left edge (menu above the composer), drag-and-drop onto
 // the chat, paste, chips with limits, and sending as `chat.attach` for each file, then `chat.send`.
 import { expect, test, type Page } from "@playwright/test";
+import { sendComposer } from "./chat-actions";
 import { mockReply } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -200,8 +201,7 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
   await expect(page.getByTestId("attach-chip")).toHaveCount(5);
   await page.getByTestId("attach-chip").filter({ hasText: "pasted.png" }).getByTestId("attach-remove").click();
 
-  await page.getByTestId("composer").fill("Look at these");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Look at these");
   await expect(page.getByTestId("attach-chip")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toHaveValue("");
 
@@ -316,8 +316,7 @@ for (const scenario of ["Bot Chat", "thread", "refused thread send"] as const) {
 test("a sound file the person sends plays in their bubble, as a bot's audio does", async ({ page }) => {
   await openFriren(page);
   await pickFiles(page, [{ name: "memo.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("ID3") }]);
-  await page.getByTestId("composer").fill("Listen to this");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Listen to this");
   const mine = page.getByTestId("timeline").getByTestId("bubble-user").last();
   await expect(mine.locator(".b")).toHaveText("Listen to this");
   const player = mine.getByTestId("sent-audio");

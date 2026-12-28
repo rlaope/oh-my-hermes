@@ -1,5 +1,6 @@
 // Model picker: search field (focused on open, compact matching, Up/Down/Enter, Esc) and vendor chips.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
@@ -13,8 +14,7 @@ const setModelCalls = async () =>
     .map((c) => c.params);
 
 async function openPicker(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("model-pill").click();
   const pop = page.getByTestId("model-pop");
   await expect(pop.getByTestId("model-opt").first()).toBeVisible();
@@ -324,8 +324,7 @@ test("rows read as model names, the id in the title; a name two models share kee
 
 test("in a long catalog the current model is checked and in view on open", async ({ page }) => {
   await mock("mock.providers", { fixture: "long" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("model-pill").click();
   const pop = page.getByTestId("model-pop");
   const on = pop.locator(".mp-opt.on");
@@ -343,8 +342,7 @@ test("in a long catalog the current model is checked and in view on open", async
 
 test("with no model listed the popover offers only the way to set one up", async ({ page }) => {
   await mock("mock.providers", { fixture: "empty" });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("model-pill").click();
   const pop = page.getByTestId("model-pop");
   await expect(pop.getByTestId("model-empty")).toHaveText("Kami has no models to pick yet");

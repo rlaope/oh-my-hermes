@@ -9,6 +9,7 @@
 // the login shell, as before. The mock's Claude Code keeps what it wrote in this page's storage
 // (`__omherMockClaudeConvs`) and refuses `--resume` of a conversation it never wrote, as the real one does.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, chooseSessionFolder } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockAck(mockPort(), "x1", "op-only");
@@ -66,16 +67,14 @@ async function open(page: Page) {
       if (saved) localStorage.setItem("omher.resume", JSON.stringify(saved));
     }
   }, FOLDER);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
 }
 
 /** Pick `agent` from the TERMINALS + menu in FOLDER; its session id. */
 async function pick(page: Page, agent: string): Promise<string> {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId(`session-agent-${agent}`).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   return (await page.getByTestId("terminal").getAttribute("data-session"))!;

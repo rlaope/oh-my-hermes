@@ -2,11 +2,9 @@
 // switching rooms or leaving Rooms for another chat and coming back leaves the draft where it was typed,
 // and one room's draft never shows up in another room's box.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "rd1", "checked-result");
+const mock = mockReply(mockPort(), "rd1", "checked-result");
 
 async function openRoom(page: Page, roomId: string) {
   await page.getByTestId(`side-room-${roomId}`).click();

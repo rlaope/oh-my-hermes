@@ -3,6 +3,7 @@
 // stopped on an error, green when it finished. On the mock host: its terminal takes `after <ms> bell|osc9|progress`
 // and `after <ms> exit [code]`.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
@@ -38,18 +39,14 @@ async function open(page: Page) {
     }
     w.Notification = FakeNotification;
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 const folder = (page: Page, path: string) => page.evaluate((v) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = v), path);
 
 /** A session of `agent` opened as its terminal, in the picker's folder. */
 async function terminal(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   await page.getByTestId("session-way-terminal").click();
   await page.getByTestId("session-go").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
@@ -170,12 +167,8 @@ test("a terminal session that ends while you are elsewhere: done after a clean e
 
 test("a chat session: an answer you did not watch says done, a failed turn error, an open ask waiting", async ({ page }) => {
   await open(page);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, "hello");
   await elsewhere(page);
   const r = page.locator("[data-testid=session-list] .ss-row").first();
   await expect(r).toHaveAttribute("data-mark", "done", { timeout: 8000 });
@@ -188,20 +181,17 @@ test("a chat session: an answer you did not watch says done, a failed turn error
   await expect(r.getByTestId("bot-time")).not.toHaveText("done");
 
   // watched to the end: no dot
-  await page.getByTestId("composer").fill("hello again");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello again");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(r).not.toHaveAttribute("data-mark", /.+/);
 
   // a turn that fails leaves the row red until the next turn, watched or not
-  await page.getByTestId("composer").fill("/signedout");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/signedout");
   await expect(r).toHaveAttribute("data-mark", "error", { timeout: 8000 });
   await expect(r.getByTestId("bot-time")).toHaveText("error");
 
   // an open ask is amber, as before, and outranks the red
-  await page.getByTestId("composer").fill("/approve");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve");
   await expect(r).toHaveAttribute("data-mark", "needs", { timeout: 8000 });
   await expect(r.getByTestId("needs")).toBeVisible();
   await expect(r.getByTestId("session-mark")).toHaveCount(0);

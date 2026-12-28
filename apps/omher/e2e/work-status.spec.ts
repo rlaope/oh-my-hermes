@@ -3,19 +3,17 @@
 // a still ring, and the "● N working · M quiet" line above Needs you opens the next working bot. The page's clock is
 // held by the test, so minutes pass without waiting.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { openKami, sendComposer } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-const mock = mockReply(MOCK, "l1", "checked-result");
+const mock = mockReply(mockPort(), "l1", "checked-result");
 
 const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
 async function open(page: Page, clock = true) {
   if (clock) await page.clock.install();
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
   // kami's mock profile reports a running turn at start: settle it, so the counts below are friren's and default's
   await emit(ev("kami", "bot.status", { status: "online", running: false }));
@@ -211,8 +209,7 @@ test("NowLine: the same in a thread chat", async ({ page }) => {
 test("NowLine and the pinned own message both show: stacked, never on top of each other", async ({ page }) => {
   await open(page);
   await mock("mock.manual", { bot: "kami" });
-  await page.getByTestId("composer").fill("Walk me through the retry design");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Walk me through the retry design");
   await emit(ev("kami", "turn.start"), ev("kami", "tool.start", { tool_id: "t1", name: "read_file", detail: "retry.md" }), ...filler("kami"));
   await expect(tl(page).getByText("Note 30:")).toBeVisible();
   // reading the notes below the question: the question is pinned and the live line is out of view

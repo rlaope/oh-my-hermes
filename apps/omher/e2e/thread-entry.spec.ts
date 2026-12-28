@@ -8,6 +8,7 @@
 // 3. the row menu puts New thread in its own group (icon, divider), the management items below in their old order.
 // Shots: OMHER_SHOTS=<dir> -> thread-entry-{sidebar,picker,menu}-{dark,light}.png (ko)
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -24,8 +25,7 @@ async function setup(page: Page, opts: { theme?: "dark" | "light"; lang?: string
     localStorage.setItem("omher.theme", t);
     if (l) localStorage.setItem("omher.lang", l);
   }, [opts.theme ?? "dark", opts.lang ?? ""] as const);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** The thread the app opened last (the one thread.create made). */
@@ -261,8 +261,7 @@ test("shots: sidebar with threads (no New thread line), the ./th picker, the row
   for (const theme of ["dark", "light"] as const) {
     await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
     await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(3);
     await expect(page.getByTestId("thread-new")).toHaveCount(0);
     const box = page.getByTestId("composer");
