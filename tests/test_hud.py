@@ -11,7 +11,7 @@ from unittest.mock import patch
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_homes, temporary_path, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, assert_cli_json, assert_cli_ok, cli_homes, run_cli
 from _platform_support import requires_posix_permissions
 
 
@@ -827,26 +827,19 @@ class HudCliTests(unittest.TestCase):
 
     def test_status_alias_returns_hud_payload_for_operator_smoke_checks(self) -> None:
         with temporary_root() as root:
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 [*cli_homes(root / ".omh", root / ".hermes"), "status", "--json"],
                 output_json=False,
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], "omh_hud/v1")
             self.assertEqual(payload["plugin"]["status"], "missing")
 
     def test_hud_prints_compact_line_without_runtime_state(self) -> None:
         with temporary_root() as root:
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [*cli_homes(root / ".omh", root / ".hermes"), "hud"],
                 output_json=False,
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             self.assertIn(f"[omh] v{omh_version}", stdout)
             self.assertIn("plugin:not-installed", stdout)
             # No run and no recorded coding-agent preference: the segment is
@@ -877,12 +870,9 @@ class HudCliTests(unittest.TestCase):
                 {"schema_version": 1, "package": "oh-my-hermes", "version": "0.0.1"},
             )
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), "hud", "--json"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             self.assertEqual(json.loads(stdout)["version"], omh_version)
             self.assertNotEqual(omh_version, "0.0.1")
 
@@ -903,13 +893,9 @@ class HudCliTests(unittest.TestCase):
                 0,
             )
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), "hud", "--json"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["runtime"]["latest_run_id"], "")
             # A real, explicitly recorded preference is a legitimate reason to
             # name the executor even with no run yet; it is distinct from the
@@ -920,7 +906,7 @@ class HudCliTests(unittest.TestCase):
     def test_hud_reports_setup_plugin_target_and_prepared_runtime_boundary(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [
                     *cli_homes(omh_home, hermes_home),
                     "coding",
@@ -930,21 +916,15 @@ class HudCliTests(unittest.TestCase):
                     "codex",
                     "implement safe status feature in src/omh/runtime/status.py without overclaiming",
                 ]
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             run_id = json.loads(stdout)["runtime"]["run"]["run_id"]
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), *_full_hud_args(
                     "--tokens-remaining", "1200",
                     "--token-budget", "4000",
                 )],
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], "omh_hud/v1")
             self.assertEqual(payload["version"], omh_version)
             self.assertEqual(payload["plugin"]["status"], "ready")
@@ -1013,13 +993,9 @@ class HudCliTests(unittest.TestCase):
             )
             (tools_dir / "status_tool.py").write_text("OMH_STATUS_SCHEMA = {}\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), "hud", "--json"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["plugin"]["status"], "stale")
             self.assertTrue(payload["plugin"]["stale"])
             self.assertFalse(payload["plugin"]["capabilities"]["tools"]["omh_role"])
@@ -1056,13 +1032,9 @@ class HudCliTests(unittest.TestCase):
                 (tools_dir / f"{stem}.py").write_text("SCHEMA = {}\n", encoding="utf-8")
             (refs_dir / "role-planner.md").write_text("# Planner\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), "hud", "--json"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["plugin"]["status"], "stale")
             self.assertFalse(payload["plugin"]["capabilities"]["tools"]["omh_loop"])
             self.assertTrue(payload["plugin"]["capabilities"]["tools"]["omh_status"])
@@ -2606,21 +2578,17 @@ class HudGraphInactiveExplanationTests(unittest.TestCase):
             base = cli_homes(omh_home, hermes_home)
 
             # 1. Default compact HUD has no graph note.
-            code, compact_out, err = run_cli([*base, "hud"], output_json=False)
-            self.assertEqual(code, 0, err)
+            compact_out = assert_cli_ok(self, run_cli([*base, "hud"], output_json=False))
             self.assertEqual(len(compact_out.strip().splitlines()), 1)
             self.assertNotIn("Delegation graph:", compact_out)
 
             # 2. --graph on empty home explains why no graph is shown.
-            code, empty_graph_out, err = run_cli([*base, "hud", "--graph"], output_json=False)
-            self.assertEqual(code, 0, err)
+            empty_graph_out = assert_cli_ok(self, run_cli([*base, "hud", "--graph"], output_json=False))
             self.assertIn("Delegation graph: no active graph", empty_graph_out)
             self.assertIn("no Hermes session recorded", empty_graph_out)
 
             # 3. --graph --json keeps JSON schema unchanged.
-            code, json_out, err = run_cli([*base, "hud", "--graph", "--json"], output_json=False)
-            self.assertEqual(code, 0, err)
-            payload = json.loads(json_out)
+            payload = assert_cli_json(self, run_cli([*base, "hud", "--graph", "--json"], output_json=False))
             assert_fields(self, payload, "delegation_graph", status="inactive", reason="no_session")
 
             # 4. Settled/stale graph note is rendered truthfully when _hud_payload returns settled.

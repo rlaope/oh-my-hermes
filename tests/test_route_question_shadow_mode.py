@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from omh.paths import resolve_paths  # noqa: E402
 from omh.plugin_bundle.omh.route_answer_consistency import (  # noqa: E402
     INVALID_ANSWER_ARGMAX,
@@ -487,11 +487,9 @@ class ShadowReportTests(unittest.TestCase):
             invalid = self._answer(root, declined, {"answered_by": "main_model", "route_choice": "none",
                                                     "choice_probabilities": {"doctor": 0.9, "none": 0.1}})
             self.assertEqual(invalid["answer_verdict"], "invalid_answer")
-            status, stdout, stderr = run_cli(
+            report = assert_cli_json(self, run_cli(
                 base + ["chat", "route-questions", "report", "--since", "", "--model", "gpt-6-astra", "--json"]
-            )
-            self.assertEqual(status, 0, stderr)
-            report = json.loads(stdout)
+            ))
             status, text, stderr = run_cli(base + ["chat", "route-questions", "report", "--since", ""], output_json=False)
             self.assertEqual(status, 0, stderr)
 
@@ -632,11 +630,9 @@ class ShadowReportTests(unittest.TestCase):
         with temporary_root(resolve=True) as root:
             _write_mode(root / ".omh", '{"mode": "off"}')
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base + ["chat", "route", "--source", "discord", "--record", "--json", UNDECIDABLE_MESSAGE]
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             (routing_path,) = (root / ".omh" / "runtime" / "runs").glob("*/routing.json")
             routing = json.loads(routing_path.read_text(encoding="utf-8"))
         self.assertNotIn("route_question", payload["route"])

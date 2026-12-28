@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from _fixture_files import write_json_fixture
 from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, run_cli
 from omh.paths import resolve_paths
 from omh.runtime.context_budget import (
     RUN_CONTEXT_BUDGET_BYTES,
@@ -165,29 +165,20 @@ class RunContextBudgetCliTests(unittest.TestCase):
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = self._recorded_run(base)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            first = json.loads(stdout)
+            first = assert_cli_clean_json(self, run_cli(base + ["runtime", "show", run_id]))
             self.assertFalse(first["context_budget"]["exhausted"])
             self.assertNotIn("degraded", first)
             self.assertGreater(run_context_budget(paths, run_id)["emitted_bytes"], 0)
 
             record_context_emission(paths, run_id, surface="runtime_show", byte_count=RUN_CONTEXT_BUDGET_BYTES)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            degraded = json.loads(stdout)
+            degraded = assert_cli_clean_json(self, run_cli(base + ["runtime", "show", run_id]))
             self.assertTrue(degraded["degraded"])
             self.assertEqual(degraded["degraded_reason"], "run_context_budget_exhausted")
             self.assertNotIn("events", degraded)
             self.assertIn("lifecycle", degraded)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id, "--full"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            full = json.loads(stdout)
+            full = assert_cli_clean_json(self, run_cli(base + ["runtime", "show", run_id, "--full"]))
             self.assertNotIn("degraded", full)
             self.assertIn("events", full)
             self.assertIsNone(full["history"]["limit"])
@@ -197,9 +188,7 @@ class RunContextBudgetCliTests(unittest.TestCase):
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             run_id = self._recorded_run(base)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id, "--limit", "1"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["runtime", "show", run_id, "--limit", "1"]))
             self.assertEqual(json.loads(stdout)["history"]["limit"], 1)
 
             status, _, stderr = run_cli(base + ["runtime", "show", run_id, "--limit", "0"])

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 
 
 def _plan(base: list[str], *extra: str) -> dict:
@@ -232,16 +232,14 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertIn("--note must be at most 500 characters", stderr)
 
-            status, _, stderr = run_cli(base + ["progress", paper_id])
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(base + ["progress", paper_id]), expected_status=2)
             self.assertIn("nothing to record", stderr)
 
             status, _, stderr = run_cli(base + ["progress", "no-such-paper", "--covered", "Abstract"])
             self.assertEqual(status, 2)
             self.assertIn("paper learning record not found (record_not_found): no-such-paper", stderr)
 
-            status, _, stderr = run_cli(base + ["show", "../escape"])
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(base + ["show", "../escape"]), expected_status=2)
             self.assertIn("(record_not_found): ../escape", stderr)
 
             self.assertFalse(ledger_path.exists())
@@ -277,8 +275,7 @@ class PaperLearningCliTests(unittest.TestCase):
             stdout = assert_cli_ok(self, run_cli(base + ["list", "--all"]))
             self.assertEqual(json.loads(stdout)["limit"], "all")
 
-            status, _, stderr = run_cli(base + ["list", "--limit", "0"])
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(base + ["list", "--limit", "0"]), expected_status=2)
             self.assertIn("--limit must be at least 1", stderr)
 
             stdout = assert_cli_ok(self, run_cli(base + ["list", "--limit", "1"], output_json=False))
@@ -353,8 +350,7 @@ class PaperLearningCliTests(unittest.TestCase):
             broken_card = root / ".omh" / "paper-learning" / broken_id / "card.json"
             broken_card.write_text(json.dumps({"paper_id": broken_id}), encoding="utf-8")
 
-            status, _, stderr = run_cli(base + ["show", broken_id])
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(base + ["show", broken_id]), expected_status=2)
             self.assertIn(f"paper learning record is corrupt (record_corrupt): {broken_id}: ", stderr)
             assert_contains(self, stderr, "card must be an object", "run `omh paper validate`")
             self.assertNotIn("Traceback", stderr)
@@ -378,8 +374,7 @@ class PaperLearningCliTests(unittest.TestCase):
             assert_contains(self, stdout, "card must be an object", "Next: omh paper validate")
 
             broken_card.write_text("{not json", encoding="utf-8")
-            status, _, stderr = run_cli(base + ["show", broken_id])
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(base + ["show", broken_id]), expected_status=2)
             self.assertIn("(record_corrupt)", stderr)
             self.assertNotIn("not found", stderr)
             status, stdout, stderr = run_cli(base + ["validate"])

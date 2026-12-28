@@ -8,7 +8,7 @@ import unittest
 from _assertions import assert_contains, assert_fields
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_clean, run_cli
 from omh.catalogs.roles import roles_reference_markdown
 from omh.routing import recommend as recommend_module
 from omh.skill_pack import (
@@ -280,16 +280,12 @@ class DocsRolesCommandTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "ROLES.md"
 
-            status, stdout, stderr = run_cli(["docs", "roles", "--output", str(output)])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(["docs", "roles", "--output", str(output)]))
             self.assertTrue(output.exists())
             self.assertIn("written", stdout)
             self.assertEqual(output.read_text(encoding="utf-8"), roles_reference_markdown())
 
-            status, _stdout, stderr = run_cli(["docs", "roles", "--output", str(output), "--check"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            assert_cli_clean(self, run_cli(["docs", "roles", "--output", str(output), "--check"]))
 
             output.write_text(output.read_text(encoding="utf-8") + "\ndrift\n", encoding="utf-8")
             status, _stdout, stderr = run_cli(["docs", "roles", "--output", str(output), "--check"])

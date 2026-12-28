@@ -6,7 +6,7 @@ import unittest
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_clean, run_cli
 from omh.maintenance.drift import (
     BudgetMetric,
     CountMetric,
@@ -240,16 +240,12 @@ class DriftReportTests(unittest.TestCase):
 
 class DriftCommandTests(unittest.TestCase):
     def test_the_command_passes_on_a_clean_tree(self) -> None:
-        status, stdout, stderr = run_cli(["release", "drift", "--json"])
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+        stdout = assert_cli_clean(self, run_cli(["release", "drift", "--json"]))
         payload = json.loads(stdout)
         self.assertTrue(payload["ok"], payload["drift"])
 
     def test_the_human_output_is_the_default(self) -> None:
-        status, stdout, stderr = run_cli(["release", "drift"], output_json=False)
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+        stdout = assert_cli_clean(self, run_cli(["release", "drift"], output_json=False))
         self.assertIn("No drift", stdout)
 
 

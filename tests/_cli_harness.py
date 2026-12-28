@@ -80,6 +80,30 @@ def assert_cli_json(case: TestCase, result: tuple[int, str, str]):
     return json.loads(assert_cli_ok(case, result))
 
 
+def assert_cli_clean(case: TestCase, result: tuple[int, str, str], *, expected_status: int = 0) -> str:
+    """Check stderr first for commands reporting their outcome on stdout."""
+    status, stdout, stderr = result
+    case.assertEqual(stderr, "")
+    case.assertEqual(status, expected_status)
+    return stdout
+
+
+def assert_cli_clean_json(case: TestCase, result: tuple[int, str, str], *, expected_status: int = 0):
+    import json
+
+    return json.loads(assert_cli_clean(case, result, expected_status=expected_status))
+
+
+def assert_cli_error(case: TestCase, result: tuple[int, str, str], *, expected_status: int | None = None) -> str:
+    """Check for a specific error status or any nonzero exit, then return stderr."""
+    status, _, stderr = result
+    if expected_status is None:
+        case.assertNotEqual(status, 0)
+    else:
+        case.assertEqual(status, expected_status)
+    return stderr
+
+
 def cli_entry(argv: list[str], entry=main, **env: str) -> CompletedProcess[str]:
     """Capture an entry point's real return or argparse exit with its streams."""
     stdout, stderr = StringIO(), StringIO()

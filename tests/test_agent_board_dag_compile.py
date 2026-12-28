@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_excludes, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 
 from omh.maintenance.drift import budget_metrics
 from omh.maintenance.release import PLUGIN_TOOL_SCHEMA_CHAR_LIMIT
@@ -446,31 +446,27 @@ class DagToKanbanCompileTests(unittest.TestCase):
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base + ["coding", "compile-dag", "--spec", str(spec_path), "--board", "default", "--profile", "hermes", "--json"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             assert_fields(self, payload, dag_id="cli-flow", topo_order=["A", "B"])
             self.assertEqual(payload["claim_boundary"], CLAIM_BOUNDARY)
 
-            status_stdin, stdout_stdin, stderr_stdin = run_cli(
+            stdout_stdin = assert_cli_ok(self, run_cli(
                 base + ["coding", "compile-dag", "--spec", "-", "--board", "default", "--profile", "hermes"],
                 output_json=False,
                 stdin_text=json.dumps(spec),
-            )
-            self.assertEqual(status_stdin, 0, stderr_stdin)
+            ))
             self.assertIn("DAG: cli-flow", stdout_stdin)
             self.assertIn(CLAIM_BOUNDARY, stdout_stdin)
 
             bad_spec = {"dag_id": "bad", "nodes": [{"node_id": "A", "title": "Self", "depends_on": ["A"]}]}
-            status_err, _, stderr_err = run_cli(
+            stderr_err = assert_cli_error(self, run_cli(
                 base + ["coding", "compile-dag", "--spec", "-", "--board", "default", "--profile", "hermes"],
                 output_json=False,
                 stdin_text=json.dumps(bad_spec),
-            )
-            self.assertNotEqual(status_err, 0)
+            ))
             self.assertIn("dag_cycle_detected", stderr_err)
 
 

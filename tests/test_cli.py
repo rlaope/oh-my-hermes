@@ -17,7 +17,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
-from _cli_harness import cli_homes, run_cli, turn_omh_on
+from _cli_harness import (
+    assert_cli_clean, assert_cli_clean_json, assert_cli_error, assert_cli_json,
+    assert_cli_ok, cli_homes, run_cli, turn_omh_on,
+)
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_root as _temporary_root
 from _legacy_display import brand_legacy_home, legacy_branded_display
@@ -341,9 +344,7 @@ class CliTests(unittest.TestCase):
                 "hermes_reference",
             ]
 
-            status, stdout, stderr = run_cli(base + command)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + command))
             self.assertFalse(omh_home.exists())
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "product_evidence_loop/v1")
@@ -352,7 +353,7 @@ class CliTests(unittest.TestCase):
             assert_excludes(self, payload, "store", "runtime")
 
     def test_ops_product_evidence_loop_rejects_uncoupled_source_metadata(self) -> None:
-        status, _stdout, stderr = run_cli(
+        stderr = assert_cli_error(self, run_cli(
             [
                 "ops",
                 "product-evidence-loop",
@@ -363,9 +364,7 @@ class CliTests(unittest.TestCase):
                 "--feedback-availability",
                 "reference_supplied",
             ]
-        )
-
-        self.assertNotEqual(status, 0)
+        ))
         self.assertIn("feedback reference_id", stderr)
 
     def test_chat_session_mission_control_projects_prepared_handoff(self) -> None:
@@ -513,8 +512,7 @@ class CliTests(unittest.TestCase):
                 capabilities_path,
                 {"local_workflow": {"status": "unavailable", "scope": {"profile": "codex"}}},
             )
-            status, _, stderr = run_cli(base + _capability_snapshot(capabilities_path))
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + _capability_snapshot(capabilities_path)))
             self.assertIn("scope", stderr)
 
     def test_coding_delegate_local_workflow_profile_matrix(self) -> None:
@@ -1156,10 +1154,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(route["writes_observed"])
             self.assertNotIn(message, stdout)
 
-            status, stdout, stderr = run_cli(base + ["learning", "store-routes"])
-
-            self.assertEqual(status, 0, stderr)
-            store_routes = json.loads(stdout)
+            store_routes = assert_cli_json(self, run_cli(base + ["learning", "store-routes"]))
             self.assertEqual(store_routes["schema_version"], "self_improvement_store_route_list/v1")
             self.assertEqual(store_routes["summary"]["pending_store_routes"], 1)
             self.assertEqual(store_routes["store_routes"][0]["route_id"], route_id)
@@ -1191,10 +1186,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(reviewed_route["writes_observed"])
             self.assertNotIn("private note", stdout)
 
-            status, stdout, stderr = run_cli(base + ["learning", "store-routes", "--include-resolved"])
-
-            self.assertEqual(status, 0, stderr)
-            resolved = json.loads(stdout)
+            resolved = assert_cli_json(self, run_cli(base + ["learning", "store-routes", "--include-resolved"]))
             self.assertEqual(resolved["summary"]["returned_items"], 1)
             self.assertEqual(resolved["store_routes"][0]["status"], "changed")
 
@@ -1968,9 +1960,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(stdout.rstrip("\n").count("\n"), 0)
 
     def test_pretty_flag_and_env_restore_human_readable_json(self) -> None:
-        status, compact, stderr = run_cli(["playbook", "list", "--json"])
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+        compact = assert_cli_clean(self, run_cli(["playbook", "list", "--json"]))
 
         status, pretty, stderr = run_cli(["--pretty", "playbook", "list", "--json"])
         self.assertEqual(stderr, "")
@@ -1996,8 +1986,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
 
-            status, _, stderr = run_cli(base + ["install"])
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(base + ["install"]))
 
             cases = (
                 (["apply"], "OMH apply complete.", "config"),
@@ -2027,8 +2016,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
 
-            status, stdout, stderr = run_cli(base + ["install", "--full"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(base + ["install", "--full"], output_json=False))
 
             stdout = self._cli_stdout(base + ["list"], output_json=False)
             assert_contains(self, stdout,
@@ -2050,8 +2038,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             base = _home_args(root / ".omh")
 
-            status, _, stderr = run_cli(base + ["setup", "--with-plugin", "--full"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(base + ["setup", "--with-plugin", "--full"], output_json=False))
 
             payload = self._cli_json(base + ["probe", "--parity", "--json"], output_json=False)
             matrix = payload["parity_matrix"]
@@ -2098,8 +2085,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("runtime_observation/v1", payload["claim_boundary"])
             self.assertIn("omh setup", " ".join(payload["next_actions"]))
 
-            status, _, stderr = run_cli(base + ["setup", "--with-plugin", "--full"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(base + ["setup", "--with-plugin", "--full"], output_json=False))
 
             installed = self._cli_json(base + ["runtime", "team-readiness"], output_json=False)
             assert_fields(self, installed, hermes_visibility_status="available", presentation_status="available")
@@ -3697,11 +3683,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             _init_git_repo(repo)
             base = _home_args(root / ".omh")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["release", "evidence-bundle", "--write", "--repo-root", str(repo), "--json"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertEqual(json.loads(stdout)["schema_version"], "omh_release_evidence_bundle/v2")
 
             verdict = self._cli_json(
@@ -3727,11 +3712,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             _init_git_repo(repo)
             base = _home_args(root / ".omh")
 
-            status, _, stderr = run_cli(
+            assert_cli_ok(self, run_cli(
                 base + ["release", "evidence-bundle", "--write", "--repo-root", str(repo), "--json"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
 
             (repo / "README.md").write_text("mutated\n", encoding="utf-8")
 
@@ -3831,9 +3815,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn(f"command -v {missing_command}", payload["installed_command_smoke"]["recommended_next_action"])
 
     def test_release_hermes_smoke_live_requires_target_confirmation(self) -> None:
-        status, _stdout, stderr = run_cli(["release", "hermes-smoke", "--live"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["release", "hermes-smoke", "--live"]), expected_status=2)
         self.assertIn("--target-confirmed", stderr)
 
     def test_memory_cli_inspects_packs_and_applies_review_updates(self) -> None:
@@ -4271,24 +4253,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             blueprint_id = written["blueprint"]["blueprint_id"]
             self.assertTrue((omh_home / "hermes-ops" / "blueprints" / f"{blueprint_id}.json").exists())
 
-            status, stdout, stderr = run_cli(base + ["blueprint-list"])
-            self.assertEqual(status, 0, stderr)
-            listing = json.loads(stdout)
+            listing = assert_cli_json(self, run_cli(base + ["blueprint-list"]))
             self.assertEqual(listing["schema_version"], "omh_ops_blueprint_list/v1")
             self.assertEqual(listing["blueprints"][0]["blueprint_id"], blueprint_id)
 
-            status, stdout, stderr = run_cli(base + ["blueprint-show", blueprint_id])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["blueprint-show", blueprint_id]))
             self.assertEqual(json.loads(stdout)["schema_version"], "omh_ops_blueprint_show/v1")
             self.assertEqual(json.loads(stdout)["blueprint"]["blueprint_id"], blueprint_id)
 
-            status, _stdout, stderr = run_cli(base + ["show", blueprint_id])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["show", blueprint_id]))
             self.assertIn(blueprint_id, stderr)
 
-            status, stdout, stderr = run_cli(base + ["validate"])
-            self.assertEqual(status, 0, stderr)
-            validation = json.loads(stdout)
+            validation = assert_cli_json(self, run_cli(base + ["validate"]))
             self.assertTrue(validation["ok"])
             self.assertEqual(validation["hermes_ops_blueprints"]["blueprint_count"], 1)
 
@@ -4363,20 +4339,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             plan_id = written["plan"]["plan_id"]
             self.assertTrue((omh_home / "research-department" / "plans" / f"{plan_id}.json").exists())
 
-            status, stdout, stderr = run_cli(base + ["research-department-list"])
-            self.assertEqual(status, 0, stderr)
-            listing = json.loads(stdout)
+            listing = assert_cli_json(self, run_cli(base + ["research-department-list"]))
             self.assertEqual(listing["schema_version"], "omh_ops_research_department_list/v1")
             self.assertEqual(listing["plans"][0]["plan_id"], plan_id)
 
-            status, stdout, stderr = run_cli(base + ["research-department-show", plan_id])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["research-department-show", plan_id]))
             self.assertEqual(json.loads(stdout)["schema_version"], "omh_ops_research_department_show/v1")
             self.assertEqual(json.loads(stdout)["plan"]["plan_id"], plan_id)
 
-            status, stdout, stderr = run_cli(base + ["validate"])
-            self.assertEqual(status, 0, stderr)
-            validation = json.loads(stdout)
+            validation = assert_cli_json(self, run_cli(base + ["validate"]))
             self.assertTrue(validation["ok"])
             self.assertEqual(validation["research_department_plans"]["plan_count"], 1)
 
@@ -4434,11 +4405,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(report["surface"], "report-package")
             self.assertNotIn("slo_pass", report["not_evidence_until_observed"])
 
-            status, stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["reliability", "--kind", "slo-review", "--title", "API SLO", "--observed"]
-            )
-
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("observed reliability artifacts require source, metric, or reference evidence", stderr)
 
             reliability = self._cli_json(
@@ -4493,31 +4462,23 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("formula_recalculation", {check["check"] for check in artifact["qa_checks"]})
             material_id = artifact["material_id"]
 
-            status, stdout, stderr = run_cli(base + ["show", material_id])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["show", material_id]))
             self.assertEqual(json.loads(stdout)["artifact"]["title"], "Sales report package")
 
-            status, stdout, stderr = run_cli(base + ["export", "--format", "markdown", "--all"])
-            self.assertEqual(status, 0, stderr)
-            exported = json.loads(stdout)
+            exported = assert_cli_json(self, run_cli(base + ["export", "--format", "markdown", "--all"]))
             self.assertIn("# Sales report package", exported["export"])
             self.assertIn("binary_export", exported["export"])
 
-            status, _, stderr = run_cli(base + _deck_observation())
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(base + _deck_observation()), expected_status=2)
             self.assertIn("observed material export requires at least one observed QA check", stderr)
 
-            status, stdout, stderr = run_cli(
+            observed = assert_cli_json(self, run_cli(
                 base + _deck_observation("--qa-observed", "pptx:render_screenshot:/tmp/deck.png"),
-            )
-            self.assertEqual(status, 0, stderr)
-            observed = json.loads(stdout)
+            ))
             self.assertTrue(observed["boundary"]["binary_export_observed"])
             self.assertTrue(observed["boundary"]["qa_observed"])
 
-            status, stdout, stderr = run_cli(base + ["qa-ladder", "--format", "xlsx", "--format", "hwp"])
-            self.assertEqual(status, 0, stderr)
-            ladder = json.loads(stdout)
+            ladder = assert_cli_json(self, run_cli(base + ["qa-ladder", "--format", "xlsx", "--format", "hwp"]))
             self.assertIn("formula_recalculation", ladder["formats"]["xlsx"]["checks"])
             self.assertIn("locale_font_check", ladder["formats"]["hwp"]["checks"])
 
@@ -4571,7 +4532,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(card["capability_setup"]["schema_version"], "image_generation_setup/v1")
             self.assertTrue(card["capability_setup"]["required"])
 
-            status, stdout, stderr = run_cli(
+            report = assert_cli_json(self, run_cli(
                 base + _prompt_card(
                     "report",
                     "--aspect-ratio", "long_scroll",
@@ -4581,10 +4542,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--json",
                 ),
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
-            report = json.loads(stdout)
+            ))
             assert_fields(self, report, source_kind="report_summary", visual_format="report_digest_card")
             self.assertTrue(report["generation_prompt"].endswith("\nOMH generated"))
             assert_fields(self, report, poster_archetype="editorial_magazine", aspect_ratio="long_scroll")
@@ -4601,12 +4559,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("visual_qa_passed", observation["does_not_prove"])
             self.assertTrue((root / ".omh" / "visual" / "observations" / "index.json").exists())
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + _prompt_card("meeting", "--section", "summary:Title"),
                 output_json=False,
-            )
-
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("must use role:title:text", stderr)
 
     def test_visual_cli_reports_requested_route_apart_from_observed_route(self) -> None:
@@ -4614,16 +4570,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = ["--omh-home", str(root / ".omh"), "img-summary"]
             digest = "a" * 64
 
-            status, stdout, stderr = run_cli(
+            card = assert_cli_json(self, run_cli(
                 base + _prompt_card(
                     "pr",
                     "--section", "summary:What changed:Route evidence contract landed.",
                     "--json",
                 ),
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
-            card = json.loads(stdout)
+            ))
             card_id = card["card_id"]
             card_digest = card["card_digest"]
             self.assertRegex(card_digest, r"^[a-f0-9]{64}$")
@@ -4679,9 +4633,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 "- unknown_observed_route:quality",
             )
 
-            status, stdout, stderr = run_cli(receipt_args + ["--json"], output_json=False)
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(receipt_args + ["--json"], output_json=False))
             self.assertFalse(payload["minted"], "the same attempt report must not mint twice")
             receipt = payload["receipt"]
             receipt_id = receipt["receipt_id"]
@@ -4693,32 +4645,29 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ["route_mismatch:model", "unknown_observed_route:quality"],
             )
 
-            status, stdout, stderr = run_cli(
+            observation = assert_cli_json(self, run_cli(
                 base + _image_observation(
                     card_id, root / "card.png", "Wrapper reported generated PNG.",
                     "--receipt-id", receipt_id,
                     "--json",
                 ),
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
-            observation = json.loads(stdout)
+            ))
             self.assertEqual(observation["generation_receipt"]["receipt_id"], receipt_id)
             self.assertEqual(observation["artifact"]["content_sha256"], digest)
             self.assertNotIn("generation_route_attested", observation["does_not_prove"])
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["status", "--card-id", card_id, "--card-digest", card_digest],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertIn("Visual generation route evidence.", stdout)
             self.assertIn("Attempts recorded: 1", stdout)
             self.assertIn("Observations recorded: 1", stdout)
             self.assertIn("Not evidence: visual QA, attachment, posting, sharing, delivery.", stdout)
 
             # A failed attempt keeps its stage and refuses to become image evidence.
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + _failed_image_receipt(
                     card_id, card_digest,
                     action="act-2",
@@ -4727,23 +4676,21 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     summary="producer reported no authorized path",
                 ),
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             failed_id = json.loads(stdout)["receipt"]["receipt_id"]
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + _image_observation(
                     card_id, root / "card2.png", "should not become evidence",
                     "--receipt-id", failed_id,
                 ),
                 output_json=False,
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("is not generated-image evidence", stderr)
 
             # A later report retracts the earlier one, so the earlier receipt id
             # can no longer mint image evidence for that attempt.
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + _failed_image_receipt(
                     card_id, card_digest,
                     action="act-1",
@@ -4752,25 +4699,22 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     summary="producer retracted the earlier report",
                 ),
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertEqual(json.loads(stdout)["receipt"]["supersedes_receipt_ref"], receipt_id)
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + _image_observation(
                     card_id, root / "card3.png", "retracted attempt",
                     "--receipt-id", receipt_id,
                 ),
                 output_json=False,
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             assert_contains(self, stderr, "names a superseded receipt", "now reports failed")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["status", "--card-id", card_id, "--card-digest", card_digest],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertIn(f"({receipt_id}) [superseded]", stdout)
             self.assertIn("Attempts recorded: 3", stdout)
 
@@ -4779,7 +4723,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
             capture_path = root / "desktop.png"
 
-            status, stdout, stderr = run_cli(
+            prepared_capture = assert_cli_json(self, run_cli(
                 base + _checkout_package(
                     "checkout-prepared",
                     "--criterion", "layout:Text fits:No overlap:blocking",
@@ -4787,10 +4731,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--estimated-cost-tier", "none",
                     "--json",
                 ),
-            )
-
-            self.assertEqual(status, 0, stderr)
-            prepared_capture = json.loads(stdout)
+            ))
             self.assertEqual(prepared_capture["routing"]["route"], "prepare_capture")
             self.assertEqual(prepared_capture["routing"]["cost_policy"], "risk_first_cost_aware_host_observed_only")
             self.assertEqual(prepared_capture["attachment_projection"]["items"], [])
@@ -5643,9 +5584,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("No strong catalog metadata match", recommendations[0]["why"])
 
     def test_recommend_rejects_invalid_limit(self) -> None:
-        status, _, stderr = run_cli(["recommend", "refactor", "--limit", "0"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["recommend", "refactor", "--limit", "0"]), expected_status=2)
         self.assertIn("recommend --limit must be at least 1", stderr)
 
     def test_playbook_list_exposes_situation_pipelines(self) -> None:
@@ -6599,24 +6538,16 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertNotIn("loop", json.dumps(preview))
 
     def test_chat_interact_native_entrypoint_questions_render_picker_or_preview(self) -> None:
-        picker_status, picker_stdout, picker_stderr = run_cli(
+        picker_payload = assert_cli_clean_json(self, run_cli(
             ["chat", "interact", "--source", "slack", "슬랙에서 /omh 치면 뭐가 떠야해?"]
-        )
-
-        self.assertEqual(picker_stderr, "")
-        self.assertEqual(picker_status, 0)
-        picker_payload = json.loads(picker_stdout)
+        ))
         self.assertEqual(picker_payload["next_action"], "choose_skill")
         self.assertEqual(picker_payload["chat_response"]["kind"], "skill_picker")
         self.assertEqual(picker_payload["chat_response"]["state"]["selected_workflow"], "oh-my-hermes")
 
-        preview_status, preview_stdout, preview_stderr = run_cli(
+        preview_payload = assert_cli_clean_json(self, run_cli(
             ["chat", "interact", "--source", "slack", "./ 쳤는데 omh가 안 떠"]
-        )
-
-        self.assertEqual(preview_stderr, "")
-        self.assertEqual(preview_status, 0)
-        preview_payload = json.loads(preview_stdout)
+        ))
         self.assertEqual(preview_payload["next_action"], "show_command_preview")
         self.assertEqual(preview_payload["chat_response"]["kind"], "command_preview")
         preview = preview_payload["chat_response"]["state"]["command_preview"]
@@ -6690,7 +6621,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_loop_cli_goal_driver_observe_records_contiguous_same_session_turns(self) -> None:
         with _temporary_root() as root:
             home = _home_args(root / ".omh")
-            status, _, stderr = run_cli(
+            assert_cli_ok(self, run_cli(
                 home + _loop_start(
                     "loop-native-observed",
                     "Observe Hermes native goal continuation",
@@ -6698,12 +6629,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "Observed native continuation is stored",
                     "--permission-profile", "full_loop",
                 ),
-            )
-            self.assertEqual(status, 0, stderr)
-            status, stdout, stderr = run_cli(
+            ))
+            stdout = assert_cli_ok(self, run_cli(
                 home + ["loop", "goal-driver-handoff", "--loop", "loop-native-observed"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             goal_driver = json.loads(stdout)["goal_driver_handoff"]
             digest = hashlib.sha256(goal_driver["goal_command"].encode()).hexdigest()
             observation_path = root / "native-goal-observation.json"
@@ -6743,15 +6672,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 "privacy": "metadata_only",
             })
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 home + _goal_observation(
                     "loop-native-observed", str(observation_path),
                     "--mutation-id", "native-goal-cli-turns-1-2",
                 ),
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["goal_driver_observation"]["schema_version"], "loop_goal_driver_observation/v1")
             self.assertEqual(payload["loop"]["phase"], "research")
             self.assertEqual(payload["native_goal_status"]["activation_status"], "observed")
@@ -7814,8 +7740,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             })
             delegate = base + ["coding", "delegate", "--executor", "hermes", "--source", "discord", "--event-json", str(event)]
 
-            status, stdout, stderr = run_cli(delegate)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(delegate))
             before = json.loads(stdout)["runtime_handoff"]["executor_modality_decision"]
             self.assertEqual(before["verdict"], "modality_unknown")
             route = before["route"]
@@ -7832,13 +7757,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 capabilities,
                 {"input_modality_document": {"status": "host_observed", "scope": scope, "evidence_ref": "operator:reader-probe", "observed_at": stamp}},
             )
-            status, stdout, stderr = run_cli(
+            assert_cli_ok(self, run_cli(
                 base + ["coding", "capability-snapshot", "record", "--executor", "hermes", "--capabilities-json", str(capabilities), "--recorded-at", stamp]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
 
-            status, stdout, stderr = run_cli(delegate)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(delegate))
             after = json.loads(stdout)["runtime_handoff"]["executor_modality_decision"]
             self.assertEqual(after["verdict"], "dispatch")
             self.assertEqual(after["route"], route)
@@ -7974,10 +7897,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 handoff["executor_capability_snapshot"]["capabilities"]["parallel_agents"]["evidence_ref"],
                 "probe:subagents",
             )
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 ["--omh-home", str(home), "coding", "capability-snapshot", "inspect", "--executor", "claude-code", "--path", str(home / "coding" / "executor-capability-snapshots" / "codex.json")]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("does not match", stderr)
 
     def test_coding_delegate_codex_executor_include_message_expands_stdout_only(self) -> None:
@@ -8174,13 +8096,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(prepared["session"]["status"], "runtime_handoff_prepared")
             self.assertEqual(prepared["status"]["runtime_observation"]["next_action"], "record_runtime_observation:runtime_start")
 
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 home_args + _runtime_observation(
                     "--session", session_id, "hermes", "runtime_start",
                     "--summary", "wrong runtime profile",
                 ),
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("runtime observation profile mismatch", stderr)
 
             observed = self._cli_json(
@@ -8225,23 +8146,21 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ),
             )["runtime"]["run"]["run_id"]
 
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 home_args + _runtime_observation(
                     "--run", run_id, "hermes", "verification",
                     "--summary", "local verification passed",
                     "--evidence-ref", "tests/test_runtime_artifacts.py",
                 ),
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("verification_result_observed requires executor_dispatch_observed and executor_result_observed", stderr)
 
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 home_args + _runtime_observation(
                     "--run", run_id, "hermes", "merge",
                     "--summary", "merged without prerequisites",
                 ),
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("merge_observed requires executor_dispatch_observed", stderr)
 
             observed = self._cli_json(
@@ -8313,13 +8232,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             card_action_ids = {action["id"] for action in prepared_status["status_card"]["executor_actions"]}
             self.assertIn("open_executor_session", card_action_ids)
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 home_args + _executor_session(
                     "open-executor", session_id,
                     "--external-session-ref", "codex-thread-without-observation",
                 ),
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("requires --observed", stderr)
 
             opened = self._cli_json(
@@ -8470,14 +8388,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             run_id = self._cli_json(home_args + _start_runtime("--trigger", "plain workflow"))["run"]["run_id"]
 
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 home_args + _runtime_observation(
                     "--run", run_id, "omx-runtime", "runtime_start",
                     "--summary", "should not attach to plain workflow run",
                 ),
-            )
-
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("runtime observe cannot record runtime events for this non-runtime handoff run", stderr)
 
     @small_release()
@@ -9118,10 +9034,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 2)
             self.assertIn("requires an accepted plan", stderr)
 
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["coding", "delegate", "--from-plan", str(plan_path), "--record", "--force-record"]
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("requires an accepted plan", stderr)
 
             draft_payload = self._cli_json(base + _delegate_plan(plan_path, "--allow-draft-plan", "--include-message"))
@@ -9372,12 +9287,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertEqual(run_cli([*_home_args(omh_home, hermes_home), "apply"])[0], 0)
                 self.assertEqual(run_cli([*_home_args(omh_home, hermes_home), "list"])[0], 0)
                 self.assertEqual(run_cli([*_home_args(omh_home, hermes_home), "doctor"])[0], 0)
-                list_status, list_stdout, list_stderr = run_cli(
+                list_stdout = assert_cli_clean(self, run_cli(
                     [*_home_args(omh_home, hermes_home), "list"],
                     output_json=False,
-                )
-                self.assertEqual(list_stderr, "")
-                self.assertEqual(list_status, 0)
+                ))
                 self.assertLess(len(list_stdout), 4_000)
                 self.assertIn("--json", list_stdout)
 
@@ -9444,18 +9357,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(state["last_setup"]["operator_summary"]["schema_version"], "setup_operator_summary/v1")
             self.assertEqual(state["last_setup"]["hermes_native"]["skills_dir"], str((omh_home / "skills").resolve()))
 
-            doctor_status, doctor_stdout, doctor_stderr = run_cli([*_home_args(omh_home, hermes_home), "doctor"])
-            self.assertEqual(doctor_stderr, "")
-            self.assertEqual(doctor_status, 0)
+            doctor_stdout = assert_cli_clean(self, run_cli([*_home_args(omh_home, hermes_home), "doctor"]))
             self.assertTrue(json.loads(doctor_stdout)["ok"])
 
     def test_uninstall_defaults_to_full_managed_cleanup_and_preserves_unrelated_hermes_files(self) -> None:
         with _temporary_homes() as (root, omh_home, hermes_home):
             base = _home_args(omh_home, hermes_home)
 
-            status, _stdout, stderr = run_cli(base + ["setup", "--with-plugin", "--profile-pack", "cto-loop"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            assert_cli_clean(self, run_cli(base + ["setup", "--with-plugin", "--profile-pack", "cto-loop"]))
             self.assertTrue((omh_home / "skills").exists())
             self.assertTrue((hermes_home / "plugins" / "omh" / "plugin.yaml").exists())
             managed_agent = hermes_home / "agents" / "omh-cto-loop-cto.md"
@@ -10175,16 +10084,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Product Manager", pm_file.read_text(encoding="utf-8"))
 
             cto_file.write_text("local operator edit\n", encoding="utf-8")
-            status, _stdout, stderr = run_cli(base + ["setup", "--profile-pack", "cto-loop"])
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(base + ["setup", "--profile-pack", "cto-loop"]), expected_status=2)
             self.assertIn("refusing to overwrite without --force", stderr)
 
             self._cli_stdout(base + ["setup", "--profile-pack", "cto-loop", "--force"])
             self.assertIn("Chief Technology Officer", cto_file.read_text(encoding="utf-8"))
 
-            doctor_status, doctor_stdout, doctor_stderr = run_cli(base + ["doctor"])
-            self.assertEqual(doctor_stderr, "")
-            self.assertEqual(doctor_status, 0)
+            doctor_stdout = assert_cli_clean(self, run_cli(base + ["doctor"]))
             checks = {check["name"]: check for check in json.loads(doctor_stdout)["checks"]}
             self.assertTrue(checks["team_profile_packs"]["ok"])
 
@@ -10405,7 +10311,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             omh_home = root / ".omh"
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 [
                     *_home_args(omh_home),
                     "update",
@@ -10418,9 +10324,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "v1.0.2",
                 ],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             assert_contains(self, stdout, "Available release: 1.0.2", "Release preview:", "- Workflows to refresh:")
             assert_excludes(self, stdout, "Installed release:", "- Workflows refreshed:")
 
@@ -10429,7 +10333,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         with _temporary_root() as root:
             omh_home = root / ".omh"
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 [
                     *_home_args(omh_home),
                     "update",
@@ -10444,9 +10348,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--command-package-updated",
                 ],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertIn("Oh-My-Hermes 업데이트", stdout)
 
     @small_release()
@@ -10837,8 +10739,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         assert_fields(self, quality, schema_version="harness_quality/v1", harness="coding-handling")
         self.assertIn("send_to_codex", quality["wrapper_actions"])
 
-        status, _, stderr = run_cli(["docs", "workflows", "--json", "--check"])
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["docs", "workflows", "--json", "--check"]), expected_status=2)
         self.assertIn("cannot be combined", stderr)
 
     def test_docs_ulw_inventory_and_site_commands_generate_and_check(self) -> None:
@@ -10877,8 +10778,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 2)
             self.assertIn("markers", stderr)
 
-        status, _, stderr = run_cli(["docs", "ulw-inventory", "--json", "--check"])
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["docs", "ulw-inventory", "--json", "--check"]), expected_status=2)
         self.assertIn("cannot be combined", stderr)
 
     def test_docs_chain_table_command_generates_checks_and_names_stale_rows(self) -> None:
@@ -10950,14 +10850,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(validation["errors"], [])
 
     def test_harness_inspect_rejects_unknown_harness(self) -> None:
-        status, _, stderr = run_cli(["harness", "inspect", "not-a-harness"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["harness", "inspect", "not-a-harness"]), expected_status=2)
         self.assertIn("unknown harness", stderr)
 
     def test_runtime_record_rejects_unknown_names(self) -> None:
         with _temporary_root() as root:
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 [
                     "--omh-home",
                     str(root / ".omh"),
@@ -10968,9 +10866,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--harness",
                     "coding-handling",
                 ]
-            )
-
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("unknown skill", stderr)
 
     def test_runtime_delegate_rejects_contradictory_observation(self) -> None:
@@ -10980,7 +10876,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0)
             run_id = json.loads(stdout)["run"]["run_id"]
 
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 [
                     "--omh-home",
                     str(omh_home),
@@ -10992,9 +10888,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--result",
                     "not_observed",
                 ]
-            )
-
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("observed delegation requires", stderr)
 
     def test_doctor_reports_unwritable_runtime_artifact_path_without_crashing(self) -> None:
@@ -11003,10 +10897,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             omh_home.mkdir()
             (omh_home / "runtime").write_text("not a directory", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "doctor"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            stdout = assert_cli_clean(self, run_cli(["--omh-home", str(omh_home), "doctor"]), expected_status=1)
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             self.assertFalse(checks["runtime_artifacts"]["ok"])
             self.assertEqual(checks["runtime_artifacts"]["severity"], "blocking")
@@ -11032,10 +10923,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             state_path = omh_home / "runtime" / "state.json"
             state_path.write_text('"bad"', encoding="utf-8")
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "doctor"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            stdout = assert_cli_clean(self, run_cli(["--omh-home", str(omh_home), "doctor"]), expected_status=1)
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             self.assertFalse(checks["runtime_state"]["ok"])
 
@@ -11081,10 +10969,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             state_path.parent.mkdir(parents=True)
             state_path.write_text("{not json", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "doctor"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            stdout = assert_cli_clean(self, run_cli(["--omh-home", str(omh_home), "doctor"]), expected_status=1)
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             self.assertFalse(checks["runtime_state"]["ok"])
 
@@ -11151,7 +11036,7 @@ class ChatSessionRevisionGuardCliTests(unittest.TestCase):
             session = self._started(base)
             session_id = str(session["session_id"])
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "chat",
@@ -11161,9 +11046,7 @@ class ChatSessionRevisionGuardCliTests(unittest.TestCase):
                     "--expected-revision",
                     str(session["record_revision"]),
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             accepted = json.loads(stdout)["session"]
             self.assertEqual(accepted["status"], "executor_choice_required")
             self.assertEqual(int(accepted["record_revision"]), int(session["record_revision"]) + 1)
@@ -11295,10 +11178,7 @@ class RuntimeReceiptsViewCliTests(unittest.TestCase):
             effect_id = self._delivered(paths)
             run_id = self._run_with_ci(paths)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False)
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False))
             self.assertNotIn("{", stdout)
             self.assertIn("External effect receipts (1 shown)", stdout)
             self.assertIn("ci_run — failed — runtime_ci_record", stdout)
@@ -11370,10 +11250,7 @@ class RuntimeReceiptsViewCliTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            status, stdout, stderr = run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False)
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False))
             self.assertIn("Unrecorded mints: 1", stdout)
             self.assertIn("message_sent — not_written — adapter_quality_delivery", stdout)
             self.assertIn("These external effects were observed and have no receipt.", stdout)
@@ -11405,7 +11282,7 @@ class RuntimeTodoCliTests(unittest.TestCase):
             omh_home = str(Path(tmp) / ".omh")
             base = ["--omh-home", omh_home, "runtime", "todo"]
 
-            status, stdout, stderr = run_cli(
+            written = assert_cli_clean_json(self, run_cli(
                 base
                 + [
                     "set",
@@ -11420,10 +11297,7 @@ class RuntimeTodoCliTests(unittest.TestCase):
                         ]
                     ),
                 ]
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            written = json.loads(stdout)
+            ))
             self.assertEqual(written["status"], "written")
             self.assertEqual(written["todo"]["status"], "established")
             self.assertEqual(

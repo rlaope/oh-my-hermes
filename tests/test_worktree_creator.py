@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_clean, run_cli
 
 from omh.commands.main import build_parser
 from omh.paths import expand_path, resolve_paths
@@ -88,10 +88,7 @@ class WorktreeObservationTests(unittest.TestCase):
             target = root / "worktrees" / "listed"
             _seed_observed_worktree(home, target)
 
-            status, stdout, stderr = run_cli(["--omh-home", str(home), "worktree", "list", "--limit", "1"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(["--omh-home", str(home), "worktree", "list", "--limit", "1"]))
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_worktree_observations/v1")
             records = payload["records"]
@@ -105,12 +102,9 @@ class WorktreeObservationTests(unittest.TestCase):
             target = root / "worktrees" / "codex-bind"
             _seed_observed_worktree(home, target, branch="omh/codex-binding-test")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 _bind_args(str(home), str(target), "codex", "session-1", "--prompt-ref", "handoff:abc"),
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             payload = json.loads(stdout)["binding"]
             self.assertEqual(payload["schema_version"], "worktree_executor_binding/v1")
             self.assertEqual(payload["status"], "ready_observed_worktree")
@@ -162,10 +156,7 @@ class WorktreeObservationTests(unittest.TestCase):
             target = root / "worktrees" / "runtime-bind"
             _seed_observed_worktree(home, target, branch="omh/runtime-binding-test")
 
-            status, stdout, stderr = run_cli(_bind_args(str(home), str(target), "omx-runtime", "session-3"))
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(_bind_args(str(home), str(target), "omx-runtime", "session-3")))
             payload = json.loads(stdout)["binding"]
             self.assertEqual(payload["executor"]["profile"], "omx-runtime")
             self.assertFalse(payload["executor"]["terminal_launch_available"])

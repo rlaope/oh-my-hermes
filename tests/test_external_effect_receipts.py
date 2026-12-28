@@ -26,7 +26,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.adapter_quality import (
     build_adapter_quality_delivery_card,
     build_adapter_quality_observation,
@@ -1691,20 +1691,13 @@ class ReceiptCliTests(unittest.TestCase):
             run_dir = paths.runtime_runs_dir / run_id
             write_ci_record(run_dir, {"status": "failed", "provider": "github-actions", "checks": ["unit:failed"]})
 
-            status, stdout, stderr = run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False)
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["runtime", "receipts", "--run", run_id], output_json=False))
             self.assertNotIn("{", stdout)
             self.assertIn("External effect receipts (1 shown)", stdout)
             self.assertIn("ci_run — failed — runtime_ci_record", stdout)
             self.assertIn("failed 1", stdout)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "receipts", "--run", run_id, "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["runtime", "receipts", "--run", run_id, "--json"]))
             self.assertEqual(payload["schema_version"], "runtime_external_effect_receipts_view/v1")
             self.assertTrue(payload["store_ok"])
             self.assertEqual(payload["receipts"][0]["acting_surface"], "runtime_ci_record")
@@ -1723,10 +1716,7 @@ class ReceiptCliTests(unittest.TestCase):
             run_id = _executed_run(paths)
 
             delegation = summarize_delegated_coding_status(paths, run_id)["external_effects"]
-            status, stdout, stderr = run_cli(base + ["runtime", "receipts", "--run", run_id, "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["runtime", "receipts", "--run", run_id, "--json"]))
             self.assertEqual(json.loads(stdout)["projection"], delegation)
             # And the run genuinely has both classes, so the agreement is not
             # two empty projections agreeing with each other.

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from _assertions import assert_fields
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.cli import build_parser
 from omh.menubar_status import build_menubar_status_payload, model_icon_descriptor, source_icon_descriptor
 from omh.paths import resolve_paths
@@ -235,23 +235,17 @@ class MenubarStatusTests(unittest.TestCase):
     def test_menubar_status_keeps_hermes_agents_and_external_executors_separate(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
-            status, stdout, stderr = run_cli(
+            assert_cli_clean(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), *_delegate_args(
                     "--source", "discord",
                     "--channel-ref", "C123",
                     "implement safe status feature in src/omh/runtime/status.py without overclaiming",
                 )],
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
 
             self._seed_hermes_observers(hermes_home)
 
-            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home))
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(_menubar_args(omh_home, hermes_home)))
             self.assertEqual(payload["schema_version"], "menubar_status/v2")
             self.assertEqual(payload["display"]["menu_title"], "omh")
             from omh.version import __version__ as omh_version
@@ -348,11 +342,7 @@ class MenubarStatusTests(unittest.TestCase):
         with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
 
-            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home))
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(_menubar_args(omh_home, hermes_home)))
             self.assertEqual(payload["settings"]["coding_handoff"]["label"], "Coding agent: Not selected")
             self.assertEqual(payload["settings"]["coding_handoff"]["source"], "none")
             self.assertFalse(payload["current_external_coding_executor"]["selected"])
@@ -374,11 +364,7 @@ class MenubarStatusTests(unittest.TestCase):
                 0,
             )
 
-            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home))
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(_menubar_args(omh_home, hermes_home)))
             self.assertEqual(payload["settings"]["coding_handoff"]["label"], "Coding agent: Codex")
             self.assertEqual(payload["settings"]["coding_handoff"]["source"], "user_preference")
             self.assertFalse(payload["current_external_coding_executor"]["selected"])
@@ -398,10 +384,7 @@ class MenubarStatusTests(unittest.TestCase):
             )
             self._seed_hermes_observers(hermes_home)
 
-            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home), output_json=False)
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(_menubar_args(omh_home, hermes_home), output_json=False))
             self.assertTrue(stdout.startswith("OMH menu bar status\n"))
             self.assertIn("Summary\n", stdout)
             self.assertIn("  Sessions: live 1 / total 2\n", stdout)
@@ -420,14 +403,10 @@ class MenubarStatusTests(unittest.TestCase):
             with self.assertRaises(json.JSONDecodeError):
                 json.loads(stdout)
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 _menubar_args(omh_home, hermes_home, "--json"),
                 output_json=False,
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], "menubar_status/v2")
             self.assertEqual(payload["settings"]["coding_handoff"]["label"], "Coding agent: Codex")
 
@@ -476,16 +455,12 @@ class MenubarStatusTests(unittest.TestCase):
                 ],
             })
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 _menubar_args(omh_home, hermes_home,
                     "--overlay", str(overlay_path),
                     "--now", "2026-06-18T00:00:05Z",
                 ),
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             assert_fields(self, payload, "process_overlay", status="applied", applied_count=2)
             assert_fields(self, payload, "hermes_agents", 0, pid=4312, status="running")
             self.assertTrue(payload["hermes_agents"][0]["pid_observed"])
@@ -497,16 +472,12 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(payload["external_coding_executors"][0]["model"]["tooltip"], "gpt-5.5")
             self.assertEqual([card["title"] for card in payload["display"]["menu_cards"]], ["Sessions", "Models", ""])
 
-            status, stdout, stderr = run_cli(
+            expired = assert_cli_clean_json(self, run_cli(
                 _menubar_args(omh_home, hermes_home,
                     "--overlay", str(overlay_path),
                     "--now", "2026-06-18T00:00:30Z",
                 ),
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            expired = json.loads(stdout)
+            ))
             assert_fields(self, expired, "process_overlay", status="expired", applied_count=0)
             self.assertIsNone(expired["hermes_agents"][0]["pid"])
             self.assertEqual(expired["hermes_agents"][0]["status"], "configured")

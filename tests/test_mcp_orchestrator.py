@@ -8,7 +8,7 @@ from pathlib import Path
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains_at, assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_project, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.cli import build_parser
 from omh.mcp.bridge import (
     DAG_PLAN_CLAIM_BOUNDARY,
@@ -335,13 +335,11 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {"name": "omh_dag_status", "arguments": {"limit": 2}},
             }
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 base + ["mcp", "serve"],
                 output_json=False,
                 stdin_text=json.dumps(request) + "\n",
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             payload = json.loads(stdout)["result"]["structuredContent"]["payload"]
             assert_fields(self, payload, state="active", active_count=1, total_runs=2)
             self.assertEqual(len(payload["runs"]), 2)
@@ -485,12 +483,9 @@ class McpInstallCliTests(unittest.TestCase):
             config_file = root / "cursor" / "mcp.json"
 
             # Dry run previews without writing
-            status, stdout, stderr = run_cli(
+            dry = assert_cli_clean_json(self, run_cli(
                 base + _mcp_install_args("cursor", "--config-path", str(config_file), "--dry-run"),
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            dry = json.loads(stdout)
+            ))
             self.assertEqual(dry["schema_version"], "omh_mcp_host_config_install/v1")
             self.assertEqual(dry["host"], "cursor")
             self.assertEqual(dry["status"], "dry_run_would_write")
@@ -500,17 +495,14 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertFalse(config_file.exists())
 
             # Actual write
-            status, stdout, stderr = run_cli(
+            written = assert_cli_clean_json(self, run_cli(
                 base + _mcp_install_args(
                     "cursor",
                     "--command", "/usr/local/bin/omh",
                     "--config-path", str(config_file),
                     "--scope", "project",
                 ),
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            written = json.loads(stdout)
+            ))
             self.assertEqual(written["status"], "updated")
             self.assertTrue(written["written"])
             self.assertEqual(written["scope"], "project")
@@ -523,17 +515,14 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertTrue(written["portable"])
 
             # Second run with matching scope is idempotent
-            status, stdout, stderr = run_cli(
+            again = assert_cli_clean_json(self, run_cli(
                 base + _mcp_install_args(
                     "cursor",
                     "--command", "/usr/local/bin/omh",
                     "--config-path", str(config_file),
                     "--scope", "project",
                 ),
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            again = json.loads(stdout)
+            ))
             self.assertEqual(again["status"], "unchanged")
             self.assertFalse(again["written"])
 

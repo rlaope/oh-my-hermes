@@ -28,7 +28,7 @@ import unittest
 
 from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_workspace
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean_json, cli_homes, run_cli
 from omh.capabilities import projection as projection_module
 from omh.capabilities.projection import (
     CAPABILITY_AUTHORITY_SCHEMA_VERSION,
@@ -527,13 +527,9 @@ class ExpansionGuardTests(unittest.TestCase):
             _status, stdout, _ = run_cli([*base, "capabilities", "project", CODING_REQUEST])
             target = json.loads(stdout)["included"][0]["capability"]
 
-            status, expanded_out, stderr = run_cli(
+            expanded = assert_cli_clean_json(self, run_cli(
                 [*base, "capabilities", "project", CODING_REQUEST, "--expand", target]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            expanded = json.loads(expanded_out)
+            ))
             self.assertEqual(expanded["schema_version"], CAPABILITY_EXPANSION_SCHEMA_VERSION)
             self.assertEqual(expanded["capability"], target)
 

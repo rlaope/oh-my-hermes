@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_fields
-from _cli_harness import assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
 from omh.paths import OmhPaths
 from omh.workflows.recurring_intents import (
     BACKFILL_POSTURES,
@@ -639,8 +639,7 @@ class FailurePolicyCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             intent_id = json.loads(stdout)["intent"]["intent_id"]
 
-            status, _stdout, stderr = run_cli(base + _activation_args(intent_id))
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + _activation_args(intent_id)))
             self.assertIn("activation requires an explicit missed-run posture", stderr)
             self.assertIn("activation requires an explicit failure-pause threshold", stderr)
 
@@ -775,11 +774,9 @@ class FailurePolicyCliTests(unittest.TestCase):
             ))
             intent_id = json.loads(stdout)["intent"]["intent_id"]
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["recurring-intent-decide", intent_id, "--situation", "prior_run_active"]
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("requires the run reference of the occurrence still running", stderr)
 
 
@@ -900,10 +897,9 @@ class PolicyPresetTests(unittest.TestCase):
             reapplied = json.loads(stdout)["intent"]
             self.assertEqual(reapplied["failure_policy"]["policy_preset"], "quiet_swe_watch")
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["recurring-intent", REQUEST, "--policy-preset", "bogus"]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("unsupported recurring intent policy_preset", stderr)
 
 

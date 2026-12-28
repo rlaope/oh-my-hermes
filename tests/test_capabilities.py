@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_clean_json, assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 
 from omh.capabilities.families import capability_family_projection, family_for_workflow
 from omh.capabilities.registry import capability_snapshot, capability_summary, inspect_capability, list_capabilities
@@ -25,11 +25,7 @@ LEGACY_ROLE_ALIASES = {
 
 class CapabilityManifestTests(unittest.TestCase):
     def test_capabilities_root_defaults_to_summary_for_operator_smoke_checks(self) -> None:
-        status, stdout, stderr = run_cli(["capabilities", "--json"], output_json=False)
-
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, run_cli(["capabilities", "--json"], output_json=False))
         self.assertEqual(payload["schema_version"], "omh_capability_summary/v1")
         self.assertGreaterEqual(payload["totals"]["skills"], 1)
 
@@ -494,12 +490,10 @@ class CapabilityManifestTests(unittest.TestCase):
                 self.assertEqual(legacy["resolved_id"], expected_role)
                 self.assertEqual(legacy["capability"]["id"], expected_role)
 
-        status, stdout, stderr = run_cli(
+        stderr = assert_cli_error(self, run_cli(
             ["capabilities", "inspect", "retained-cognition", "--section", "agent_roles", "--json"],
             output_json=False,
-        )
-
-        self.assertNotEqual(status, 0)
+        ))
         self.assertIn("capability not found: retained-cognition", stderr)
 
     def test_package_metadata_includes_capabilities_package(self) -> None:

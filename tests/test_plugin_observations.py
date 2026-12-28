@@ -12,7 +12,7 @@ from unittest import mock
 
 from _assertions import assert_contains_at, assert_each_field, assert_fields
 from _test_temp_root import temporary_omh_workspace
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.plugin_bundle.omh import host_observation
 from omh.plugin_bundle.omh.host_observation import observe_plugin_hook_call
 from _module_patch import patch_modules
@@ -159,10 +159,7 @@ class PluginHostObservationTests(unittest.TestCase):
                 0,
             )
 
-            status, stdout, stderr = run_cli(base + ["plugin", "observations", "--json"], output_json=False)
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["plugin", "observations", "--json"], output_json=False))
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_plugin_host_observations/v1")
             self.assertEqual(payload["observations"][0]["tool"], "omh_status")
@@ -199,17 +196,12 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(state["last_plugin_runtime_observed"]["session_id"], "session-123")
             self.assertEqual(state["last_plugin_runtime_readiness"], "active_runtime_observed")
 
-            status, stdout, stderr = run_cli(base + ["plugin", "observations", "--limit", "1"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["plugin", "observations", "--limit", "1"]))
             observations = json.loads(stdout)["observations"]
             self.assertEqual(len(observations), 1)
             self.assertEqual(observations[0]["session_id"], "session-123")
 
-            status, stdout, stderr = run_cli(base + ["probe", "--parity", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--parity", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_distribution_ready"])
             self.assertTrue(payload["plugin_runtime_observed"])
@@ -224,9 +216,7 @@ class PluginHostObservationTests(unittest.TestCase):
                 {item["id"] for item in payload["parity_matrix"]["recommended_next_prs"]},
             )
 
-            status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["doctor", "--json"], output_json=False))
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             assert_each_field(self.assertTrue, checks, "ok", "observed", path=("plugin_runtime_observed",))
             self.assertEqual(checks["plugin_runtime_observed"]["severity"], "ok")
@@ -245,10 +235,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertFalse(json.loads(stdout)["observation"]["observed"])
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_distribution_ready"])
             self.assertFalse(payload["plugin_runtime_observed"])
@@ -275,10 +262,7 @@ class PluginHostObservationTests(unittest.TestCase):
                 0,
             )
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertFalse(payload["plugin_runtime_observed"])
             self.assertFalse(payload["plugin_runtime_active"])
@@ -286,9 +270,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
             self.assertIn("not_observed", caps["plugin_runtime_observed"]["message"])
 
-            status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["doctor", "--json"], output_json=False))
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             self.assertTrue(checks["plugin_runtime_observed"]["ok"])
             self.assertFalse(checks["plugin_runtime_observed"]["observed"])
@@ -313,10 +295,7 @@ class PluginHostObservationTests(unittest.TestCase):
                 0,
             )
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertFalse(payload["plugin_runtime_observed"])
             self.assertFalse(payload["plugin_runtime_active"])
@@ -366,10 +345,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertTrue(json.loads(stdout)["observation"]["observed"])
 
-            status, stdout, stderr = run_cli(base + ["probe", "--json"], output_json=False)
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_runtime_observed"])
             self.assertFalse(payload["plugin_runtime_active"])

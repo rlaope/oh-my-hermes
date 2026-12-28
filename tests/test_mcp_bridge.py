@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from project_identity_fixture import seed_project_identity
 from omh.mcp import bridge as mcp_bridge
@@ -73,13 +73,9 @@ class McpBridgeTests(unittest.TestCase):
     def test_mcp_config_recipe_outputs_host_specific_snippets(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
 
-            status, stdout, stderr = run_cli(
+            claude = assert_cli_clean_json(self, run_cli(
                 base + ["mcp", "config-recipe", "--host", "claude_code", "--command", "/tmp/omh"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            claude = json.loads(stdout)
+            ))
             self.assertEqual(claude["schema_version"], "omh_mcp_host_config_recipe/v1")
             self.assertEqual(claude["host"], "claude-code")
             self.assertEqual(claude["config_format"], "json")
@@ -90,12 +86,9 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("https://code.claude.com/docs/en/mcp", claude["source_urls"])
             self.assertIn("not evidence that the host loaded OMH", claude["verify"]["boundary"])
 
-            status, stdout, stderr = run_cli(
+            codex = assert_cli_clean_json(self, run_cli(
                 base + ["mcp", "config-recipe", "--host", "codex", "--portable"],
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            codex = json.loads(stdout)
+            ))
             self.assertEqual(codex["config_format"], "toml")
             self.assertEqual(codex["server"]["args"], ["mcp", "serve"])
             self.assertIn("[mcp_servers.omh]", codex["snippet_text"])
@@ -107,18 +100,12 @@ class McpBridgeTests(unittest.TestCase):
             )
             self.assertIn("https://developers.openai.com/codex/config-reference", codex["source_urls"])
 
-            status, stdout, stderr = run_cli(base + ["mcp", "config-recipe", "--host", "opencode"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            opencode = json.loads(stdout)
+            opencode = assert_cli_clean_json(self, run_cli(base + ["mcp", "config-recipe", "--host", "opencode"]))
             self.assertEqual(opencode["snippet"]["mcp"]["omh"]["type"], "local")
             self.assertEqual(opencode["snippet"]["mcp"]["omh"]["command"][0], "omh")
             self.assertIn("https://opencode.ai/docs/mcp-servers/", opencode["source_urls"])
 
-            status, stdout, stderr = run_cli(base + ["mcp", "config-recipe", "--host", "cursor"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            cursor = json.loads(stdout)
+            cursor = assert_cli_clean_json(self, run_cli(base + ["mcp", "config-recipe", "--host", "cursor"]))
             assert_fields(self, cursor, "snippet", "mcpServers", "omh", command="omh", type="stdio")
             assert_contains_at(self, cursor, ("target_paths",), ".cursor/mcp.json", "~/.cursor/mcp.json")
             self.assertTrue(cursor["target_notes"])
@@ -161,10 +148,7 @@ class McpBridgeTests(unittest.TestCase):
             ]
             stdin_text = "\n".join(json.dumps(request) for request in requests) + "\n"
 
-            status, stdout, stderr = run_cli(base + ["mcp", "serve"], output_json=False, stdin_text=stdin_text)
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["mcp", "serve"], output_json=False, stdin_text=stdin_text))
             lines = [json.loads(line) for line in stdout.splitlines()]
             self.assertEqual([line["id"] for line in lines], [1, 2, 3, 4, 5])
             self.assertEqual(lines[0]["result"]["protocolVersion"], "2025-06-18")
@@ -184,9 +168,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("capability_gap_roadmap", roadmap_probe)
             self.assertNotIn("parity_matrix", roadmap_probe)
 
-            status, stdout, stderr = run_cli(base + ["probe"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["probe"]))
             caps = {capability["name"]: capability for capability in json.loads(stdout)["capabilities"]}
             self.assertEqual(caps["mcp_bridge_server"]["status"], "available")
             self.assertEqual(caps["mcp_bridge_runtime"]["status"], "available")
@@ -201,15 +183,11 @@ class McpBridgeTests(unittest.TestCase):
                 "params": {"name": "shell", "arguments": {"cmd": "whoami"}},
             }
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 base + ["mcp", "serve"],
                 output_json=False,
                 stdin_text=json.dumps(request) + "\n",
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertTrue(payload["result"]["isError"])
             structured = payload["result"]["structuredContent"]
             self.assertEqual(structured["status"], "tool_error")
@@ -226,34 +204,26 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(stdout, "")
             self.assertIn("require at least one --evidence-ref", stderr)
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 base + _host_event_args(
                     "host_load",
                     "--status", "observed",
                     "--evidence-ref", "host-log:abc123",
                     "--message", "Hermes host reported OMH MCP bridge loaded.",
                 ),
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             observation = json.loads(stdout)["observation"]
             self.assertEqual(observation["schema_version"], "omh_mcp_host_session/v1")
             self.assertTrue(observation["observed"])
             assert_fields(self, observation, host="hermes-agent", evidence_refs=["host-log:abc123"])
             self.assertIn("host-load/session evidence only", observation["claim_boundary"])
 
-            status, stdout, stderr = run_cli(base + ["mcp", "sessions", "--limit", "1"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["mcp", "sessions", "--limit", "1"]))
             sessions = json.loads(stdout)["sessions"]
             self.assertEqual(len(sessions), 1)
             self.assertEqual(sessions[0]["session_id"], "session-123")
 
-            status, stdout, stderr = run_cli(base + ["probe", "--parity"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--parity"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["mcp_host_session_observed"])
             self.assertEqual(caps["mcp_host_session"]["status"], "available")

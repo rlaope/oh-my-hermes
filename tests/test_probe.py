@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_each_field, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 
 
 class ProbeCliTests(unittest.TestCase):
@@ -50,11 +50,7 @@ class ProbeCliTests(unittest.TestCase):
 
     def test_probe_reports_unknown_and_missing_without_install(self) -> None:
         with temporary_root() as root:
-            status, stdout, stderr = run_cli([*cli_homes(root / ".omh", root / ".hermes"), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(root / ".omh", root / ".hermes"), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["external_skill_dirs"]["status"], "unknown")
             self.assertEqual(caps["managed_skills"]["status"], "missing")
@@ -76,10 +72,7 @@ class ProbeCliTests(unittest.TestCase):
     def test_probe_roadmap_separates_product_setup_from_runtime_evidence(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
 
-            status, stdout, stderr = run_cli(base + ["probe", "--roadmap", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["probe", "--roadmap", "--json"]))
             roadmap = json.loads(stdout)["capability_gap_roadmap"]
             self.assertEqual(roadmap["schema_version"], "omh_capability_gap_roadmap/v1")
             self.assertGreaterEqual(roadmap["summary"]["baseline_product_gaps"], 2)
@@ -89,11 +82,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertIn("not workflow execution evidence", roadmap["next_actions"][0]["boundary"])
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
-            status, stdout, stderr = run_cli(base + ["probe", "--parity", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--parity", "--json"]))
             roadmap = payload["capability_gap_roadmap"]
             self.assertTrue(roadmap["summary"]["baseline_ready"])
             self.assertEqual(roadmap["summary"]["baseline_product_gaps"], 0)
@@ -126,10 +115,7 @@ class ProbeCliTests(unittest.TestCase):
             run_id = json.loads(stdout)["run"]["run_id"]
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "runtime", "wrapper", "--run", run_id, "--prompt-dispatched"])[0], 0)
 
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in json.loads(stdout)["capabilities"]}
             self.assertEqual(caps["external_skill_dirs"]["status"], "available")
             self.assertEqual(caps["managed_skills"]["status"], "available")
@@ -139,10 +125,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertFalse(json.loads(stdout)["plugin_distribution_ready"])
 
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "probe"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["target_registry"]["status"], "available")
             self.assertEqual(payload["target_topology"]["mode"], "single_agent_target")
@@ -152,20 +135,13 @@ class ProbeCliTests(unittest.TestCase):
             base = cli_homes(omh_home, hermes_home)
 
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 base + ["chat", "session", "start", "--source", "discord", "I want to safely add a feature"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             session = json.loads(stdout)["session"]
             self.assertTrue((omh_home / "runtime" / "wrapper_sessions" / session["session_id"] / "session.json").exists())
 
-            status, stdout, stderr = run_cli(base + ["probe", "--roadmap", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--roadmap", "--json"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["wrapper_metadata"]["status"], "available")
             actions = {action["id"] for action in payload["capability_gap_roadmap"]["next_actions"]}
@@ -176,11 +152,7 @@ class ProbeCliTests(unittest.TestCase):
 
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-mcp"])[0], 0)
 
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["mcp_preference"]["status"], "unverified")
             self.assertIn("bridge preference was requested", caps["mcp_preference"]["message"])
@@ -194,10 +166,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertFalse(payload["native_integration_claim_ready"])
 
             (hermes_home / ".mcp.json").write_text("{}", encoding="utf-8")
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in json.loads(stdout)["capabilities"]}
             self.assertEqual(caps["mcp_preference"]["status"], "unverified")
             self.assertEqual(caps["mcp_host_config"]["status"], "unverified")
@@ -209,11 +178,7 @@ class ProbeCliTests(unittest.TestCase):
 
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])[0], 0)
 
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "probe"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(omh_home, hermes_home), "probe"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertIn("dedicated plugin capabilities", caps["plugin_bundles"]["message"])
             self.assertNotIn("no stable Hermes plugin bundle contract", caps["plugin_bundles"]["message"])
@@ -231,11 +196,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
             (hermes_home / "plugins" / "omh" / "__init__.py").write_text("definitely not python: nope\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(base + ["probe", "--roadmap", "--json"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--roadmap", "--json"]))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertEqual(caps["omh_plugin_bundle"]["status"], "available")
             self.assertEqual(caps["plugin_import_smoke"]["status"], "missing")

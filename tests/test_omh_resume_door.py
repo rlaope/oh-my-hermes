@@ -46,7 +46,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _test_temp_root import temporary_path, temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, run_cli
 from omh.commands.main import _launch_hermes_tui, build_parser
 from omh.tui.launch import omh_tui_blocker
 from omh.tui.terminal import terminal_blocker
@@ -1083,28 +1083,20 @@ class SubcommandRefusalTests(unittest.TestCase):
     """A bare-launch flag typed alongside a subcommand is named, not dropped."""
 
     def test_resume_with_a_subcommand_is_refused_by_name(self) -> None:
-        status, _stdout, stderr = run_cli(["--resume", "sess-alpha", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["--resume", "sess-alpha", "doctor"]), expected_status=2)
         self.assertIn("--resume", stderr)
         self.assertIn("doctor", stderr)
 
     def test_continue_with_a_subcommand_is_refused_by_name(self) -> None:
-        status, _stdout, stderr = run_cli(["-c", "yesterday", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["-c", "yesterday", "doctor"]), expected_status=2)
         self.assertIn("--continue", stderr)
 
     def test_a_profile_with_a_subcommand_is_refused_by_name(self) -> None:
-        status, _stdout, stderr = run_cli(["-p", "work", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["-p", "work", "doctor"]), expected_status=2)
         self.assertIn("--profile", stderr)
 
     def test_a_valueless_continue_with_a_subcommand_is_refused(self) -> None:
-        status, _stdout, stderr = run_cli(["--continue=", "doctor"])
-
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(["--continue=", "doctor"]), expected_status=2)
         self.assertIn("--continue", stderr)
 
     def test_continue_without_a_value_swallows_the_next_token(self) -> None:

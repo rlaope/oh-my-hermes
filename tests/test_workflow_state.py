@@ -5,7 +5,7 @@ import unittest
 
 from _assertions import assert_fields
 from _test_temp_root import temporary_path
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, run_cli
 
 
 class WorkflowStateCliTests(unittest.TestCase):
@@ -26,11 +26,7 @@ class WorkflowStateCliTests(unittest.TestCase):
         with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "deep-interview"])[0], 0)
-            status, stdout, stderr = run_cli(["--omh-home", str(omh_home), "state", "status"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli(["--omh-home", str(omh_home), "state", "status"]))
             self.assertEqual(payload["active"][0]["workflow"], "deep-interview")
 
     def test_allowed_transition_auto_completes_source_state(self) -> None:
@@ -73,12 +69,9 @@ class WorkflowStateCliTests(unittest.TestCase):
         with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "state", "start", "--workflow", "ralplan"])[0], 0)
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 ["--omh-home", str(omh_home), "state", "finish", "--workflow", "ralplan", "--outcome", "question_pending", "--note", "waiting"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             state = json.loads(stdout)["state"]
             self.assertFalse(state["active"])
             assert_fields(self, state, lifecycle_outcome="question_pending", note="waiting")

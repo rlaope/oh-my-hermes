@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
 from _fixture_files import write_json_fixture
-from _cli_harness import assert_cli_json, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, run_cli
 from _platform_support import requires_posix_permissions, requires_symlinks
 from _standalone_bundle import load_standalone_bundle
 
@@ -780,17 +780,14 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         self.assertTrue(payload["dry_run"])
         self.assertFalse(payload["written"])
 
-        status2, stdout2, stderr2 = run_cli([*homes, "memory", "reflect", "--apply", "--json"])
-        self.assertEqual(status2, 0, stderr2)
-        payload2 = json.loads(stdout2)
+        payload2 = assert_cli_json(self, run_cli([*homes, "memory", "reflect", "--apply", "--json"]))
         self.assertFalse(payload2["dry_run"])
         self.assertTrue(payload2["written"])
         self.assertTrue(reflect_report_path(self.omh_home, self.hermes_home).is_file())
 
         # Locked SQLite error in cmd_memory_reflect becomes clean OmhError (exit != 0, no traceback).
         with patch("omh.commands.memory.run_memory_reflect", side_effect=sqlite3.OperationalError("database is locked")):
-            status3, _stdout3, stderr3 = run_cli([*homes, "memory", "reflect", "--apply"])
-            self.assertNotEqual(status3, 0)
+            stderr3 = assert_cli_error(self, run_cli([*homes, "memory", "reflect", "--apply"]))
             self.assertIn("database is locked", stderr3)
             self.assertNotIn("Traceback", stderr3)
 
@@ -849,8 +846,7 @@ class MultiSessionBenchmarkTests(unittest.TestCase):
             self.assertEqual(json.loads(out_file.read_text(encoding="utf-8"))["scenario_count"], payload["scenario_count"])
 
             # Blank / whitespace output path rejected cleanly.
-            status_blank, _out_b, stderr_b = run_cli(["memory", "benchmark", "--output", "   "])
-            self.assertNotEqual(status_blank, 0)
+            stderr_b = assert_cli_error(self, run_cli(["memory", "benchmark", "--output", "   "]))
             self.assertNotIn("Traceback", stderr_b)
 
     @requires_symlinks
@@ -864,15 +860,13 @@ class MultiSessionBenchmarkTests(unittest.TestCase):
 
             link_target = root / "link.json"
             link_target.symlink_to(victim)
-            status1, _o1, err1 = run_cli(["memory", "benchmark", "--output", str(link_target)])
-            self.assertNotEqual(status1, 0)
+            err1 = assert_cli_error(self, run_cli(["memory", "benchmark", "--output", str(link_target)]))
             self.assertNotIn("Traceback", err1)
             self.assertEqual(victim.read_text(encoding="utf-8"), "keep-me")
 
             link_dir = root / "link_dir"
             link_dir.symlink_to(outside, target_is_directory=True)
-            status2, _o2, err2 = run_cli(["memory", "benchmark", "--output", str(link_dir / "bench.json")])
-            self.assertNotEqual(status2, 0)
+            err2 = assert_cli_error(self, run_cli(["memory", "benchmark", "--output", str(link_dir / "bench.json")]))
             self.assertNotIn("Traceback", err2)
             self.assertFalse((outside / "bench.json").exists())
 

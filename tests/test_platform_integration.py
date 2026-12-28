@@ -34,7 +34,7 @@ from pathlib import Path
 
 from _assertions import assert_excludes, assert_excludes_at
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
-from _cli_harness import assert_cli_json, cli_homes, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, cli_homes, run_cli
 
 from omh.paths import resolve_paths
 from omh.runtime_records import validate_wrapper_session_record
@@ -630,7 +630,7 @@ class CliPlatformContextTests(unittest.TestCase):
 
     def test_cli_interact_rejects_conflicting_platform_flags(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
-            status, _, stderr = run_cli(
+            assert_cli_error(self, run_cli(
                 base
                 + [
                     "chat",
@@ -645,30 +645,24 @@ class CliPlatformContextTests(unittest.TestCase):
                     _MESSAGE,
                 ],
                 output_json=False,
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_rejects_non_object_context_json(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
-            status, _, stderr = run_cli(
+            assert_cli_error(self, run_cli(
                 base + _platform_chat_args("generic", '["whatsapp"]', _MESSAGE),
                 output_json=False,
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
 
     def test_cli_interact_raw_phone_ref_fails_before_any_session_write(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
-            status, _, stderr = run_cli(
+            assert_cli_error(self, run_cli(
                 base + _platform_chat_args(
                     "generic", json.dumps({**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"}), _MESSAGE,
                 ),
                 output_json=False,
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_without_platform_flags_is_byte_identical(self) -> None:

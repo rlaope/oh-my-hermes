@@ -6,7 +6,7 @@ from pathlib import Path
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_paths, temporary_omh_workspace
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.conformance.checker import check_runtime_run
 from omh.conformance.contract import ConformanceReport
@@ -107,12 +107,10 @@ class ConformanceTests(unittest.TestCase):
             self.assertNotIn("merge_ready", report["allowed_claims"])
             self.assertTrue(any("ci passed status requires at least one check" in violation for violation in report["violations"]))
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            ), expected_status=1)
             assert_contains(self, stdout, "Conformance result: invalid", "Allowed claim: metadata available")
             self.assertNotIn("Allowed claim: merge ready", stdout)
 
@@ -143,12 +141,10 @@ class ConformanceTests(unittest.TestCase):
             self.assertNotIn("ready to merge", report["safe_summary"])
             self.assertTrue(any("wrapper_session" in violation for violation in report["violations"]))
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            ), expected_status=1)
             self.assertIn("Next action: fix_validation_violations", stdout)
             self.assertNotIn("ready to merge", stdout)
 
@@ -179,12 +175,10 @@ class ConformanceTests(unittest.TestCase):
             self.assertNotIn("ready to merge", report["safe_summary"])
             self.assertTrue(any("session.json" in violation for violation in report["violations"]))
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            ), expected_status=1)
             assert_contains(self, stdout, "Conformance result: invalid", "Next action: fix_validation_violations")
             self.assertNotIn("ready to merge", stdout)
 
@@ -202,12 +196,10 @@ class ConformanceTests(unittest.TestCase):
             self.assertEqual(report["next_action"], "fix_validation_violations")
             self.assertTrue(any("run.json" in violation for violation in report["violations"]))
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [*cli_homes(paths.omh_home, paths.hermes_home), "conformance", "check", "--run", run_id],
                 output_json=False,
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            ), expected_status=1)
             self.assertIn("Conformance result: invalid", stdout)
             self.assertNotIn("Traceback", stdout)
 
@@ -245,18 +237,13 @@ class ConformanceTests(unittest.TestCase):
             self.assertEqual(status, 0)
             run_id = json.loads(stdout)["run"]["run_id"]
 
-            status, stdout, stderr = run_cli(base + ["conformance", "check", "--run", run_id, "--json"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            report = json.loads(stdout)
+            report = assert_cli_clean_json(self, run_cli(base + ["conformance", "check", "--run", run_id, "--json"]))
             assert_fields(self, report, schema_version="omh_conformance_report/v1", claim_state="handoff_prepared")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 base + ["conformance", "check", "--run", run_id],
                 output_json=False,
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             self.assertIn(f"Conformance: runtime run {run_id}", stdout)
             assert_contains(self, stdout, "Allowed claim: handoff prepared", "Blocked claim: execution observed")
 

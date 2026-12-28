@@ -23,7 +23,10 @@ from tempfile import TemporaryDirectory
 from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_path, temporary_root
 from _installed_home import InstalledHomeTests
-from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli, turn_omh_on
+from _cli_harness import (
+    assert_cli_clean, assert_cli_clean_json, assert_cli_json, assert_cli_ok,
+    cli_homes, run_cli, turn_omh_on,
+)
 from _platform_support import requires_hermes_host, requires_posix, requires_symlinks
 from _small_release import small_catalog, small_release
 
@@ -458,14 +461,12 @@ class PluginDistributionTests(unittest.TestCase):
             self.assertFalse(conformance["ok"])
             self.assertEqual(conformance["kind"], "")
             self.assertIn("kind", conformance["invalid_fields"])
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [
                     *cli_homes(omh_home, hermes_home),
                     "doctor",
                 ]
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            ), expected_status=1)
             check = next(
                 item
                 for item in json.loads(stdout)["checks"]
@@ -994,11 +995,7 @@ print(json.dumps(observed, ensure_ascii=False))
     def test_setup_default_installs_plugin(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):
 
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "setup"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, run_cli([*cli_homes(omh_home, hermes_home), "setup"]))
             self.assertIn("plugin", payload["steps"])
             self.assertEqual(payload["operator_summary"]["plugin_mode"], "installed")
             self.assertTrue((hermes_home / "plugins" / "omh").exists())
@@ -1007,10 +1004,7 @@ print(json.dumps(observed, ensure_ascii=False))
     def test_setup_with_plugin_installs_and_registers_smoke(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):
 
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"]))
             payload = json.loads(stdout)
             plugin = payload["plugin_distribution"]
             plugin_dir = hermes_home / "plugins" / "omh"
@@ -1056,9 +1050,7 @@ print(json.dumps(observed, ensure_ascii=False))
             inspection = inspect_plugin_bundle(resolve_paths(omh_home, hermes_home))
             self.assertTrue(inspection["plugin_distribution_ready"])
 
-            doctor_status, doctor_stdout, doctor_stderr = run_cli([*cli_homes(omh_home, hermes_home), "doctor"])
-            self.assertEqual(doctor_stderr, "")
-            self.assertEqual(doctor_status, 0)
+            doctor_stdout = assert_cli_clean(self, run_cli([*cli_homes(omh_home, hermes_home), "doctor"]))
             checks = {check["name"]: check for check in json.loads(doctor_stdout)["checks"]}
             self.assertTrue(checks["plugin_import_smoke"]["ok"])
             self.assertTrue(checks["plugin_register_smoke"]["ok"])
@@ -1103,13 +1095,9 @@ print(json.dumps(observed, ensure_ascii=False))
     def test_setup_with_plugin_dry_run_writes_nothing(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_clean_json(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), "setup", "--with-plugin", "--dry-run"]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            ))
             self.assertTrue(payload["plugin_distribution"]["dry_run"])
             self.assertFalse(payload["plugin_distribution"]["observed"])
             self.assertFalse((hermes_home / "plugins" / "omh").exists())
@@ -1166,10 +1154,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertEqual(inspection["missing_registered_tools"], ["omh_role"])
             self.assertIn("stale relative to the installed OMH package", "; ".join(inspection["errors"]))
 
-            status, stdout, stderr = run_cli(base + ["doctor"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            stdout = assert_cli_clean(self, run_cli(base + ["doctor"]), expected_status=1)
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             self.assertFalse(checks["plugin_bundle_current"]["ok"])
             self.assertFalse(checks["plugin_register_smoke"]["ok"])
@@ -1186,10 +1171,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])[0], 0)
             (hermes_home / "plugins" / "omh" / "__init__.py").unlink()
 
-            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), "doctor"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 1)
+            stdout = assert_cli_clean(self, run_cli([*cli_homes(omh_home, hermes_home), "doctor"]), expected_status=1)
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             self.assertFalse(checks["plugin_manifest"]["ok"])
             self.assertFalse(checks["plugin_import_smoke"]["ok"])
@@ -1658,9 +1640,7 @@ class PluginToolSchemaValidationTests(SmallReleaseTests):
             schema_failure = [{"tool": "omh_status", "rule": "tool_parameters_missing"}]
 
             with mock.patch("omh.install.plugin_pack.validate_tool_definitions", return_value=schema_failure):
-                status, stdout, stderr = run_cli(base + ["setup", "--with-plugin"])
-                self.assertEqual(stderr, "")
-                self.assertEqual(status, 0)
+                stdout = assert_cli_clean(self, run_cli(base + ["setup", "--with-plugin"]))
                 plugin = json.loads(stdout)["plugin_distribution"]
                 self.assertFalse(plugin["register_smoke"])
                 self.assertEqual(plugin["tool_schema_failures"], schema_failure)
@@ -1672,9 +1652,7 @@ class PluginToolSchemaValidationTests(SmallReleaseTests):
                 joined_errors = "; ".join(inspection["errors"])
                 assert_contains(self, joined_errors, "omh_status", "tool_parameters_missing")
 
-                doctor_status, doctor_stdout, doctor_stderr = run_cli(base + ["doctor"])
-                self.assertEqual(doctor_stderr, "")
-                self.assertEqual(doctor_status, 1)
+                doctor_stdout = assert_cli_clean(self, run_cli(base + ["doctor"]), expected_status=1)
                 checks = {check["name"]: check for check in json.loads(doctor_stdout)["checks"]}
                 self.assertFalse(checks["plugin_register_smoke"]["ok"])
                 self.assertIn("omh_status", checks["plugin_register_smoke"]["message"])
@@ -1685,11 +1663,9 @@ class PluginToolSchemaValidationTests(SmallReleaseTests):
         # Hermes load or tool-use evidence -- it only proves the shape is
         # locally coherent.
         with temporary_homes() as (root, omh_home, hermes_home):
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_clean(self, run_cli(
                 [*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"]
-            )
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            ))
             plugin = json.loads(stdout)["plugin_distribution"]
             self.assertIn("does not prove Hermes loaded or used the plugin", plugin["observed_scope"])
 
@@ -3332,8 +3308,7 @@ class HermesProfileSyncTests(ProfileHomeTests):
                     f"{on}skills:\n  external_dirs:\n    - {own}\n    - {current.as_posix()}\n",
                     encoding="utf-8",
                 )
-                status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
-                self.assertEqual(status, 0, stderr)
+                stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update", "--json"]))
                 self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [own])
                 row = json.loads(stdout)["hermes_profiles"][0]
                 self.assertEqual((row["status"], row["registration"]), ("refreshed", "migrated"))

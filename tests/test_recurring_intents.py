@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_clean_json, assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.chat_router import route_chat_message
 from omh.hermes_ops import build_scheduled_ops_blueprint, validate_hermes_ops_blueprint
 from omh.paths import OmhPaths
@@ -117,23 +117,18 @@ class RecurringIntentCronBindingTests(unittest.TestCase):
     def test_cli_persists_binding_and_unlinks_without_contacting_hermes(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
-            status, out, err = run_cli(base + ["recurring-intent", REQUEST])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(base + ["recurring-intent", REQUEST]))
             original = json.loads(out)["intent"]
             command = base + ["recurring-intent-bind", original["intent_id"]]
-            status, out, err = run_cli(command + ["--job-id", "job-1", "--bound-by", "operator"])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(command + ["--job-id", "job-1", "--bound-by", "operator"]))
             bound = json.loads(out)["intent"]
             self.assertEqual(bound["cron_binding"]["profile"], "default")
             self.assertEqual(bound["revision"], original["revision"])
-            status, out, err = run_cli(base + ["recurring-intent-show", original["intent_id"]])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", original["intent_id"]]))
             self.assertEqual(json.loads(out)["intent"], bound)
-            status, _, err = run_cli(command + ["--unbind", "--job-id", "job-1"])
-            self.assertNotEqual(status, 0)
+            err = assert_cli_error(self, run_cli(command + ["--unbind", "--job-id", "job-1"]))
             self.assertIn("--unbind cannot be combined", err)
-            status, out, err = run_cli(command + ["--unbind"])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(command + ["--unbind"]))
             self.assertEqual(json.loads(out)["intent"], original)
 
 
@@ -631,11 +626,7 @@ class RecurringIntentCliTests(unittest.TestCase):
             omh_home = root / ".omh"
             base = ["--omh-home", str(omh_home), "ops"]
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent", REQUEST, "--dry-run"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            preview = json.loads(stdout)
+            preview = assert_cli_clean_json(self, run_cli(base + ["recurring-intent", REQUEST, "--dry-run"]))
             self.assertEqual(preview["schema_version"], "hermes_recurring_intent_preview/v1")
             self.assertTrue(preview["preview_only"])
             self.assertFalse(preview["saved"])
@@ -646,7 +637,7 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertFalse(preview["boundary"]["occurrence_executed_by_omh"])
             self.assertEqual(preview["intent"]["lifecycle"]["state"], "paused")
 
-            status, stdout, stderr = run_cli(
+            saved = assert_cli_clean_json(self, run_cli(
                 base
                 + [
                     "recurring-intent",
@@ -657,18 +648,14 @@ class RecurringIntentCliTests(unittest.TestCase):
                     "human",
                     *COMPLETE_FAILURE_POLICY_CLI_ARGS,
                 ]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            saved = json.loads(stdout)
+            ))
             self.assertEqual(saved["schema_version"], "omh_ops_recurring_intent_result/v1")
             self.assertTrue(saved["store"]["written"])
             intent_id = saved["intent"]["intent_id"]
             revision_id = saved["intent"]["revision"]["revision_id"]
             self.assertTrue((omh_home / "hermes-ops" / "recurring-intents" / "intents" / f"{intent_id}.json").exists())
 
-            status, stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base
                 + [
                     "recurring-intent-occurrence",
@@ -680,9 +667,7 @@ class RecurringIntentCliTests(unittest.TestCase):
                     "--observer",
                     "hermes-runtime",
                 ]
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("a paused recurring intent cannot record an occurrence", stderr)
 
             stdout = assert_cli_ok(self, run_cli(
@@ -754,9 +739,7 @@ class RecurringIntentCliTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
 
-            status, _stdout, stderr = run_cli(base + ["recurring-intent-show", "../outside"])
-
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["recurring-intent-show", "../outside"]))
             self.assertIn("outside", stderr)
 
 
