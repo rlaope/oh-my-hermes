@@ -56,6 +56,11 @@ import unittest
 from pathlib import Path
 from typing import NamedTuple
 
+if __package__:
+    from ._policy_ast import parse_source, policy_nodes
+else:
+    from _policy_ast import parse_source, policy_nodes
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TESTS_ROOT = REPO_ROOT / "tests"
 POLICY_TEST_PATH = "tests/test_test_resource_cleanup_policy.py"
@@ -250,7 +255,7 @@ def _resource_gaps(path: str, tree: ast.Module) -> tuple[list[TempDirSite], list
     classes = []
     has_directory = False
     processes = []
-    for node in ast.walk(tree):
+    for node in policy_nodes(tree):
         if isinstance(node, ast.ClassDef):
             classes.append(node)
         elif isinstance(node, ast.Assign) and _call_name(node.value) == "TemporaryDirectory":
@@ -272,7 +277,7 @@ def _inventory() -> tuple[list[TempDirSite], list[PopenSite]]:
     directories = []
     processes = []
     for path in sorted(TESTS_ROOT.rglob("test_*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        tree = parse_source(path.read_text(encoding="utf-8"), filename=str(path))
         temps, children = _resource_gaps(path.relative_to(REPO_ROOT).as_posix(), tree)
         directories.extend(temps)
         processes.extend(children)

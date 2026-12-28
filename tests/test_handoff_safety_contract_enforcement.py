@@ -63,6 +63,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from _cli_harness import cli_homes, run_cli
+from _policy_ast import parse_source, policy_nodes
 
 from omh.coding.action_gate import (  # noqa: E402
     MUTATING_ACTIONS,
@@ -98,7 +99,7 @@ def _source_modules() -> list[tuple[str, ast.Module]]:
     `Path.relative_to` would otherwise yield backslash-separated strings.
     """
     return [
-        (path.relative_to(REPO_ROOT).as_posix(), ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+        (path.relative_to(REPO_ROOT).as_posix(), parse_source(path.read_text(encoding="utf-8"), filename=str(path)))
         for path in sorted(SOURCE_ROOT.rglob("*.py"))
     ]
 
@@ -131,7 +132,7 @@ def _ast_index(tree: ast.Module) -> _AstIndex:
     imported_modules: list[tuple[str, tuple[str, ...], int]] = []
     stems: set[str] = set()
     dotted_parts: list[tuple[tuple[str, ...], str, int]] = []
-    for node in ast.walk(tree):
+    for node in policy_nodes(tree):
         if isinstance(node, ast.Call):
             calls.append(node)
         elif isinstance(node, (ast.List, ast.Tuple)) and node.elts:

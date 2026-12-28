@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import NamedTuple
 from tempfile import TemporaryDirectory
 
-from _policy_ast import policy_nodes
+from _policy_ast import parse_source, policy_nodes
 from _test_temp_root import temporary_project
 import _load_local_omh  # noqa: F401
 from omh.install import config_adapter  # noqa: E402
@@ -750,7 +750,7 @@ def _writer_sites() -> _WriterSites:
     sites = _WriterSites([], [], [], [], [])
     lower = {"atomic_write_text", "write_text", "write_bytes", "open"}
     for path in sorted(SRC.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        tree = parse_source(path.read_text(encoding="utf-8"), filename=str(path))
         relative = path.relative_to(REPO_ROOT)
         has_update = False
         for node in policy_nodes(tree):
@@ -956,7 +956,7 @@ class OsFlagModellingGateTests(unittest.TestCase):
         """
         offenders: list[str] = []
         for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            tree = parse_source(path.read_text(encoding="utf-8"), filename=str(path))
             for node in policy_nodes(tree, statements_only=True):
                 if isinstance(node, ast.Assign):
                     targets = node.targets

@@ -43,9 +43,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 if __package__:
-    from ._policy_ast import policy_nodes
+    from ._policy_ast import parse_source, policy_nodes
 else:
-    from _policy_ast import policy_nodes
+    from _policy_ast import parse_source, policy_nodes
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "src"
@@ -1103,7 +1103,7 @@ def _broad_except_sites() -> list[DerivedSite]:
     unittest.addModuleCleanup(_broad_except_sites.cache_clear)
     sites: list[DerivedSite] = []
     for path in sorted(SOURCE_ROOT.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = parse_source(path.read_text(encoding="utf-8"))
         functions = []
         lines = []
         for node in policy_nodes(tree, statements_only=True):

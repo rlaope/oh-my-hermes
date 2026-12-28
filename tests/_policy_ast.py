@@ -3,8 +3,25 @@
 from __future__ import annotations
 
 import ast
+import gc
 from collections import deque
 from collections.abc import Iterator
+from threading import active_count
+
+
+def parse_source(source: str, *, filename: str = "<unknown>") -> ast.Module:
+    """Avoid tracing a growing, acyclic syntax tree on every allocation burst.
+
+    Limit the pause to the parser in a single-threaded worker. Keep the
+    caller's collection setting, including on a syntax error.
+    """
+    if not gc.isenabled() or active_count() != 1:
+        return ast.parse(source, filename=filename)
+    gc.disable()
+    try:
+        return ast.parse(source, filename=filename)
+    finally:
+        gc.enable()
 
 
 def policy_nodes(tree: ast.Module, *, statements_only: bool = False) -> Iterator[ast.AST]:

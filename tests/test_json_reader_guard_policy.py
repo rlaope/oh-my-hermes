@@ -62,9 +62,9 @@ import unittest
 from pathlib import Path
 
 if __package__:
-    from ._policy_ast import policy_nodes
+    from ._policy_ast import parse_source, policy_nodes
 else:
-    from _policy_ast import policy_nodes
+    from _policy_ast import parse_source, policy_nodes
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "src"
@@ -256,7 +256,7 @@ def _guard_names(call: ast.Call, parent: dict[ast.AST, ast.AST], names: _FileNam
 
 def _json_reads(source: str) -> tuple[int, list[tuple[int, str, str]]]:
     """Count and check the same calls, retaining the tree only while scanning this file."""
-    tree = ast.parse(source)
+    tree = parse_source(source)
     nodes = list(policy_nodes(tree))
     # Imports, assignments, classes and named functions are statements.
     # Lambda defaults can bind loader aliases too.
