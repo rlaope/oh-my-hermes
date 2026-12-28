@@ -431,7 +431,7 @@ export type SecureItem = {
   expired?: AskExpiry;
 };
 export type SecureWay = "cloudflare" | "unknown" | "insecure";
-export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}`>;
+export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}` | `keys.${string}` | "apps.keys" | "apps.add" | "apps.key_set">;
 /** Longer than the slowest answer the bridge waits for, so its own word for a failure is the one shown. */
 const VAULT_WAIT_MS = 180_000;
 /** Why a vault call failed: a code, and never the words of the error. */

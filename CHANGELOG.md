@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
+  bot that is running: save, replace or remove the key its Hermes keeps for a provider such
+  as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside
+  the field, with a warning when it is not the provider's own. Other addresses found for the key
+  in the bot's settings are named too, and no key is saved when one of them cannot be read. The
+  page says that Hermes, its plugins and programs can use the key elsewhere as well. A further
+  key that Hermes may use instead is named. omher keeps no copy and never
+  shows a saved key. OpenRouter and a few others still use Add key in Settings › Providers.
+  Not on a phone.
+- **omher adds an app by its address and saves its key.** Settings › Connections has an App
+  keys view for each bot that is running: add an app with a name, an address and, if it needs
+  one, a key, or set the key of an app that is there. An address that Hermes would fill a
+  stored key into is refused. Apps that start a program, sign in through the browser or send
+  other headers keep their ways in Hermes. omher keeps no copy. Not on a phone.
 - **A terminal on an external drive starts by itself when the drive comes a little late.**
   At login a drive is often there a few seconds after omher. Its terminals were paused and
   each one had to be resumed by hand. Now omher looks for the drive for a minute and then
