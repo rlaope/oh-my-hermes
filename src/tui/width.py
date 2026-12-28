@@ -25,6 +25,8 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Sequence
 from functools import lru_cache
+from itertools import groupby
+from operator import itemgetter
 import unicodedata
 
 from .style import Line, Span, Style
@@ -223,15 +225,16 @@ def cell_width(text: str) -> int:
 _Item = tuple[str, int, Style | None]
 
 
-def _text_items(text: str) -> list[_Item]:
-    return [(cluster, cluster_width(cluster), None) for cluster in clusters(text)]
+def _text_items(text: str, style: Style | None = None) -> list[_Item]:
+    if text.isascii():
+        return [(ch, 1 if ch.isprintable() else 0, style) for ch in text]
+    return [(cluster, cluster_width(cluster), style) for cluster in clusters(text)]
 
 
 def _line_items(line: Line) -> list[_Item]:
-    items: list[_Item] = []
-    for span in line:
-        items.extend((cluster, cluster_width(cluster), span.style) for cluster in clusters(span.text))
-    return items
+    if type(line) is tuple and len(line) == 1:
+        return _text_items(line[0].text, line[0].style)
+    return [item for span in line for item in _text_items(span.text, span.style)]
 
 
 def _items_text(items: Sequence[_Item]) -> str:
@@ -240,28 +243,35 @@ def _items_text(items: Sequence[_Item]) -> str:
 
 def _items_line(items: Sequence[_Item]) -> Line:
     spans: list[Span] = []
-    for cluster, _, style in items:
-        if spans and spans[-1].style == style:
-            spans[-1] = Span(spans[-1].text + cluster, spans[-1].style)
+    text: list[str] = []
+    style: Style | None = None
+    for cluster, _, incoming in items:
+        if style is not None and style == incoming:
+            text.append(cluster)
         else:
-            spans.append(Span(cluster, style if style is not None else Style()))
+            if style is not None:
+                spans.append(Span("".join(text), style))
+            style = incoming if incoming is not None else Style()
+            text = [cluster]
+    if style is not None:
+        spans.append(Span("".join(text), style))
     return tuple(spans)
 
 
+_item_width = itemgetter(1)
+
+
 def _items_width(items: Sequence[_Item]) -> int:
-    return sum(width for _, width, _ in items)
+    return sum(map(_item_width, items))
 
 
-def _fit(items: Sequence[_Item], cells: int) -> tuple[list[_Item], int]:
-    """The longest prefix that fits in `cells`, and the index of the first item left out."""
-    kept: list[_Item] = []
-    used = 0
-    for index, item in enumerate(items):
-        if used + item[1] > cells:
-            return kept, index
-        kept.append(item)
-        used += item[1]
-    return kept, len(items)
+def _fit(items: list[_Item], cells: int) -> list[_Item]:
+    """The longest prefix that fits in the available cells."""
+    for index, (_, width, _) in enumerate(items):
+        cells -= width
+        if cells < 0:
+            return items[:index]
+    return items[:]
 
 
 def _truncate_items(items: list[_Item], cells: int, ellipsis: str) -> list[_Item]:
@@ -272,9 +282,9 @@ def _truncate_items(items: list[_Item], cells: int, ellipsis: str) -> list[_Item
     ellipsis_clusters = clusters(ellipsis)
     ellipsis_width = sum(cluster_width(cluster) for cluster in ellipsis_clusters)
     if ellipsis_width > cells:
-        return _fit(items, cells)[0]
-    kept, cut = _fit(items, cells - ellipsis_width)
-    style = items[cut][2] if cut < len(items) else None
+        return _fit(items, cells)
+    kept = _fit(items, cells - ellipsis_width)
+    style = items[len(kept)][2] if len(kept) < len(items) else None
     return kept + [(cluster, cluster_width(cluster), style) for cluster in ellipsis_clusters]
 
 
@@ -283,41 +293,23 @@ def truncate(text: str, cells: int, ellipsis: str = "…") -> str:
     return _items_text(_truncate_items(_text_items(text), cells, ellipsis))
 
 
-def _paragraphs(items: list[_Item]) -> list[list[_Item]]:
-    paragraphs: list[list[_Item]] = [[]]
-    for item in items:
-        if item[0] == NEWLINE:
-            paragraphs.append([])
-        else:
-            paragraphs[-1].append(item)
-    return paragraphs
-
-
-def _tokens(items: list[_Item]) -> list[list[_Item]]:
-    """Runs of spaces and runs of everything else, in order."""
-    tokens: list[list[_Item]] = []
-    for item in items:
-        if tokens and (tokens[-1][0][0] == SPACE) == (item[0] == SPACE):
-            tokens[-1].append(item)
-        else:
-            tokens.append([item])
-    return tokens
-
-
 def _wrap_paragraph(items: list[_Item], cells: int) -> list[tuple[list[_Item], str | None]]:
     """The paragraph's rows, each with how it goes on from the row above: None for the first, "space" after a break
     that dropped spaces, "cut" inside a word too long for a row (`style.WRAP_SPACE`, `style.WRAP_CUT`)."""
+    if len(items) <= cells and _items_width(items) <= cells:
+        return [(items, None)]
     lines: list[tuple[list[_Item], str | None]] = []
     line: list[_Item] = []
     kind: str | None = None  # how `line` goes on from the row before it
     width = 0
     pending: list[_Item] = []  # spaces seen since the last word; dropped at a break
-    for token in _tokens(items):
-        if token[0][0] == SPACE:
+    for spaces, run in groupby(items, key=lambda item: item[0] == SPACE):
+        token = list(run)
+        if spaces:
             pending = token
             continue
         token_width = _items_width(token)
-        gap = _items_width(pending)
+        gap = len(pending)  # A space is always one cell.
         if width + gap + token_width <= cells:
             line.extend(pending + token)
             width += gap + token_width
@@ -335,8 +327,7 @@ def _wrap_paragraph(items: list[_Item], cells: int) -> list[tuple[list[_Item], s
                 width = _items_width(line)
             line.append(item)
             width += item[1]
-    trailing, _ = _fit(pending, cells - width)
-    lines.append((line + trailing, kind))
+    lines.append((line + _fit(pending, cells - width), kind))
     return lines
 
 
@@ -354,8 +345,14 @@ def _path_break(line: list[_Item], following: _Item) -> int:
 def _wrap_items(items: list[_Item], cells: int) -> list[tuple[list[_Item], str | None]]:
     cells = max(cells, 1)
     wrapped: list[tuple[list[_Item], str | None]] = []
-    for paragraph in _paragraphs(items):
-        wrapped.extend(_wrap_paragraph(paragraph, cells))
+    start = 0
+    for index, (cluster, _, _) in enumerate(items):
+        if cluster == NEWLINE:
+            wrapped.extend(_wrap_paragraph(items[start:index], cells))
+            start = index + 1
+    if not start:
+        return _wrap_paragraph(items, cells)
+    wrapped.extend(_wrap_paragraph(items[start:], cells))
     return wrapped
 
 
@@ -374,7 +371,7 @@ def truncate_left(text: str, cells: int, ellipsis: str = "…") -> str:
     if cell_width(text) <= cells:
         return text
     if cells <= cell_width(ellipsis):
-        return _items_text(_fit(_text_items(ellipsis), cells)[0]) if cells > 0 else ""
+        return _items_text(_fit(_text_items(ellipsis), cells)) if cells > 0 else ""
     kept = ""
     for cluster in reversed(clusters(text)):
         if cell_width(ellipsis + cluster + kept) > cells:
