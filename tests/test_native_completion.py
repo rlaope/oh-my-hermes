@@ -293,6 +293,29 @@ class NativeCompletionTest(unittest.TestCase):
         rows = self.recall(key)['checkpoint']['results']
         self.assertEqual(sorted(r['summary'] for r in rows), [f'Result {i}' for i in range(8)])
 
+    def test_record_reads_its_own_snapshot_before_the_next_writer(self):
+        from contextlib import contextmanager
+        from omh.plugin_bundle.omh import completion_store as store
+
+        key = self.capture()
+        lock = store._awareness_delivery_lock
+
+        @contextmanager
+        def write_immediately_after_unlock(*args, **kwargs):
+            with lock(*args, **kwargs) as mechanism:
+                yield mechanism
+            # Force the next append into the old gap without relying on thread timing.
+            with patch.object(store, '_awareness_delivery_lock', lock):
+                later = self.record(key, summary='Later')
+            self.assertEqual(later['status'], 'written', later)
+
+        with patch.object(store, '_awareness_delivery_lock', write_immediately_after_unlock):
+            earlier = self.record(key, summary='Earlier')
+        self.assertEqual(earlier['status'], 'written', earlier)
+        self.assertEqual([r['summary'] for r in earlier['checkpoint']['results']], ['Earlier'])
+        rows = self.recall(key)['checkpoint']['results']
+        self.assertEqual([r['summary'] for r in rows], ['Earlier', 'Later'])
+
     def test_stale_todo_timestamp_cannot_be_refreshed_by_touching_file(self):
         from omh.plugin_bundle.omh.todo_store import todo_path
         self.capture()
