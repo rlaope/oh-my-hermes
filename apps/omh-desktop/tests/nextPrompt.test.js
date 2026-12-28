@@ -111,4 +111,7 @@ test("local hints use this chat's language, actionable tasks, explicit next step
   const refused = live()
   observe(refused.c, "tool.complete", { name: "write_file", result: { success: false } })
   assert.equal(finish(refused), "")
+  const unchanged = live()
+  observe(unchanged.c, "tool.complete", { name: "patch", result: { success: true, no_change: true } })
+  assert.equal(finish(unchanged), "")
 })

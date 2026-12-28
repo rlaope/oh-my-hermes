@@ -5,7 +5,7 @@ import { highlight, builtins } from "./invocations.js"
 import { icon, btn, ic, esc, spin } from "./art.js"
 import { gallery, imageMarkdown, sentFiles } from "./media.js"
 import { layers, textOf } from "./state.js"
-import { activityLine, toolFlow } from "./activity.js"
+import { activityLine, toolFlow, toolRow, toolSummary } from "./activity.js"
 import { replyActions } from "./replyActions.js"
 
 /** @type {Array<[RegExp, string]>} */
@@ -151,6 +151,31 @@ function historyWorkflow(text) {
   return null
 }
 
+const inspectorTools = {
+  review: /patch|write|edit|replace|create_file/,
+  terminal: /terminal|shell|exec|process/,
+  browser: /browser|web_|navigate|browse/,
+}
+
+function inInspector(row, type) {
+  if (row.role !== "tool") return false
+  // Older Hermes sessions can store the actual operation inside tool_call.
+  const name = row.name === "tool_call" || row.name === "functions.tool_call" ? toolSummary(row).name : row.name
+  return inspectorTools[type].test(name)
+}
+
+export function toolInspector(c, type) {
+  const steps = []
+  c.messages.forEach((row, index) => {
+    if (inInspector(row, type)) {
+      // A disclosure in the dialog must not expand its twin in the chat.
+      steps.push(toolRow(row, "inspect-" + index, c.info?.cwd).html)
+    }
+  })
+  return steps.length ? '<section class="toolFlow">' + steps.join("") + "</section>" :
+    "<p>No matching tool calls in this conversation.</p>"
+}
+
 export function transcript(c, catalog = builtins) {
   const rows = c.messages.map((r, i) => {
     if (r.role === "user") {
@@ -190,9 +215,7 @@ export function transcript(c, catalog = builtins) {
       "</div></div>"
     )
   })
-  const edits = c.messages.filter(
-    (r) => r.role === "tool" && r.finished && /patch|write|edit|replace|create_file/.test(r.name),
-  )
+  const edits = c.messages.filter(r => r.finished && inInspector(r, "review"))
   if (edits.length && !c.running)
     rows.push(
       '<div class="row reviewrow">' +

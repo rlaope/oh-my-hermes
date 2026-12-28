@@ -26,6 +26,19 @@
 .toolFlow .disclose { width: 12px; color: var(--faint); transition: transform 140ms ease; }
 .toolFlow details[open] > summary > .disclose { transform: rotate(90deg); }
 .toolFlow .target { color: var(--body); min-width: 0; }
+.toolFlow .fileTarget {
+  font: 12.5px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  unicode-bidi: isolate;
+}
+.toolFlow .fileRange { color: var(--dim); font-variant-numeric: tabular-nums; }
+.toolFlow .toolStep:has(> summary > .fileTarget) { container-type: inline-size; }
+/* Full path and range remain in the expanded step at every width. */
+@container (max-width: 360px) {
+  .toolFlow summary:has(> .fileTarget) > small:not(.fileRange) { display: none; }
+}
+@container (max-width: 290px) {
+  .toolFlow summary:has(> .fileTarget) > .fileRange { display: none; }
+}
 .toolFlow .cmd {
   color: var(--subtle-ink);
   font: 12px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace;

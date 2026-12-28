@@ -405,6 +405,12 @@ separate groups.
 Failed, blocked or interrupted steps remain visible. A recorded call with
 no result stays unconfirmed.
 
+File actions show the path or search term alongside the action. For example,
+you can follow `Reading src/app.js` and expand it to inspect the line range
+and output. Repeated reads of one path are counted separately from reads of
+different paths. Review, Terminal and Browser use the same activity labels
+as chat. Expand **Raw details** for the original tool name and payload.
+
 For a foreground timer such as `sleep 600`, the chat counts down from the
 observed start. When the timer expires it waits for the tool result. A process
 wait shows elapsed time. Restored calls with no reliable start show no clock.

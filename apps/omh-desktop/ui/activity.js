@@ -3,12 +3,9 @@ import { gallery, imageList } from "./media.js"
 import { imagePath } from "./uploads.js"
 import { isTerminal, serviceActivity, serviceNames } from "./activityKinds.js"
 import { waitClock } from "./activityClock.js"
+import { fileActivity, fileToolName } from "./fileActivity.js"
 
 const services = { github: "GitHub", git: "Git", browse: "Browser", ...serviceNames }
-const families = new Map([
-  ["read_file", "read"], ["write_file", "write"], ["patch", "edit"], ["edit_file", "edit"],
-  ["search_files", "search"], ["web_search", "web"],
-])
 const batches = {
   command: ["commands", "Running", "Ran"],
   git: ["Git commands", "Running", "Ran"],
@@ -52,6 +49,8 @@ function describe(name, args, result, phase, cwd) {
     const label = phase === "live" ? service.running : phase === "done" ? service.done : services[service.group]
     return { glyph: service.glyph, label, subject: service.subject, group: service.group }
   }
+  const operation = fileActivity(name, args, result, phase, cwd)
+  if (operation) return operation
   const file = first(args.path, args.file_path, args.filename, name === "vision_analyze" && args.image_url)
   const display = file && cwd && (file.startsWith(cwd + "/") || file.startsWith(cwd + "\\")) ? file.slice(cwd.length + 1) :
     file.replace(/^.*[\\/]/, "")
@@ -68,11 +67,6 @@ function describe(name, args, result, phase, cwd) {
     case "read_image":
     case "open_image": return action("photo", "Viewing", "Viewed", display)
     case "image_generate": return action("photo", "Generating image", "Generated image")
-    case "read_file": return action("file", "Reading", "Read", display)
-    case "write_file": return action("file", "Writing", "Wrote", display)
-    case "patch":
-    case "edit_file": return action("review", "Editing", "Edited", display)
-    case "search_files":
     case "web_search": return action("search", "Searching for", "Searched for", first(args.pattern, args.query, display))
     case "todo":
     case "todo_list": return action("todo", "Checking tasks", "Checked tasks")
@@ -94,7 +88,8 @@ function describe(name, args, result, phase, cwd) {
         group ? count + " subagents" : goal || "Subagent")
     }
     case "tool_describe":
-      return action("box", "Checking tools", "Checked tools", Array.isArray(args.names) ? args.names.join(", ") : "")
+      return action("box", "Checking tools", "Checked tools",
+        Array.isArray(args.names) ? args.names.filter(n => typeof n === "string").map(n => title(fileToolName(n))).join(", ") : "")
     default:
       return action("box", "Using", "Used", title(name))
   }
@@ -138,23 +133,25 @@ export function toolSummary(row, cwd) {
   let name = first(row.name, "Tool")
   // History retains the gateway's tool discovery wrapper. Live events name
   // its target directly. Never infer a single target for a batch.
-  if (name === "tool_call") {
+  if (name === "tool_call" || name === "functions.tool_call") {
     const child = Array.isArray(args.calls) ? (args.calls.length === 1 ? args.calls[0] : null) : args
     if (typeof child?.name === "string") {
       name = child.name
       args = object(child.arguments ?? child.args)
     }
   }
+  name = fileToolName(name)
   const result = object(row.text)
   const phase = outcome(row, result)
   const action = describe(name, args, result, phase, cwd)
   return { name, args, result, phase, action }
 }
 
-function toolRow(row, index, cwd) {
+export function toolRow(row, index, cwd) {
   // Avoid decoding and escaping the entire tool history for each new event.
   const cached = rows.get(row)
   if (cached && !cached.waiting && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
+      cached.name === row.name && cached.context === row.context && cached.duration === row.duration &&
       cached.missing === row.missing && cached.args === row.args && cached.sourceImages === row.images &&
       cached.text === row.text && cached.status === row.status) return cached
   const { name, args, result, phase, action } = toolSummary(row, cwd)
@@ -162,8 +159,9 @@ function toolRow(row, index, cwd) {
   // Compact history establishes a recorded call, not its outcome. Use nouns
   // until the gateway supplies an actual result, especially for commands.
   const recorded = { term: "Command", search: "Search", dag: "DAG", route: "Model route", agents: "Delegation" }
-  const label = phase === "recorded" && !action.group ? recorded[glyph] || title(name) : action.label
-  const subject = action.group ? action.subject : first(action.subject, row.context)
+  const label = phase === "recorded" && !action.group && !action.noun ? recorded[glyph] || title(name) : action.label
+  const context = first(row.context)
+  const subject = action.group ? action.subject : first(action.subject, fileToolName(context.trim()) !== name && context)
   const live = phase === "live"
   const waiting = live && waitClock(row, name, args)
   const status = phase === "blocked" ? (["interrupted", "cancelled"].includes(result.status || row.status)
@@ -171,26 +169,34 @@ function toolRow(row, index, cwd) {
   const terminal = isTerminal(name)
   const command = terminal ? first(args.command, args.cmd) : ""
   const output = first(terminal && first(result.output, result.stdout), result.user_summary, result.error,
-    result.say, result.output, result.content, result.stdout, result.text_summary, result.analysis)
+    result.say, result.output, result.content, result.stdout, result.text_summary, result.analysis,
+    action.noun && first(result.diff, result.note))
   const duration = timing(row.duration)
   const exit = Number.isInteger(result.exit_code) && phase !== "blocked" ? "Exit " + result.exit_code : ""
   const detail = terminal
     ? toolText("command", command) + toolText("output", output) + toolText("stderr", first(result.stderr))
     : [output, first(result.stderr)].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const raw = [row.args, row.text].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
-  const html = '<details class="toolStep ' + phase + '" data-row="' + index + '"><summary>' +
+  const meta = [action.noun || services[action.group] || title(name), action.path, action.range,
+    exit, action.noun && duration].filter(Boolean).join(" · ")
+  const targetClass = command && !action.group ? " cmd" : action.noun ? " fileTarget" : ""
+  const html = '<details class="toolStep ' + phase + '" data-row="' + esc(index) + '"><summary>' +
     (waiting ? icon("clock") + waiting :
-      (live && !action.group ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
-      (subject ? '<span class="clip target' + (command && !action.group ? " cmd" : "") + '">' + esc(clean(subject)) + "</span>" : "")) +
+      (live && !action.group && !action.noun ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
+      (subject ? '<span class="clip target' + targetClass + '">' + esc(clean(subject)) + "</span>" : "") +
+      (action.range ? '<small class="fileRange">' + esc(action.range) + "</small>" : "")) +
     (status ? '<span class="toolFlag">' + esc(status) + "</span>" : "") +
     (duration ? "<small>" + duration + "</small>" : "") + icon("right", "disclose") + "</summary>" +
-    '<section class="toolBody"><div class="toolMeta">' + esc([name, exit].filter(Boolean).join(" · ")) +
-    "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + detail + (detail && raw ? '<details data-row="raw-' + index +
-      '"><summary>Raw details</summary>' + raw + "</details>" : raw) + "</section></details>"
+    '<section class="toolBody"><div class="toolMeta">' + esc(meta) +
+    "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + detail +
+    (raw ? '<details data-row="raw-' + esc(index) + '"><summary>Raw details</summary><pre>' +
+      esc(row.name || name) + "</pre>" + raw + "</details>" : "") + "</section></details>"
   const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
-    waiting: !!waiting, family: waiting ? undefined : action.group || (terminal ? "command" : families.get(name)),
+    name: row.name, fileKey: action.key, fileName: action.subject, context: row.context, duration: row.duration,
+    waiting: !!waiting, family: waiting ? undefined : action.group || action.family ||
+      (terminal ? "command" : name === "web_search" ? "web" : undefined),
     text: row.text, status: row.status, sourceImages: row.images, media: toolImages(row, name, args, result, phase) }
-  rows.set(row, entry)
+  if (Number.isInteger(index)) rows.set(row, entry)
   return entry
 }
 
@@ -209,7 +215,14 @@ function batch(tools) {
   if (phase === "recorded") return group(tools, count + " recorded " + noun, glyph)
   const finished = tools.reduce((n, t) => n + Number(t.phase === "done"), 0)
   const live = finished < count
-  return group(tools, (live ? running : done) + " " + count + " " + noun, glyph,
+  let label = (live ? running : done) + " " + count + " " + noun
+  if (family === "read" && tools.every(t => t.fileKey)) {
+    const paths = new Set(tools.map(t => t.fileKey))
+    const times = count === 2 ? " twice" : " " + count + " times"
+    label = (live ? "Reading " : "Read ") + (paths.size === 1 ? clean(tools[0].fileName) + times :
+      paths.size + " files" + (paths.size < count ? " · " + count + " reads" : ""))
+  }
+  return group(tools, label, glyph,
     { live, progress: live && finished ? finished + " done" : "" })
 }
 

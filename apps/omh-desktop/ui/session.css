@@ -488,13 +488,9 @@ input {
   border: none;
   border-radius: 7px;
 }
-.toolDetail {
-  padding: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.toolDetail summary {
-  cursor: pointer;
-}
+.dialog .toolFlow { margin-block: 10px 0; }
+.dialog .toolFlow > .toolStep { padding-block: 4px; border-bottom: 1px solid var(--line); }
+.dialog .toolFlow > .toolStep:last-child { border: none; }
 .integration {
   border-bottom: 1px solid var(--line);
 }
