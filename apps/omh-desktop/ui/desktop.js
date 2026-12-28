@@ -1,5 +1,7 @@
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
+import { attentionPanel, attentionItems } from "./attention.js"
+import { dagAction } from "./dag.js"
 import { projectArgs, chooseProject, recentProjects, stageRoute } from "./project.js"
 import { attachSnow, snowSpark, sendWave } from "./snow.js"
 import { followPointer } from "./gaze.js"
@@ -126,7 +128,8 @@ function dialog() {
     "</h2>" +
     ic("close", "x", "Close", "end") +
     "</div>" +
-    (m.inspectDag ? dagInspector(s.c.tasks.dag, m.nodeId) : m.content) +
+    (m.inspectDag ? dagInspector(s.c.tasks.dag, m.nodeId) : m.attention ? attentionPanel(s) :
+      m.timeline ? persistentDetails(s.c.tasks.persistent) : m.content) +
     "</section></div>"
   )
 }
@@ -179,7 +182,7 @@ function render() {
     ".routingCategories",
     ".routingDetails",
   ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
-  const fields = ["modelQuery", "query", "draft"].map((k) => [k, $("#" + k)?.value])
+  const fields = ["modelQuery", "query", "draft", "routePresetName"].map((k) => [k, $("#" + k)?.value])
   const canvas = $(".art canvas")
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
   const content = body(s, false) + dialog()
@@ -523,7 +526,7 @@ function context(c) {
   call(c, "approval.pending")
     .then((data) => {
       for (const d of data.requests || []) if (d.request_id) observe(c, "decision", d)
-      if (valid(c) && c.decisions.length) render()
+      if (c.decisions.length) render()
     })
     .catch(() => {})
 }
@@ -587,6 +590,7 @@ function event(name, p) {
     if (name !== "subagent.start" && name !== "subagent.complete") return
   }
   if (!observe(c, name, p)) return
+  if (name === "decision" || name === "decision.resolved") return render()
   if (name === "message.delta" && !valid(c)) return
   if (["message.complete", "error", "btw.complete", "background.complete"].includes(name))
     s.inbox.complete(c.stored, visibleChat() === c.stored)
@@ -1067,7 +1071,7 @@ async function act(element) {
   if (
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
-      "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo",
+      "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
       "settings", "routing", "memory", "general", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
@@ -1077,6 +1081,8 @@ async function act(element) {
     return m.confirm()
   }
   if (s.busy || loading) return
+  if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume"].includes(key))
+    return dagAction(s, key, idx, { call, modal, render, notify })
   if (m && key !== "file") s.modal = null
   if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
   if (key === "routing" || key.startsWith("route")) {
@@ -1231,6 +1237,21 @@ async function act(element) {
       return
     case "shortcuts":
       return modal("Keyboard shortcuts", shortcutSheet(s.offline), { wide: true })
+    case "attention":
+      if (!s.offline) modal("Inbox", "", { attention: true, wide: true })
+      return
+    case "openRequest": {
+      const entry = attentionItems(s).find((item) => item.key === idx)
+      if (!m?.attention || !entry || s.offline) return close()
+      const { live, card, session } = entry
+      if (!live) return activate(session, true)
+      if (card && !card.sending && live.decisions[0] !== card && !live.decisions[0]?.sending) {
+        live.decisions = [card, ...live.decisions.filter(d => d !== card)]
+      }
+      await moveTo(live, true)
+      if (valid(live)) $(".decision button:not([disabled]),.decision input")?.focus()
+      return
+    }
     case "session":
     case "sessionTab":
       return activate(s.sessions[idx], key === "sessionTab")
@@ -1446,7 +1467,7 @@ async function act(element) {
       return modal(node.title || node.id, nodeDetails(node))
     }
     case "persistentInfo":
-      return modal("Persistent", persistentDetails(c.tasks.persistent))
+      return modal("Persistent", "", { timeline: true, wide: true })
     case "pause":
     case "resume":
     case "stopPersistent":
@@ -1608,6 +1629,11 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!(e.target instanceof HTMLElement)) return
+  if (e.target.id === "routePresetName" && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="routeCreate"]')?.click()
+    return
+  }
   if (e.target.id === "draft" && key === "enter" && !e.shiftKey) {
     e.preventDefault()
     if (!e.repeat) action(() => submit())

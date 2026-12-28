@@ -128,3 +128,102 @@ test("offline edits and stale profile replies cannot cross connections", async (
   assert.equal(paints, 1)
   assert.equal(s.routing, null)
 })
+
+test("project defaults require a preset before editing, scoped to the live session", async () => {
+  const s = { ...app(), c: { id: "live", info: { project: "folder", cwd: "/work/tools" } } }
+  const calls = []
+  let active = ""
+  const send = async (method, params) => {
+    calls.push([method, params])
+    const data = snapshot()
+    if (!params.session_id) return data
+    if (params.activate) active = params.activate
+    if (params.delete) active = ""
+    data.project = { name: "tools", active, presets: params.delete ? [] : ["<Local>"] }
+    for (const row of data.rows) row.origin = active ? "project" : "profile"
+    return data
+  }
+  await click(s, "routing", "", send)
+  assert.deepEqual(calls[0], ["routing.get", { session_id: "live" }])
+  assert.match(routingPage(s), /Using profile defaults/)
+  await click(s, "routeCategory", "0", send)
+  assert.match(routingPage(s), /routePresetName/)
+  assert.doesNotMatch(routingPage(s), /<Local>|modelQuery/)
+  await click(s, "routeActivate", "1", send)
+  assert.deepEqual(calls[1], ["routing.set", { session_id: "live", revision: "a", activate: "<Local>" }])
+  assert.match(routingPage(s), /&lt;Local&gt;/)
+  await click(s, "routeCategory", "0", send)
+  await click(s, "routePick", "0.2.0", send)
+  assert.deepEqual(calls[2], ["routing.set", {
+    session_id: "live", revision: "a", category: "writing", model: "claude-sonnet", effort: "medium",
+  }])
+  await click(s, "routeCategory", "0", send)
+  await click(s, "routeReset", "0", send)
+  assert.match(routingPage(s), /Restore the profile chain/)
+  await click(s, "routeDismiss", "", send)
+  await click(s, "routePresets", "", send)
+  await click(s, "routeDelete", "", send)
+  assert.equal(calls.length, 3)
+  assert.match(routingPage(s), /Delete &lt;Local&gt;/)
+  await click(s, "routeRemove", "", send)
+  assert.deepEqual(calls[3], ["routing.set", { session_id: "live", revision: "a", delete: "<Local>" }])
+  await click(s, "routeProfile", "", send)
+  assert.deepEqual(calls[4], ["routing.get", {}])
+  assert.doesNotMatch(routingPage(s), /routePresets/)
+  await click(s, "routeProject", "", send)
+  assert.deepEqual(calls[5], ["routing.get", { session_id: "live" }])
+})
+
+test("a draft scopes by selected folder, old pickers never fall through to profile writes", async () => {
+  const s = { ...app(), c: { info: { project: "folder", cwd: "/work/tools" } } }
+  await click(s, "routing", "", async (method, params) => {
+    assert.deepEqual(params, { project: "folder", cwd: "/work/tools" })
+    return snapshot()
+  })
+  assert.match(routingPage(s), /Update OMH to use project presets/)
+  assert.doesNotMatch(routingPage(s), /routeCategory:/)
+  await click(s, "routeProfile")
+  assert.match(routingPage(s), /routeCategory:/)
+  for (const c of [{ info: { project: "none" } }, { info: s.c.info, readOnly: true }, { info: {} }]) {
+    const draft = { ...app(), c }
+    await click(draft, "routing", "", async (method, params) => {
+      assert.deepEqual(params, {})
+      return snapshot()
+    })
+    assert.doesNotMatch(routingPage(draft), /routeProject/)
+  }
+})
+
+test("creating a preset trims the label and sends only the scoped request on valid input", async () => {
+  const s = { ...app(), c: { info: { project: "folder", cwd: "/work/docs" } } }
+  const data = { ...snapshot(), project: { name: "docs", active: "", presets: [] } }
+  await click(s, "routing", "", async () => data)
+  await click(s, "routePresets")
+  const calls = []
+  const send = async (method, params) => {
+    calls.push([method, params])
+    return { ...data, project: { ...data.project, active: params.create, presets: [params.create] } }
+  }
+  class Field {
+    value = " "
+    focus() {}
+  }
+  const input = new Field()
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis)
+  try {
+    globalThis.HTMLInputElement = globalThis.HTMLElement = Field
+    globalThis.document = { querySelector: (selector) => selector === "#routePresetName" ? input : null }
+    await click(s, "routeCreate", "", send)
+    assert.match(routingPage(s), /Enter a name/)
+    assert.deepEqual(calls, [])
+    input.value = "  Docs  "
+    await click(s, "routeCreate", "", send)
+    assert.deepEqual(calls, [["routing.set", { project: "folder", cwd: "/work/docs", revision: "a", create: "Docs" }]])
+    assert.equal(s.routing.project.active, "Docs")
+  } finally {
+    for (const name of ["HTMLInputElement", "HTMLElement", "document"]) {
+      if (descriptors[name]) Object.defineProperty(globalThis, name, descriptors[name])
+      else delete globalThis[name]
+    }
+  }
+})

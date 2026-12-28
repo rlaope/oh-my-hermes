@@ -225,7 +225,10 @@ function tracePath(start, end, y1, y2, crossesColumn) {
 function graph(dag, focus = null) {
   const nodes = dag.nodes || []
   if (!nodes.length) return '<p class="inset">' + esc(dag.status) + "</p>"
-  const groups = layers(nodes)
+  // A repair is linked to the failure it answers without claiming a dependency on success.
+  const layout = nodes.map(n => n.repair_from
+    ? { ...n, depends_on: [...(n.depends_on || []), n.repair_from] } : n)
+  const groups = layers(layout)
   const colors = traceColors(nodes)
   const width = focus ? 246 : groups.length > 2 ? 198 : 236
   const gap = groups.length > 2 ? 58 : 86
@@ -236,17 +239,17 @@ function graph(dag, focus = null) {
       x: 16 + column * (width + gap),
       y: Math.round(6 + ((row + 0.5) * (height - 12)) / group.length),
       color: colors.get(n.model) || "", active: ["running", "active", "in_progress"].includes(n.status),
-      selected: n === focus, incoming: [], outgoing: [],
+      selected: n.id === focus?.id, incoming: [], outgoing: [],
     })
   }))
 
   const links = []
-  for (const node of nodes) {
+  for (const node of layout) {
     const to = points.get(node.id)
     for (const parent of node.depends_on || []) {
       const from = points.get(parent)
       if (!from || from.x >= to.x) continue
-      const link = { from, to, y1: from.y, y2: to.y }
+      const link = { from, to, y1: from.y, y2: to.y, repair: parent === node.repair_from }
       from.outgoing.push(link)
       to.incoming.push(link)
       links.push(link)
@@ -258,11 +261,12 @@ function graph(dag, focus = null) {
     incoming.sort((a, b) => a.from.y - b.from.y).forEach((link, i) => link.y2 += offset(i, incoming.length))
     outgoing.sort((a, b) => a.to.y - b.to.y).forEach((link, i) => link.y1 += offset(i, outgoing.length))
   }
-  const edges = links.map(({ from, to, y1, y2 }) => {
+  const edges = links.map(({ from, to, y1, y2, repair }) => {
     const end = to.x - 3
     const d = tracePath(from.x + width, end, y1, y2, to.x - from.x > width + gap)
     const muted = focus && !from.selected && !to.selected ? ' opacity="0.36"' : ""
-    return `<g style="${from.color}"${muted}><path class="traceLink" d="${d}"/>` +
+    const style = repair ? ' stroke-dasharray="4 4"' : ""
+    return `<g style="${from.color}"${muted}><path class="traceLink"${style} d="${d}"/>` +
       (from.active || to.active ? `<path class="tracePulse" pathLength="100" d="${d}"/>` : "") +
       `<circle cx="${end}" cy="${y2}" r="2.6"/></g>`
   })
@@ -296,9 +300,17 @@ export function dagInspector(dag, selectedId) {
   const legend = [...traceColors(nodes)].map(([model, color]) =>
     '<span style="' + color + '"><i></i>' + esc(model) + '</span>').join("")
   return '<div class="dagSummary"><strong>' + esc(dag.status || "Unknown") + '</strong>' +
+    (dag.verdict ? '<span>' + esc(dag.verdict) + '</span>' : "") +
+    (dag.criteria ? '<span>' + esc(dag.criteria) + '</span>' : "") +
     nodes.length + (nodes.length === 1 ? " node" : " nodes") + legend + '</div>' +
     '<div class="dagSplit">' + graph(dag, focus) + '<section class="dagInfo scroll">' +
     '<h3>' + esc(focus.title || focus.id) + '</h3>' + nodeDetails(focus) + '</section></div>'
+}
+
+export function dagBusy(c) {
+  return c.readOnly || c.gap || c.running || c.pending || c.draft || c.files?.length || c.decisions?.length ||
+    c.pasting || c.nextYolo || c.nextModel || c.nextEffort || c.info?.plan_mode || c.activeAgents?.size ||
+    ["running", "armed"].includes(c.tasks.persistent?.status)
 }
 
 export function taskView(c) {
@@ -323,6 +335,9 @@ export function taskView(c) {
       ? todos.filter((t) => t.status === "in_progress").length + " in progress"
       : esc(dag.status) + " · " + (dag.nodes?.length || 0) + " nodes") +
     "</span>" +
+    (!isTodo && dag?.continue_handle && dag.continue_handle !== c.continuedDag && !dagBusy(c)
+      ? btn("dagContinue:" + esc(dag.continue_handle), icon("right") + "Continue DAG", "dagContinue",
+        "Review the next DAG step before sending") : "") +
     (!isTodo && dag?.nodes?.length ? ic("expandDag", "expand", "Expand DAG") : "") +
     ic("collapseTasks", "down", "Collapse task view") +
     "</div>"
@@ -407,9 +422,29 @@ function seconds(value) {
 
 export function nodeDetails(node) {
   const model = node.model ? '<span class="row end">' + mark(node.model) + esc(node.model) + "</span>" : ""
-  return taskSnapshot(node.status, model, [
+  const handle = esc(node.handle)
+  const actions = ((node.worker || node.runner_checks) && node.handle
+    ? btn("dagCommands:" + handle, icon("term") + "Commands", "soft") : "") +
+    (node.repairable && node.handle
+      ? btn("dagRetry:" + handle, icon("refresh") + "Retry node", "soft retryNode") : "")
+  const checks = (node.checks || []).map(item => {
+    const observed = item.check && item.status === "met"
+    const description = observed ? "Passed · receipt" : item.status === "met" ? "Reported met" :
+      item.status === "unmet" ? "Unmet" : "Unobserved"
+    return '<li><div class="row"><b>' + esc(item.id) + '</b><span class="end ' +
+      (observed ? "receipt" : item.status === "unmet" ? "unmet" : "dim") + '">' + description + '</span></div>' +
+      esc(item.text) + (item.check ? '<code>' + esc(item.check) + '</code>' : "") + '</li>'
+  }).join("")
+  return (actions ? '<div class="row dagActions">' + actions + '</div>' : "") + taskSnapshot(node.status, model, [
     ["Outcome", node.outcome],
     ["Reason", node.reason !== node.outcome && node.reason !== node.status ? node.reason : ""],
+    ["Worker exit", node.exit],
+    ["Provider error", node.provider_error], ["Truncated", node.truncated],
+    ["Check tool ran", node.verify_ran],
+    ["Tools", Object.entries(node.tools || {}).map(([name, count]) => name + " × " + count).join(", ")],
+    ["Repairs", node.repair_from], ["Planned category", node.category], ["Reasoning", node.effort],
+    ["Worker route", [node.route_backend, node.route_label, node.route_origin].filter(Boolean).join(" · ")],
+    ["Route warning", node.route_mismatch ? "Worker differs from requested route" : ""],
     ["Depends on", node.depends_on?.join(", ")],
     ["Elapsed", seconds(node.elapsed_seconds)],
     ["Output tokens", node.output_tokens?.toLocaleString("en-US")],
@@ -417,19 +452,8 @@ export function nodeDetails(node) {
     ["Attempt", node.attempt], ["Cycle", node.cycle],
     ["Node", node.id], ["Role", node.role], ["Worker", node.worker],
     ["Ledger pruned", node.ledger_pruned],
-  ])
+  ]) +
+    (checks ? '<section class="dagChecks"><h4>Verification</h4><ul>' + checks + '</ul></section>' : "")
 }
 
-export function persistentDetails(goal) {
-  const rounds = goal.rounds ?? goal.turns
-  const limit = goal.max_rounds ?? goal.max_turns
-  return taskSnapshot(goal.status, '<span class="end">' + esc(goal.strategy || "") + "</span>", [
-    ["Objective", goal.objective || goal.title],
-    ["Rounds", rounds == null ? "" : rounds + (limit ? " of " + limit : "")],
-    ["Review", goal.review], ["Reason", goal.reason],
-    ["Progress", goal.progress],
-    // The foreground controller reports age since start, even after completion.
-    ["Elapsed", goal.status === "running" ? seconds(goal.elapsed_seconds) : ""],
-    ["Time limit", seconds(goal.max_seconds)], ["Wait", goal.wait_seconds > 0 ? seconds(goal.wait_seconds) : ""],
-  ])
-}
+export { persistentDetails } from "./timeline.js"

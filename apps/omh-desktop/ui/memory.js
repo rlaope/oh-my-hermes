@@ -1,4 +1,5 @@
-import { esc, ic, icon, spin } from "./art.js"
+import { btn, esc, ic, icon, spin } from "./art.js"
+import { changeAction, changesView } from "./memoryChanges.js"
 import { projectArgs } from "./project.js"
 
 const preferences = [
@@ -124,7 +125,8 @@ function graphPanel(panel) {
     '<div class="end">' + scope + '</div></div>'
   if (g.issue) return header + '<p class="memEmpty">' + esc(g.issue) + '</p>'
   header += '<div class="memCounts"><span>' + g.total + ' approved</span> · ' +
-    g.pending + ' awaiting review' + (g.limited ? ' · Limited to the latest records' : '') + '</div>'
+    g.pending + ' awaiting review' + (g.pending ? btn("memoryQueue:" + g.scope, "Review", "memLink") : "") +
+    (g.limited ? ' · Limited to the latest records' : '') + '</div>'
   if (!g.records.length)
     return header + '<div class="memEmpty">' + icon("memory") +
       '<b>No approved memories to show</b><small>Connections appear when OMH has eligible ' +
@@ -145,10 +147,10 @@ const files = ["MEMORY.md", "USER.md"]
 function fileTabs(panel) {
   const current = panel?.file?.name
   return '<div class="memTabs" role="group" aria-label="Memory views">' +
-    [["", "Overview"], ...files.map(name => [name, name])].map(([name, text]) =>
-      '<button type="button" data-action="' + (name ? "memoryFile:" + name : "memoryClose") +
-      '" aria-pressed="' + (name === (current || "")) + '"' + (panel?.busy ? " disabled" : "") +
-      '>' + (name ? icon("file") : "") + text + '</button>').join("") + '</div>'
+    [["", "Overview", "memoryClose", ""], ...files.map(name => [name, name, "memoryFile:" + name, "file"]),
+      ["review", "Review", "memoryQueue:hermes", "review"]].map(([name, text, action, mark]) =>
+      btn(action, (mark ? icon(mark) : "") + text, "", "", !!(panel?.busy || panel?.file?.saving),
+        name === (current || ""))).join("") + '</div>'
 }
 
 // Treat profile text as inert. Only headings, inline code and emphasis are styled.
@@ -163,7 +165,9 @@ function reader(file) {
   if (file.busy) return '<p role="status">Reading ' + file.name + '…</p>'
   const heading = file.name === files[0] ? "Long-term notes" : "User profile"
   const title = '<div class="memFileTitle row"><h3>' + heading + '</h3>' +
-    '<span class="tag">Read only</span></div><small class="mono">memories/' + file.name + '</small>'
+    '<span class="tag">Read only</span>' +
+    btn("memoryHistory", icon("clock") + "History", "end", "Save a local version and view history") +
+    '</div><small class="mono">memories/' + file.name + '</small>'
   if (file.state === "unavailable")
     return title + '<p class="memEmpty" role="alert">Cannot read ' + file.name +
       '. Check that it is a local, unlinked UTF-8 file of 1 MB or less.</p>'
@@ -229,7 +233,8 @@ export function memoryPage(s) {
       ic("memoryRefresh", "refresh", "Refresh memory", "end")) + '</div>'
   if (!panel || (panel.busy && !panel.graph)) return title + '<p role="status">Reading local memory…</p>'
   const navigation = title + fileTabs(panel)
-  if (panel.file) return navigation + '<section class="memReader">' + reader(panel.file) + '</section>'
+  if (panel.file) return navigation + '<section class="memReader">' +
+    (panel.file.changes ? changesView(panel) : reader(panel.file)) + '</section>'
   if (panel.error) return navigation + '<p role="alert">' + esc(panel.error) + '</p>'
   return navigation + preferenceRows(panel) + graphPanel(panel)
 }
@@ -244,10 +249,23 @@ function restoreButton(key, idx) {
 export async function memoryAction(s, key, idx, { rpc, render, notify }) {
   const current = s.memory
   if (current?.busy || !s.connected || s.offline || s.page !== "memory") return
+  if (current?.file?.saving) return
+  if (current && (key === "memoryHistory" || key === "memoryQueue" ||
+      (current.file?.changes && key !== "memoryFile" && key !== "memoryClose"))) {
+    await changeAction(s, key, idx, { rpc, render, notify })
+    if (s.memory === current && s.page === "memory") {
+      if (key === "memoryDecide") restoreButton("memoryCancel", "")
+      else restoreButton(key, idx)
+    }
+    return
+  }
   if (key === "memoryFile" && current) return readFile(s, current, idx, rpc, render)
   if (current?.file) {
     if (key === "memoryRefresh") return readFile(s, current, current.file.name, rpc, render)
-    if (key === "memoryClose") current.file = null
+    if (key === "memoryClose") {
+      current.file = null
+      if (current.needsRefresh) return memoryAction(s, "memoryRefresh", "", { rpc, render, notify })
+    }
     else if (key === "memoryMode") current.file.source = idx === "source"
     else return
     render()

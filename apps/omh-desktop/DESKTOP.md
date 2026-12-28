@@ -67,11 +67,32 @@ Open **Model routing** to see the active profile, settings file, provider matche
 category overrides. Choose a category and select the effort next to a model to save
 that combination. **Apply** keeps the current effort if supported. **Reset to default**
 asks for confirmation for that category. Expand **Routing order** to compare the saved
-order and available routes. Changes affect new delegations. In the DAG, colored lines
+order and available routes. Changes affect new delegations.
+
+For a folder, switch the routing scope to the project and select **Use profile** to
+create a preset. Duplicate the active preset to try a different route. Reset a category
+to inherit the profile again. The active selection applies to future delegations in
+that exact directory on that profile. OMH saves overrides under
+`$OMH_HOME/routing/projects/`, keyed by profile and folder. No checkout configuration
+is loaded. Configured backend policies and explicit owner routes retain precedence.
+Other sessions in the same folder share the selection.
+
+In the DAG, colored lines
 follow the worker models reported for this run. Select a node for the observed model,
 duration, outcome and dependencies. **Expand DAG** opens a larger graph with a model
 legend. Select a node to follow its result alongside the live graph. A missing model
-stays unattributed.
+stays unattributed. Open **Commands** to inspect available command records, receipt
+results and exit codes. Missing evidence stays unobserved. A failed node can show
+**Retry node** when OMH permits another repair. Choose the original route or an
+available alternative and confirm. Hermes receives the request in this conversation
+and can add a new repair node. The failed attempt remains visible. The model picker
+respects pinned owners and the profile’s delegation backend. Choosing a model for a
+repair leaves the saved routes unchanged.
+
+If all workers have returned but a handoff still needs to be accepted, choose
+**Continue DAG**. Review the next step before sending it. Desktop rechecks the
+same run, session, workers, pending decisions and remaining budget. It sends the
+OMH follow-up only after confirmation. Starting another run is unnecessary.
 
 With the updated OMH plugin, a local DAG checks its automated criteria before saving
 a new graph or extension. If a command is unsupported, correct that criterion and
@@ -82,6 +103,18 @@ Select the shield next to the microphone and confirm **YOLO** to auto-accept com
 approvals in this conversation. Only enable it for work you trust. Select it again to
 turn it off. An inherited profile setting is identified separately. This control never
 rewrites your profile's approval mode. Clarifications still require an answer.
+
+Open **Inbox** for pending approvals and interviews across conversations in the
+connected profile. Choose one to answer in its original conversation. Waiting entries
+from history can require the original client. Cancelled requests disappear.
+
+Select a foreground **Persistent** goal to see its progress, round and time limits,
+and the latest 96 observed transitions. Costs come from Hermes session records,
+including earlier work and recorded child sessions. A tilde marks estimates and ≥
+marks incomplete totals. An unpriced session has no dollar figure. The timeline
+stores counters, timestamps relative to start, state and recorded cost beside the
+checkpoint. A completed goal keeps its observed duration when reopened. Older
+checkpoints without a finish observation have no duration.
 
 On macOS, select the microphone to dictate into an editable draft. The first use requests
 microphone and speech recognition access. Dictation requires on-device recognition for
@@ -95,12 +128,18 @@ use long-term notes and profile preferences, whether memory writes require revie
 when OMH recalls reviewed context. These settings apply to the active profile. The
 usage counts cover local files only. In **Memory graph**, switch between personal and
 project records, then select a node to explore its recorded connections. Select a project
-first to see project records. Pending candidates contribute a count only.
+first to see project records. Pending candidates stay separate from the graph.
+Open **Review** to inspect pending Hermes changes and personal or project OMH
+candidates. Confirm approval or rejection for the selected item.
 
 Open **MEMORY.md** for long-term notes or **USER.md** for your preferences. Switch
 between **Entries** and **Source** to read the active profile's local files. In Entries,
 press Cmd/Ctrl+F to search. The viewer is read-only and loads each file on demand.
-It keeps the contents separate from the reviewed OMH graph. Escape returns to the overview.
+It keeps the contents separate from the reviewed OMH graph. Open **History** to save
+a local snapshot and compare a prior version line by line before confirming a restore.
+Desktop also takes snapshots around approvals and restores. It keeps up to 20 versions
+per file. External edits between visits may have no snapshot. If the file changes
+while comparing, reopen the comparison before restoring. Escape returns to the overview.
 
 Under **General**, toggle **Typing particles**. Small dots
 appear briefly above the composer as you type or send a message. The effect stays
@@ -137,6 +176,7 @@ with the pending question in memory when you switch conversations.
 | Cmd/Ctrl+W, Shift+T | Close a tab or the last window, or reopen the most recently closed tab. |
 | Ctrl+Tab, Ctrl+Shift+Tab | Move to the next or previous tab. |
 | Cmd/Ctrl+1–8, 9 | Go to a numbered tab or the last tab. |
+| Cmd/Ctrl+Shift+I | Open the approval and interview inbox. |
 | Cmd/Ctrl+K, P, Shift+P | Search conversations and actions, find files, or open the command palette. |
 | Cmd/Ctrl+O, B, Alt+O | Choose a project, toggle the sidebar, or toggle overview. |
 | Cmd/Ctrl+comma, Cmd/Ctrl+/ | Open settings or the shortcut guide. |

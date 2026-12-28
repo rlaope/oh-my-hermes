@@ -52,6 +52,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&action("search", "Search Conversations…", "Cmd+K")?)
         .item(&action("commands", "Command Menu…", "Cmd+Shift+P")?)
         .item(&action("files", "Open File…", "Cmd+P")?)
+        .item(&action("attention", "Inbox", "Cmd+Shift+I")?)
         .separator()
         .item(&action("collapse", "Toggle Sidebar", "Cmd+B")?)
         .item(&action("overview", "Toggle Overview", "Cmd+Alt+O")?)

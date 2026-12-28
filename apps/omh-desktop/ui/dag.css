@@ -193,3 +193,110 @@
     padding: 14px 18px;
   }
 }
+
+.dagActions {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.dagActions button {
+  font-size: 12px;
+  border-radius: 5px;
+}
+.dagActions .retryNode {
+  color: var(--pink);
+}
+.dagChecks h4 {
+  margin: 18px 0 5px;
+  font-size: 13px;
+}
+.dagChecks ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.dagChecks li,
+.dagCommand {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+  user-select: text;
+}
+.dagChecks b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.dagCommand summary {
+  cursor: pointer;
+}
+.dagCommand summary > span {
+  display: inline-block;
+  min-width: 72px;
+  margin-right: 8px;
+}
+.dagCommand pre,
+.dagCommand code,
+.dagChecks code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dagChecks code,
+.dialog .dagCommand pre {
+  display: block;
+  color: var(--body);
+  background: var(--bg);
+  padding: 7px 9px;
+  margin: 5px 0;
+  border-radius: 4px;
+}
+.dagCommand .unmet,
+.dagChecks .unmet {
+  color: var(--amber);
+}
+.dagChecks .receipt {
+  color: var(--green);
+}
+.retryChoices {
+  max-height: 45vh;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+.retryChoice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  width: 100%;
+  font-size: 13px;
+  border-radius: 5px;
+}
+.retryChoice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.retryChoice small {
+  display: block;
+  font-size: 12px;
+}
+.retryChoice.selected {
+  background: var(--raise);
+}
+.dagContinue {
+  flex: none;
+  gap: 3px;
+  padding: 3px 7px 3px 4px;
+  color: var(--pink);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.dialog .dagPreview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.6;
+  border-left: 2px solid var(--pink);
+  padding: 6px 13px;
+  margin-bottom: 16px;
+}

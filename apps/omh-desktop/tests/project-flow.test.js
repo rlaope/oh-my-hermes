@@ -246,4 +246,21 @@ test("a project choice is required for every new chat, including after selecting
   assert.deepEqual(paramsFor("session.resume"), [])
   assert.equal(paramsFor("prompt.submit").length, 4)
   assert.equal(windowCloses, 1)
+
+  // A background request opens the original tab. A cancelled request cannot
+  // trigger a reply or redirect to a newer card in that tab.
+  const incoming = (event, params) => handlers["omh-message"]({ payload: { event, params } })
+  const request = { session_id: "s1", request_id: "req:1", kind: "approval", prompt: "Inspect release files?" }
+  incoming("decision", request)
+  await command("attention")
+  assert.match(app.innerHTML, /aria-label="Inbox"/)
+  assert.match(app.innerHTML, /Inspect release files/)
+  incoming("request.cancel", request)
+  assert.match(app.innerHTML, /All caught up/)
+  incoming("decision", { ...request, request_id: "req:2", kind: "clarify", prompt: "Which build?" })
+  await click("openRequest:" + encodeURIComponent(JSON.stringify(["s1", "req:2"])))
+  assert.match(app.innerHTML, /Which build/)
+  assert.doesNotMatch(app.innerHTML, /aria-label="Inbox".*class="dialog/s)
+  assert.deepEqual(paramsFor("decision"), [])
+  assert.deepEqual(paramsFor("session.resume"), [])
 })

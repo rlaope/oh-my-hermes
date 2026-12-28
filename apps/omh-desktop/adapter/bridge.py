@@ -48,7 +48,9 @@ class Connection:
         self.tasks = Tasks(self.call, emit, env)
 
     def call(self, method, params):
-        return self.client.call(method, params, timeout=120 if method in ("session.create", "session.resume") else 65)
+        # On large profiles the first history query can take as long as a cold resume.
+        cold = method in ("session.create", "session.resume", "session.list")
+        return self.client.call(method, params, timeout=120 if cold else 65)
 
     def close(self):
         try:
@@ -286,8 +288,10 @@ class Connection:
         if method in ("session.create", "session.resume"):
             return self._open(method, p)
         if method in ("routing.get", "routing.set"):
-            return routing(self.env, method, p)
-        if method in ("memory.get", "memory.set", "memory.file"):
+            session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
+            return routing(self.env, method, p, session)
+        if method in ("memory.get", "memory.set", "memory.file", "memory.history", "memory.compare",
+                      "memory.restore", "memory.pending", "memory.review"):
             session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
             return memory_request(self.env, method, p, session)
         if method == "cron.manage":
@@ -322,7 +326,11 @@ class Connection:
             first = rpc.text(p.get("text")).strip().split(maxsplit=1)[0].lower()
             if first in WORKFLOWS:
                 method = "tasks.command"
-        if method in ("tasks.get", "tasks.command", "tasks.leave", "tasks.draft"):
+        if method in ("tasks.dag.retry", "tasks.dag.continue") and any(
+                item["session_id"] == sid for item in self.pending.values()):
+            raise ValueError("Answer the pending request before continuing the DAG.")
+        if method in ("tasks.get", "tasks.command", "tasks.leave", "tasks.draft", "tasks.dag.commands",
+                      "tasks.dag.options", "tasks.dag.retry", "tasks.dag.continue"):
             return self.tasks.handle(method, p)
         if method in ("session.interrupt", "session.steer", "prompt.submit", "slash", "session.fork"):
             self.tasks.event("input", params)

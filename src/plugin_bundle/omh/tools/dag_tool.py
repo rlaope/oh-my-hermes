@@ -1980,7 +1980,7 @@ def delegation_backend(omh_home: Path, hermes_home: Path) -> dict[str, Any] | No
     if mode["backend"] == DEFAULT_BACKEND:
         return None
     routes, _status = load_model_provider_routes(omh_home)
-    chains = effective_mixture_category_chains(omh_home, hermes_home)
+    chains = effective_mixture_category_chains(omh_home, hermes_home, active_project=True)
     definitions = _omh_identities.identity_definitions(omh_home)
     identity_chains = {name: definition["model_chain"]
                        for name, definition in definitions.items()

@@ -7,7 +7,7 @@ const shift = mac ? "⇧" : "Shift+"
 const alt = mac ? "⌥" : "Alt+"
 export const keys = {
   new: mod + "N", newTab: mod + "T", closeTab: mod + "W", reopenTab: mod + shift + "T",
-  nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
+  attention: mod + shift + "I", nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
   project: mod + "O", files: mod + "P", commands: mod + shift + "P", search: mod + "K",
   collapse: mod + "B", overview: mod + alt + "O", settings: mod + ",", shortcuts: mod + "/",
 }
@@ -16,7 +16,7 @@ const codes = {
   KeyN: "new", KeyT: "newTab", KeyW: "closeTab", KeyO: "project", KeyP: "files",
   KeyK: "search", KeyB: "collapse", KeyF: "findMemory", Comma: "settings", Slash: "shortcuts",
 }
-const shifted = { KeyT: "reopenTab", KeyP: "commands", BracketLeft: "previousTab", BracketRight: "nextTab" }
+const shifted = { KeyI: "attention", KeyT: "reopenTab", KeyP: "commands", BracketLeft: "previousTab", BracketRight: "nextTab" }
 
 // Resolve non-Latin layouts by physical key. Keep macOS Control text bindings,
 // AltGr, composition, and unrelated combinations in the native editor.
@@ -51,7 +51,7 @@ export function shortcutSheet(offline = false) {
       ["Go to tab", mod + "1–8"], ["Last tab", mod + "9"],
     ]],
     ["Workspace", [
-      ["Choose project", keys.project], ["Find files", keys.files],
+      ["Inbox", keys.attention], ["Choose project", keys.project], ["Find files", keys.files],
       ["Command palette", keys.commands], ["Toggle overview", keys.overview],
       ["Find in memory entries", mod + "F"],
     ]],

@@ -251,3 +251,52 @@
     flex-wrap: wrap;
   }
 }
+.routingScopes {
+  margin: 10px 0 3px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.routeSwitch {
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.routeSwitch button,
+.routePresets,
+.routePresetList button {
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  color: var(--dim);
+  border-radius: 6px;
+}
+.routeSwitch button[aria-pressed="true"],
+.routePresetList button:disabled {
+  background: #ef9dc416;
+  color: var(--pink);
+  opacity: 1;
+}
+.routeSwitch .clip,
+.routePresets .clip {
+  max-width: min(27cqw, 220px);
+}
+.routePresets {
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.routePresetList button {
+  width: 100%;
+  padding: 8px 10px;
+}
+.routeSwitch .i,
+.routePresets .i,
+.routePresetList .i {
+  width: 14px;
+  height: 14px;
+}
+.routingPicker.resetting {
+  overflow-wrap: anywhere;
+}

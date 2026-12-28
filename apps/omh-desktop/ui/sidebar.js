@@ -1,5 +1,6 @@
 import { liveWorking, sessionGroup } from "./inbox.js"
 import { keys } from "./shortcuts.js"
+import { attentionItems } from "./attention.js"
 import { icon, btn, ic, mini, esc, spin } from "./art.js"
 
 export const title = (s) =>
@@ -168,6 +169,7 @@ function groupingControl(s) {
 }
 
 function draw(s) {
+  const pending = s.offline ? 0 : attentionItems(s).length
   return (
     '<nav><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
     ic("collapse", "side", "Hide sidebar") +
@@ -177,6 +179,7 @@ function draw(s) {
       ? [["reconnect", "refresh", "Reconnect to Hermes"]]
       : [
           ["new", "plus", "New conversation"],
+          ["attention", "inbox", "Inbox"],
           ["automations", "clock", "Automations"],
           ["plugins", "grid", "Plugins"],
           ["routing", "route", "Model routing"],
@@ -185,7 +188,8 @@ function draw(s) {
       .map(([key, i, n]) =>
         btn(
           key,
-          icon(i) + n + (key === "new" ? '<kbd class="end">' + keys.new + "</kbd>" : ""),
+          icon(i) + n + (key === "attention" && pending ? '<span class="requestCount end">' + pending + '</span>' :
+            key === "new" ? '<kbd class="end">' + keys.new + "</kbd>" : ""),
           "wide navmain " + (s.page === key || (!s.page && key === "new" && !s.c.id) ? "sel" : ""),
         ),
       )
@@ -251,7 +255,7 @@ export function sidebar(s) {
         l.stored === c.stored &&
         l.title === c.title &&
         l.running === liveWorking(c) &&
-        l.waiting === !!c.decisions?.length &&
+        l.waiting === c.decisions?.length &&
         l.cwd === c.info?.cwd &&
         l.project === c.info?.project
       )
@@ -262,7 +266,7 @@ export function sidebar(s) {
     stored: c.stored,
     title: c.title,
     running: liveWorking(c),
-    waiting: !!c.decisions?.length,
+    waiting: c.decisions?.length,
     cwd: c.info?.cwd,
     project: c.info?.project,
   }))

@@ -297,3 +297,89 @@
   font: 13px/1.75 ui-monospace, Menlo, monospace;
   padding: 15px 18px;
 }
+
+.memCounts .memLink,
+.memFileTitle .end {
+  color: var(--pink);
+  font-size: 13px;
+}
+.memVersion {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.memVersion > .i {
+  color: var(--dim);
+  width: 15px;
+}
+.memDiff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+  overflow: hidden;
+}
+.memDiff > :nth-child(even) {
+  border-left: 1px solid var(--line);
+}
+.memDiff > b {
+  padding: 9px 12px;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--tile);
+}
+.memDiff > div,
+.memDiff > small {
+  padding: 3px 12px;
+  font: 13px/1.65 ui-monospace, Menlo, monospace;
+}
+.memDiff > div,
+.memProposal {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.memRemoved {
+  color: var(--pink);
+  background: #ea6f9e15;
+}
+.memAdded {
+  color: var(--green);
+  background: #64d6b514;
+}
+.memProposal {
+  padding: 14px 16px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.memProposal p {
+  margin: 8px 0 4px;
+}
+.memEditHead {
+  margin: 12px 0 4px;
+  text-transform: capitalize;
+  font-weight: 500;
+}
+.memEdit {
+  padding: 6px 10px;
+}
+.memEdit > small {
+  display: block;
+  color: var(--dim);
+}
+.memDecide {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.memDecide .memPrimary {
+  background: var(--pink);
+  color: var(--side);
+  font-weight: 600;
+}
+.memDecide .memPrimary:hover {
+  filter: brightness(1.08);
+}
+@container (max-width: 470px) {
+  .memFileTitle, .memReader .memSegments { flex-wrap: wrap; }
+  .memDecide .space { flex-basis: 100%; }
+  .memDiff > div, .memDiff > b { padding-inline: 6px; }
+}

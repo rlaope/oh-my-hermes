@@ -1,4 +1,4 @@
-"""Profile-owned Hermes memory preferences and read-only OMH memory projections."""
+"""Profile-scoped local memory views, guarded decisions and version restores."""
 
 from __future__ import annotations
 
@@ -179,7 +179,7 @@ def _check_store(home):
                     continue
                 meta = entry.stat(follow_symlinks=False)
                 size += meta.st_size
-                if not stat.S_ISREG(meta.st_mode) or meta.st_size > _MAX_FILE or size > 48 * _MAX_FILE:
+                if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or meta.st_size > _MAX_FILE or size > 48 * _MAX_FILE:
                     raise ValueError("Memory store exceeds the preview limits.")
 
 
@@ -212,8 +212,7 @@ def _records(home, scope):
     return selected, held
 
 
-def _graph(env, project, requested):
-    from omh.plugin_bundle.omh.memory_graph import build_in_memory_graph_snapshot
+def _targets(env, project, requested):
     from omh.plugin_bundle.omh.project_identity import project_identity_root, resolve_project_identity
 
     cwd = project.get("cwd")
@@ -226,20 +225,29 @@ def _graph(env, project, requested):
         result["scope"] = "project"
         root = project_identity_root(Path(cwd).resolve(strict=True)) if folder else None
         if not root or (root / ".omh").is_symlink():
-            return {**result, "issue": "Choose a local repository to see project memory."}
+            return [], {}, {**result, "issue": "Choose a local repository to see project memory."}
         result["project"] = root.name
         explicit = root / ".omh" / "project-identity.json"
         git = root / ".git"
         if explicit.exists() and not _safe_file(explicit) or git.is_symlink():
-            return {**result, "issue": "The project identity is not a regular local file."}
+            return [], {}, {**result, "issue": "The project identity is not a regular local file."}
         identity = resolve_project_identity(root).identity
         if not identity:
-            return {**result, "issue": "OMH could not identify this project. Check its Git remote or project identity."}
+            return [], {}, {**result, "issue": "OMH could not identify this project. Check its Git remote or project identity."}
         scope = {"kind": "project", "ref": identity}
         homes.insert(0, root / ".omh")
 
+    return list(dict.fromkeys(homes)), scope, result
+
+
+def _graph(env, project, requested):
+    from omh.plugin_bundle.omh.memory_graph import build_in_memory_graph_snapshot
+
+    homes, scope, result = _targets(env, project, requested)
+    if not homes:
+        return result
     unique = {}
-    for home in dict.fromkeys(homes):
+    for home in homes:
         records, pending = _records(home, scope)
         result["pending"] += pending
         for record in records:
@@ -262,8 +270,106 @@ def _graph(env, project, requested):
     return result
 
 
+def _omh_reviews(env, project, params, decide):
+    from omh.plugin_bundle.omh import memory_store_io as store
+    from omh.system.paths import resolve_paths
+    from omh.workflows.memory import (
+        approve_project_memory_candidate, build_project_memory_review_card,
+        candidate_is_review_card_backed, reject_project_memory_candidate,
+    )
+
+    homes, scope, graph = _targets(env, project, params["scope"])
+    if not homes or graph["scope"] != params["scope"]:
+        raise ValueError()
+    profile = Path(env["HERMES_HOME"])
+    cards, skipped = [], 0
+    for home in homes:
+        _check_store(home)
+        for candidate in store.read_project_memory_candidates(home):
+            if (candidate.get("scope") != scope or candidate.get("identity")
+                    or candidate.get("status") not in ("pending_review", "blocked_review_required")):
+                continue
+            if not candidate_is_review_card_backed(candidate):
+                skipped += 1
+                continue
+            card = build_project_memory_review_card(candidate)
+            key, revision = card["candidate_id"], card["review_revision"]
+            token = hashlib.sha256(f"{profile}\n{home}\n{key}\n{revision}".encode()).hexdigest()
+            if decide:
+                if params["revision"] != token or params["id"] != key:
+                    continue
+                for leaf in ("index.json", ".index.json.lock"):
+                    path = home / "memory" / leaf
+                    try:
+                        meta = path.lstat()
+                    except FileNotFoundError:
+                        continue
+                    if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1:
+                        raise ValueError()
+                paths = resolve_paths(home, profile)
+                if paths.omh_home != home:
+                    raise ValueError()
+                if params["decision"] == "approve" and card["recommended_action"] == "approve_or_reject":
+                    approve_project_memory_candidate(paths, key, expected_revision=revision,
+                                                     unresolved=card.get("unresolved") is True)
+                elif params["decision"] == "reject":
+                    reject_project_memory_candidate(paths, key, expected_revision=revision)
+                else:
+                    raise ValueError()
+                return {"decision": params["decision"]}
+            if len(cards) >= 40 or len(json.dumps(card)) > 12_000:
+                skipped += 1
+                continue
+            cards.append({
+                "id": key, "revision": token, "canApprove": card["recommended_action"] == "approve_or_reject",
+                "summary": card["summary"], "kind": card["record_type"], "tags": card["tags"],
+                "safety": card["safety"].get("status", "needs_review"), "unresolved": bool(card.get("unresolved")),
+                "date": card["created_at"][:10], "subject": card.get("subject", ""),
+                "store": "Profile" if home == Path(env["OMH_HOME"]) else "Project",
+                "due": card.get("review_due_at", ""), "expiry": card.get("open_expires_at", ""),
+                "warning": card.get("time_sensitivity", {}).get("detail", ""),
+                "duplicate": card.get("duplicate_of", ""),
+                "wing": card.get("wing", ""), "room": card.get("room", ""),
+            })
+    if decide:
+        raise ValueError()
+    return {"cards": cards, "skipped": skipped}
+
+
+def _review_request(env, method, params, info):
+    from memory_review import pending, run_hermes
+
+    decide = method == "memory.review"
+    fields = {"scope"}
+    if decide:
+        fields.update({"decision", "confirmed", "id", "revision"})
+        if (params.get("confirmed") is not True or params.get("decision") not in ("approve", "reject")
+                or not isinstance(params.get("id"), str) or not isinstance(params.get("revision"), str)):
+            raise ValueError("Choose and confirm a pending decision.")
+    scope = params.get("scope")
+    if scope == "project":
+        fields.update(("session_id",) if params.get("session_id") else ("cwd", "project"))
+    if scope not in ("hermes", "project", "profile") or set(params) != fields:
+        raise ValueError("Choose a local memory review queue.")
+    if scope == "hermes" and decide:
+        return run_hermes(env, {"action": params["decision"], "id": params["id"], "revision": params["revision"]})
+    try:
+        if scope == "hermes":
+            return pending(Path(env["HERMES_HOME"]))
+        return _omh_reviews(env, info if params.get("session_id") else params, params, decide)
+    except (OSError, KeyError, ValueError, TypeError, ImportError, RecursionError):
+        raise ValueError("The memory queue is unavailable or has changed. Refresh before deciding.") from None
+
+
 def memory_request(env, method, params, info):
     """The connection supplies the homes and validates live session handles."""
+    if method in ("memory.history", "memory.compare", "memory.restore"):
+        from memory_history import history_request
+        from memory_review import run_hermes
+
+        return history_request(env, method, params, run_hermes)
+    if method in ("memory.pending", "memory.review"):
+        return _review_request(env, method, params, info)
     if method == "memory.file":
         if set(params) != {"name"} or params["name"] not in _DOCUMENTS:
             raise ValueError("Choose MEMORY.md or USER.md in this profile.")

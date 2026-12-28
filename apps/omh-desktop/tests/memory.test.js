@@ -184,3 +184,114 @@ test("Switching file or profile discards stale reads and keeps connection diagno
   await late
   assert.equal(s.memory, null)
 })
+
+test("History is opt in, compares inert file text, and confirms one exact version", async () => {
+  const s = state()
+  const calls = []
+  const act = driver(s, (method, params) => {
+    calls.push([method, params])
+    if (method === "memory.get") return localData()
+    if (method === "memory.file") return { state: "missing" }
+    if (method === "memory.history") return { versions: [{ id: "old", saved: 1700000000000, current: false }] }
+    if (method === "memory.compare") return {
+      revision: "seen", missing: true, identical: false, rows: [["insert", "", "<img src=x>code"]],
+    }
+    if (method === "memory.restore") return { restored: true }
+    throw Error(method)
+  })
+  await act("memoryRefresh")
+  await act("memoryFile", "USER.md")
+  assert.deepEqual(calls.map(c => c[0]), ["memory.get", "memory.file"])
+  assert.match(memoryPage(s), /memoryHistory/)
+  await act("memoryHistory")
+  assert.match(memoryPage(s), /20 local versions.*memoryCompare:0/s)
+  await act("memoryCompare", "0")
+  assert.match(memoryPage(s), /missing.*Selected version.*&lt;img src=x&gt;code/s)
+  assert.doesNotMatch(memoryPage(s), /<img/)
+  await act("memoryDecide", "restore")
+  assert.match(memoryPage(s), /Replace USER\.md.*Confirm restore/s)
+  await act("memoryCancel")
+  assert.equal(calls.length, 4)
+  await act("memoryDecide", "restore")
+  await act("memoryConfirm")
+  assert.deepEqual(calls.slice(-2), [
+    ["memory.restore", { name: "USER.md", version: "old", revision: "seen", confirmed: true }],
+    ["memory.history", { name: "USER.md" }],
+  ])
+  await act("memoryClose")
+  assert.equal(calls.at(-1)[0], "memory.get")
+})
+
+test("Review keeps Hermes and OMH proposals separate and binds decisions to the active project", async () => {
+  const s = state()
+  s.c.id = "live"
+  const calls = []
+  const act = driver(s, (method, params) => {
+    calls.push([method, params])
+    if (method === "memory.get") return localData()
+    if (method === "memory.pending") return {
+      cards: params.scope === "hermes" ? [{
+        id: "proposal", name: "USER.md", revision: "r1", canApprove: false,
+        edits: [{ action: "patch", entry: "Use SQL", match: "SQL", content: "<svg onload=bad>" }],
+      }] : [{
+        id: "candidate", revision: "r2", canApprove: true, summary: "Use Hermes.",
+        kind: "fact", date: "2026-12-27", store: "Project", safety: "safe", warning: "Relative date",
+      }],
+    }
+    if (method === "memory.review") return { decision: params.decision }
+    throw Error(method)
+  })
+  await act("memoryRefresh")
+  assert.match(memoryPage(s), /memoryQueue:project/)
+  await act("memoryQueue", "hermes")
+  assert.deepEqual(calls.at(-1), ["memory.pending", { scope: "hermes" }])
+  assert.match(memoryPage(s), /Use SQL.*&lt;svg onload=bad&gt;.*memoryDecide:approve[^>]*disabled/s)
+  await act("memoryDecide", "approve")
+  assert.doesNotMatch(memoryPage(s), /Confirm approve/)
+  await act("memoryDecide", "reject")
+  await act("memoryConfirm")
+  assert.deepEqual(calls.at(-2), ["memory.review", {
+    scope: "hermes", id: "proposal", revision: "r1", decision: "reject", confirmed: true,
+  }])
+  await act("memoryQueue", "project")
+  assert.deepEqual(calls.at(-1), ["memory.pending", { scope: "project", session_id: "live" }])
+  assert.match(memoryPage(s), /Use Hermes\..*Relative date/s)
+  assert.doesNotMatch(memoryPage(s), /Use SQL/)
+  await act("memoryDecide", "approve")
+  await act("memoryConfirm")
+  assert.deepEqual(calls.at(-2), ["memory.review", {
+    scope: "project", session_id: "live", id: "candidate", revision: "r2", decision: "approve", confirmed: true,
+  }])
+})
+
+test("Late proposals never replace a new view, and stale approval requires a fresh review", async () => {
+  const s = state()
+  let resolve
+  let decisions = 0
+  const act = driver(s, (method, params) => {
+    if (method === "memory.get") return localData()
+    if (method === "memory.pending") {
+      if (params.scope === "hermes") return new Promise(done => { resolve = done })
+      return { cards: [{ id: "a", revision: "first", summary: "New item", canApprove: true }] }
+    }
+    if (method === "memory.review") {
+      decisions += 1
+      throw Error("/private/profile/details")
+    }
+  })
+  await act("memoryRefresh")
+  const first = act("memoryQueue", "hermes")
+  await act("memoryQueue", "profile")
+  resolve({ cards: [{ summary: "Old item" }] })
+  await first
+  assert.match(memoryPage(s), /New item/)
+  assert.doesNotMatch(memoryPage(s), /Old item/)
+  await act("memoryDecide", "approve")
+  await Promise.all([act("memoryConfirm"), act("memoryConfirm")])
+  assert.equal(decisions, 1)
+  assert.match(memoryPage(s), /Could not verify/)
+  assert.doesNotMatch(memoryPage(s), /private|memoryConfirm|memoryDecide/)
+  await act("memoryRefresh")
+  assert.match(memoryPage(s), /New item/)
+  assert.doesNotMatch(memoryPage(s), /memoryConfirm/)
+})

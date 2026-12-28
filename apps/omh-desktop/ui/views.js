@@ -46,6 +46,7 @@ export const commands = [
   ["models", "box", "Switch model"],
   ["usage", "usage", "Session usage"],
   ["fork", "branch", "Fork conversation"],
+  ["attention", "inbox", "Inbox", keys.attention],
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
   ["routing", "route", "Model routing"],
