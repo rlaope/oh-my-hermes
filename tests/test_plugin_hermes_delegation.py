@@ -2277,6 +2277,32 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         ("done", "done"), ("failed", "out of steps"), ("failed", "stalled"), ("failed", "wrong form"),
                         ("interrupted", "interrupted")])
 
+    def test_a_batch_that_completed_says_that_of_no_single_helper(self):
+        """Mutation: take the word of the batch for each of them once their own results are too large to read."""
+        from _delegation_state import PARENT, dispatched, homes, start, stop
+        from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
+        from omh.plugin_bundle.omh.delegation_ledger import RESULT_JSON_LIMIT
+
+        for size, batch, state in ((0, "completed", "failed"), (RESULT_JSON_LIMIT, "completed", "running"), (RESULT_JSON_LIMIT, "error", "failed")):
+            with self.subTest(size=size, batch=batch), homes() as home:
+                for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
+                    home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+                home.session(PARENT, "main-model", started=NOW - 90)
+                for number in range(2):
+                    home.session(f"child-{number}", "m1", parent=PARENT, started=NOW - 80)
+                    start(home, f"child-{number}", f"sa-{number}", "Run the suite", now=NOW - 80)
+                    home.usage(f"child-{number}", "m1", last_seen=NOW - 40)
+                dispatched(home, ["sa-0", "sa-1"], now=NOW - 79)
+                home.delegation("deleg-1", ["Run the suite"] * 2)
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                home.execute("UPDATE async_delegations SET state = ?, dispatched_at = ?, result_json = ?", (batch, NOW - 79, json.dumps(
+                    {"results": [{"task_index": 0, "status": "completed", "summary": "x" * size}, {"task_index": 1, "status": "timeout"}]})))
+                stop(home, "child-0", now=NOW - 20)
+                payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
+                self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]}, {"child-0": "done", "child-1": state})
+                graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=NOW)
+                self.assertEqual([node["state"] for node in graph["nodes"][1:]].count("done"), 1)
+
     def test_a_child_that_waits_for_its_turn_is_not_done_because_no_live_one_was_found(self):
         """Mutation: take the moment somebody asked to stop it for its end."""
         from _delegation_state import PARENT, dispatched, homes, start
