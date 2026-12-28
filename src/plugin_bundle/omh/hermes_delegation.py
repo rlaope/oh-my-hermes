@@ -3642,16 +3642,22 @@ def _ledger_children(omh_home: str | Path | None, state_db: Path, parents: set[s
     The stop, or the end Hermes stored for this child of a batch, is read by the rules of the delegation graph. No
     OMH home, or an unreadable ledger, reports none.
     """
-    home = Path(omh_home).expanduser() if omh_home is not None else None
-    ledgers = [ledger for parent in parents if (ledger := _delegation_ledger.read_ledger(home, parent))] if home else []
+    ledgers = [ledger for parent in parents if omh_home is not None and (ledger := _delegation_ledger.read_ledger(Path(omh_home).expanduser(), parent))]
     # A batch is "completed" as soon as one of its children is: that word is a child's own only where the call had no other.
     alone = {unit for ledger in ledgers for call in ledger["calls"] if call["task_count"] == 1 for unit in call["delegation_ids"]}
-    children = {child["child_session_id"]: child if child.get("delegation_id") in (None, *alone) else {**child, "unsure": True}
+    # What an older OMH left on a child that was continued can be of the run before: of that only the route is shown.
+    children = {child["child_session_id"]: {key: child[key] for key in ("child_session_id", "observed_route") if key in child} if "unsure" in child
+                else child if child.get("delegation_id") in (None, *alone) else {**child, "unsure": True}
                 for child in _delegation_ledger.current_children(state_db, [child for ledger in ledgers for child in ledger["children"]])}
-    stops = [stop for ledger in ledgers for stop in ledger["unjoined_stops"]]
-    return lambda session: _delegation_ledger.with_unjoined_stop(
-        children.get(session, {"child_session_id": session}), stops
-    )
+
+    def entry(session: str) -> dict[str, Any]:
+        """A child Hermes compacted is one child in each of its sessions."""
+        same = [session, *(_kanban_board_reader.conversation_session_ids(state_db.parent, session) if ledgers else ())]
+        child = next((children[one] for one in same if one in children), {})
+        if "started_at" not in child or "resumed_at" in child:
+            return child  # a notice names no run: only of a child that had one is it known which it ended
+        return _delegation_ledger.with_unjoined_stop(child, [stop for ledger in ledgers for stop in ledger["unjoined_stops"]], same)
+    return entry
 
 
 def read_hermes_native_subagents(
@@ -3778,10 +3784,10 @@ def read_hermes_native_subagents(
         ended_at = child.get("ended_at") or stop.get("observed_at")
         if _delegation_ledger.has_own_stop(ledger_entry):
             delegation_state = stop["status"]
-        elif ledger_entry.get("exit"):  # the call that waited for it returned
-            delegation_state = "completed"
-        else:  # of an `unsure` child only a failure tells: Hermes says that of a batch when no child of it succeeded
-            delegation_state = delegated if "unsure" not in ledger_entry or delegated in _delegation_ledger.CHILD_FAILURE_STOPS else ""
+        elif "unsure" in ledger_entry:  # only a failure tells: Hermes says that of a batch when no child of it succeeded
+            delegation_state = delegated if delegated in _delegation_ledger.CHILD_FAILURE_STOPS else ""
+        else:
+            delegation_state = "completed" if ledger_entry.get("exit") else delegated  # `exit`: the call that waited for it returned
         last_activity = max(
             child["started_at"],
             usage.get("last_seen") or 0.0,
@@ -4082,4 +4088,4 @@ def read_hermes_native_subagents(
 # Module scope, not call time: Hermes can evict the bundle from sys.modules
 # while its callbacks stay live (#1979). Last, because the ledger imports this
 # module: the cycle then finds every name defined here.
-from . import delegation_ledger as _delegation_ledger  # noqa: E402
+from . import delegation_ledger as _delegation_ledger, kanban_board_reader as _kanban_board_reader  # noqa: E402

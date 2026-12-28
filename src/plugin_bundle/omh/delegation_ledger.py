@@ -118,8 +118,6 @@ RUN_PHASES: Final = ("open", "closed")
 NOT_RUNNING: Final = "not_running"
 # `async_delegations` states of a unit that reported no end: it runs, or its Hermes process went away.
 OPEN_DELEGATIONS: Final = ("running", "stalling", "finalizing", "unknown")
-# A background unit's stored result is read only up to this size (`delegation_graph.RESULT_JSON_BYTES`).
-RESULT_JSON_LIMIT: Final = 1_048_576
 
 # The markers OMH ends a delegated goal with (`dag_run.task_for`, `team._delegate_entry`), so Hermes' 40-character
 # previews show the task first. The last whole marker in a goal binds: a goal handed out before an update opens with
@@ -1068,7 +1066,7 @@ def _call_end(entry: Mapping[str, Any], moment: float) -> dict[str, Any]:
 def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The children of a conversation's ledgers, each once as its newest start has it, with what Hermes' stored result
     of a background call (`state.db` ``async_delegations``) says of them: how a dag child ended, before its batch tells
-    it or when a crash took the notice, and that a child this call continued is over (`observe_subagent_stop` leaves it open). Read-only and bounded; a store this
+    it or when a crash took the notice, and that a child this call continued is over (`observe_subagent_stop` leaves it open). Read-only; a store this
     cannot read, or a row Hermes pruned, adds nothing."""
     newest = {child["subagent_id"]: child for child in sorted(children, key=_run_order)}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
@@ -1076,9 +1074,9 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
         not has_own_stop(child) or "exit" not in child)]
     ids = sorted({child["delegation_id"] for child in unread})
     columns = {str(row[1]) for row in ids and read_rows(state_db, 'PRAGMA table_info("async_delegations")') or ()}
-    result = f"CASE WHEN length(result_json) <= {RESULT_JSON_LIMIT} THEN result_json END" if "result_json" in columns else "NULL"
+    asked = ", ".join(key if key in columns else "NULL" for key in ("completed_at", "result_json"))
     rows = {row[0]: row[1:] for row in columns and read_rows(
-        state_db, f"SELECT delegation_id, state, {'completed_at' if 'completed_at' in columns else 'NULL'}, {result} "
+        state_db, f"SELECT delegation_id, state, {asked} "
         "FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)) or ()}
     for child in unread:
         state, completed, stored = rows.get(child["delegation_id"], ("unknown", None, None))
@@ -1124,12 +1122,8 @@ def with_unjoined_stop(
     since = _number(child.get("resumed_at"))
     found = [stop for stop in stops if stop["child_session_id"] in names
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
-    found += [child["told"]] if "told" in child else []
-    if not found:
-        return child
-    if has_own_stop(child):
-        found.append(child["stop"])
-    stop = max(found, key=lambda item: (*(_against(item) if was_continued(child) else ()), item["observed_at"]))
+    found += [child[key] for key, held in (("told", "told" in child), ("stop", has_own_stop(child))) if held]
+    stop = max(found, key=lambda item: (*(_against(item) if was_continued(child) else ()), item["observed_at"]), default=child.get("stop"))
     return child if stop is child.get("stop") else {**child, "stop": _stop_of(stop)}
 
 

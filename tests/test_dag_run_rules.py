@@ -25,7 +25,7 @@ from _delegation_state import PARENT, continued_before_the_update, dispatched, h
 from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import closing_usage  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
-    RESULT_JSON_LIMIT, ledger_key, ledger_path, observe_delegate_call, observe_subagent_stop, read_ledger)
+    ledger_key, ledger_path, observe_delegate_call, observe_subagent_stop, read_ledger)
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui.dag_evidence import read_step_evidence  # noqa: E402
@@ -1070,7 +1070,7 @@ class ContinuedHelperTests(unittest.TestCase):
                     refused = self._settle(parent, moment + 132)
                     self.assertEqual((refused["status"], refused.get("reason")), ("refused", reason), refused)
 
-    def test_a_result_too_large_to_read_does_not_hide_that_the_check_never_ran(self) -> None:
+    def test_a_call_without_its_result_does_not_hide_that_the_check_never_ran(self) -> None:
         """Mutation: let the call's `completed` stand over the helper's own notice, which names what it ran."""
         moment = time.time()
         for used, reason, last in (("read_file", "verify_never_ran", "child-a"), ("terminal", None, "child-a"), ("read_file", "verify_never_ran", "child-b")):
@@ -1079,8 +1079,7 @@ class ContinuedHelperTests(unittest.TestCase):
                 if last == "child-b":  # Hermes compacted the helper, so its notice names the new session
                     home.session("child-a", "m1", parent=parent)
                     home.rotate("child-a", last, at=moment + 110)
-                home.execute("UPDATE async_delegations SET state = 'completed', completed_at = ?, result_json = ? WHERE delegation_id = 'deleg-9'",
-                             (moment + 130, json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "x" * RESULT_JSON_LIMIT}]})))
+                home.execute("UPDATE async_delegations SET state = 'completed', completed_at = ?, result_json = NULL WHERE delegation_id = 'deleg-9'", (moment + 130,))
                 observe_subagent_stop({"parent_session_id": parent, "parent_turn_id": "turn-9", "child_session_id": last, "child_status": "completed",
                                        "duration_ms": 30_000, "tool_call_history": [{"tool": used}, {"tool": "write_file"}], **home.hooks()}, now=moment + 130)
                 self.assertEqual(self._settle(parent, moment + 131).get("reason"), reason)
