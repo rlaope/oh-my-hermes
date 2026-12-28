@@ -292,7 +292,7 @@ NODE_FIELDS: Final = frozenset({"id", "label", "category", "prompt", "depends_on
 # A node's contract version (#3309). A node that declares `forbidden` or `stop` stores `contract: 2`; one that declares
 # neither stores no key and reads as contract 1, exactly as every node defined before the fields existed.
 NODE_CONTRACT_VERSION: Final = 2
-# In a Docker or SSH terminal the report of the attempt before cannot be moved away (`_own_name`). An OMH that knows only one
+# In a Docker or SSH terminal the report of the attempt before cannot be moved away (`own_name`). An OMH that knows only one
 # file per node must not take that for the newest: it refuses a contract it does not know.
 NUMBERED_REPORT_CONTRACT: Final = 3
 MAX_CONTRACT_LINES: Final = 8
@@ -415,7 +415,7 @@ def record_path(omh_home: Path, session_id: str, run: str) -> Path:
 
 def report_name(node: Mapping[str, Any], attempt: Mapping[str, Any] | None = None) -> str:
     """The file the node's newest attempt, or the one given, reports in: ``<node>.<n>.md`` from the second on. The first's
-    is ``<node>.md`` until a second goes out (`_own_name`), as is one's stored before each had its own (no ``report``)."""
+    is ``<node>.md`` until a second goes out (`own_name`), as is one's stored before each had its own (no ``report``)."""
     attempts = node.get("attempts")
     attempt = attempt or (attempts[-1] if isinstance(attempts, list) and attempts else None)
     number = attempt.get("report") if isinstance(attempt, Mapping) else None
@@ -2664,9 +2664,9 @@ def _barred_children(attempts: Sequence[Mapping[str, Any]]) -> list[str]:
     return barred[-MAX_STOP_TARGETS:]
 
 
-def _own_name(record: Mapping[str, Any], node: Mapping[str, Any], attempt: dict[str, Any], omh_home: Path) -> None:
-    """Move the report of the attempt before from ``<node>.md`` to its number: an older OMH looks only there, and must not
-    take it for the newest one's. Never over a file that is there; done before the record says so, and found if that broke off."""
+def own_name(record: Mapping[str, Any], node: Mapping[str, Any], attempt: dict[str, Any], omh_home: Path) -> None:
+    """Move the report of an attempt that is over from ``<node>.md`` to its number, before the next goes out: an older OMH
+    looks only there, and must not take it for the newest one's. Never over a file that is there; done before the record says so, and found if that broke off."""
     path = handoff_path(omh_home, str(record["session_id"]), str(record["run"]), str(node["id"]))
     target = path.with_name(report_name(node, {"report": attempt["n"]}))
     with suppress(OSError):
@@ -2718,7 +2718,7 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
         if record is not None and (record.get("handoff_root") or record.get("backend")):
             node["contract"] = NUMBERED_REPORT_CONTRACT
         elif record is not None and omh_home is not None and "report" not in attempts[-1]:
-            _own_name(record, node, attempts[-1], omh_home)
+            own_name(record, node, attempts[-1], omh_home)
     handle = resume_handle_for(attempts)
     if handle:
         attempt["resume_handle"] = handle
