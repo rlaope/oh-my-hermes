@@ -32,6 +32,19 @@ test("The active line uses phase events, never private reasoning or a duplicate 
   assert.doesNotMatch(transcript(c), /Thinking|Preparing a tool/)
 })
 
+test("the interim frame settles a held Markdown fence before a tool without duplicating streamed prose", () => {
+  const c = start()
+  const text = "Example\n```js\nwork()\n```"
+  observe(c, "message.delta", { turn_id: "t", segment: 0, offset: 0, text: text.slice(0, -3) })
+  observe(c, "message.interim", { turn_id: "t", segment: 0, already_streamed: true, text })
+  observe(c, "tool.start", { name: "read_file", tool_id: "r" })
+  observe(c, "message.complete", { text: "Finished" })
+  assert.equal(c.messages[0].text, text)
+  assert.equal(c.messages[0].streaming, false)
+  assert.equal((transcript(c).match(/work\(\)/g) || []).length, 1)
+  assert.deepEqual(c.messages.map(row => row.role), ["assistant", "tool", "assistant"])
+})
+
 test("Hermes tool_id pairs concurrent commands with observed duration and distinct output", () => {
   const c = start()
   for (const id of ["A", "B"])

@@ -136,10 +136,9 @@ export function observe(c, event, p) {
       c.activity = ""
       if (row?.streaming) {
         row.streaming = false
-        if (p.images?.length) {
-          row.images = imageList(p.images)
-          if (p.text != null) row.text = textOf(p.text)
-        }
+        // The adapter can hold an ambiguous fence until the segment is sealed.
+        if (p.text || (p.images?.length && p.text != null)) row.text = textOf(p.text)
+        if (p.images?.length) row.images = imageList(p.images)
       } else if (!p.already_streamed && (p.text || p.images?.length))
         rows.push({ role: "assistant", text: textOf(p.text), images: imageList(p.images) })
       break

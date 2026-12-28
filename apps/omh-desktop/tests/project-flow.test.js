@@ -284,6 +284,15 @@ test("a project choice is required for every new chat, including after selecting
   assert.deepEqual(paramsFor("decision"), [])
   assert.deepEqual(paramsFor("session.resume"), [])
   incoming("request.cancel", { ...request, request_id:"req:2" })
+  type("")
+  const priorCalls = paramsFor("prompt.submit").length
+  incoming("message.start", { session_id: "s1", turn_id: "hint-turn" })
+  incoming("message.complete", { session_id: "s1", turn_id: "hint-turn", text: "Ready.",
+    next_prompt: "Review the output", prompt_hints: true })
+  assert.equal(draftText(), "")
+  handlers.keydown({ key: "Tab", target: draft, preventDefault() {} })
+  assert.equal(draftText(), "Review the output")
+  assert.equal(paramsFor("prompt.submit").length, priorCalls)
   type("$do")
   assert.match(popup.innerHTML,/\$docs/)
   await enter()

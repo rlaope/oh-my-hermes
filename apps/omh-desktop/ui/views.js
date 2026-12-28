@@ -44,7 +44,8 @@ export const commands = [
   ["files", "file", "Files", keys.files],
   ["review", "review", "Review changes"],
   ["terminal", "term", "Terminal activity"],
-  ["browser", "globe", "Browser activity"],
+  ["browser", "globe", "Browser"],
+  ["agentWork", "agents", "Agent activity"],
   ["btw", "chat", "Ask a side question"],
   ["models", "box", "Switch model"],
   ["usage", "usage", "Session usage"],
@@ -113,7 +114,7 @@ function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
   const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
-    memory: "Settings", general: "Settings", versions: "Settings", shop: "Plugin shop" }
+    memory: "Settings", general: "Settings", agentWork: "Settings", versions: "Settings", shop: "Plugin shop" }
   const name = pages[s.page] || (s.offline && !c.id ? "Local history" : title(c))
   return (
     '<div class="top ' +
@@ -170,7 +171,7 @@ export function overview(s) {
     ic("overview", "x", "Close overview", "end") +
     "</div>" +
     commands
-      .filter(([key]) => ["review", "files", "terminal", "browser", "plugins"].includes(key))
+      .filter(([key]) => ["review", "files", "terminal", "browser", "agentWork", "plugins"].includes(key))
       .map(([key, i, n]) => btn(key, icon(i) + n, "wide"))
       .join("") +
     section("agents", "Subagents", c.agents) +
@@ -396,7 +397,7 @@ export function body(s, includeSidebar = true) {
       : s.page
         ? s.page === "routing" ? routingPage(s) :
             s.page === "shop" ? shopPage(s) :
-            ["memory", "general", "versions"].includes(s.page) ? settingsPage(s) : integrations(s)
+            ["memory", "general", "agentWork", "versions"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : '<div class="content scroll"><div class="threadCanvas">' +

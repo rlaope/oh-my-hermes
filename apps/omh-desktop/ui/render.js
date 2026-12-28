@@ -1,3 +1,4 @@
+import { chatLink } from "./links.js"
 import { highlight, builtins } from "./invocations.js"
 import { icon, btn, ic, esc, spin } from "./art.js"
 import { gallery, imageMarkdown, sentFiles } from "./media.js"
@@ -40,21 +41,27 @@ export function mark(model, provider = "") {
   return brand ? '<img class="modelmark" alt="" src="./assets/' + brand + '.svg">' : icon("box", "violet")
 }
 
-function inline(line) {
-  return esc(line).replace(
-    /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    (_, code, bold, label, url) =>
-      code
-        ? "<code>" + code + "</code>"
-        : bold
-          ? "<strong>" + bold + "</strong>"
-          : '<button class="link" data-action="url" data-url="' +
-            url +
-            '">' +
-            label +
-            icon("globe") +
-            "</button>",
-  )
+function inline(line, rich = true) {
+  const tokens = /`([^`\n]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|\b(https?:\/\/[^\s<>"`]+)/gi
+  let text = "", cursor = 0
+  for (const match of line.matchAll(tokens)) {
+    const [raw, code, bold, label, url, bare] = match
+    text += esc(line.slice(cursor, match.index))
+    if (code) text += rich ? "<code>" + esc(code) + "</code>" : esc(raw)
+    else if (bold) text += rich ? "<strong>" + inline(bold, false) + "</strong>" : esc(raw)
+    else if (url) text += chatLink(url, label)
+    else {
+      let address = bare.replace(/[.,;:!?。，、！？]+$/u, "")
+      const closing = address.match(/\)+$/)?.[0].length || 0
+      if (closing) {
+        const extra = (address.match(/\)/g) || []).length - (address.match(/\(/g) || []).length
+        if (extra > 0) address = address.slice(0, -Math.min(extra, closing))
+      }
+      text += chatLink(address, "") + esc(bare.slice(address.length))
+    }
+    cursor = match.index + raw.length
+  }
+  return text + esc(line.slice(cursor))
 }
 
 // Tokenize a small Markdown subset. All model, terminal and file text is inert.
@@ -149,7 +156,7 @@ export function transcript(c, catalog = builtins) {
       const files = sentFiles(r, i)
       const context = r.context ? '<details class="log omhContext" data-row="context-' + i +
         '"><summary>' + icon("right") + "OMH context</summary><pre>" + esc(r.context) + "</pre></details>" : ""
-      const bubble = files + (message ? '<div class="user">' + (highlight(message, catalog) || esc(message)) + "</div>" : "") + context
+      const bubble = files + (message ? '<div class="user">' + (highlight(message, catalog) || inline(message, false)) + "</div>" : "") + context
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
     }

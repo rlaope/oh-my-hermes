@@ -9,6 +9,7 @@ import json
 
 from attachments import IMAGES, file_reference, preflight
 from chat_media import scrub, visible_text
+from prompt_hints import split_reply
 from omh.tui import gateway_contract as contract
 from omh.tui.gateway import GatewayClient, GatewayCallError, GatewayUnavailable
 from omh.tui.model_picker import model_rows, provider_entries
@@ -134,6 +135,8 @@ def history(data, media=None, sid=None):
         if isinstance(content, list):
             # Providers can mix private reasoning and visible text in a single assistant row.
             content = visible_text(content)
+        if row["role"] == "assistant":
+            content = split_reply(content)[0]
         shown["content"] = content if isinstance(content, str) else json.dumps(scrub(content), ensure_ascii=False)
         result.append(scrub(shown))
     return result

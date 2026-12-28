@@ -20,6 +20,7 @@ from offline import LocalHistory, stored_folders  # noqa: E402
 from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
+from prompt_hints import PromptHints  # noqa: E402
 from routing import routing  # noqa: E402
 from memory import memory_request  # noqa: E402
 from plugin_shop import plugin_shop  # noqa: E402
@@ -41,6 +42,7 @@ class Connection:
     def __init__(self, client, env, details, emit):
         self.client, self.env, self.details, self.emit = client, env, details, emit
         self.media = Media(env["HERMES_HOME"])
+        self.hints = PromptHints(env.get("OMH_HOME"), emit)
         self.sessions = {}
         self.listed = {}
         self.pending = {}
@@ -308,6 +310,10 @@ class Connection:
             return self.read(method, p)
         if method in ("session.create", "session.resume"):
             return self._open(method, p)
+        if method == "suggestions.get":
+            return {"mode": self.hints.mode()}
+        if method == "suggestions.set":
+            return self.hints.configure(p)
         if method in ("routing.get", "routing.set"):
             session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
             return routing(self.env, method, p, session)
@@ -406,7 +412,9 @@ class Connection:
                     self.sessions[sid]["info"]["running"] = item.type == "message.start"
                 self.tasks.event(item.type, payload)
                 if item.type in contract.HANDLED_EVENTS or item.type.startswith(("subagent.", "process.")):
-                    self.emit(item.type, self.media.event(sid, item.type, payload))
+                    shown = self.hints.project(item.type, self.media.event(sid, item.type, payload))
+                    if shown is not None:
+                        self.emit(item.type, shown)
 
 
 def _still_starting(error):
@@ -461,7 +469,7 @@ class Bridge:
             details["capabilities"] = capabilities
             details["reasoning_options"] = list(contract.REASONING_LEVELS)
             self.connection = Connection(client, resolved, details, self.emit)
-            return details
+            return {**details, "suggestion_mode": self.connection.hints.mode()}
         if not self.connection:
             raise ValueError("Connect to Hermes first.")
         return self.connection.handle(method, params)

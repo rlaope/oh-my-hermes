@@ -4,7 +4,7 @@ use tauri::menu::{
     AboutMetadata, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder, HELP_SUBMENU_ID,
     WINDOW_SUBMENU_ID,
 };
-use tauri::{AppHandle, Emitter, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let action = |id: &str, label: &str, key: &str| {
@@ -78,8 +78,56 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Shortcut {
+    Conversation,
+    ClosePreview,
+    Ignore,
+}
+
+fn shortcut(focused: Option<&str>, action: &str) -> Shortcut {
+    match focused {
+        Some("main") => Shortcut::Conversation,
+        Some(label) if label.starts_with(crate::links::PREVIEW) && action == "closeTab" => {
+            Shortcut::ClosePreview
+        }
+        _ => Shortcut::Ignore,
+    }
+}
+
 pub fn dispatch(app: &AppHandle, event: tauri::menu::MenuEvent) {
     if let Some(action) = event.id.as_ref().strip_prefix("desktop.") {
-        let _ = app.emit_to("main", "desktop-shortcut", action);
+        // A shortcut in a website must not mutate a conversation behind it.
+        // During a focus transition there is no safe implicit fallback.
+        let windows = app.webview_windows();
+        let focused = windows.values().find(|w| w.is_focused().unwrap_or(false));
+        match shortcut(focused.map(|w| w.label()), action) {
+            Shortcut::Conversation => {
+                let _ = app.emit_to("main", "desktop-shortcut", action);
+            }
+            Shortcut::ClosePreview => {
+                if let Some(preview) = focused {
+                    let _ = preview.close();
+                }
+            }
+            Shortcut::Ignore => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_w_closes_only_the_focused_preview() {
+        let preview = Some("link-preview-1");
+        assert_eq!(shortcut(preview, "closeTab"), Shortcut::ClosePreview);
+        for action in ["new", "newTab", "settings", "commands", "nextTab", "search"] {
+            assert_eq!(shortcut(preview, action), Shortcut::Ignore);
+            assert_eq!(shortcut(Some("main"), action), Shortcut::Conversation);
+        }
+        assert_eq!(shortcut(None, "closeTab"), Shortcut::Ignore);
+        assert_eq!(shortcut(Some("main"), "closeTab"), Shortcut::Conversation);
     }
 }

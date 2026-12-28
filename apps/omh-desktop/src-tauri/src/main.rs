@@ -2,6 +2,7 @@
 
 mod attachments;
 mod dictation;
+mod links;
 #[cfg(target_os = "macos")]
 mod menu;
 mod setup;
@@ -261,8 +262,14 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Client::default())
         .manage(attachments::Selections::default())
-        .on_window_event(attachments::on_window_event)
-        .invoke_handler(tauri::generate_handler![
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("desktop-navigation")
+                .on_navigation(|view, url| view.label() != "main" || links::main_navigation(url))
+                .build(),
+        )
+        .on_window_event(links::on_window_event)
+        .invoke_handler(links::main_only(tauri::generate_handler![
+            links::desktop_open_link,
             send,
             select_paths,
             desktop_close_window,
@@ -277,7 +284,7 @@ fn main() {
             attachments::release_selection,
             dictation::start_dictation,
             dictation::end_dictation
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("Unable to open Oh-My-Hermes")
         .run(|app, event| {

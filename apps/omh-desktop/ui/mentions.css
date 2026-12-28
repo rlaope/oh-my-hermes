@@ -37,3 +37,29 @@
   .draftHighlight { display: none; }
   .draftHighlight:not(:empty) + #draft { color: FieldText; caret-color: auto; }
 }
+
+/* The suggestion lives in the inert mirror, never in the native draft. */
+.nextPrompt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--dim);
+}
+.nextPrompt > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nextPrompt kbd {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  font: 500 11px/15px -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--faint);
+}
+.draftHighlight:not(:empty) + #draft::placeholder { color: transparent; }
+@media (forced-colors: active) {
+  .draftHighlight:has(.nextPrompt) { display: block; }
+  .nextPrompt, .nextPrompt kbd { color: GrayText; }
+}

@@ -113,12 +113,7 @@ function toolText(label, value) {
 
 const rows = new WeakMap()
 
-function toolRow(row, index, cwd) {
-  // Avoid decoding and escaping the entire tool history for each new event.
-  const cached = rows.get(row)
-  if (cached && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
-      cached.missing === row.missing && cached.args === row.args && cached.sourceImages === row.images &&
-      cached.text === row.text && cached.status === row.status) return cached
+export function toolSummary(row, cwd) {
   let args = object(row.args)
   let name = first(row.name, "Tool")
   // History retains the gateway's tool discovery wrapper. Live events name
@@ -133,6 +128,16 @@ function toolRow(row, index, cwd) {
   const result = object(row.text)
   const phase = outcome(row, result)
   const action = describe(name, args, result, phase, cwd)
+  return { name, args, result, phase, action }
+}
+
+function toolRow(row, index, cwd) {
+  // Avoid decoding and escaping the entire tool history for each new event.
+  const cached = rows.get(row)
+  if (cached && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
+      cached.missing === row.missing && cached.args === row.args && cached.sourceImages === row.images &&
+      cached.text === row.text && cached.status === row.status) return cached
+  const { name, args, result, phase, action } = toolSummary(row, cwd)
   const { glyph } = action
   // Compact history establishes a recorded call, not its outcome. Use nouns
   // until the gateway supplies an actual result, especially for commands.

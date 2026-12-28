@@ -4,6 +4,7 @@ import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts } f
 import { createModelCache } from "./modelCache.js"
 import { builtins, catalogFor, commandCatalog, highlight, insertSuggestion, invocation, suggestions } from "./invocations.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
+import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
 import { attentionPanel, attentionItems } from "./attention.js"
@@ -29,6 +30,10 @@ import { closeViewer, viewing } from "./imageViewer.js"
 import { routingAction } from "./routing.js"
 import { adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
 import { shortcutAllowed, shortcutFor, shortcutSheet } from "./shortcuts.js"
+
+import { preferences, setPreference, chooseSource } from "./preferences.js"
+import { agentWork } from "./agentWork.js"
+import { addressBar, linkMenu, visitLink } from "./links.js"
 
 const modelCache = createModelCache()
 const app = $("#app")
@@ -57,7 +62,7 @@ const s = {
   collapsed: false,
   groupBy: "status",
   folded: new Set(),
-  snow: localStorage.getItem("omh.desktop.snow") !== "off",
+  ...preferences(),
   drawer: false,
   modal: null,
   menu: "",
@@ -149,6 +154,8 @@ function dialog() {
 // Preserve scroll anchors, open tool disclosures and text selection across updates.
 // Never replace a composer in the middle of IME composition.
 function render() {
+  if (painted && painted !== s.c) clearPrompt(painted)
+  if (s.promptHints === false) clearPrompt(s.c)
   rememberTabs(s, localStorage)
   syncDictation(s)
   if (!s.connected || s.page !== "memory") s.memory = null
@@ -268,7 +275,10 @@ function fit() {
   if (!el) return
   el.style.height = "auto"
   el.style.height = Math.min(el.scrollHeight, Math.min(200, innerHeight * 0.22)) + "px"
-  syncDraftHighlight(el, composing ? "" : highlight(el.value, catalogFor(s)))
+  const hint = !composing && !el.value && activePrompt(s)
+  if (hint) el.setAttribute?.("aria-description", "Tab to insert, Escape to dismiss. " + hint)
+  else el.removeAttribute?.("aria-description")
+  syncDraftHighlight(el, composing ? "" : hint ? promptMarkup(hint) : highlight(el.value, catalogFor(s)))
 }
 
 function pickCommand(el) {
@@ -810,6 +820,8 @@ function event(name, p) {
   if (name === "session.info" && p.stored_session_id) c.stored = p.stored_session_id
   if (name === "session.replay_gap") return onDisconnect()
   if (name.startsWith("subagent.") || name.startsWith("process.")) {
+    if (name === "subagent.start" && s.followAgents && valid(c) && !s.page && !s.modal && !s.menu)
+      s.drawer = true
     if (s.drawer && valid(c) && !c.activityTimer)
       c.activityTimer = setTimeout(() => {
         c.activityTimer = null
@@ -818,6 +830,8 @@ function event(name, p) {
     if (name !== "subagent.start" && name !== "subagent.complete") return
   }
   if (!observe(c, name, p)) return
+  if (name === "message.complete") offerPrompt(s, c, p)
+  else if (["message.start", "error", "decision", "tasks.updated"].includes(name)) clearPrompt(c)
   if (name === "decision" || name === "decision.resolved") return render()
   if (name === "message.delta" && !valid(c)) return
   if (["message.complete", "error", "btw.complete", "background.complete"].includes(name))
@@ -1007,6 +1021,7 @@ async function submit(override, confirmed = false) {
   if (s.updating || s.restoring || c.pasting || dictating() || !raw || c.pending || loading || c.readOnly || c.gap || s.busy || s.modal || s.page) return
   if (!c.id && !projectArgs(c)) return openProjects()
   if (c.decisions.length && !override) throw Error("Answer the pending request first.")
+  clearPrompt(c)
   if (raw.includes("$") || raw.startsWith("/")) {
     const pending = c.catalogRequest || s.catalogRequest
     if (pending) {
@@ -1160,6 +1175,7 @@ function filesAdded(paths) {
     return notify("Attach up to 12 files per message.")
   }
   if (files.length === c.files.length) return notify("Already attached.")
+  clearPrompt(c)
   c.files = files
   s.menu = ""
   updateDraft(c)
@@ -1205,6 +1221,24 @@ function palette(onlyCommands = false) {
     ["Commands", commandsList],
   ])
 }
+let opening = false
+async function openLink(raw, target) {
+  if (opening) return
+  const origin = s.modal, epoch = s.epoch, chat = s.c
+  const current = () => s.epoch === epoch && chat === s.c && s.modal === origin
+  opening = true
+  try {
+    const opened = await visitLink(raw, target, {
+      notify, invoke: (name, args) => window.__TAURI__.core.invoke(name, args),
+      choose: url => {
+        if (current()) modal(url.host, linkMenu(url, s.setupAvailable), { url: url.href })
+      },
+    })
+    if (opened && origin && current()) close()
+  } finally {
+    opening = false
+  }
+}
 function inspectTools(type) {
   const pattern = {
     review: /patch|write|edit|replace|create_file/,
@@ -1216,8 +1250,9 @@ function inspectTools(type) {
     type
   ]
   modal(
-    label,
-    rows.length
+    type === "browser" ? "Browser" : label,
+    (type === "browser" ? addressBar(s.linkTarget) + "<h3>Browser activity</h3>" : "") +
+    (rows.length
       ? rows
           .map(
             (r) =>
@@ -1230,8 +1265,8 @@ function inspectTools(type) {
               "</pre></details>",
           )
           .join("")
-      : "<p>No matching tool calls in this conversation.</p>",
-    { wide: true },
+      : "<p>No matching tool calls in this conversation.</p>"),
+    { wide: true, browser: type === "browser" },
   )
 }
 let fileTimeout
@@ -1299,6 +1334,7 @@ function edit(value, caret = value.length) {
   s.modal = null
   s.menu = ""
   markRead()
+  clearPrompt(s.c)
   s.c.draft = value
   updateDraft(s.c)
   render()
@@ -1338,7 +1374,7 @@ async function act(element) {
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
       "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
-      "settings", "routing", "memory", "general", "versions", "shop", "mic"].includes(key)
+      "settings", "routing", "memory", "general", "agentWork", "workChat", "versions", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
@@ -1351,6 +1387,9 @@ async function act(element) {
   if (s.busy || loading) return
   if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume"].includes(key))
     return dagAction(s, key, idx, { call, modal, render, notify })
+  if (key === "openAddress" && m?.browser) return openLink($("#webAddress")?.value, s.linkTarget)
+  if (key === "visit" && m?.url) return openLink(m.url, idx)
+  if (key === "url") return openLink(element.dataset.url, s.linkTarget)
   if (m && key !== "file") s.modal = null
   if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
   if (key === "shop" || key.startsWith("shop-")) {
@@ -1424,10 +1463,29 @@ async function act(element) {
       if (profile === s.profile) return close()
       return switchProfile(profile)
     }
+    case "source":
+      return chooseSource(s, idx, { rpc, confirmAction, render, clear: () => clearPrompt(c), notify })
     case "toggleSnow":
-      s.snow = !s.snow
-      localStorage.setItem("omh.desktop.snow", s.snow ? "on" : "off")
-      return render()
+    case "linkTarget":
+    case "promptHints":
+    case "followAgents":
+      setPreference(s, key === "toggleSnow" ? "snow" : key, idx, notify)
+      render()
+      $('[data-action="' + raw + '"]')?.focus({ preventScroll: true })
+      return
+    case "workChat": {
+      if (s.offline || s.page !== "agentWork") return
+      const work = agentWork(s).find(row => row.key === idx)
+      if (!work) return notify("This task is no longer active.")
+      if (work.live) await moveTo(work.live, true)
+      else await activate(work.session, true)
+      if (!s.page && !s.c.readOnly && !s.c.decisions.length && !s.c.gap) {
+        s.drawer = true
+        render()
+        await activity(s.c)
+      }
+      return
+    }
     case "toggleDrafts":
       toggleDrafts(s, localStorage)
       return render()
@@ -1447,12 +1505,22 @@ async function act(element) {
     case "versions":
     case "settings":
     case "general":
+    case "agentWork":
     case "memory":
       if (!s.page) await leave()
-      s.page = key === "versions" ? key : key === "general" || s.offline ? "general" : "memory"
+      s.page = key === "versions" ? key : s.offline ? "general" : key === "settings" ? "memory" : key
       s.drawer = false
       render()
       if (s.page === "versions") void checkForUpdates()
+      if (s.page === "general" && !s.offline && s.connection?.suggestion_mode) {
+        const connection = s.connection
+        const { mode } = await rpc("suggestions.get")
+        if (connection === s.connection && s.page === "general" && mode !== connection.suggestion_mode) {
+          connection.suggestion_mode = mode
+          clearPrompt(s.c)
+          render()
+        }
+      }
       if (s.page === "memory") await memoryAction(s, "memoryRefresh", "", { rpc, render, notify })
       return
     case "backToChat":
@@ -1549,6 +1617,7 @@ async function act(element) {
       return recover()
     case "refresh":
       await refresh()
+      if (s.page === "agentWork") return
       $('[data-action="grouping"]')?.focus({ preventScroll: true })
       return
     case "older":
@@ -1750,12 +1819,6 @@ async function act(element) {
     case "resume":
     case "stopPersistent":
       return submit("/persistent " + (key === "stopPersistent" ? "stop" : key))
-    case "url":
-      return modal(
-        "Link",
-        "<pre>" + esc(element.dataset.url) + "</pre>" + btn("copyLink", "Copy URL", "soft"),
-        { url: element.dataset.url },
-      )
     case "copyLink":
     case "copy":
     case "copyCode": {
@@ -1778,6 +1841,12 @@ async function act(element) {
 app.addEventListener("pointerover", e => {
   if (e.target.closest('[data-action="models"]')) prefetchModels(s.c)
 })
+app.addEventListener("contextmenu", (e) => {
+  const link = e.target.closest('button[data-action="url"]')
+  if (!link || s.restoring || s.updating || s.restarting) return
+  e.preventDefault()
+  action(() => openLink(link.dataset.url, "ask"))
+})
 app.addEventListener("click", (e) => {
   const el = e.target.closest("button[data-action]")
   if (el && (e.metaKey || e.ctrlKey) && el.dataset.action.startsWith("session:") && !s.offline) {
@@ -1789,6 +1858,7 @@ app.addEventListener("click", (e) => {
 })
 app.addEventListener("input", (e) => {
   if (e.target.id === "draft") {
+    clearPrompt(s.c)
     s.c.draft = e.target.value
     if (s.saveDrafts) rememberTabs(s, localStorage)
     snowSpark(e.target)
@@ -1820,6 +1890,8 @@ app.addEventListener("paste", (e) => {
   if (c.files.filter(imagePath).length + files.length > 10) return notify("Attach up to 10 images per message.")
   if (c.files.length + files.length > 12) return notify("Attach up to 12 files per message.")
   c.pasting = true
+  clearPrompt(c)
+  fit()
   action(async () => {
     try {
       const paths = await pastedImages(s, files)
@@ -1831,8 +1903,9 @@ app.addEventListener("paste", (e) => {
     }
   })
 })
-app.addEventListener("compositionstart", () => {
+app.addEventListener("compositionstart", (e) => {
   composing = true
+  if (e?.target?.id === "draft") clearPrompt(s.c)
   syncDraftHighlight($("#draft"), "")
   if (dictating()) action(() => dictationAction(s, "micCancel", render, notify))
 })
@@ -1857,6 +1930,7 @@ document.addEventListener("keydown", (e) => {
   if (s.restoring || s.updating || viewing() || e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
+  if (promptKey(s, e, edit, fit)) return
   if (key === "escape") {
     if (dictating()) return action(() => dictationAction(s, "micCancel", render, notify))
     if (s.modal || s.menu) close()
@@ -1919,6 +1993,11 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!(e.target instanceof HTMLElement)) return
+  if (e.target.id === "webAddress" && key === "enter" && s.modal?.browser) {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="openAddress"]')?.click()
+    return
+  }
   if (e.target.id === "routePresetName" && key === "enter") {
     e.preventDefault()
     if (!e.repeat) $('[data-action="routeCreate"]')?.click()

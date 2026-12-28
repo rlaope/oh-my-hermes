@@ -1,3 +1,5 @@
+import { agentsPage } from "./agentWork.js"
+import { switchRow, browserSettings, suggestionPreferences } from "./preferences.js"
 import { versionsPage } from "./updates.js"
 import { btn, esc, icon, mini } from "./art.js"
 import { details, mark } from "./render.js"
@@ -80,18 +82,20 @@ export function settingsPage(s) {
     '<div class="settingsTabs row">' +
     (!s.offline ? tab("memory", "memory", "Memory") : "") +
     tab("general", "switch", "General") +
+    (!s.offline ? tab("agentWork", "agents", "Agents") : "") +
     (!s.offline ? tab("routing", "route", "Model routing") : "") +
     tab("versions", "refresh", "Updates") + "</div>" +
-    (s.page === "versions" ? versionsPage(s) :
+    (s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
     (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
       '<div class="generalPane scroll"><h2>General</h2>' +
-      '<h3>Appearance</h3>' +
-      btn("toggleSnow", icon("spark") + 'Typing particles<span class="end">' +
-        (s.snow ? "On" : "Off") + '</span><i class="settingSwitch' + (s.snow ? " active" : "") + '"></i>', "wide preferenceAction") +
+      '<h3>Composer</h3>' +
+      suggestionPreferences(s) +
+      switchRow("toggleSnow", "spark", "Typing particles", "", s.snow) +
       btn("shortcuts", icon("keyboard") + 'Keyboard shortcuts<kbd class="end">' + keys.shortcuts + "</kbd>",
         "wide preferenceAction") +
+      browserSettings(s) +
       '<h3>Connection</h3>' +
-      details({ profile: s.profile, project: c.info.project || (c.id ? "Session" : "Not selected"),
+      details({ profile: s.profile, project: c.info.project === "none" ? "No project" : c.info.project || (c.id ? "Session" : "Not selected"),
         workspace: c.info.cwd || "", omh_version: s.env.version, model: c.info.model,
         provider: c.info.provider, features: s.connection.capabilities }) +
       "</div>")) + "</div>"

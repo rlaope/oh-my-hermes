@@ -66,6 +66,7 @@ export function shortcutSheet(offline = false) {
     ]],
     ["Composer", [
       ["Send message", "Enter"], ["New line", "Shift+Enter"], ["Submit interview", mod + "Enter"],
+      ["Insert suggested prompt", "Tab"], ["Dismiss suggested prompt", "Esc"],
     ]],
   ]
   return '<div class="shortcutSheet">' + groups.filter(([name]) => !offline || name === "Navigation")

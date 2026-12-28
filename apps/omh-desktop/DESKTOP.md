@@ -66,6 +66,36 @@ For an unavailable gateway, **Browse local history** uses the local read-only in
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
 
+## Suggestions, web links and active agents
+
+**Settings → General** controls the gray next prompt in an empty composer.
+Press Tab to fill the draft, Escape to dismiss it, and Enter to send a draft
+you have reviewed. Typing, changing conversations or starting a new turn
+clears the suggestion. Suggestions never send themselves.
+
+The Desktop display switch is local to this device. The separate **Suggestion
+source** setting follows the connected OMH profile. Choosing a source requires
+confirmation and changes that profile for the terminal as well. **Tasks**
+uses active work, explicit next steps and observed tool results. **Hermes**
+can include a follow-up in the same reply, without a separate model call.
+**Off** suppresses both. Profiles without a saved choice use local hints in
+Desktop and keep their existing terminal behavior. An explicit off is respected.
+
+Click a web link in chat or open **Overview → Browser** and enter a full address.
+Desktop opens a private web preview by default. Each preview shows the origin
+in its title and has no Desktop command access. ⌘W closes the focused preview.
+Right-click a chat link to copy its address or open it elsewhere. **General →
+Web links** can also route links to the system browser, Aside on macOS, or a
+chooser. A failed launch returns to the chooser. The plugin marketplace keeps
+its separate Aside action. Previews support public HTTP and HTTPS addresses
+and explicit localhost development addresses. Pop-ups, downloads and permission
+requests are disabled in previews. Use an external browser for those workflows.
+
+**Settings → Agents** groups current work, pending requests and paused or
+blocked runs for the connected profile. Select a row to open the conversation
+and inspect the work. Enable **Show overview when a subagent starts** to reveal
+activity for the conversation in view. It never switches tabs or approves work.
+
 ## Updates and recovery
 
 Open **Settings → Updates** to see installed versions of Hermes Agent, OMH
@@ -288,8 +318,8 @@ commands show a count, and long runs fold earlier successful steps. A failed
 or interrupted step remains distinct. A missing result stays unconfirmed.
 
 The overview groups session tool output, subagents and background jobs when returned.
-Review, Terminal activity and Browser activity show recorded tool calls. They do not
-execute a shell or embed a browser. The file view previews bounded, visible images and UTF-8 files
+Review, Terminal activity and Browser activity show recorded tool calls.
+The file view previews bounded, visible images and UTF-8 files
 inside the selected folder, skips links and sensitive file types, and can insert a path
 into a draft. **Plugins** shows installed plugins. **Plugin shop** opens the official Hermes catalog on demand. Search, filter by category or choose **For OMH** to see matching integrations. The shop labels live, cached and bundled results. **Copy install** copies a command for review in your terminal. Only running that command installs a plugin. **Marketplace** opens the official site.
 
@@ -351,7 +381,7 @@ DAG recovery, foreground continuation, side questions, branching, and a Kanban r
 The test server and scripts are excluded from the packaged app.
 
 The local build has been exercised with OMH 6.0.1, the 7.0.0 source tree and Hermes
-Agent 1.0.8. Other gateway versions may offer a different catalog or reject an operation.
+Agent 1.0.8 and 1.1.2. Other gateway versions may offer a different catalog or reject an operation.
 No provider quality, unattended background completion or cross-platform release is implied.
 
 The gradient wordmark uses the repository's Oswald font. Model marks come from Lobe Icons.
