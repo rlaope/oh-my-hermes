@@ -193,6 +193,24 @@ class CodegraphTests(unittest.TestCase):
         self.assertLessEqual(len(payload["focus_files"]), 12)
         self.assertLessEqual(len(payload["focus_symbols"]), 20)
 
+    def test_latin1_module_preserves_symbols_and_imports(self) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "helper.py").touch()
+            source = "# coding: latin-1\nimport helper\ndef greet(): return 'café'\n"
+            (repo / "legacy.py").write_bytes(source.encode("latin-1"))
+
+            from omh.codegraph import build_codegraph
+
+            graph = build_codegraph(repo, use_cache=False)
+
+        self.assertEqual(graph["warnings"], [])
+        self.assertIn("legacy.greet", {symbol["qualified_name"] for symbol in graph["symbols"]})
+        self.assertIn(
+            {"from": "legacy.py", "to": "helper.py", "kind": "imports_internal"},
+            graph["edges"],
+        )
+
     def test_parse_errors_are_file_warnings_not_command_failures(self) -> None:
         with TemporaryDirectory() as tmp:
             repo = Path(tmp)

@@ -4,6 +4,7 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Codegraph now reads Python files that declare a non-UTF-8 encoding such as Latin-1.**
 - **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
   bot that is running: save, replace or remove the key its Hermes keeps for a provider such
   as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside

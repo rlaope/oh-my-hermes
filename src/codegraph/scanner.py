@@ -200,8 +200,17 @@ def _scan_python_file(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     """Parse one file into `(imports, symbols, error)`; the error is empty on success."""
     try:
-        source = path.read_text(encoding="utf-8").removeprefix("\ufeff")
-        tree = ast.parse(source, filename=rel_path)
+        raw = path.read_bytes()
+        try:
+            source = raw.decode("utf-8").removeprefix("\ufeff")
+        except UnicodeDecodeError as exc:
+            # Let Python honor the source encoding declaration.
+            try:
+                tree = ast.parse(raw, filename=rel_path)
+            except (SyntaxError, ValueError):
+                raise exc from None
+        else:
+            tree = ast.parse(source, filename=rel_path)
     except (OSError, SyntaxError, UnicodeDecodeError) as exc:
         return [], [], f"{type(exc).__name__}: {exc}"
     imports = _extract_imports(tree, rel_path=rel_path, current_module=primary_module)
