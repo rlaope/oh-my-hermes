@@ -16,7 +16,10 @@ import { rpc, listen, pick } from "./rpc.js"
 import { autoAccept, levels, pickedModel } from "./controls.js"
 import { dictating, syncDictation, dictationAction } from "./dictation.js"
 import { filterMemory, memoryAction } from "./memory.js"
-import { filePrompt, pastedImages, releaseFiles } from "./uploads.js"
+import { filePrompt, imagePath, pastedImages, releaseFiles } from "./uploads.js"
+import { gallery, imageList } from "./media.js"
+import { mountMedia, rememberMedia, photoAction } from "./mediaPreview.js"
+import { closeViewer, viewing } from "./imageViewer.js"
 import { routingAction } from "./routing.js"
 import { adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
 import { shortcutAllowed, shortcutFor, shortcutSheet } from "./shortcuts.js"
@@ -140,6 +143,7 @@ function render() {
   syncDictation(s)
   if (!s.connected || s.page !== "memory") s.memory = null
   if (composing) return
+  rememberMedia()
   const controls = () =>
     Array.from(
       document.querySelectorAll(".decision:not(.interview) input,.dialog input,.dialog textarea"),
@@ -242,6 +246,7 @@ function render() {
     $(".chatTab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" })
   painted = s.c
   if (bottom && $(".content")) $(".content").scrollTop = $(".content").scrollHeight
+  mountMedia(s.connected ? s.c : null, s.modal?.image)
   if ($("#query") || $("#modelQuery")) filter()
 }
 function fit() {
@@ -807,7 +812,9 @@ async function submit(override, confirmed = false) {
   c.pending = true
   const entry = {
     role: "user", history: false,
-    text: raw + (attachments.length && !override ? "\n" + attachments.map(base).join(", ") : ""),
+    text: raw,
+    images: [],
+    documents: override ? [] : attachments.filter(path => !imagePath(path)).map(base),
   }
   const visible =
     !override && !btw && (!slash || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
@@ -839,6 +846,13 @@ async function submit(override, confirmed = false) {
           }
         }),
       )
+    }
+    if (!override && attachments.length) {
+      entry.images = imageList(result.images)
+      const names = attachments.filter(imagePath).map(base)
+      if (entry.images.length === names.length)
+        entry.images.forEach((item, i) => { item.name = names[i] })
+      else if (!entry.images.length) entry.documents.push(...names)
     }
     if (!override && valid(c)) sendWave()
     if (!override) {
@@ -887,15 +901,20 @@ function updateDraft(c) {
 function filesAdded(paths) {
   const c = s.c
   if (!paths?.length) return
-  if (!s.connected || s.page || s.modal || c.readOnly || c.pending || c.gap || s.busy) {
+  if (!s.connected || s.page || s.modal || viewing() || c.readOnly || c.pending || c.gap || s.busy) {
     releaseFiles(s, paths)
     return
   }
   const files = Array.from(new Set([...c.files, ...paths]))
+  if (files.filter(imagePath).length > 10) {
+    releaseFiles(s, paths)
+    return notify("Attach up to 10 images per message.")
+  }
   if (files.length > 12) {
     releaseFiles(s, paths)
     return notify("Attach up to 12 files per message.")
   }
+  if (files.length === c.files.length) return notify("Already attached.")
   c.files = files
   s.menu = ""
   updateDraft(c)
@@ -995,7 +1014,7 @@ function searchWorkspace(value) {
 }
 function fileResults(files, truncated) {
   return (
-    files.map((file, i) => item("file:" + i, "file", file.path)).join("") +
+    files.map((file, i) => item("file:" + i, imagePath(file.path) ? "photo" : "file", file.path)).join("") +
     (truncated
       ? "<p>First 200 matches. Type more to narrow the search.</p>"
       : !files.length
@@ -1075,6 +1094,7 @@ async function act(element) {
       "settings", "routing", "memory", "general", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
+  if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
   if (key === "close") return close()
   if (key === "confirm" && m?.confirm) {
     close()
@@ -1406,12 +1426,12 @@ async function act(element) {
       if (s.modal === m)
         return modal(
           result.path,
-          "<pre>" +
-            esc(result.text) +
-            "</pre>" +
-            (result.truncated ? "<p>Preview truncated.</p>" : "") +
+          (result.src ? '<div class="workspacePhoto">' +
+            gallery([{ ref: result.path, name: result.name }], "workspace") + "</div>" :
+            "<pre>" + esc(result.text) + "</pre>" +
+            (result.truncated ? "<p>Preview truncated.</p>" : "")) +
             btn("mention", "Add path to message", "soft"),
-          { wide: true, path: result.path },
+          { wide: true, path: result.path, image: result.src ? result : null },
         )
       break
     }
@@ -1534,6 +1554,7 @@ app.addEventListener("paste", (e) => {
     return notify("Use + or drag files into the conversation to attach documents.")
   const c = s.c
   if (c.readOnly || c.pending || c.pasting || s.page || s.modal) return
+  if (c.files.filter(imagePath).length + files.length > 10) return notify("Attach up to 10 images per message.")
   if (c.files.length + files.length > 12) return notify("Attach up to 12 files per message.")
   c.pasting = true
   action(async () => {
@@ -1557,6 +1578,10 @@ app.addEventListener("compositionend", () => {
   if ($(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
 })
 function dispatchShortcut(name) {
+  if (viewing()) {
+    if (name === "closeTab") closeViewer()
+    return
+  }
   if (composing || !shortcutAllowed(s, name)) return
   if (name === "closeTab" && (s.menu || s.modal)) return close()
   if (name === "closeTab" && !s.connected) return action(() => closeTab())
@@ -1564,7 +1589,7 @@ function dispatchShortcut(name) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.isComposing || composing || e.keyCode === 229) return
+  if (viewing() || e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
   if (key === "escape") {
@@ -1671,7 +1696,11 @@ document.addEventListener("visibilitychange", focusChanged)
 followPointer()
 render()
 action(async () => {
-  await listen(event, onDisconnect, filesAdded)
+  await listen(event, onDisconnect, filesAdded, active => {
+    const ready = active && s.connected && !s.busy && !s.page && !s.modal && !viewing() &&
+      !s.c.readOnly && !s.c.pending && !s.c.gap
+    document.documentElement.classList?.toggle("droppingFiles", ready)
+  })
   await window.__TAURI__.event.listen("desktop-shortcut", ({ payload }) => dispatchShortcut(payload))
   await discover()
 })

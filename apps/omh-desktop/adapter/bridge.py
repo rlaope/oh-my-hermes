@@ -17,6 +17,7 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
 from offline import LocalHistory, stored_folders  # noqa: E402
+from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
 from routing import routing  # noqa: E402
@@ -26,7 +27,7 @@ INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yol
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 READS = rpc.SESSION_READS | {
     "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list",
-    "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail",
+    "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
 # Do not pass through unrelated launcher, approval, config or shell actions.
@@ -38,6 +39,7 @@ class Connection:
 
     def __init__(self, client, env, details, emit):
         self.client, self.env, self.details, self.emit = client, env, details, emit
+        self.media = Media(env["HERMES_HOME"])
         self.sessions = {}
         self.listed = {}
         self.pending = {}
@@ -88,7 +90,7 @@ class Connection:
                 cached = self.sessions[live]
                 snapshot = self.call("session.history", {"session_id": live})
                 tasks = self.tasks.open(live, cached["stored_id"], snapshot.get("messages"), info=cached["info"])
-                return {**cached, "history": rpc.history(snapshot), "tasks": tasks}
+                return {**cached, "history": rpc.history(snapshot, self.media, live), "tasks": tasks}
             if not self.listed.get(requested, {}).get("resumable"):
                 raise ValueError("Select a resumable conversation from the current profile.")
             result = self.call(method, {"session_id": requested, "cols": 140})
@@ -107,7 +109,7 @@ class Connection:
         self.sessions[sid] = cached
         tasks = self.tasks.open(sid, stored, result.get("stored_messages") or result.get("messages") or [],
                                 todo_state=result.get("todo_state"), info=info)
-        return {**cached, "history": rpc.history(result), "tasks": tasks}
+        return {**cached, "history": rpc.history(result, self.media, sid), "tasks": tasks}
 
     def read(self, method, p):
         if method == "session.defaults":
@@ -148,7 +150,13 @@ class Connection:
             if sid not in self.listed:
                 raise ValueError("Select a conversation from this profile.")
             answer = self.call(method, {"session_id": sid, "order": "latest", "limit": 200})
-            return {"history": rpc.history(answer), "read_only": True}
+            return {"history": rpc.history(answer, self.media, sid), "read_only": True}
+        if method == "media.read":
+            sid = rpc.text(p.get("session_id"), 512)
+            if sid not in self.sessions and sid not in self.listed:
+                raise ValueError("Open this conversation in the connected profile first.")
+            cwd = self.sessions.get(sid, {}).get("info", {}).get("cwd")
+            return self.media.read(sid, rpc.text(p.get("ref"), 4096), cwd, cache=sid in self.sessions)
         if method in ("workspace.files", "workspace.preview"):
             if p.get("session_id"):
                 root = workspace(self.sessions[self._live(p)]["info"].get("cwd"))
@@ -177,7 +185,7 @@ class Connection:
             self.skills[sid] = {r["name"].lstrip("/").lower() for r in result["commands"] if r["skill"]}
             return result
         if method == "session.history":
-            return {"history": rpc.history(self.call(method, params))}
+            return {"history": rpc.history(self.call(method, params), self.media, sid)}
         if method == "subagent.tail":
             return self.call(method, {**params, "subagent_id": rpc.text(p.get("subagent_id"), 512)})
         if method == "session.info":
@@ -344,7 +352,8 @@ class Connection:
         if method == "slash":
             return self._slash(sid, p)
         if method == "prompt.submit":
-            return rpc.send(self.call, sid, p.get("text"), p.get("queued") is True, p.get("attachments", []))
+            return rpc.send(self.call, sid, p.get("text"), p.get("queued") is True,
+                            p.get("attachments", []), self.media)
         raise ValueError("Unsupported desktop action.")
 
     def poll(self):
@@ -384,7 +393,7 @@ class Connection:
                     self.sessions[sid]["info"]["running"] = item.type == "message.start"
                 self.tasks.event(item.type, payload)
                 if item.type in contract.HANDLED_EVENTS or item.type.startswith(("subagent.", "process.")):
-                    self.emit(item.type, payload)
+                    self.emit(item.type, self.media.event(sid, item.type, payload))
 
 
 def _still_starting(error):

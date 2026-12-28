@@ -8,6 +8,7 @@ No model provider credentials, network access beyond loopback, or user sessions 
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -17,9 +18,10 @@ import sys
 from threading import Thread
 import time
 
-from smoke_support import MODELS, POLICY, PROVIDER, isolated
+from smoke_support import MODELS, POLICY, PROVIDER, ROOT, isolated
 
 BRIDGE = Path(__file__).resolve().parents[1] / "adapter/bridge.py"
+MIXED_CAPTION = "Check both attachments."
 
 
 def require(condition, detail):
@@ -143,6 +145,31 @@ def interview(client, model, sid):
     print("PASS  Live Hermes interview, mixed selections, custom text and Korean free response")
 
 
+def read_images(client, sid, row, expected):
+    images = row.get("images", [])
+    require(len(images) == len(expected), f"Expected {len(expected)} images, got {len(images)}")
+    require(len({image["ref"] for image in images}) == len(images), "Duplicate image reference.")
+    for image, original in zip(images, expected, strict=True):
+        require(image["name"].lower().endswith(".png") and image["ref"].startswith("media-"), image.keys())
+        source = client.call("media.read", session_id=sid, ref=image["ref"])["src"]
+        prefix = "data:image/png;base64,"
+        require(source.startswith(prefix), "Missing PNG preview.")
+        require(base64.b64decode(source[len(prefix):], validate=True) == original,
+                "Preview bytes or gallery order changed.")
+
+
+def image_history(client, sid, history, expected):
+    require("data:image/" not in json.dumps(history), "Inline image leaked into transcript.")
+    for caption, originals in expected.items():
+        matches = [row for row in history if row["role"] == "user" and caption in row["content"]]
+        require(len(matches) == 1, f"Expected a single image turn for {caption}.")
+        row = matches[0]
+        require(row["content"].strip() == caption, "Unexpected attachment metadata in caption.")
+        if caption == MIXED_CAPTION:
+            require(row.get("documents") == ["release notes.txt"], "Missing staged document name.")
+        read_images(client, sid, row, originals)
+
+
 def attachments(client, model, env, sid):
     # Use a real out-of-workspace file and a pasted PNG. The original paste is
     # released on admission, before an asynchronous gateway may run the turn.
@@ -150,14 +177,38 @@ def attachments(client, model, env, sid):
     document.write_text("desktop-document-body-2890", encoding="utf-8")
     image = Path(env["HOME"]) / "omh-desktop-test" / "Pasted-1.png"
     image.parent.mkdir()
-    image.write_bytes((BRIDGE.parents[1] / "src-tauri/icons/32x32.png").read_bytes())
-    client.call("prompt.submit", session_id=sid, text="Check both attachments.",
-                attachments=[str(document), str(image)])
+    icons = BRIDGE.parents[1] / "src-tauri/icons"
+    expected = {MIXED_CAPTION: [(icons / "32x32.png").read_bytes()]}
+    image.write_bytes(expected[MIXED_CAPTION][0])
+    reply = client.call("prompt.submit", session_id=sid, text=MIXED_CAPTION,
+                        attachments=[str(document), str(image)])
     image.unlink()
+    read_images(client, sid, reply, expected[MIXED_CAPTION])
     client.turn(sid)
     require(model.document_seen, "Hermes did not expand the attached text for the model.")
-    require(model.image_seen, "Hermes did not deliver the pasted image.")
+    require(1 in model.image_counts, "Hermes did not deliver the pasted image.")
     print("PASS  Mixed document and clipboard image reached Hermes and the loopback model")
+
+    # Distinct, local PNGs so a dropped, duplicated or reordered tile fails the readback.
+    gallery = "Compare these six images."
+    sources = [
+        icons / "32x32.png", icons / "128x128.png", icons / "128x128@2x.png", icons / "icon.png",
+        ROOT / "assets/omh-logo.png", ROOT / "assets/hermes-agent-icon.png",
+    ]
+    expected[gallery] = [p.read_bytes() for p in sources]
+    paths = [image.with_name(f"Pasted-{i}.png") for i in range(2, 8)]
+    for path, original in zip(paths, expected[gallery], strict=True):
+        path.write_bytes(original)
+    reply = client.call("prompt.submit", session_id=sid, text=gallery, attachments=list(map(str, paths)))
+    for path in paths:
+        path.unlink()
+    read_images(client, sid, reply, expected[gallery])
+    client.turn(sid)
+    require(6 in model.image_counts, f"Expected six images at the model, saw {model.image_counts}")
+    history = client.call("session.history", session_id=sid)["history"]
+    image_history(client, sid, history, expected)
+    print("PASS  Six photos delivered in one turn and readable in order after clipboard cleanup")
+    return expected
 
 
 def exercise(env, model):
@@ -177,7 +228,7 @@ def exercise(env, model):
         client.call("prompt.submit", session_id=scratch["session_id"], text="desktop-smoke-scope")
         client.turn(scratch["session_id"])
         require("private-conversation" in model.scopes[-1], model.scopes)
-        attachments(client, model, env, scratch["session_id"])
+        expected_images = attachments(client, model, env, scratch["session_id"])
         client.call("tasks.leave", session_id=scratch["session_id"])
         print("PASS  No selection refused, No project in a private working directory and real file read")
         workspace = Path(env["HERMES_CWD"]) / "selected"
@@ -249,6 +300,8 @@ def exercise(env, model):
         print("PASS  Project and No project visible in the sidebar after restart before any resume")
         restored = client.call("session.resume", session_id=scratch["stored_id"])
         require(restored["info"]["project"] == "none" and restored["info"]["cwd"] == str(blank), restored["info"])
+        image_history(client, restored["session_id"], restored["history"], expected_images)
+        print("PASS  Mixed attachment and six-photo gallery restored byte for byte after adapter restart")
         client.call("prompt.submit", session_id=restored["session_id"], text="desktop-smoke-scope")
         client.turn(restored["session_id"])
         require("private-conversation" in model.scopes[-1], model.scopes)
@@ -261,6 +314,9 @@ def exercise(env, model):
         require(resumed["tasks"]["todos"][0]["id"] == "check", "No recovered Todo")
         require(resumed["tasks"]["dag"]["run_id"] == "desktop-check", "No recovered DAG")
         sid = resumed["session_id"]
+        other_photo = next(row["images"][0]["ref"] for row in restored["history"] if row.get("images"))
+        client.call("media.read", session_id=sid, ref=other_photo, expected_error="invalid")
+        print("PASS  Other conversations cannot use the restored photo handles")
         client.call("prompt.submit", session_id=sid, text="desktop-smoke-resume")
         client.turn(sid)
         print("PASS  Restart adapter, list, resume, recover Todo and DAG, and continue")
@@ -289,6 +345,11 @@ def exercise(env, model):
         require({("folder", str(workspace)), ("none", str(blank))} <= locations, locations)
         require(all(not s["resumable"] and s["id"].startswith("history-") for s in records), records)
         print("PASS  Read-only local history retains project groups with ephemeral handles")
+        offline = next(s["id"] for s in records if s["cwd"] == str(blank))
+        transcript = client.call("session.transcript", session_id=offline)
+        require(transcript["read_only"], "Expected an offline transcript.")
+        image_history(client, offline, transcript["history"], expected_images)
+        print("PASS  Cached photos remain readable in offline history")
 
 
 if __name__ == "__main__":

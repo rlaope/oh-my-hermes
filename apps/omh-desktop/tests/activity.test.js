@@ -127,3 +127,80 @@ test("A full assistant call wins over a compact tool preview, while real errors 
   assert.match(transcript(c), /echo full.*Failed.*Exit 3/s)
   assert.doesNotMatch(transcript(c), /echo short|Result unavailable/)
 })
+
+test("Image calls stay together and visible before a long terminal run, with all details retained", () => {
+  const c = start()
+  for (let i = 0; i < 6; i++)
+    observe(c, "tool.complete", { name: "vision_analyze", tool_id: "img-" + i,
+      args: { image_url: "/repo/시안 " + i + ".png" }, result: { success: true, analysis: "result " + i } })
+  for (let i = 0; i < 39; i++)
+    observe(c, "tool.complete", { name: "terminal", tool_id: "term-" + i,
+      args: { command: "echo " + i }, result: { exit_code: 0 } })
+  observe(c, "tool.start", { name: "terminal", tool_id: "live", args: { command: "pwd" } })
+  const html = transcript(c)
+  assert.match(html, /Viewed 6 images.*Tool details.*result 5.*Ran 39 commands.*echo 38.*>Running<.*>pwd</s)
+  assert.equal((html.match(/class="toolStep done"/g) || []).length, 45)
+  assert.equal((html.match(/class="photoTile"/g) || []).length, 6)
+  assert.match(html, /data-gallery="tools-0".*data-photo="\/repo\/시안 0.png".*data-photo="\/repo\/시안 5.png"/s)
+  assert.doesNotMatch(html, /earlier steps/)
+})
+
+test("Only successful tool images get a completion label, even through a history wrapper", () => {
+  const history = [
+    { role: "assistant", tool_calls: [{ id: "a", function: { name: "tool_call",
+      arguments: { calls: [{ name: "vision_analyze", arguments: { image_url: "seen.webp" } }] } } }] },
+    { role: "tool", tool_call_id: "a", content: { _multimodal: true, text_summary: "Attached" } },
+    { role: "tool", name: "image_generate", content: { success: true, image: "output.jpg" } },
+    { role: "tool", name: "browser_exec", content: { meta: { screenshot_path: "frame.png" } } },
+    { role: "tool", name: "vision_analyze", args: { image_url: "unknown.gif" } },
+    { role: "tool", name: "vision_analyze", args: { image_url: "hidden.png" }, content: { success: false } },
+    { role: "tool", name: "vision_analyze", args: { image_url: "denied.png" }, content: { status: "blocked" } },
+  ]
+  const html = transcript(conversation({ history }))
+  assert.match(html, /Viewed 1 image.*Generated 1 image.*Captured 1 image.*1 image reference.*Failed.*Blocked/s)
+  assert.equal((html.match(/Tool details/g) || []).length, 4)
+})
+
+test("Live and missing calls, command text and remote URLs never imply a viewed image", () => {
+  const c = start()
+  observe(c, "tool.complete", { name: "terminal", tool_id: "cmd", args: { command: "echo local.png" },
+    result: { output: "file.png", exit_code: 0 } })
+  observe(c, "tool.complete", { name: "read_file", tool_id: "file", args: { path: "other.png" },
+    result: { content: "not an image" } })
+  for (const url of ["https://example.com/image.png", "//example.com/image.png", "data:image/png;base64,BBBB"])
+    observe(c, "tool.complete", { name: "vision_analyze", tool_id: url, args: { image_url: url },
+      result: { success: true } })
+  observe(c, "tool.start", { name: "vision_analyze", tool_id: "pending", args: { image_url: "unseen.png" } })
+  assert.match(transcript(c), />Viewing<.*>unseen.png</s)
+  observe(c, "message.complete", { status: "interrupted" })
+  assert.match(transcript(c), /No result/)
+  assert.doesNotMatch(transcript(c), /Tool details|Viewed \d|<img/)
+})
+
+test("Projected image tokens work without paths and consecutive terminal summaries preserve failure boundaries", () => {
+  const c = start()
+  const media = [{ ref: "token-01", name: "photo.png" }, { ref: "token-02", name: "photo.png" },
+    { ref: "https://example.com/image.png", name: "external" }]
+  c.messages.push({ role: "tool", finished: true, name: "image_generate", text: '{"success":true}', images: media })
+  for (let i = 0; i < 7; i++)
+    observe(c, "tool.complete", { name: "terminal", tool_id: "cmd-" + i, args: { command: "printf '<bar>'" },
+      result: { exit_code: i === 3 ? 64 : 0, output: "out <tag>" } })
+  const html = transcript(c)
+  assert.match(html, /Generated 2 images.*Ran 3 commands.*Failed.*Exit 64.*Ran 3 commands/s)
+  assert.match(html, /aria-label="Copy command".*&lt;bar&gt;.*aria-label="Copy output".*out &lt;tag&gt;/s)
+  assert.match(html, /data-photo="token-01".*data-photo="token-02"/s)
+  assert.doesNotMatch(html, /<bar>|<tag>|example.com/)
+})
+
+test("Mixed successes still fold without swallowing later galleries, command groups or live work", () => {
+  const c = start()
+  for (let i = 0; i < 8; i++)
+    observe(c, "tool.complete", { name: i % 2 ? "terminal" : "read_file", tool_id: "mixed-" + i,
+      args: i % 2 ? { command: "pwd" } : { path: "run.md" }, result: { success: true } })
+  observe(c, "tool.complete", { name: "vision_analyze", tool_id: "image",
+    args: { image_url: "graph.png" }, result: { success: true } })
+  for (let i = 0; i < 3; i++)
+    observe(c, "tool.complete", { name: "shell", tool_id: "shell-" + i, args: { cmd: "pwd" }, result: { exit_code: 0 } })
+  observe(c, "tool.start", { name: "vision_analyze", tool_id: "latest", args: { image_url: "latest.png" } })
+  assert.match(transcript(c), /8 earlier steps.*Viewed 1 image.*Ran 3 commands.*>Viewing<.*latest.png/s)
+})

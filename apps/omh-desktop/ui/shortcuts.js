@@ -60,6 +60,10 @@ export function shortcutSheet(offline = false) {
       ["Settings", keys.settings], ["Keyboard shortcuts", keys.shortcuts],
       ["Dismiss or go back", "Esc"],
     ]],
+    ["Image viewer", [
+      ["Previous or next image", "← / →"], ["Zoom out or in", "− / +"],
+      ["Fit to window", "0"], ["Actual size", "1"], ["Close viewer", "Esc"],
+    ]],
     ["Composer", [
       ["Send message", "Enter"], ["New line", "Shift+Enter"], ["Submit interview", mod + "Enter"],
     ]],

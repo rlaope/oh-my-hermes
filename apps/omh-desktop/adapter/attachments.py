@@ -98,6 +98,9 @@ def preflight(paths) -> list[Path]:
             if path in accepted:
                 raise ValueError("Remove duplicate attachments.")
             accepted.append(path)
+        # Hermes checks the image queue separately from @file documents at admission.
+        if sum(path.suffix.lower() in IMAGES for path in accepted) > 10:
+            raise ValueError("Attach up to 10 images per message.")
         for path in accepted:
             _check_contents(path)
     except UnicodeError:

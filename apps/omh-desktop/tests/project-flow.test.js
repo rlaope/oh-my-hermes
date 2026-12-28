@@ -39,6 +39,8 @@ test("a project choice is required for every new chat, including after selecting
           environment: { profile: profile.name, profiles: [profile], hermes: true, cwd: "/home" },
           connect: { model: "default", provider: "local", cwd: "/home" },
           "session.list": { sessions },
+          "prompt.submit": { images: (params.attachments || []).filter(path => path.endsWith(".png"))
+            .map((_, i) => ({ name: "upload_123.png", ref: "media-" + i })) },
           "model.options": { models: [model] },
           "model.switch": { info: model },
           "session.defaults": { reasoning_effort: "medium" },
@@ -185,7 +187,8 @@ test("a project choice is required for every new chat, including after selecting
   type("")
   await click("add")
   await click("attach")
-  assert.match(app.innerHTML, /chart.png/)
+  assert.match(app.innerHTML, /data-selection="true".*chart.png/)
+  assert.match(app.innerHTML, /data-action="remove:0"/)
   assert.match(app.innerHTML, /brief.pdf/)
   handlers["tauri://drag-drop"]({ payload: { paths: ["/work/chart.png", "/work/readme.md"] } })
   await click("remove:0")
@@ -202,6 +205,10 @@ test("a project choice is required for every new chat, including after selecting
     attachments: ["/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"],
   })
   assert.deepEqual(released, ["/work/chart.png", "/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"])
+
+  assert.match(app.innerHTML, /data-gallery="sent-.*data-photo="media-0" data-name="Pasted-1.png"/s)
+  assert.doesNotMatch(app.innerHTML, /data-selection="true"|upload_123|\/tmp\/Pasted/)
+  assert.match(app.innerHTML, /brief.pdf.*readme.md/s)
 
   // Exercise menu events and the keyboard fallback against the same renderer.
   async function command(payload) {

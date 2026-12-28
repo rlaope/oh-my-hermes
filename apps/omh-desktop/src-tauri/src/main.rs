@@ -224,6 +224,7 @@ fn main() {
             desktop_close_window,
             setup::desktop_setup,
             attachments::paste_png,
+            attachments::selection_preview,
             attachments::release_selection,
             dictation::start_dictation,
             dictation::end_dictation

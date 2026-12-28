@@ -12,6 +12,8 @@ import shlex
 import shutil
 import tempfile
 
+from attachments import IMAGES
+from chat_media import local_image
 from omh.system.paths import resolve_paths
 from omh.tui.bot_board import board_homes
 from omh.tui.gateway import gateway_spawn
@@ -249,6 +251,8 @@ def preview(root: Path, relative: str) -> dict:
             or not path.resolve().is_relative_to(root) or path.resolve() != path
             or not _visible(path)):
         raise ValueError("Select a regular file inside the active project.")
+    if path.suffix.lower() in IMAGES:
+        return {"path": relative, **local_image(root, path)}
     with path.open("rb") as source:
         data = source.read(65537)
     if b"\0" in data:

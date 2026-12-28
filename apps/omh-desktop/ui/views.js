@@ -1,5 +1,6 @@
 import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
-import { filePrompt, imagePath } from "./uploads.js"
+import { filePrompt } from "./uploads.js"
+import { draftFiles } from "./media.js"
 import { dictating, dictationControls } from "./dictation.js"
 import { intro } from "./welcome.js"
 import { routingPage } from "./routing.js"
@@ -312,14 +313,8 @@ function composer(s, home) {
     (s.snow === false
       ? '<div class="composer">'
       : '<div class="composer winter"><canvas class="snowfall" aria-hidden="true" width="0" height="0"></canvas>') +
-    (c.files.length
-      ? '<div class="attachments">' +
-        c.files
-          .map((file, i) => btn("remove:" + i, icon(imagePath(file) ? "photo" : "file") +
-            '<span class="clip">' + esc(base(file)) + '</span>' + icon("x"), "soft", "Remove " + file, c.pending))
-          .join("") +
-        "</div>"
-      : "") +
+    draftFiles(c) +
+    (c.files.length && c.running ? '<div class="fileNotice">Attachments can be sent when this turn finishes.</div>' : "") +
     '<textarea id="draft" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
     (c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
       ? "Ask Hermes anything, or type / for commands"
@@ -345,7 +340,7 @@ function composer(s, home) {
         : c.running
           ? "Steer this turn"
           : "Send message",
-      dictating() || c.pasting || c.pending || (!c.id && !projectArgs(c)),
+      dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
     menu(s) +

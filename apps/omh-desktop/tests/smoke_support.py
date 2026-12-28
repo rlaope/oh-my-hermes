@@ -78,8 +78,14 @@ class Model(BaseHTTPRequestHandler):
         self.server.calls.append(req["model"])
         if "desktop-document-body-2890" in last_user:
             self.server.document_seen = True
-        if "image_url" in last_user and "data:image/" in last_user:
-            self.server.image_seen = True
+        # A user-role context reminder can follow the current image turn.
+        for row in messages:
+            if row["role"] == "user" and isinstance(row["content"], list):
+                self.server.image_counts.append(sum(
+                    1 for part in row["content"] if isinstance(part, dict) and part.get("type") == "image_url"
+                    and isinstance(part.get("image_url"), dict)
+                    and str(part["image_url"].get("url", "")).startswith("data:image/")
+                ))
         message = {"role": "assistant", "content": "Desktop test acknowledged."}
         finish = "stop"
         has_tool = messages[-1]["role"] == "tool"
@@ -168,7 +174,8 @@ def isolated(source: Path):
         server.calls = []
         server.scopes = []
         server.interviews = []
-        server.document_seen = server.image_seen = False
+        server.document_seen = False
+        server.image_counts = []
         server.continue_loop = False
         config = {
             "model": {"provider": PROVIDER, "default": MODELS[0]},
@@ -177,7 +184,9 @@ def isolated(source: Path):
                     "base_url": f"http://127.0.0.1:{server.server_port}/v1",
                     "api_mode": "chat_completions",
                     "key_env": "DESKTOP_TEST_KEY",
-                    "models": {model: {"context_length": 65536} for model in MODELS},
+                    # Exercise native multimodal turns. With no vision declaration
+                    # Hermes can send a separate auxiliary request for each image.
+                    "models": {model: {"context_length": 65536, "supports_vision": True} for model in MODELS},
                 }
             },
             "plugins": {"enabled": ["omh"], "entries": {"omh": {"settings": {"omh_home": str(oh)}}}},

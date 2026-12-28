@@ -75,3 +75,21 @@
   .liveAgents .orbit { animation: none; }
   .toolFlow .disclose { transition: none; }
 }
+
+/* Keep evidence one disclosure away without competing with the images. */
+.imageSteps > summary {
+  margin-left: auto;
+  font-size: 12px;
+  gap: 5px;
+  min-height: 24px;
+}
+.imageSteps[open] > summary { color: var(--body); }
+.toolText {
+  border: 0;
+  margin: 6px 0;
+  border-radius: 5px;
+}
+.toolText > .row { padding: 0 3px 0 10px; }
+.toolText .icon { padding: 6px; }
+.toolText pre { padding: 8px 10px; }
+.toolText code { font: inherit; }

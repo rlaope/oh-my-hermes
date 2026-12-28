@@ -1,4 +1,5 @@
 import { icon, btn, ic, esc, spin } from "./art.js"
+import { gallery, imageMarkdown, sentFiles } from "./media.js"
 import { layers, textOf } from "./state.js"
 import { activityLine, toolFlow } from "./activity.js"
 
@@ -56,7 +57,8 @@ function inline(line) {
 }
 
 // Tokenize a small Markdown subset. All model, terminal and file text is inert.
-export function markdown(text) {
+export function markdown(text, key = "", images = []) {
+  const photos = [...images]
   return String(text)
     .split(/^```/gm)
     .map((block, i) => {
@@ -74,6 +76,11 @@ export function markdown(text) {
       }
       const out = []
       let table = false
+      if (key && block.includes("![")) {
+        const parts = imageMarkdown(block)
+        photos.push(...parts.images)
+        block = parts.text
+      }
       for (const line of block.split("\n")) {
         if (/^\s*\|.*\|\s*$/.test(line)) {
           if (!table) {
@@ -107,7 +114,7 @@ export function markdown(text) {
       if (table) out.push("</table></div>")
       return out.join("")
     })
-    .join("")
+    .join("") + gallery(photos, key)
 }
 
 // On resume, Hermes can supply the expanded workflow in a user-role row.
@@ -138,7 +145,10 @@ export function transcript(c) {
     if (r.role === "user") {
       const workflow = r.history && historyWorkflow(r.text)
       const message = workflow ? workflow.prompt : r.text
-      const bubble = message ? '<div class="user">' + esc(message) + "</div>" : ""
+      const files = sentFiles(r, i)
+      const context = r.context ? '<details class="log omhContext" data-row="context-' + i +
+        '"><summary>' + icon("right") + "OMH context</summary><pre>" + esc(r.context) + "</pre></details>" : ""
+      const bubble = files + (message ? '<div class="user">' + esc(message) + "</div>" : "") + context
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
     }
@@ -151,7 +161,7 @@ export function transcript(c) {
         " · " +
         esc(r.question || "") +
         '</summary><section class="prose">' +
-        markdown(r.text) +
+        markdown(r.text, "side-" + i, r.images) +
         "</section></details>"
       )
     if (r.role === "tool") {
@@ -164,8 +174,8 @@ export function transcript(c) {
       '<div class="answer' +
       (r.streaming ? " streaming" : "") +
       '"><div class="prose">' +
-      markdown(r.text) +
-      (r.streaming ? "" : '<div class="copyrow">' + ic("copy:" + i, "stack", "Copy reply") + "</div>") +
+      markdown(r.text, r.streaming ? "" : "answer-" + i, r.images) +
+      (r.streaming || !r.text ? "" : '<div class="copyrow">' + ic("copy:" + i, "stack", "Copy reply") + "</div>") +
       "</div></div>"
     )
   })

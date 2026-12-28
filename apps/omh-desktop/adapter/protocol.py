@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from dataclasses import asdict
 import json
 
 from attachments import IMAGES, file_reference, preflight
+from chat_media import scrub, visible_text
 from omh.tui import gateway_contract as contract
 from omh.tui.gateway import GatewayClient, GatewayCallError, GatewayUnavailable
 from omh.tui.model_picker import model_rows, provider_entries
@@ -71,9 +73,25 @@ def pick(data, keys):
     return {key: data[key] for key in keys.split() if key in data}
 
 
-def history(data):
+# The plugin appends a fenced annotation after the person's text and
+# screenshot markers. Preserve it separately from the editable caption.
+_CONTEXT = ("<omh-context>\n[System note: automated OMH context, NOT the person's words; "
+            "their message outranks it.]")
+
+
+def history(data, media=None, sid=None):
     result = []
-    for row in rows(data.get("messages") or data.get("rows")):
+    # A compact tool row frequently lacks the result. Only take image metadata
+    # from its unique, matching receipt. Do not re-expose the raw stored result.
+    stored = {}
+    for raw in rows(data.get("stored_messages")):
+        key = raw.get("tool_call_id")
+        if raw.get("role") == "tool" and isinstance(key, str) and key:
+            stored[key] = raw if key not in stored else None
+    display = rows(data.get("messages") or data.get("rows"))
+    counts = Counter(row["tool_call_id"] for row in display
+                     if row.get("role") == "tool" and isinstance(row.get("tool_call_id"), str))
+    for row in display:
         if row.get("role") not in ("assistant", "user", "tool", "function"):
             continue
         shown = pick(row, "role name tool_name tool_call_id tool_id row_id timestamp model provider status "
@@ -90,14 +108,34 @@ def history(data):
             content = row.get("content")
         if content is None:
             content = ""
+        if media:
+            key = row.get("tool_call_id")
+            receipt = stored.get(key) if isinstance(key, str) and counts[key] == 1 else None
+            hidden = None
+            name = row.get("name") or row.get("tool_name")
+            if receipt and row["role"] == "tool" and name and receipt.get("tool_name") == name:
+                hidden = receipt.get("content")
+            if row["role"] == "user" and isinstance(content, str):
+                prefix, marker, body = content.rpartition(_CONTEXT)
+                if (marker and (not prefix or prefix.endswith("\n")) and body.rstrip().endswith("</omh-context>")
+                        and body.count("</omh-context>") == 1 and prefix.count("```") % 2 == 0):
+                    shown["omh_context"] = marker + body
+                    content = prefix.rstrip("\n")
+            images, content = media.project(sid, row, content, stored=hidden)
+            if (images and name == "vision_analyze" and isinstance(hidden, str)
+                    and hidden.startswith("Image loaded into your context — you can see it natively now.")):
+                shown["image_viewed"] = True
+            if images:
+                shown["images"] = images
+            if row["role"] == "user" and isinstance(content, str):
+                documents, content = media.documents(content)
+                if documents:
+                    shown["documents"] = documents
         if isinstance(content, list):
             # Providers can mix private reasoning and visible text in a single assistant row.
-            content = "\n".join(
-                item["text"] for item in rows(content) if isinstance(item.get("text"), str)
-                and item.get("type") in (None, "text", "input_text", "output_text", "markdown")
-            )
-        shown["content"] = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-        result.append(shown)
+            content = visible_text(content)
+        shown["content"] = content if isinstance(content, str) else json.dumps(scrub(content), ensure_ascii=False)
+        result.append(scrub(shown))
     return result
 
 
@@ -259,7 +297,7 @@ def response(card, answer):
     return {"result": {"answers": answers}}
 
 
-def send(call, sid, prompt, queued, paths):
+def send(call, sid, prompt, queued, paths, media=None):
     body = text(prompt)
     files = preflight(paths)
     refs = []
@@ -286,7 +324,10 @@ def send(call, sid, prompt, queued, paths):
         params = {"session_id": sid, "text": text("\n".join([body, *refs]))}
         if queued:
             params["queued"] = True
-        return call("prompt.submit", params)
+        response = call("prompt.submit", params)
+        if media and staged:
+            return {**response, "images": media.images(sid, staged)}
+        return response
     except Exception:
         for path in staged:
             try:

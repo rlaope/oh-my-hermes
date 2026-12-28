@@ -1,4 +1,6 @@
 // Session identity is always a gateway-issued handle. No local transcript cache.
+import { imageList } from "./media.js"
+
 export function conversation(data = {}) {
   return {
     id: data.session_id,
@@ -43,17 +45,26 @@ export const textOf = (content) =>
 function historyRows(history = []) {
   const rows = []
   for (const m of history) {
-    const text = textOf(m.content ?? m.text)
+    const images = imageList(m.images)
+    const parts = m.content ?? m.text
+    const text = textOf(images.length && Array.isArray(parts)
+      ? parts.filter(p => !p?.type?.includes("image")) : parts)
     if (m.role === "tool" || m.role === "function") {
       const key = m.tool_call_id || m.tool_id
       const old = key && rows.findLast(r => r.call === key && r.missing)
       const args = old?.args?.trim() && old.args !== "{}" ? old.args : textOf(m.args ?? "")
-      const result = { text, args, context: m.context, duration: m.duration_s, missing: false,
+      const result = { text, args, images, viewed: m.image_viewed === true, context: m.context, duration: m.duration_s, missing: false,
         projected: !text.trim(), status: m.status }
       if (old) Object.assign(old, result)
       else rows.push({ role: "tool", name: m.name || m.tool_name || "Tool", ...result, finished: true })
     } else if (m.role === "assistant" || m.role === "user") {
-      if (text) rows.push({ role: m.role, text, history: true })
+      const documents = m.role === "user" && Array.isArray(m.documents)
+        ? m.documents.filter(name => typeof name === "string") : []
+      const context = m.role === "user" && typeof m.omh_context === "string" && m.omh_context
+      if (text || images.length || documents.length || context) rows.push({
+        ...(context && { context }),
+        role: m.role, text, history: true, ...(images.length && { images }), ...(documents.length && { documents }),
+      })
       for (const call of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
         rows.push({
           role: "tool",
@@ -121,8 +132,14 @@ export function observe(c, event, p) {
       if (stale || (Number.isInteger(p.segment) && p.segment <= c.sealed)) return false
       if (Number.isInteger(p.segment)) c.sealed = p.segment
       c.activity = ""
-      if (row?.streaming) row.streaming = false
-      else if (!p.already_streamed && p.text) rows.push({ role: "assistant", text: p.text })
+      if (row?.streaming) {
+        row.streaming = false
+        if (p.images?.length) {
+          row.images = imageList(p.images)
+          if (p.text != null) row.text = textOf(p.text)
+        }
+      } else if (!p.already_streamed && (p.text || p.images?.length))
+        rows.push({ role: "assistant", text: textOf(p.text), images: imageList(p.images) })
       break
     case "message.complete":
     case "error":
@@ -133,10 +150,18 @@ export function observe(c, event, p) {
       c.turn = null
       if (row?.streaming) {
         row.streaming = false
-        if (p.text && !p.response_reused) row.text = textOf(p.text)
+        if ((p.text || (p.images?.length && p.text != null)) && !p.response_reused) row.text = textOf(p.text)
       } else if (p.text && !p.response_reused && event !== "error" &&
                  !(row?.role === "assistant" && row.text === p.text))
         rows.push({ role: "assistant", text: textOf(p.text) })
+      if (event === "message.complete" && p.images?.length && !p.response_reused) {
+        let answer = rows.at(-1)
+        if (answer?.role !== "assistant" || rows.length <= (c.turnStart ?? 0)) {
+          answer = { role: "assistant", text: "" }
+          rows.push(answer)
+        }
+        answer.images = imageList(p.images)
+      }
       if (event === "error" || p.error || p.status === "error")
         rows.push({ role: "notice", text: textOf(p.error || p.message || p.text || "The turn failed.") })
       if (p.status === "interrupted") rows.push({ role: "notice", text: "Interrupted" })
@@ -160,6 +185,7 @@ export function observe(c, event, p) {
       tool.finished = complete
       if (complete) {
         tool.missing = false
+        if (p.images?.length) tool.images = imageList(p.images)
         tool.text = textOf(p.result ?? p.error ?? p.result_text ?? p.summary ?? "")
         tool.status = p.error ? "error" : p.status
         tool.duration = p.duration_s

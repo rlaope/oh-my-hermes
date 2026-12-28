@@ -1,4 +1,6 @@
-import { esc, eyes, icon, spin } from "./art.js"
+import { esc, eyes, ic, icon, spin } from "./art.js"
+import { gallery, imageList } from "./media.js"
+import { imagePath } from "./uploads.js"
 
 // Decode the desktop wire payload and the JSON strings stored by older Hermes
 // versions. A command's own stdout is always rendered literally.
@@ -20,13 +22,14 @@ function outcome(row, result) {
   const status = result.status || row.status
   if ((status === "blocked" && result.ok !== true) || result.approved === false || result.user_consent === false ||
     ["denied", "refused", "cancelled", "interrupted"].includes(status)) return "blocked"
-  if (result.error || result.success === false || result.ok === false || ["error", "failed"].includes(status) ||
+  if (result.error || result.success === false || result.ok === false || result.is_error === true ||
+    result.isError === true || ["error", "failed"].includes(status) ||
     (Number.isInteger(result.exit_code) && result.exit_code !== 0)) return "failed"
   return row.projected ? "recorded" : "done"
 }
 
 function describe(name, args, result, phase, cwd) {
-  const file = first(args.path, args.file_path, args.filename)
+  const file = first(args.path, args.file_path, args.filename, name === "vision_analyze" && args.image_url)
   const display = file && cwd && file.startsWith(cwd + "/") ? file.slice(cwd.length + 1) :
     file.replace(/^.*[\\/]/, "")
   // Only shorten a redundant cd into this very workspace, and only in the summary.
@@ -40,6 +43,11 @@ function describe(name, args, result, phase, cwd) {
     case "shell":
     case "run_command":
       return action("term", "Running", "Ran", target)
+    case "vision_analyze":
+    case "view_image":
+    case "read_image":
+    case "open_image": return action("photo", "Viewing", "Viewed", display)
+    case "image_generate": return action("photo", "Generating image", "Generated image")
     case "read_file": return action("file", "Reading", "Read", display)
     case "write_file": return action("file", "Writing", "Wrote", display)
     case "patch":
@@ -75,13 +83,42 @@ function describe(name, args, result, phase, cwd) {
 const timing = seconds => !Number.isFinite(seconds) || seconds < 0 ? "" :
   seconds < 1 ? Math.round(seconds * 1000) + " ms" : Number(seconds.toFixed(1)) + "s"
 
+// Prefer the adapter's session-bound handles. Older and compact rows can
+// still identify a workspace image by a named field. Never scan free text,
+// a shell command, arbitrary path arguments, or a model's prose for files.
+function toolImages(row, name, args, result, phase) {
+  if (phase !== "done" && phase !== "recorded") return null
+  const viewing = ["vision_analyze", "view_image", "open_image", "read_image"].includes(name)
+  const screenshot = first(result.screenshot_path, result.meta?.screenshot_path)
+  const generated = name === "image_generate"
+  let images = imageList(row.images)
+  if (!images.length) {
+    const ref = first(viewing && first(args.image_url, args.path, args.file_path),
+      generated && first(result.host_image, result.image), screenshot, result.image_path, result.meta?.image_path)
+    if (!imagePath(ref)) return null
+    images = imageList([{ ref }])
+    if (!images.length) return null
+  }
+  const kind = phase === "recorded" && !(viewing && row.viewed) ? "reference" : viewing ? "Viewed" : generated ? "Generated" :
+    screenshot || name === "browser_exec" || name === "computer_use" ? "Captured" : "Returned"
+  return { images, kind }
+}
+
+function toolText(label, value) {
+  if (!value) return ""
+  return '<div class="codeblock toolText"><div class="row">' + title(label) +
+    ic("copyCode", "stack", "Copy " + label, "end") + "</div><pre><code>" +
+    esc(value) + "</code></pre></div>"
+}
+
 const rows = new WeakMap()
 
 function toolRow(row, index, cwd) {
   // Avoid decoding and escaping the entire tool history for each new event.
   const cached = rows.get(row)
   if (cached && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
-      cached.missing === row.missing && cached.args === row.args) return cached
+      cached.missing === row.missing && cached.args === row.args && cached.sourceImages === row.images &&
+      cached.text === row.text && cached.status === row.status) return cached
   let args = object(row.args)
   let name = first(row.name, "Tool")
   // History retains the gateway's tool discovery wrapper. Live events name
@@ -106,10 +143,13 @@ function toolRow(row, index, cwd) {
   const status = phase === "blocked" ? (["interrupted", "cancelled"].includes(result.status || row.status)
     ? "Stopped" : "Blocked") : phase === "failed" ? "Failed" : phase === "missing" ? "No result" : ""
   const command = glyph === "term" ? first(args.command, args.cmd) : ""
-  const output = first(result.user_summary, result.error, result.say, result.output, result.content, result.stdout)
+  const output = first(glyph === "term" && first(result.output, result.stdout), result.user_summary, result.error,
+    result.say, result.output, result.content, result.stdout, result.text_summary, result.analysis)
   const duration = timing(row.duration)
   const exit = Number.isInteger(result.exit_code) && phase !== "blocked" ? "Exit " + result.exit_code : ""
-  const detail = [command, output, first(result.stderr)].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
+  const detail = glyph === "term"
+    ? toolText("command", command) + toolText("output", output) + toolText("stderr", first(result.stderr))
+    : [output, first(result.stderr)].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const raw = [row.args, row.text].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const html = '<details class="toolStep ' + phase + '" data-row="' + index + '"><summary>' +
     (live ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
@@ -119,25 +159,53 @@ function toolRow(row, index, cwd) {
     '<section class="toolBody"><div class="toolMeta">' + esc([name, exit].filter(Boolean).join(" · ")) +
     "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + detail + (detail && raw ? '<details data-row="raw-' + index +
       '"><summary>Raw details</summary>' + raw + "</details>" : raw) + "</section></details>"
-  const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args }
+  const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
+    text: row.text, status: row.status, sourceImages: row.images, media: toolImages(row, name, args, result, phase) }
   rows.set(row, entry)
   return entry
 }
 
+function group(tools, label, glyph, extra = "") {
+  return '<details class="previousSteps' + extra + '" data-row="group-' + tools[0].index + '"><summary>' +
+    icon(glyph) + label + icon("right", "disclose") + "</summary>" + tools.map(t => t.html).join("") + "</details>"
+}
+
+function imageSteps(tools) {
+  const images = tools.flatMap(tool => tool.media.images)
+  const kind = tools[0].media.kind
+  const count = images.length + " image"
+  const label = kind === "reference" ? count + (images.length === 1 ? " reference" : " references") :
+    kind + " " + count + (images.length === 1 ? "" : "s")
+  return gallery(images, "tools-" + tools[0].index, label, group(tools, "Tool details", "dots", " imageSteps"))
+}
+
 export function toolFlow(messages, start, end, cwd) {
   const tools = messages.slice(start, end).map((row, i) => toolRow(row, start + i, cwd))
-  // Keep failures, active calls and the two latest actions visible. Compact
-  // history can also be folded without implying the earlier calls succeeded.
+  // A gallery, failure or active call always breaks a fold. Keep unknown
+  // history distinct from observed command results.
   const output = []
+  const foldable = step => !step.media && ["done", "recorded"].includes(step.phase)
+  const commandAt = (i, phase) => tools[i]?.glyph === "term" && !tools[i].media && tools[i].phase === phase
+  const commandRun = i => tools[i].glyph === "term" && foldable(tools[i]) &&
+    commandAt(i + 1, tools[i].phase) && commandAt(i + 2, tools[i].phase)
   for (let i = 0; i < tools.length;) {
-    let after = i
-    while (after < tools.length - 2 && ["done", "recorded"].includes(tools[after].phase)) after++
-    if (after - i >= 3) {
-      output.push('<details class="previousSteps" data-row="group-' + (start + i) + '"><summary>' +
-        icon("stack") + (after - i) + " earlier steps" + icon("right", "disclose") +
-        "</summary>" + tools.slice(i, after).map(t => t.html).join("") + "</details>")
-      i = after
-    } else output.push(tools[i++].html)
+    const step = tools[i]
+    let after = i + 1
+    if (step.media) {
+      while (after < tools.length && tools[after].media?.kind === step.media.kind) after++
+      output.push(imageSteps(tools.slice(i, after)))
+    } else if (commandRun(i)) {
+      while (commandAt(after, step.phase)) after++
+      const label = step.phase === "done" ? "Ran " + (after - i) + " commands" : (after - i) + " recorded commands"
+      output.push(group(tools.slice(i, after), label, "term"))
+    } else {
+      if (foldable(step)) {
+        while (after < tools.length - 2 && foldable(tools[after]) && !commandRun(after)) after++
+      }
+      if (after - i >= 3) output.push(group(tools.slice(i, after), (after - i) + " earlier steps", "stack"))
+      else output.push(...tools.slice(i, after).map(t => t.html))
+    }
+    i = after
   }
   return '<section class="toolFlow">' + output.join("") + "</section>"
 }

@@ -6,6 +6,7 @@ interface Window {
       invoke(name: "desktop_close_window"): Promise<void>
       invoke(name: "desktop_setup", params: {mode: string, profile: string}): Promise<void>
       invoke(name: "release_selection", params: {paths: string[]}): Promise<void>
+      invoke(name: "selection_preview", params: {path: string}): Promise<ArrayBuffer>
       invoke(name: "paste_png", data: Uint8Array): Promise<string>
       invoke(name: "select_paths", params: { folder: boolean }): Promise<string[]>
       Channel: new () => DictationChannel

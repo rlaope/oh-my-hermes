@@ -8,7 +8,7 @@ function disconnect() {
   pending.clear()
 }
 
-export async function listen(onEvent, onDisconnect, onFiles) {
+export async function listen(onEvent, onDisconnect, onFiles, onDrag) {
   const tauri = window.__TAURI__
   if (!tauri) throw new Error("Open Oh-My-Hermes in the desktop app to connect to your local profile.")
   await tauri.event.listen("omh-message", ({ payload }) => {
@@ -26,7 +26,12 @@ export async function listen(onEvent, onDisconnect, onFiles) {
     disconnect()
     onDisconnect()
   })
-  await tauri.event.listen("tauri://drag-drop", ({ payload }) => onFiles(payload.paths))
+  await tauri.event.listen("tauri://drag-enter", () => onDrag(true))
+  await tauri.event.listen("tauri://drag-leave", () => onDrag(false))
+  await tauri.event.listen("tauri://drag-drop", ({ payload }) => {
+    onDrag(false)
+    onFiles(payload.paths)
+  })
 }
 
 export function rpc(method, params = {}) {

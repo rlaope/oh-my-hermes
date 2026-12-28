@@ -185,10 +185,28 @@ Tabs retain drafts and attachments in the current window. Reopening works for th
 12 closed tabs while the window stays open. A new tab starts with its own approval settings.
 
 Choose **+ → Attach images & files**, drop files on the conversation, or paste an image
-into the draft. Send up to 12 files with an ordinary message, up to 20 MiB each and
-40 MiB total. Without text the draft shows the default request to review the files.
+into the draft. A regular message can include up to 12 files, including at most
+10 images, up to 20 MiB each and 40 MiB total. Without text the draft shows the default request to review the files.
 The desktop checks selected paths before sending. Remove an attachment with its ×.
-Check the contents yourself before sharing anything with your model provider.
+Click a thumbnail to review the image before sending. Check the contents yourself
+before sharing anything with your model provider.
+
+Sent photos appear above your message. Images from a reply or a sequence of tool
+calls appear together in the conversation. Scroll sideways or use the arrows to
+see the rest. Expand **Tool details** for the underlying calls. When Hermes only
+records references, the group does not claim that the images were viewed.
+The original caption stays separate from generated OMH context and document text.
+
+In the image viewer, use **←** and **→** to switch images, **+** and **−** to
+zoom, **1** for actual size and **0** to fit. Drag a zoomed image to pan. Copy
+the visible image as a PNG where clipboard access is available. **Esc** returns
+to the selected thumbnail.
+
+Previews load locally as images come into view. Desktop keeps small thumbnails
+in memory for the current chat. Reopening a session depends on the files or
+embedded data Hermes retained. Read-only local history can recover cached
+attachments without opening workspace paths. Missing or unsupported images
+offer a retry. Remote links never fetch images automatically.
 
 PNG, JPEG, GIF and WebP use Hermes image input. UTF-8 text and source files, PDF,
 DOCX, XLSX, PPTX, MP3, WAV, M4A, MP4 and MOV use Hermes file references. Reading
@@ -197,12 +215,13 @@ versions may lack file attachments. The desktop does not upload files independen
 
 The chat shows **Thinking** while Hermes is preparing its response and names active
 file, command and delegation work as events arrive. Open a command to inspect available
-output, elapsed time and exit status. Long runs fold earlier successful steps. A failed
+output, elapsed time and exit status. Copy commands and output separately. Consecutive
+commands show a count, and long runs fold earlier successful steps. A failed
 or interrupted step remains distinct. A missing result stays unconfirmed.
 
 The overview groups session tool output, subagents and background jobs when returned.
 Review, Terminal activity and Browser activity show recorded tool calls. They do not
-execute a shell or embed a browser. The file view previews bounded, visible UTF-8 files
+execute a shell or embed a browser. The file view previews bounded, visible images and UTF-8 files
 inside the selected folder, skips links and sensitive file types, and can insert a path
 into a draft. **Plugins** inspects the installed catalog. **Automations** lists Hermes
 jobs including paused ones and offers confirmed creation, pause and resume.
@@ -255,7 +274,9 @@ uv run python apps/omh-desktop/tests/live_smoke.py --hermes-source "$HOME/.herme
 The second command is an opt-in macOS integration test. It requires a Hermes checkout
 with a virtualenv, no project `.env`, and macOS sandbox-exec. It creates disposable
 profile and project directories, a loopback-only scripted model endpoint and a real
-Hermes gateway. It verifies model selection, streamed replies, tool calls, Todo and
+Hermes gateway. It verifies mixed file and image submissions, six-photo messages and byte-for-byte
+image recovery after temporary files are released, including in offline history.
+It also checks model selection, streamed replies, tool calls, Todo and
 DAG recovery, foreground continuation, side questions, branching, and a Kanban receipt.
 The test server and scripts are excluded from the packaged app.
 

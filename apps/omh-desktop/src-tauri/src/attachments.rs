@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -20,7 +20,7 @@ const MAX_TOTAL: u64 = 2 * MAX_FILE;
 const MAX_FILES: usize = 12;
 const RESELECT: &str = "The attachment changed or was not selected. Remove it and choose it again.";
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Fingerprint {
     path: PathBuf,
     modified: SystemTime,
@@ -30,19 +30,56 @@ struct Fingerprint {
 }
 
 fn fingerprint(path: &Path) -> Option<Fingerprint> {
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt;
     let meta = fs::symlink_metadata(path).ok()?;
     if !path.is_absolute() || !meta.is_file() {
         return None;
     }
+    stamp(path.canonicalize().ok()?, &meta)
+}
+
+fn stamp(path: PathBuf, meta: &fs::Metadata) -> Option<Fingerprint> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
     Some(Fingerprint {
-        path: path.canonicalize().ok()?,
+        path,
         modified: meta.modified().ok()?,
         length: meta.len(),
         #[cfg(unix)]
         identity: (meta.dev(), meta.ino()),
     })
+}
+
+fn plain_parents(path: &Path) -> bool {
+    path.ancestors().skip(1).all(|dir| {
+        // Finder and std::env::temp_dir can use these system aliases.
+        #[cfg(target_os = "macos")]
+        if dir == Path::new("/var") || dir == Path::new("/tmp") {
+            return true;
+        }
+        fs::symlink_metadata(dir).is_ok_and(|m| {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if m.file_attributes() & 0x0400 != 0 {
+                    return false; // FILE_ATTRIBUTE_REPARSE_POINT
+                }
+            }
+            m.is_dir()
+        })
+    })
+}
+
+fn image_header(path: &Path, bytes: &[u8]) -> bool {
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+        "jpg" | "jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+        "gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -58,6 +95,54 @@ struct Grants {
 pub struct Selections(Mutex<Grants>);
 
 impl Selections {
+    fn grant(&self, name: &str) -> Result<Fingerprint, &'static str> {
+        self.0
+            .lock()
+            .map_err(|_| RESELECT)?
+            .paths
+            .get(name)
+            .cloned()
+            .ok_or(RESELECT)
+    }
+
+    // Check the open descriptor as well as the name. Release the grants lock
+    // during disk I/O, then verify that the selection is still current.
+    fn preview(&self, name: &str) -> Result<Vec<u8>, &'static str> {
+        let granted = self.grant(name)?;
+        let path = Path::new(name);
+        if !(1..=MAX_FILE).contains(&granted.length)
+            || !plain_parents(path)
+            || fingerprint(path).as_ref() != Some(&granted)
+        {
+            return Err(RESELECT);
+        }
+        let file = fs::File::open(&granted.path).map_err(|_| RESELECT)?;
+        let check = |file: &fs::File| {
+            file.metadata().is_ok_and(|m| {
+                m.is_file() && stamp(granted.path.clone(), &m).as_ref() == Some(&granted)
+            })
+        };
+        if !check(&file) {
+            return Err(RESELECT);
+        }
+        let mut bytes = Vec::with_capacity(granted.length as usize + 1);
+        (&file)
+            .take(granted.length + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| RESELECT)?;
+        if bytes.len() as u64 != granted.length
+            || !check(&file)
+            || fingerprint(path).as_ref() != Some(&granted)
+            || self.grant(name)? != granted
+        {
+            return Err(RESELECT);
+        }
+        if !image_header(path, &bytes) {
+            return Err("Preview requires a PNG, JPEG, GIF or WebP image.");
+        }
+        Ok(bytes)
+    }
+
     pub fn remember(&self, paths: &[String]) {
         let Ok(mut state) = self.0.lock() else { return };
         for name in paths.iter().take(MAX_FILES) {
@@ -195,6 +280,17 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 }
 
 #[tauri::command]
+pub async fn selection_preview(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<ipc::Response, &'static str> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Selections>().preview(&path))
+        .await
+        .map_err(|_| RESELECT)?
+        .map(ipc::Response::new)
+}
+
+#[tauri::command]
 pub fn paste_png(
     request: ipc::Request<'_>,
     state: State<'_, Selections>,
@@ -256,5 +352,78 @@ mod tests {
         assert!(Path::new(&second).exists());
         files.authorize(&json!({"method":"connect"})).unwrap();
         assert!(!Path::new(&second).exists());
+    }
+
+    #[test]
+    fn previews_require_an_unchanged_live_grant() {
+        let files = Selections::default();
+        let pasted = files.paste(PNG).unwrap();
+        assert_eq!(files.preview(&pasted).unwrap(), PNG);
+        let photo = Path::new(&pasted).with_file_name("사진 1.PNG");
+        let name = photo.to_str().unwrap().to_owned();
+        fs::write(&photo, PNG).unwrap();
+        assert!(files.preview(&name).is_err());
+        files.remember(std::slice::from_ref(&name));
+        assert_eq!(files.preview(&name).unwrap(), PNG);
+        fs::write(&photo, [PNG, b"new bytes"].concat()).unwrap();
+        assert!(files.preview(&name).is_err());
+        files.remember(std::slice::from_ref(&name));
+        files.release(vec![name.clone()]);
+        assert!(files.preview(&name).is_err());
+        assert!(photo.exists());
+        fs::remove_file(photo).unwrap();
+        files.cleanup();
+        assert!(files.preview(&pasted).is_err());
+    }
+
+    #[test]
+    fn previews_reject_documents_mismatches_and_oversize_files() {
+        let files = Selections::default();
+        let pasted = files.paste(PNG).unwrap();
+        for (file, bytes) in [
+            ("file.txt", PNG),
+            ("wrong.jpg", PNG),
+            ("wrong.webp", b"RIFF....WAVE" as &[u8]),
+            ("file.gif", b"<svg></svg>"),
+            ("truncated.png", b"\x89PNG\r\n\x1a\n"),
+        ] {
+            let photo = Path::new(&pasted).with_file_name(file);
+            fs::write(&photo, bytes).unwrap();
+            let name = photo.to_str().unwrap().to_owned();
+            files.remember(std::slice::from_ref(&name));
+            assert!(files.preview(&name).is_err(), "{file}");
+            fs::remove_file(photo).unwrap();
+        }
+        OpenOptions::new()
+            .write(true)
+            .open(&pasted)
+            .unwrap()
+            .set_len(MAX_FILE + 1)
+            .unwrap();
+        files.remember(std::slice::from_ref(&pasted));
+        assert!(files.preview(&pasted).is_err());
+        files.cleanup();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn previews_reject_links_including_parent_links() {
+        use std::os::unix::fs::symlink;
+        let files = Selections::default();
+        let pasted = files.paste(PNG).unwrap();
+        let root = Path::new(&pasted).parent().unwrap();
+        let link = root.join("link.png");
+        let dir = root.join("alias");
+        symlink(&pasted, &link).unwrap();
+        symlink(root, &dir).unwrap();
+        let alias = dir.join(Path::new(&pasted).file_name().unwrap());
+        for path in [&link, &alias] {
+            let name = path.to_str().unwrap().to_owned();
+            files.remember(std::slice::from_ref(&name));
+            assert!(files.preview(&name).is_err());
+        }
+        fs::remove_file(link).unwrap();
+        fs::remove_file(dir).unwrap();
+        files.cleanup();
     }
 }
