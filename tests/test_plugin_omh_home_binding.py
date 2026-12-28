@@ -21,13 +21,17 @@ import unittest
 from unittest.mock import patch
 
 from _installed_home import InstalledHomeTests
-from _cli_harness import assert_cli_ok, cli_homes, run_cli, turn_omh_on
+from _cli_harness import assert_cli_json, cli_homes, run_cli, turn_omh_on
 from _module_patch import patch_modules
 from omh.config_adapter import ensure_plugin_omh_home, plugin_omh_home_setting, remove_plugin_omh_home
 from omh.plugin_bundle.omh import runtime_paths
 
 
 class _IsolatedHome(unittest.TestCase):
+    @staticmethod
+    def store_setting(store: Path) -> str:
+        return f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {store.as_posix()}\n"
+
     def setUp(self) -> None:
         self._use_home(Path(self.enterContext(TemporaryDirectory())).resolve())
 
@@ -46,6 +50,36 @@ class _IsolatedHome(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         turn_omh_on(base)
         return json.loads(stdout)
+
+    def profile(self, name: str, config: str = "", env: str = "") -> Path:
+        home = self.hermes_home / "profiles" / name
+        home.mkdir(parents=True)
+        # A real named profile has host identity; an empty shell is ignored.
+        (home / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+        if config:
+            (home / "config.yaml").write_text(config, encoding="utf-8")
+        if env:
+            (home / ".env").write_text(env, encoding="utf-8")
+        return home
+
+    def remove_setting(self, config: Path, store: Path) -> None:
+        change = remove_plugin_omh_home(config.read_text(encoding="utf-8"), store.as_posix())
+        self.assertTrue(change.changed, change.message)
+        config.write_text(change.text, encoding="utf-8")
+
+    def update_at(self, store: Path) -> None:
+        status, _stdout, stderr = run_cli(
+            [*cli_homes(store, self.hermes_home), "update", "--json"],
+            output_json=False,
+        )
+        self.assertEqual(status, 0, stderr)
+
+    def uninstall_at(self, store: Path) -> dict:
+        return assert_cli_json(self, run_cli([*cli_homes(store, self.hermes_home), "uninstall"]))
+
+    def doctor_at(self, store: Path) -> tuple[int, list[dict]]:
+        status, stdout, _stderr = run_cli([*cli_homes(store, self.hermes_home), "doctor", "--json"])
+        return status, json.loads(stdout)["checks"]
 
     def plugin_binds(self) -> Path:
         """The store the plugin's own resolver picks for this Hermes home."""
@@ -81,23 +115,15 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         default = self.root / ".omh"
         self.setup_at(default)
         # A default install from before #2037: registered, and no setting.
-        before = remove_plugin_omh_home(self.config(), default.as_posix())
-        self.assertTrue(before.changed, before.message)
-        self.config_path.write_text(before.text, encoding="utf-8")
+        self.remove_setting(self.config_path, default)
 
-        _stdout = assert_cli_ok(self, run_cli(
-            [*cli_homes(default, self.hermes_home), "update", "--json"],
-            output_json=False,
-        ))
+        self.update_at(default)
         self.assertEqual(plugin_omh_home_setting(self.config()), default.as_posix())
 
     def test_a_setting_already_in_the_config_is_never_replaced(self) -> None:
         self.hermes_home.mkdir(parents=True)
         chosen = self.root / "chosen-store"
-        self.config_path.write_text(
-            f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {chosen.as_posix()}\n",
-            encoding="utf-8",
-        )
+        self.config_path.write_text(self.store_setting(chosen), encoding="utf-8")
 
         self.setup_at(self.root / "isolated-omh")
 
@@ -107,15 +133,10 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         store = self.root / "isolated-omh"
         self.setup_at(store)
         # An install from before #1960: registered, and no setting.
-        before = remove_plugin_omh_home(self.config(), store.as_posix())
-        self.assertTrue(before.changed, before.message)
-        self.config_path.write_text(before.text, encoding="utf-8")
+        self.remove_setting(self.config_path, store)
         self.assertEqual(self.plugin_binds(), self.root / ".omh")
 
-        _stdout = assert_cli_ok(self, run_cli(
-            [*cli_homes(store, self.hermes_home), "update", "--json"],
-            output_json=False,
-        ))
+        self.update_at(store)
         self.assertEqual(self.plugin_binds(), store)
 
     def test_uninstall_takes_back_the_setting_it_recorded(self) -> None:
@@ -125,26 +146,19 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.setup_at(store, "--with-plugin", "--yes")
         self.assertEqual(plugin_omh_home_setting(self.config()), store.as_posix())
 
-        stdout = assert_cli_ok(self, run_cli(
-            [*cli_homes(store, self.hermes_home), "uninstall"],
-        ))
-        rows = {row["key"]: row["status"] for row in json.loads(stdout)["config_keys"]}
+        payload = self.uninstall_at(store)
+        rows = {row["key"]: row["status"] for row in payload["config_keys"]}
         self.assertEqual(rows["plugins.entries.omh.settings.omh_home"], "reversed")
         self.assertEqual(self.config(), "version: 1\n")
 
     def test_uninstall_keeps_a_setting_it_did_not_write(self) -> None:
         store = self.root / "isolated-omh"
         self.hermes_home.mkdir(parents=True)
-        self.config_path.write_text(
-            f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {store.as_posix()}\n",
-            encoding="utf-8",
-        )
+        self.config_path.write_text(self.store_setting(store), encoding="utf-8")
         self.setup_at(store, "--with-plugin", "--yes")
 
-        stdout = assert_cli_ok(self, run_cli(
-            [*cli_homes(store, self.hermes_home), "uninstall"],
-        ))
-        rows = {row["key"]: row["status"] for row in json.loads(stdout)["config_keys"]}
+        payload = self.uninstall_at(store)
+        rows = {row["key"]: row["status"] for row in payload["config_keys"]}
         self.assertEqual(rows["plugins.entries.omh.settings.omh_home"], "unrecorded")
         self.assertEqual(plugin_omh_home_setting(self.config()), store.as_posix())
 
@@ -157,17 +171,6 @@ class ProfileStoreChoiceTests(_IsolatedHome):
     or its `.env` `OMH_HOME` is given the primary's -- otherwise its plugin
     binds `~/.omh` whenever the primary's store is anywhere else.
     """
-
-    def profile(self, name: str, config: str = "", env: str = "") -> Path:
-        home = self.hermes_home / "profiles" / name
-        home.mkdir(parents=True)
-        # A real named profile has host identity; an empty shell is ignored.
-        (home / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
-        if config:
-            (home / "config.yaml").write_text(config, encoding="utf-8")
-        if env:
-            (home / ".env").write_text(env, encoding="utf-8")
-        return home
 
     @staticmethod
     def profile_config(home: Path) -> str:
@@ -184,9 +187,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
 
     def test_a_profile_setting_is_kept(self) -> None:
         profile_store = self.root / "bot-store"
-        own = self.profile(
-            "own", f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {profile_store.as_posix()}\n"
-        )
+        own = self.profile("own", self.store_setting(profile_store))
 
         self.setup_at(self.root / "isolated-omh")
 
@@ -228,9 +229,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         bare = self.profile("bare")
         default = self.root / ".omh"
         self.setup_at(default)
-        before = remove_plugin_omh_home(self.profile_config(bare), default.as_posix())
-        self.assertTrue(before.changed, before.message)
-        (bare / "config.yaml").write_text(before.text, encoding="utf-8")
+        self.remove_setting(bare / "config.yaml", default)
 
         self.update_at(default)
 
@@ -241,47 +240,31 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         store = self.root / "isolated-omh"
         self.setup_at(store)
         # A profile synced before #1967: registered, and no setting.
-        before = remove_plugin_omh_home(self.profile_config(bare), store.as_posix())
-        self.assertTrue(before.changed, before.message)
-        (bare / "config.yaml").write_text(before.text, encoding="utf-8")
+        self.remove_setting(bare / "config.yaml", store)
         self.assertEqual(runtime_paths.resolve_homes(hermes_home=bare)[0], self.root / ".omh")
 
-        _stdout = assert_cli_ok(self, run_cli(
-            [*cli_homes(store, self.hermes_home), "update", "--json"],
-            output_json=False,
-        ))
+        self.update_at(store)
         self.assertEqual(runtime_paths.resolve_homes(hermes_home=bare)[0], store)
 
     def test_uninstall_takes_back_only_the_profile_setting_it_wrote(self) -> None:
         bare = self.profile("bare", "version: 1\n")
         profile_store = self.root / "bot-store"
-        own_setting = f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {profile_store.as_posix()}\n"
-        own = self.profile("own", own_setting)
+        own = self.profile("own", self.store_setting(profile_store))
         store = self.root / "isolated-omh"
         self.hermes_home.mkdir(parents=True, exist_ok=True)
         self.config_path.write_text("version: 1\n", encoding="utf-8")
         self.setup_at(store, "--with-plugin", "--yes")
         self.assertEqual(plugin_omh_home_setting(self.profile_config(bare)), store.as_posix())
 
-        stdout = assert_cli_ok(self, run_cli(
-            [*cli_homes(store, self.hermes_home), "uninstall"],
-        ))
+        payload = self.uninstall_at(store)
         rows = {
             entry["profile"]: {row["key"]: row["status"] for row in entry.get("config_keys", [])}
-            for entry in json.loads(stdout)["hermes_profiles"]
+            for entry in payload["hermes_profiles"]
         }
         self.assertEqual(rows["bare"]["plugins.entries.omh.settings.omh_home"], "reversed")
         self.assertEqual(rows["own"]["plugins.entries.omh.settings.omh_home"], "unrecorded")
         self.assertEqual(self.profile_config(bare), "version: 1\n")
         self.assertEqual(plugin_omh_home_setting(self.profile_config(own)), profile_store.as_posix())
-
-
-    def update_at(self, store: Path) -> None:
-        status, _stdout, stderr = run_cli(
-            [*cli_homes(store, self.hermes_home), "update", "--json"],
-            output_json=False,
-        )
-        self.assertEqual(status, 0, stderr)
 
     def test_update_takes_back_its_setting_once_the_profile_env_names_a_store(self) -> None:
         # #1973: the `.env` choice came after OMH's write, and the setting
@@ -326,8 +309,7 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         self.assertEqual(rows["bare"]["omh_home_reclaimed"], store.as_posix())
 
     def test_update_keeps_a_setting_it_did_not_write_beside_an_env_store(self) -> None:
-        own_setting = "plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: /stores/own\n"
-        own = self.profile("own", own_setting, env="OMH_HOME=/stores/bot\n")
+        own = self.profile("own", self.store_setting(Path("/stores/own")), env="OMH_HOME=/stores/bot\n")
         store = self.root / "isolated-omh"
         self.setup_at(store)
 
@@ -383,10 +365,8 @@ class DoctorBindingTests(_IsolatedHome, InstalledHomeTests):
         self.setup_at(self.store, "--with-plugin")
 
     def doctor_row(self, store: Path) -> dict:
-        _status, stdout, _stderr = run_cli(
-            [*cli_homes(store, self.hermes_home), "doctor", "--json"],
-        )
-        rows = [row for row in json.loads(stdout)["checks"] if row["name"] == "plugin_omh_home_binding"]
+        _status, checks = self.doctor_at(store)
+        rows = [row for row in checks if row["name"] == "plugin_omh_home_binding"]
         self.assertEqual(len(rows), 1, rows)
         return rows[0]
 
@@ -424,19 +404,11 @@ class DoctorBindingTests(_IsolatedHome, InstalledHomeTests):
 
 class DoctorProfileBindingTests(_IsolatedHome):
     def doctor_rows(self, store: Path) -> dict[str, dict]:
-        status, stdout, _stderr = run_cli(
-            [*cli_homes(store, self.hermes_home), "doctor", "--json"],
-        )
-        payload = json.loads(stdout)
-        self.doctor_status = status
-        return {
-            row["name"]: row for row in payload["checks"] if row["name"].startswith("plugin_omh_home_binding:")
-        }
+        self.doctor_status, checks = self.doctor_at(store)
+        return {row["name"]: row for row in checks if row["name"].startswith("plugin_omh_home_binding:")}
 
     def test_an_unbound_profile_warns_without_blocking(self) -> None:
-        bare = self.hermes_home / "profiles" / "bare"
-        bare.mkdir(parents=True)
-        (bare / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+        bare = self.profile("bare")
         store = self.root / "isolated-omh"
         self.setup_at(store, "--with-plugin")
         self.assertEqual(self.doctor_rows(store), {})
@@ -454,16 +426,8 @@ class DoctorProfileBindingTests(_IsolatedHome):
         self.assertEqual(self.doctor_status, baseline)
 
     def test_a_profile_that_chose_a_store_is_not_reported(self) -> None:
-        for name, env in (("env", "OMH_HOME=/stores/bot\n"), ("own", "")):
-            home = self.hermes_home / "profiles" / name
-            home.mkdir(parents=True)
-            (home / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
-            if env:
-                (home / ".env").write_text(env, encoding="utf-8")
-            else:
-                (home / "config.yaml").write_text(
-                    "plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: /stores/own\n", encoding="utf-8"
-                )
+        self.profile("env", env="OMH_HOME=/stores/bot\n")
+        self.profile("own", self.store_setting(Path("/stores/own")))
         store = self.root / "isolated-omh"
         self.setup_at(store, "--with-plugin")
 
@@ -472,12 +436,7 @@ class DoctorProfileBindingTests(_IsolatedHome):
     def assert_foreign_setting_shadowing_the_env_store_warns(self, store: Path) -> None:
         # #1973: update takes back only its own write, so a setting somebody
         # else put there keeps outranking the `.env` choice, and doctor says so.
-        home = self.hermes_home / "profiles" / "own"
-        home.mkdir(parents=True)
-        (home / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
-        (home / "config.yaml").write_text(
-            "plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: /stores/own\n", encoding="utf-8"
-        )
+        home = self.profile("own", self.store_setting(Path("/stores/own")))
         self.setup_at(store, "--with-plugin")
         self.assertEqual(self.doctor_rows(store), {})
         baseline = self.doctor_status
@@ -502,9 +461,7 @@ class DoctorProfileBindingTests(_IsolatedHome):
 
     def test_the_setting_omh_wrote_beside_an_env_store_is_not_reported(self) -> None:
         # Update takes it back; doctor reports only what update will not fix.
-        home = self.hermes_home / "profiles" / "bare"
-        home.mkdir(parents=True)
-        (home / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+        home = self.profile("bare")
         store = self.root / "isolated-omh"
         self.setup_at(store, "--with-plugin")
         (home / ".env").write_text("OMH_HOME=/stores/bot\n", encoding="utf-8")
@@ -512,10 +469,7 @@ class DoctorProfileBindingTests(_IsolatedHome):
         self.assertEqual(self.doctor_rows(store), {})
 
     def test_profiles_setup_bound_under_a_default_primary_are_not_reported(self) -> None:
-        (self.hermes_home / "profiles" / "bare").mkdir(parents=True)
-        (self.hermes_home / "profiles" / "bare" / "SOUL.md").write_text(
-            "Profile identity\n", encoding="utf-8"
-        )
+        self.profile("bare")
         store = self.root / ".omh"
         self.setup_at(store, "--with-plugin")
 
@@ -525,21 +479,15 @@ class DoctorProfileBindingTests(_IsolatedHome):
         # #2037: a default-store install made before setup named `~/.omh`.
         # A single-profile process binds it, so every check passed, while a
         # multiplexed one refused to load the plugin for every profile.
-        bare = self.hermes_home / "profiles" / "bare"
-        bare.mkdir(parents=True)
-        (bare / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+        bare = self.profile("bare")
         store = self.root / ".omh"
         self.setup_at(store, "--with-plugin")
         for config_path in (self.config_path, bare / "config.yaml"):
-            unbound = remove_plugin_omh_home(config_path.read_text(encoding="utf-8"), store.as_posix())
-            self.assertTrue(unbound.changed, unbound.message)
-            config_path.write_text(unbound.text, encoding="utf-8")
+            self.remove_setting(config_path, store)
 
         rows = self.doctor_rows(store)
-        _status, stdout, _stderr = run_cli(
-            [*cli_homes(store, self.hermes_home), "doctor", "--json"],
-        )
-        primary = next(row for row in json.loads(stdout)["checks"] if row["name"] == "plugin_omh_home_binding")
+        _status, checks = self.doctor_at(store)
+        primary = next(row for row in checks if row["name"] == "plugin_omh_home_binding")
 
         for row in (primary, rows["plugin_omh_home_binding:bare"]):
             self.assertTrue(row["ok"], row)
@@ -558,8 +506,6 @@ class MultiplexedDefaultStoreTests(_IsolatedHome):
     setup names the default store in every home it registers, so the
     profiles the install serves bind it here too.
     """
-
-    profile = ProfileStoreChoiceTests.profile
 
     @staticmethod
     def _config(text: str) -> dict:
@@ -613,9 +559,7 @@ class MultiplexedDefaultStoreTests(_IsolatedHome):
 
     def test_a_profile_that_chose_a_store_keeps_it_beside_the_default(self) -> None:
         own_store = self.root / "bot-store"
-        own = self.profile(
-            "own", f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {own_store.as_posix()}\n"
-        )
+        own = self.profile("own", self.store_setting(own_store))
         env_store = self.root / "env-store"
         envbot = self.profile("envbot", "version: 1\n", env=f"OMH_HOME={env_store.as_posix()}\n")
         default = self.root / ".omh"

@@ -20,7 +20,7 @@ import unittest
 from _assertions import assert_contains, assert_excludes
 from _test_temp_root import temporary_project, temporary_root
 from _installed_home import InstalledHomeTests
-from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
+from _cli_harness import assert_cli_ok, cli_homes, run_cli, turn_omh_on
 from _legacy_display import brand_legacy_home, seed_legacy_widget
 from _platform_support import requires_posix_permissions, requires_symlinks
 from omh.install.config_adapter import external_dirs, memory_provider_selection, plugin_omh_home_setting
@@ -45,7 +45,7 @@ class _Home:
         self.hermes_home = root / ".hermes"
         self.hermes_home.mkdir(parents=True, exist_ok=True)
         self.config = self.hermes_home / "config.yaml"
-        self.base = ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home)]
+        self.base = cli_homes(self.omh_home, self.hermes_home)
 
     @property
     def state_path(self) -> Path:
@@ -63,8 +63,8 @@ class _Home:
         del state[MANAGED_CONFIG_WRITES_STATE_KEY]
         self.state_path.write_text(json.dumps(state), encoding="utf-8", newline="")
 
-    def create_bot(self) -> Path:
-        bot = self.hermes_home / "profiles" / "bot"
+    def create_bot(self, name: str = "bot") -> Path:
+        bot = self.hermes_home / "profiles" / name
         bot.mkdir(parents=True)
         (bot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
         return bot
@@ -106,9 +106,8 @@ class FreshInstallTests(unittest.TestCase):
         with temporary_project(_Home) as home:
             home.config.write_text(BEFORE, encoding="utf-8", newline="")
 
-            status, stdout, stderr = home.run("setup", "--with-plugin", "--yes")
+            stdout = assert_cli_ok(self, home.run("setup", "--with-plugin", "--yes"))
 
-            self.assertEqual(status, 0, stderr)
             config_text = home.config.read_text(encoding="utf-8")
             self.assertNotIn("display:", config_text)
             _assert_every_managed_key_landed(self, home, config_text)
@@ -125,9 +124,8 @@ class FreshInstallTests(unittest.TestCase):
             home.config.write_text(BEFORE + "display: {skin: mytheme}\n", encoding="utf-8", newline="")
 
             for command in ("setup", "update", "update"):
-                status, stdout, stderr = home.run(command, output_json=False)
+                stdout = assert_cli_ok(self, home.run(command, output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertNotIn("Hermes display", stdout)
             self.assertIn("display: {skin: mytheme}\n", home.config.read_text(encoding="utf-8"))
             self.assertIn("display_released_at", home.record())
@@ -146,9 +144,8 @@ class FreshInstallTests(unittest.TestCase):
                 (home.hermes_home / name).symlink_to(target, target_is_directory=True)
 
             for command in ("setup", "update"):
-                status, stdout, stderr = home.run(command, output_json=False)
+                stdout = assert_cli_ok(self, home.run(command, output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertNotIn("Hermes display", stdout)
             self.assertEqual((root / "dotfiles" / "skins" / "ares.yaml").read_text(encoding="utf-8"), "mine\n")
 
@@ -161,9 +158,8 @@ class FreshInstallTests(unittest.TestCase):
                 newline="",
             )
 
-            status, stdout, stderr = home.run("setup")
+            stdout = assert_cli_ok(self, home.run("setup"))
 
-            self.assertEqual(status, 0, stderr)
             apply = json.loads(stdout)["steps"]["apply"]
             self.assertTrue(apply["plugin_enabled"]["changed"])
             self.assertTrue(apply["changed"])
@@ -190,9 +186,8 @@ class UpdateReleaseTests(InstalledHomeTests):
         with self.legacy_home() as home:
             self.assertIn("  interface: tui\n", home.config.read_text(encoding="utf-8"))
 
-            status, _stdout, stderr = home.run("update")
+            assert_cli_ok(self, home.run("update"))
 
-            self.assertEqual(status, 0, stderr)
             config_text = home.config.read_text(encoding="utf-8")
             self.assertNotIn("display", config_text)
             _assert_every_managed_key_landed(self, home, config_text)
@@ -239,16 +234,14 @@ class UpdateReleaseTests(InstalledHomeTests):
             home.config.write_text(unshaped + 'aliases:\n  "fast/model": glm-5.3\n', encoding="utf-8", newline="")
 
             for _ in range(2):
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertIn("could not release display.skin (", stdout)
                 self.assertNotIn("kept the saved OMH theme", stdout)
 
             home.config.write_text(unshaped, encoding="utf-8", newline="")
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertIn("kept the saved OMH theme mono over crimson, which display.skin named", stdout)
 
     def test_update_puts_back_the_display_values_consent_replaced(self) -> None:
@@ -310,17 +303,15 @@ class UpdateReleaseTests(InstalledHomeTests):
             edited = home.hermes_home / "skins" / "omh-amber.yaml"
             edited.write_text(edited.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertEqual(_omh_skin_files(home.hermes_home), ["omh-amber.yaml"])
             self.assertIn(f"kept {edited.resolve()}", stdout)
             self.assertIn("bare `hermes` opens stock Hermes", stdout)
 
             # Said on the pass that records the release, not on every later one.
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertTrue(edited.is_file())
             self.assertNotIn(str(edited.resolve()), stdout)
             self.assertNotIn("Hermes display:", stdout)
@@ -330,9 +321,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             widget = home.hermes_home / "tui-widgets" / "omh-status.mjs"
             widget.unlink()
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertFalse((widget.parent / ".omh-status.manifest.json").exists())
             self.assertNotIn(str(widget.resolve()), stdout)
             self.assertNotIn("the OMH status widget", stdout)
@@ -368,9 +358,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             self.assertNotIn("display", home.config.read_text(encoding="utf-8"))
 
             # Once the directory is writable again, the next update removes it and says so.
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertFalse((widgets / "omh-status.mjs").exists())
             self.assertIn("removed the OMH status widget", stdout)
 
@@ -387,9 +376,8 @@ class UpdateReleaseTests(InstalledHomeTests):
                 shaped = home.config.read_text(encoding="utf-8") + extra
                 home.config.write_text(shaped, encoding="utf-8", newline="")
 
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertEqual(home.config.read_text(encoding="utf-8"), shaped)
                 record = home.record()
                 self.assertNotIn("display_released_at", record)
@@ -420,9 +408,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             shaped = "\ufeff" + text[start:] + text[:start]
             home.config.write_text(shaped, encoding="utf-8", newline="")
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertEqual(home.config.read_text(encoding="utf-8"), shaped)
             record = home.record()
             self.assertNotIn("display_released_at", record)
@@ -461,9 +448,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             home.config.write_text(shaped, encoding="utf-8", newline="")
 
             for _ in range(2):
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertNotIn("could not release", stdout)
                 self.assertEqual(home.config.read_text(encoding="utf-8"), shaped)
                 self.assertIn("display_released_at", home.record())
@@ -485,9 +471,8 @@ class UpdateReleaseTests(InstalledHomeTests):
                 shaped = "\ufeff" + block + text[: text.index("display:")]
                 home.config.write_text(shaped, encoding="utf-8", newline="")
 
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertIn("could not release display.skin (BOM-prefixed YAML is user-owned; leaving it alone)", stdout)
                 self.assertEqual(home.config.read_text(encoding="utf-8"), shaped)
                 self.assertNotIn("display_released_at", home.record())
@@ -514,9 +499,8 @@ class UpdateReleaseTests(InstalledHomeTests):
                 home.config.write_text(reshape(persons), encoding="utf-8", newline="")
 
                 for _ in range(2):
-                    status, _stdout, stderr = home.run("update", output_json=False)
+                    assert_cli_ok(self, home.run("update", output_json=False))
 
-                    self.assertEqual(status, 0, stderr)
                     self.assertIn("display:\n  skin: ares\n", home.config.read_text(encoding="utf-8"))
                     self.assertIn("display_released_at", home.record())
                     self.assertEqual(_omh_skin_files(home.hermes_home), [])
@@ -537,9 +521,8 @@ class UpdateReleaseTests(InstalledHomeTests):
                 home.config.write_text(reshape(home.config.read_text(encoding="utf-8")), encoding="utf-8", newline="")
 
                 for _ in range(2):
-                    status, _stdout, stderr = home.run("update", output_json=False)
+                    assert_cli_ok(self, home.run("update", output_json=False))
 
-                    self.assertEqual(status, 0, stderr)
                     self.assertIn("  skin: omh-crimson\n", home.config.read_text(encoding="utf-8"))
                     self.assertEqual(len(_omh_skin_files(home.hermes_home)), len(SKIN_THEMES))
 
@@ -555,9 +538,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             home.config.write_text(twice, encoding="utf-8", newline="")
 
             for _ in range(2):
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertIn("could not release display.skin (ambiguous display.skin is user-owned; leaving it alone)", stdout)
                 record = home.record()
                 self.assertNotIn("display_released_at", record)
@@ -589,9 +571,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             home.config.write_text(twice, encoding="utf-8", newline="")
 
             for _ in range(2):
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertIn("could not release display.skin (ambiguous display.skin is user-owned; leaving it alone)", stdout)
                 self.assertNotIn("display_released_at", home.record())
                 self.assertIn("  skin: ares\n  skin: omh-crimson\n", home.config.read_text(encoding="utf-8"))
@@ -614,9 +595,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             chosen = home.config.read_text(encoding="utf-8") + "display:\n  skin: omh-crimson\n"
             home.config.write_text(chosen, encoding="utf-8", newline="")
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertEqual(home.config.read_text(encoding="utf-8"), chosen)
             self.assertNotIn("bare `hermes` opens stock Hermes", stdout)
             self.assertIsNone(read_theme_choice(home.omh_home))
@@ -632,9 +612,8 @@ class UpdateReleaseTests(InstalledHomeTests):
                 )
                 home.config.write_text(shaped, encoding="utf-8", newline="")
 
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertIn(f"  skin: {prefix}omh-crimson\n", home.config.read_text(encoding="utf-8"))
                 self.assertIn("could not release display.skin (", stdout)
                 self.assertNotIn("display_released_at", home.record())
@@ -653,9 +632,8 @@ class UpdateReleaseTests(InstalledHomeTests):
                 end = text.index("  interface: tui\n") + len("  interface: tui\n")
                 home.config.write_text(text[:start] + shape + text[end:], encoding="utf-8", newline="")
 
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertIn(shape, home.config.read_text(encoding="utf-8"))
                 self.assertIn("display_released_at", home.record())
                 self.assertEqual(len(_omh_skin_files(home.hermes_home)), len(SKIN_THEMES))
@@ -679,9 +657,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             home.config.write_text(chosen, encoding="utf-8", newline="")
 
             for _ in range(2):
-                status, stdout, stderr = home.run("update", output_json=False)
+                assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertEqual(_omh_skin_files(home.hermes_home), ["omh-amber.yaml", "omh-crimson.yaml"])
                 self.assertEqual(home.config.read_text(encoding="utf-8"), chosen)
 
@@ -696,9 +673,8 @@ class UpdateReleaseTests(InstalledHomeTests):
                 newline="",
             )
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             config_text = home.config.read_text(encoding="utf-8")
             _assert_every_managed_key_landed(self, home, config_text)
             assert_contains(self, config_text, "  skin: omh-crimson\n", "  interface: tui\n")
@@ -720,9 +696,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             config_before = home.config.read_text(encoding="utf-8")
             state_before = home.state_path.read_text(encoding="utf-8")
 
-            status, _stdout, stderr = home.run("update", "--dry-run")
+            assert_cli_ok(self, home.run("update", "--dry-run"))
 
-            self.assertEqual(status, 0, stderr)
             self.assertEqual(home.config.read_text(encoding="utf-8"), config_before)
             self.assertEqual(home.state_path.read_text(encoding="utf-8"), state_before)
             self.assertTrue((home.hermes_home / "tui-widgets" / "omh-status.mjs").exists())
@@ -735,9 +710,8 @@ class UpdateReleaseTests(InstalledHomeTests):
             home.legacy_install(before=before)
             self.assertEqual(home.run("update")[0], 0)
 
-            status, stdout, stderr = home.run("uninstall")
+            stdout = assert_cli_ok(self, home.run("uninstall"))
 
-            self.assertEqual(status, 0, stderr)
             self.assertEqual(home.config.read_text(encoding="utf-8"), before)
             rows = {row["key"]: row["status"] for row in json.loads(stdout)["config_keys"]}
             self.assertEqual(rows["display.skin"], "absent")
@@ -747,9 +721,8 @@ class UpdateReleaseTests(InstalledHomeTests):
         with temporary_project(_Home) as home:
             home.legacy_install(skin="omh-mono")
 
-            status, stdout, stderr = home.run("setup", output_json=False)
+            stdout = assert_cli_ok(self, home.run("setup", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertNotIn("display", home.config.read_text(encoding="utf-8"))
             self.assertEqual(_omh_skin_files(home.hermes_home), [])
             self.assertEqual(read_theme_choice(home.omh_home), theme_for_name("mono"))
@@ -759,9 +732,8 @@ class UpdateReleaseTests(InstalledHomeTests):
         with temporary_project(_Home) as home:
             home.legacy_install(skin="omh-mono")
 
-            status, stdout, stderr = home.run("apply", output_json=False)
+            stdout = assert_cli_ok(self, home.run("apply", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertNotIn("display", home.config.read_text(encoding="utf-8"))
             self.assertIn("Hermes display: bare `hermes` opens stock Hermes", stdout)
             self.assertIn("saved OMH theme mono for the OMH TUI", stdout)
@@ -791,10 +763,8 @@ class UninstallTests(unittest.TestCase):
         # command package. It is a kept path now, primary and profile alike.
         with temporary_root(resolve=True) as root:
             home = _Home(root)
-            profile = home.hermes_home / "profiles" / "bot"
-            profile.mkdir(parents=True)
             # A real named profile has host identity; an empty shell is ignored.
-            (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            profile = home.create_bot()
             home.legacy_install()
             home.brand(profile / "config.yaml")
             self.assertEqual(home.run("update")[0], 0)
@@ -838,12 +808,9 @@ class ProfileReleaseTests(unittest.TestCase):
     def test_every_profile_is_released_and_its_theme_lands_in_its_own_store(self) -> None:
         with temporary_root() as root:
             home = _Home(root)
-            shared = home.hermes_home / "profiles" / "shared"
-            split = home.hermes_home / "profiles" / "split"
+            shared = home.create_bot("shared")
+            split = home.create_bot("split")
             split_store = root / "split-store"
-            for profile in (shared, split):
-                profile.mkdir(parents=True)
-                (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
             # The split profile names its own store (#1679, #1680); the
             # shared one names none and is given the primary's.
             (split / "config.yaml").write_text(
@@ -855,9 +822,8 @@ class ProfileReleaseTests(unittest.TestCase):
             home.brand(shared / "config.yaml", skin="omh-amber")
             home.brand(split / "config.yaml", skin="omh-crimson")
 
-            status, stdout, stderr = home.run("update")
+            assert_cli_ok(self, home.run("update"))
 
-            self.assertEqual(status, 0, stderr)
             for profile in (shared, split):
                 with self.subTest(profile=profile.name):
                     self.assertNotIn("display", (profile / "config.yaml").read_text(encoding="utf-8"))
@@ -874,31 +840,25 @@ class ProfileReleaseTests(unittest.TestCase):
         # their `omh` is still the default nobody picked: saving it as sky
         # first would block the shared profile's amber.
         with temporary_project(_Home) as home:
-            shared = home.hermes_home / "profiles" / "shared"
-            shared.mkdir(parents=True)
-            (shared / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            shared = home.create_bot("shared")
             home.legacy_install()
             home.brand(shared / "config.yaml", skin="omh-amber")
             home.forget_config_writes()
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertEqual(read_theme_choice(home.omh_home), theme_for_name("amber"))
             self.assertNotIn("kept the saved OMH theme", stdout)
             self.assertNotIn("skin:", home.config.read_text(encoding="utf-8"))
 
     def test_two_picks_in_one_store_keep_the_first_and_name_the_other(self) -> None:
         with temporary_project(_Home) as home:
-            shared = home.hermes_home / "profiles" / "shared"
-            shared.mkdir(parents=True)
-            (shared / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            shared = home.create_bot("shared")
             home.legacy_install(skin="omh-crimson")
             home.brand(shared / "config.yaml", skin="omh-amber")
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertEqual(read_theme_choice(home.omh_home), theme_for_name("crimson"))
             self.assertIn("saved OMH theme crimson for the OMH TUI", stdout)
             self.assertIn("kept the saved OMH theme crimson over amber, which display.skin named", stdout)
@@ -914,9 +874,8 @@ class ProfileReleaseTests(unittest.TestCase):
             home.legacy_install()
             home.brand(bot / "config.yaml", skin="omh-amber")
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertIsNone(read_theme_choice(home.omh_home))
             self.assertIn("did not save OMH theme amber: this profile names its OMH home where OMH cannot read it", stdout)
             self.assertNotIn("display", (bot / "config.yaml").read_text(encoding="utf-8"))
@@ -935,16 +894,14 @@ class ProfileReleaseTests(unittest.TestCase):
             config.write_text(unshaped + 'aliases:\n  "fast/model": glm-5.3\n', encoding="utf-8", newline="")
 
             for _ in range(2):
-                status, stdout, stderr = home.run("update", output_json=False)
+                stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-                self.assertEqual(status, 0, stderr)
                 self.assertIn("could not release display.skin (", stdout)
                 self.assertNotIn("did not save OMH theme", stdout)
 
             config.write_text(unshaped, encoding="utf-8", newline="")
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertIn("did not save OMH theme amber: this profile names its OMH home where OMH cannot read it", stdout)
             self.assertIsNone(read_theme_choice(home.omh_home))
 
@@ -1012,9 +969,8 @@ class ProfileReleaseTests(unittest.TestCase):
                 )
             before = {path: path.read_bytes() for path in (home.config, *bot.rglob("*")) if path.is_file()}
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            stdout = assert_cli_ok(self, home.run("update", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertIn("OMH is off in bot, and nothing there was changed.", stdout)
             self.assertEqual({path: path.read_bytes() for path in before}, before)
             self.assertFalse((home.hermes_home / "tui-widgets" / "omh-status.mjs").exists())
@@ -1037,9 +993,7 @@ class ProfileReleaseTests(unittest.TestCase):
         # still gets its plugin and its skills, and its display keys still go.
         with temporary_root() as root:
             home = _Home(root)
-            profile = home.hermes_home / "profiles" / "bot"
-            profile.mkdir(parents=True)
-            (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
+            profile = home.create_bot()
             home.legacy_install()
             home.brand(profile / "config.yaml")
             # No bundle and no registration: this run turns OMH on from nothing.
@@ -1054,9 +1008,8 @@ class ProfileReleaseTests(unittest.TestCase):
             shutil.move(str(profile / "tui-widgets"), elsewhere)
             (profile / "tui-widgets").symlink_to(elsewhere, target_is_directory=True)
 
-            status, stdout, stderr = home.run("apply", "--profile", "bot", output_json=False)
+            stdout = assert_cli_ok(self, home.run("apply", "--profile", "bot", output_json=False))
 
-            self.assertEqual(status, 0, stderr)
             self.assertIn("Bot profile bot: set up", stdout)
             self.assertIn("left the status widget in place: refusing symlinked widget path", stdout)
             config_text = config.read_text(encoding="utf-8")
@@ -1196,7 +1149,7 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
             (root / rel).write_text(text(body), encoding="utf-8", newline="")
         # Today's setup lays down what the configs point at (the bundle and
         # the skills); then every home is put back exactly as v3.0.2 left it.
-        base = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+        base = cli_homes(root / "omh", root / "hermes")
         status, _stdout, stderr = run_cli([*base, "setup", "--with-plugin"])
         assert status == 0, stderr
         turn_omh_on(base)
@@ -1242,7 +1195,7 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
     def test_update_releases_every_home_keeps_omh_working_and_a_second_run_changes_nothing(self) -> None:
         with temporary_root(resolve=True) as root:
             fixture = self._restore_v3_0_2(root)
-            base = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            base = cli_homes(root / "omh", root / "hermes")
 
             stdout = assert_cli_ok(self, run_cli([*base, "update"], output_json=False))
             primary = (root / self.PRIMARY).read_text(encoding="utf-8")
@@ -1288,7 +1241,7 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
     def test_uninstall_after_the_upgrade_neither_refuses_nor_needs_force(self) -> None:
         with temporary_root(resolve=True) as root:
             fixture = self._restore_v3_0_2(root)
-            base = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            base = cli_homes(root / "omh", root / "hermes")
             self.assertEqual(run_cli([*base, "update"])[0], 0)
 
             status, stdout, stderr = run_cli([*base, "uninstall", "--keep-command"])
