@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Mapping, Sequence, TypeGuard
 
 from ..version import __version__
 from ..capabilities.playbooks import playbook_capabilities
@@ -804,34 +804,22 @@ def _product_readiness_report_from_evidence(
             parity_errors.append(f"{status_key}: {count}")
 
     grounded_score_errors = _grounded_score_errors(grounded_score)
-    chat_card_summary = chat_cards.get("summary", {}) if isinstance(chat_cards.get("summary"), Mapping) else {}
+    chat_card_summary = _report_summary(chat_cards)
     chat_card_errors = _chat_card_coverage_errors(chat_cards)
-    route_hint_summary = route_hints.get("summary", {}) if isinstance(route_hints.get("summary"), Mapping) else {}
+    route_hint_summary = _report_summary(route_hints)
     route_hint_errors = _route_hint_alignment_errors(route_hints)
-    context_brief_summary = (
-        context_briefs.get("summary", {}) if isinstance(context_briefs.get("summary"), Mapping) else {}
-    )
+    context_brief_summary = _report_summary(context_briefs)
     context_brief_errors = _context_brief_coverage_errors(context_briefs)
-    routing_precision_summary = (
-        routing_precision.get("summary", {}) if isinstance(routing_precision.get("summary"), Mapping) else {}
-    )
+    routing_precision_summary = _report_summary(routing_precision)
     routing_precision_gate_errors = routing_precision_errors(routing_precision)
     native_competition_gate_errors = native_skill_competition_errors(native_competition)
-    localized_chat_copy_summary = (
-        localized_chat_copy.get("summary", {}) if isinstance(localized_chat_copy.get("summary"), Mapping) else {}
-    )
+    localized_chat_copy_summary = _report_summary(localized_chat_copy)
     localized_chat_copy_gate_errors = localized_chat_copy_errors(localized_chat_copy)
-    router_fast_path_summary = (
-        router_fast_path.get("summary", {}) if isinstance(router_fast_path.get("summary"), Mapping) else {}
-    )
+    router_fast_path_summary = _report_summary(router_fast_path)
     router_fast_path_gate_errors = router_fast_path_errors(router_fast_path)
-    common_request_summary = (
-        common_request_coverage.get("summary", {})
-        if isinstance(common_request_coverage.get("summary"), Mapping)
-        else {}
-    )
+    common_request_summary = _report_summary(common_request_coverage)
     common_request_gate_errors = common_request_coverage_errors(common_request_coverage)
-    hermes_ux_summary = hermes_ux.get("summary", {}) if isinstance(hermes_ux.get("summary"), Mapping) else {}
+    hermes_ux_summary = _report_summary(hermes_ux)
     hermes_ux_errors = hermes_ux_quality_errors(hermes_ux)
     plugin_compat_errors = compat_matrix_drift()
     gates = [
@@ -839,18 +827,15 @@ def _product_readiness_report_from_evidence(
             "plugin_compat_matrix",
             "Bundled plugin Hermes compatibility matrix",
             "passed" if not plugin_compat_errors else "failed",
-            True,
             "Declared runtime range compared with named tested-host entries.",
             "PYTHONPATH=tests uv run python -m unittest tests.test_plugin_distribution.PluginHermesAdmissionTests -v",
             plugin_compat_errors,
-            [],
             "Local release-contract coherence only; this check does not observe Hermes loading or invocation.",
         ),
         _product_readiness_gate(
             "skill_content",
             "Installed package skill content",
             "passed" if skill_content.get("ok") else "failed",
-            True,
             (
                 f"{skill_content.get('skill_count')} skill surface(s), "
                 f"{skill_content.get('checked_marker_count')} marker(s), "
@@ -858,14 +843,12 @@ def _product_readiness_report_from_evidence(
             ),
             "omh release skill-content-smoke --json",
             _skill_content_product_errors(skill_content),
-            [],
             str(skill_content.get("proof_boundary", "")),
         ),
         _product_readiness_gate(
             "use_cases",
             "G1-G10 application use cases",
             "passed" if use_case_readiness_payload.get("blocking_failures") == 0 else "failed",
-            True,
             (
                 f"score {use_case_readiness_payload.get('score')}/100; "
                 f"blocking {use_case_readiness_payload.get('blocking_failures')}; "
@@ -874,39 +857,34 @@ def _product_readiness_report_from_evidence(
             ),
             "omh cases readiness --json",
             use_case_readiness_failures,
-            use_case_readiness_warnings,
             str(use_case_readiness_payload.get("boundary", "")),
+            warnings=use_case_readiness_warnings,
         ),
         _product_readiness_gate(
             "grounded_score",
             "Grounded routing score",
             "passed" if not grounded_score_errors else "failed",
-            True,
             _grounded_score_summary_text(grounded_score),
             "omh demo grounded-score --json",
             grounded_score_errors,
-            [],
             str(grounded_score.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "chat_card_coverage",
             "Wrapper chat card coverage",
             "passed" if not chat_card_errors else "failed",
-            True,
             (
                 f"{chat_card_summary.get('passing_count', 0)}/{chat_card_summary.get('case_count', 0)} "
                 f"dedicated workflow cards; generic ack {chat_card_summary.get('generic_ack_count', 0)}"
             ),
             "omh demo chat-card-coverage --json",
             chat_card_errors,
-            [],
             str(chat_cards.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "route_hint_alignment",
             "Route and awareness hint alignment",
             "passed" if not route_hint_errors else "failed",
-            True,
             (
                 f"{route_hint_summary.get('aligned_count', 0)}/{route_hint_summary.get('case_count', 0)} "
                 f"route hints aligned; missing {route_hint_summary.get('missing_hint_count', 0)}; "
@@ -914,14 +892,12 @@ def _product_readiness_report_from_evidence(
             ),
             "omh demo route-hint-alignment --json",
             route_hint_errors,
-            [],
             str(route_hints.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "context_brief_coverage",
             "Hermes context brief coverage",
             "passed" if not context_brief_errors else "failed",
-            True,
             (
                 f"{context_brief_summary.get('passing_count', 0)}/{context_brief_summary.get('case_count', 0)} "
                 f"context brief cases passing; route hints {context_brief_summary.get('route_hint_count', 0)}; "
@@ -929,14 +905,12 @@ def _product_readiness_report_from_evidence(
             ),
             "omh demo context-brief-coverage --json",
             context_brief_errors,
-            [],
             str(context_briefs.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "routing_precision",
             "Routing precision boundaries",
             "passed" if not routing_precision_gate_errors else "failed",
-            True,
             (
                 f"{routing_precision_summary.get('passing_count', 0)}/{routing_precision_summary.get('case_count', 0)} "
                 f"negative-control cases; "
@@ -949,28 +923,24 @@ def _product_readiness_report_from_evidence(
             ),
             "omh demo routing-precision --json",
             routing_precision_gate_errors,
-            [],
             str(routing_precision.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "native_competition",
             "Native skill competition",
             "passed" if not native_competition_gate_errors else "failed",
-            True,
             (
                 f"{native_competition.get('passed_count', 0)}/{native_competition.get('case_count', 0)} "
                 "generated-frontmatter comparisons passing"
             ),
             "omh demo native-competition --json",
             native_competition_gate_errors,
-            [],
             str(native_competition.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "localized_chat_copy",
             "Localized chat-card framing",
             "passed" if not localized_chat_copy_gate_errors else "failed",
-            True,
             (
                 f"{localized_chat_copy_summary.get('passing_count', 0)}/"
                 f"{localized_chat_copy_summary.get('case_count', 0)} localized card cases; "
@@ -978,14 +948,12 @@ def _product_readiness_report_from_evidence(
             ),
             "omh demo localized-chat-copy --json",
             localized_chat_copy_gate_errors,
-            [],
             str(localized_chat_copy.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "router_fast_path",
             "Router fast-path quality",
             "passed" if not router_fast_path_gate_errors else "failed",
-            True,
             (
                 f"{router_fast_path_summary.get('passing_count', 0)}/"
                 f"{router_fast_path_summary.get('case_count', 0)} fast-path cases; "
@@ -994,14 +962,12 @@ def _product_readiness_report_from_evidence(
             ),
             "omh demo router-fast-path --json",
             router_fast_path_gate_errors,
-            [],
             str(router_fast_path.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "common_request_coverage",
             "Common Hermes-agent request coverage",
             "passed" if not common_request_gate_errors else "failed",
-            True,
             (
                 f"{common_request_summary.get('passing_count', 0)}/"
                 f"{common_request_summary.get('case_count', 0)} common request cases; "
@@ -1014,14 +980,12 @@ def _product_readiness_report_from_evidence(
             ),
             "omh demo common-request-coverage --json",
             common_request_gate_errors,
-            [],
             str(common_request_coverage.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "hermes_ux_quality",
             "Hermes-facing UX quality",
             "passed" if not hermes_ux_errors else "failed",
-            True,
             (
                 f"{hermes_ux_summary.get('passing_gate_count', 0)}/{hermes_ux_summary.get('gate_count', 0)} "
                 f"UX gates passing; routing avg {hermes_ux_summary.get('grounded_score_average', 0)}; "
@@ -1038,44 +1002,39 @@ def _product_readiness_report_from_evidence(
             ),
             "omh demo hermes-ux-quality --json",
             hermes_ux_errors,
-            [],
             str(hermes_ux.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "parity_contracts",
             "Common runtime parity contract coverage",
             "passed" if not parity_errors else "failed",
-            True,
             (
                 f"{parity_summary.get('available', 0)}/{parity_summary.get('capability_count', 0)} "
                 "capability axis/axes available"
             ),
             "omh probe --parity --json",
             parity_errors,
-            [],
             str(parity.get("claim_boundary", "")),
         ),
         _product_readiness_gate(
             "release_checklist",
             "Release checklist shape",
             "passed" if not missing_checklist_ids and checklist.get("ok") else "failed",
-            True,
             f"{checklist.get('required_item_count')} required release gate(s) indexed",
             f"{omh_display} release checklist --version {release_version} --json",
             [f"missing checklist id: {item_id}" for item_id in missing_checklist_ids],
-            [],
             str(checklist.get("proof_boundary", "")),
         ),
     ]
     claim_audit = evidence.documentation_claims
     gates.append(_product_readiness_gate(
         "documentation_claims", "Observed documentation claim audit",
-        "passed" if claim_audit["ok"] else "failed", True,
+        "passed" if claim_audit["ok"] else "failed",
         "Selected deterministic implementation facts; generated equality is a separate evidence class.",
         "omh docs claims --check --json",
         [row["id"] for row in claim_audit["claims"]
          if not row["advisory"] and row["id"] in claim_audit["selection"] and row["state"] != "supported"],
-        [], claim_audit["claim_boundary"],
+        claim_audit["claim_boundary"],
     ))
     blocking_failures = [gate for gate in gates if gate["blocking"] and gate["status"] != "passed"]
     warnings = [
@@ -1709,22 +1668,31 @@ def skill_content_smoke() -> dict[str, object]:
     }
 
 
+def _is_mapping(value: object) -> TypeGuard[Mapping]:
+    # Report rows are normally plain JSON objects. Keep custom mappings valid.
+    return type(value) is dict or isinstance(value, Mapping)
+
+
+def _report_summary(report: Mapping[str, object]) -> Mapping[str, object]:
+    return report.get("summary", {}) if _is_mapping(report.get("summary")) else {}
+
+
 def _product_readiness_gate(
     gate_id: str,
     title: str,
     status: str,
-    blocking: bool,
     summary: str,
     command: str,
     errors: Sequence[object] | None,
-    warnings: Sequence[object] | None,
     proof_boundary: str,
+    *,
+    warnings: Sequence[object] = (),
 ) -> dict[str, object]:
     return {
         "id": gate_id,
         "title": title,
         "status": status,
-        "blocking": blocking,
+        "blocking": True,
         "summary": summary,
         "command": command,
         "errors": [str(error) for error in errors or []],
@@ -1789,7 +1757,7 @@ def _context_brief_coverage_ready(payload: Mapping[str, object]) -> bool:
 
 def _grounded_score_summary_text(payload: Mapping[str, object]) -> str:
     summary = payload.get("summary")
-    if not isinstance(summary, Mapping):
+    if not _is_mapping(summary):
         return "grounded score summary missing"
     total = int(summary.get("scenario_count", 0) or 0)
     minimum = summary.get("minimum_score", 0)
@@ -1806,7 +1774,7 @@ def _grounded_score_summary_text(payload: Mapping[str, object]) -> str:
 def _grounded_score_errors(payload: Mapping[str, object]) -> list[str]:
     errors: list[str] = []
     summary = payload.get("summary")
-    if not isinstance(summary, Mapping):
+    if not _is_mapping(summary):
         return ["summary_missing"]
     if not bool(summary.get("all_10")):
         errors.append("not_all_grounded_scenarios_scored_10")
@@ -1817,7 +1785,7 @@ def _grounded_score_errors(payload: Mapping[str, object]) -> list[str]:
         errors.append("scenarios_not_sequence")
         return errors
     for scenario in scenarios:
-        if not isinstance(scenario, Mapping):
+        if not _is_mapping(scenario):
             errors.append("scenario_not_mapping")
             continue
         score = int(scenario.get("score", 0) or 0)
@@ -1836,7 +1804,7 @@ def _grounded_score_errors(payload: Mapping[str, object]) -> list[str]:
 def _chat_card_coverage_errors(payload: Mapping[str, object]) -> list[str]:
     errors: list[str] = []
     summary = payload.get("summary")
-    if not isinstance(summary, Mapping):
+    if not _is_mapping(summary):
         return ["summary_missing"]
     if not bool(summary.get("all_passing")):
         errors.append("not_all_card_coverage_cases_passed")
@@ -1847,7 +1815,7 @@ def _chat_card_coverage_errors(payload: Mapping[str, object]) -> list[str]:
         errors.append("cases_not_sequence")
         return errors
     for case in cases:
-        if not isinstance(case, Mapping) or bool(case.get("passed")):
+        if not _is_mapping(case) or bool(case.get("passed")):
             continue
         case_id = str(case.get("id") or "unknown")
         issues = case.get("issues")
@@ -1862,7 +1830,7 @@ def _chat_card_coverage_errors(payload: Mapping[str, object]) -> list[str]:
 def _route_hint_alignment_errors(payload: Mapping[str, object]) -> list[str]:
     errors: list[str] = []
     summary = payload.get("summary")
-    if not isinstance(summary, Mapping):
+    if not _is_mapping(summary):
         return ["summary_missing"]
     if not bool(summary.get("all_aligned")):
         errors.append("not_all_route_hints_aligned")
@@ -1875,7 +1843,7 @@ def _route_hint_alignment_errors(payload: Mapping[str, object]) -> list[str]:
         errors.append("cases_not_sequence")
         return errors
     for case in cases:
-        if not isinstance(case, Mapping) or bool(case.get("aligned")):
+        if not _is_mapping(case) or bool(case.get("aligned")):
             continue
         errors.append(
             f"{case.get('corpus', 'unknown')}:{case.get('id', 'unknown')}: "
@@ -1887,7 +1855,7 @@ def _route_hint_alignment_errors(payload: Mapping[str, object]) -> list[str]:
 def _context_brief_coverage_errors(payload: Mapping[str, object]) -> list[str]:
     errors: list[str] = []
     summary = payload.get("summary")
-    if not isinstance(summary, Mapping):
+    if not _is_mapping(summary):
         return ["summary_missing"]
     if not bool(summary.get("all_passing")):
         errors.append("not_all_context_brief_cases_passed")
@@ -1900,7 +1868,7 @@ def _context_brief_coverage_errors(payload: Mapping[str, object]) -> list[str]:
         errors.append("cases_not_sequence")
         return errors
     for case in cases:
-        if not isinstance(case, Mapping) or bool(case.get("passed")):
+        if not _is_mapping(case) or bool(case.get("passed")):
             continue
         case_id = str(case.get("id") or "unknown")
         errors.append(f"{case_id}: {', '.join(_string_list(case.get('issues'))) or 'unknown context failure'}")
@@ -1910,7 +1878,7 @@ def _context_brief_coverage_errors(payload: Mapping[str, object]) -> list[str]:
 def _mapping_rows(value: object) -> list[Mapping[str, object]]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
         return []
-    return [item for item in value if isinstance(item, Mapping)]
+    return [item for item in value if _is_mapping(item)]
 
 
 def _blocking_gate_messages(payload: Mapping[str, object]) -> list[str]:
@@ -1919,7 +1887,7 @@ def _blocking_gate_messages(payload: Mapping[str, object]) -> list[str]:
         return ["gates_not_sequence"]
     messages = []
     for gate in gates:
-        if not isinstance(gate, Mapping):
+        if not _is_mapping(gate):
             messages.append("gate_not_mapping")
             continue
         if gate.get("blocking") and gate.get("status") != "passed":
@@ -1933,7 +1901,7 @@ def _warning_gate_messages(payload: Mapping[str, object]) -> list[str]:
         return []
     messages = []
     for gate in gates:
-        if not isinstance(gate, Mapping):
+        if not _is_mapping(gate):
             continue
         if not gate.get("blocking") and gate.get("status") != "passed":
             messages.append(f"{gate.get('id', 'unknown')}: {gate.get('status', 'warning')}")
@@ -2069,27 +2037,15 @@ def release_evidence_bundle(
     if notes is None:
         warnings.append('release_notes: not_recorded; regenerate from the immutable tag with --notes-file before publication')
     publication_ready = not blocking_failures and identity_available and notes is not None and source_identity.get('dirty') is not True
-    grounded_score_summary = grounded_score.get("summary", {}) if isinstance(grounded_score.get("summary"), Mapping) else {}
-    chat_card_summary = chat_cards.get("summary", {}) if isinstance(chat_cards.get("summary"), Mapping) else {}
-    route_hint_summary = route_hints.get("summary", {}) if isinstance(route_hints.get("summary"), Mapping) else {}
-    context_brief_summary = (
-        context_briefs.get("summary", {}) if isinstance(context_briefs.get("summary"), Mapping) else {}
-    )
-    routing_precision_summary = (
-        routing_precision.get("summary", {}) if isinstance(routing_precision.get("summary"), Mapping) else {}
-    )
-    localized_chat_copy_summary = (
-        localized_chat_copy.get("summary", {}) if isinstance(localized_chat_copy.get("summary"), Mapping) else {}
-    )
-    router_fast_path_summary = (
-        router_fast_path.get("summary", {}) if isinstance(router_fast_path.get("summary"), Mapping) else {}
-    )
-    common_request_summary = (
-        common_request_coverage.get("summary", {})
-        if isinstance(common_request_coverage.get("summary"), Mapping)
-        else {}
-    )
-    hermes_ux_summary = hermes_ux.get("summary", {}) if isinstance(hermes_ux.get("summary"), Mapping) else {}
+    grounded_score_summary = _report_summary(grounded_score)
+    chat_card_summary = _report_summary(chat_cards)
+    route_hint_summary = _report_summary(route_hints)
+    context_brief_summary = _report_summary(context_briefs)
+    routing_precision_summary = _report_summary(routing_precision)
+    localized_chat_copy_summary = _report_summary(localized_chat_copy)
+    router_fast_path_summary = _report_summary(router_fast_path)
+    common_request_summary = _report_summary(common_request_coverage)
+    hermes_ux_summary = _report_summary(hermes_ux)
     payload: dict[str, object] = {
         "schema_version": RELEASE_EVIDENCE_BUNDLE_SCHEMA,
         "mode": "live",
@@ -2159,10 +2115,10 @@ def release_evidence_bundle(
             "hermes_ux_quality_total_gates": hermes_ux_summary.get("gate_count"),
             "local_artifact_store": local_store_status,
             "parity_available": (parity.get("summary") or {}).get("available")
-            if isinstance(parity.get("summary"), Mapping)
+            if _is_mapping(parity.get("summary"))
             else None,
             "parity_capability_count": (parity.get("summary") or {}).get("capability_count")
-            if isinstance(parity.get("summary"), Mapping)
+            if _is_mapping(parity.get("summary"))
             else None,
         },
         "evidence": {
@@ -2263,14 +2219,14 @@ def _release_local_store_status(use_case_payload: Mapping[str, object]) -> str:
     if not isinstance(gates, Sequence) or isinstance(gates, (str, bytes)):
         return "unknown"
     for gate in gates:
-        if isinstance(gate, Mapping) and gate.get("id") == "local_artifact_store":
+        if _is_mapping(gate) and gate.get("id") == "local_artifact_store":
             return str(gate.get("status") or "unknown")
     return "missing"
 
 
 def _parity_contracts_ready(payload: Mapping[str, object]) -> bool:
     summary = payload.get("summary")
-    if not isinstance(summary, Mapping):
+    if not _is_mapping(summary):
         return False
     for key in ("partial", "planned", "deferred"):
         if int(summary.get(key, 0) or 0) != 0:
