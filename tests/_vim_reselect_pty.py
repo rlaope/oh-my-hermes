@@ -14,14 +14,12 @@ from pathlib import Path
 import re
 import shutil
 import signal
-import subprocess
-import sys
 import time
 from typing import Any
 
 from _test_temp_root import make_test_tempdir
 from _tui_gateway_replay import client_frames
-from _vim_pty import MAIN, REPO, Terminal, vim_profile
+from _vim_pty import Terminal, start_session, terminate_group, vim_profile
 
 SIZES = ((20, 8), (100, 30))
 CHIP_PAYLOAD = "one\ntwo\nthree\nfour"
@@ -180,11 +178,7 @@ def assert_reselect_pty(testcase):
                         return shot
 
                     try:
-                        child = subprocess.Popen(
-                            [sys.executable, "-B", "-c", MAIN],
-                            cwd=REPO, env=env, stdin=slave, stdout=slave, stderr=slave,
-                            start_new_session=True,
-                        )
+                        child = start_session(env, slave)
                         os.close(slave)
                         slave = None
                         wait_for(lambda: "INSERT" in screen.lines()[-1], "TUI did not enter INSERT", 12)
@@ -268,18 +262,7 @@ def assert_reselect_pty(testcase):
                         if child is not None:
                             # Terminate the whole owned session, including the replay
                             # gateway; wait() reaps the TUI even after an assertion.
-                            try:
-                                os.killpg(child.pid, signal.SIGTERM)
-                            except ProcessLookupError:
-                                pass
-                            try:
-                                child.wait(timeout=4)
-                            except subprocess.TimeoutExpired:
-                                try:
-                                    os.killpg(child.pid, signal.SIGKILL)
-                                except ProcessLookupError:
-                                    pass
-                                child.wait(timeout=4)
+                            terminate_group(child, allow_missing_on_kill=True)
                         os.close(master)
                         if slave is not None:
                             os.close(slave)

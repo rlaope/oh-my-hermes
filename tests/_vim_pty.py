@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import codecs
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext, suppress
 import os
 from pathlib import Path
 import select
@@ -57,7 +57,7 @@ class Terminal:
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
     def mode(self, name):
-        return self.screen.cursor_visible and name in self.screen.lines()[-1]
+        return self.screen.cursor_visible and name in self.screen.line(-1)
 
     def pump(self, seconds=0.12, *, until=None):
         """Shorten a wait only after the requested transition is visible.
@@ -87,6 +87,23 @@ class Terminal:
             self.screen.feed(self.decoder.decode(chunk))
 
 
+def start_session(env, slave, *, submit=True):
+    command = [sys.executable, "-B", "-c", MAIN] if submit else [sys.executable, "-c", MAIN]
+    return subprocess.Popen(command, cwd=REPO, env=env, stdin=slave, stdout=slave, stderr=slave,
+                            start_new_session=True)
+
+
+def terminate_group(child, *, allow_missing_on_kill=False):
+    with suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGTERM)
+    try:
+        child.wait(timeout=4)
+    except subprocess.TimeoutExpired:
+        with suppress(ProcessLookupError) if allow_missing_on_kill else nullcontext():
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait(timeout=4)
+
+
 @contextmanager
 def vim_terminal(root, width, height, *, submit=True):
     import pty
@@ -97,24 +114,14 @@ def vim_terminal(root, width, height, *, submit=True):
     try:
         termios.tcsetwinsize(slave, (height, width))
         terminal = Terminal(master, width, height)
-        command = [sys.executable, "-B", "-c", MAIN] if submit else [sys.executable, "-c", MAIN]
-        child = subprocess.Popen(command, cwd=REPO, env=env, stdin=slave, stdout=slave, stderr=slave,
-                                 start_new_session=True)
+        child = start_session(env, slave, submit=submit)
         try:
             os.close(slave)
             slave = None
             yield terminal, child
         finally:
             if child.poll() is None:
-                try:
-                    os.killpg(child.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    child.wait(timeout=4)
-                except subprocess.TimeoutExpired:
-                    os.killpg(child.pid, signal.SIGKILL)
-                    child.wait(timeout=4)
+                terminate_group(child)
             else:
                 child.wait(timeout=4)
     finally:
