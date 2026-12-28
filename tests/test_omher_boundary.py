@@ -20,11 +20,17 @@ BRIDGE = ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py"
 
 
 @lru_cache(maxsize=1)
+def _bridge_nodes(tree: ast.AST) -> tuple[ast.AST, ...]:
+    """Walk the shared read-only bridge tree once, retaining order and duplicate names."""
+    return tuple(ast.walk(tree))
+
+
+@lru_cache(maxsize=1)
 def _bridge_ast() -> tuple[str, ast.Module, Mapping[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
     """Read and parse omher_bridge.py once per process; callers only inspect the AST."""
     source = BRIDGE.read_text(encoding="utf-8")
     tree = ast.parse(source)
-    fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    fns = {n.name: n for n in _bridge_nodes(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     return source, tree, MappingProxyType(fns)
 
 
@@ -2513,12 +2519,12 @@ class OmhNeverReachesOmher(unittest.TestCase):
 
 class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def setUp(self) -> None:
-        self.source, self.tree, _ = _bridge_ast()
+        self.source, self.tree, self.fns = _bridge_ast()
 
     def test_exactly_one_prompt_submit_call_site(self) -> None:
         self.assertEqual(self.source.count("prompt.submit"), 1, "prompt.submit named more than once")
         sites = [
-            n for n in ast.walk(self.tree)
+            n for n in _bridge_nodes(self.tree)
             if isinstance(n, ast.Constant) and n.value == "prompt.submit"
         ]
         self.assertEqual(len(sites), 1)
@@ -2527,7 +2533,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         """Rule 2: an elsewhere session is listed and linked, nothing else. The op table has `elsewhere.list` and no
         op that reads such a session's messages (`elsewhere.peek` was removed), and the bridge's one `session.history`
         read takes the main chat's id, never an id from the client or the elsewhere list."""
-        tables = [n for n in ast.walk(self.tree) if isinstance(n, ast.Dict)
+        tables = [n for n in _bridge_nodes(self.tree) if isinstance(n, ast.Dict)
                   and any(isinstance(k, ast.Constant) and k.value == "elsewhere.list" for k in n.keys)]
         self.assertEqual(len(tables), 1)
         ops = {k.value for k in tables[0].keys if isinstance(k, ast.Constant)}
@@ -2535,14 +2541,14 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertNotIn("elsewhere.peek", self.source)
         protocol = (UI_SRC / "lib" / "protocol.ts").read_text(encoding="utf-8")
         self.assertNotIn('"elsewhere.peek"', protocol)
-        reads = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call)
+        reads = [c for c in _bridge_nodes(self.tree) if isinstance(c, ast.Call)
                  and any(isinstance(a, ast.Constant) and a.value == "session.history" for a in c.args)]
         self.assertEqual([ast.unparse(k.value) for c in reads for k in c.keywords if k.arg == "session_id"],
                          ["conn.main_id"])
 
     def test_that_call_takes_the_main_chat_id_variable(self) -> None:
         calls = []
-        for fn in ast.walk(self.tree):
+        for fn in _bridge_nodes(self.tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for call in ast.walk(fn):
@@ -2556,7 +2562,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertEqual(len(session), 1, "prompt.submit must pass session_id")
         self.assertIn(ast.unparse(session[0]), {"chat.runtime_id", "chat.session_id", "main_id", "runtime_id", "sid"})
         # and its caller takes that id from _target (the main chat, or a folder chat this bridge created)
-        callers = [f for f in ast.walk(self.tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_chat_send"]
+        callers = [f for f in _bridge_nodes(self.tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_chat_send"]
         self.assertEqual(len(callers), 1)
         self.assertIn("await self._target(conn, p)", ast.unparse(callers[0]))
         params = {a.arg for a in fn.args.args + fn.args.kwonlyargs}
@@ -2567,10 +2573,10 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         `_target` (the main chat, or a folder chat or thread this bridge created; any other id is refused there),
         steers with that chat's own generation and sends nothing else (a refused steer is not resent here)."""
         self.assertEqual(self.source.count('"session.steer"'), 1)
-        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, ast.AsyncFunctionDef)}
+        fns = {f.name: f for f in _bridge_nodes(self.tree) if isinstance(f, ast.AsyncFunctionDef)}
         steer = ast.unparse(fns["op_chat_steer"])
         self.assertIn("'chat.steer': self.op_chat_steer", ast.unparse(fns["__init__"]) if "__init__" in fns else
-                      ast.unparse([f for f in ast.walk(self.tree) if isinstance(f, ast.FunctionDef) and f.name == "__init__"
+                      ast.unparse([f for f in _bridge_nodes(self.tree) if isinstance(f, ast.FunctionDef) and f.name == "__init__"
                                    and "self.ops" in ast.unparse(f)][0]))
         self.assertIn("main, chat = await self._target(conn, p)", steer)
         # that chat's own id and its turn's generation (the canonical gateway requires it), nothing else
@@ -2584,7 +2590,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn('"chat.steer"', self.source.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
 
     def test_leftover_steer_reads_only_the_attached_chats_own_receipt(self) -> None:
-        fns = {f.name: ast.unparse(f) for f in ast.walk(self.tree) if isinstance(f, ast.AsyncFunctionDef)}
+        fns = {f.name: ast.unparse(f) for f in _bridge_nodes(self.tree) if isinstance(f, ast.AsyncFunctionDef)}
         body = fns["_leftover_steer"]
         self.assertIn("sid = chat.runtime_id if chat else conn.main_id", body)
         self.assertIn("aid = payload.get('admission_id')", body)
@@ -2596,7 +2602,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def test_watch_attach_never_makes_a_bot_chat_and_reads_only_history(self) -> None:
         """Rule 3: a bot an automation delivers to is attached with existing_only only; its answer is tagged from
         that chat's own session.history, a read."""
-        fns = {f.name: ast.unparse(f) for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        fns = {f.name: ast.unparse(f) for f in _bridge_nodes(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
         attach = fns["attach_watch_targets"]
         self.assertIn("existing_only=True", attach)
         self.assertNotIn("session.create", attach)
@@ -2608,10 +2614,9 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def test_a_lost_gateway_is_only_looked_for_never_started(self) -> None:
         """Rule 39: `_recover` asks the probe and attaches only after it said ready, through `_conn` (rule 4's
         `connect_gateway`); the probe is Hermes' read-only discovery and nothing that starts a gateway."""
-        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
         def code(name: str) -> str:  # the function's code, without its docstring, on one line
-            fn = fns[name]
+            fn = self.fns[name]
             body = fn.body[1:] if fn.body and isinstance(fn.body[0], ast.Expr) and isinstance(fn.body[0].value, ast.Constant) else fn.body
             return " ".join(" ".join(ast.unparse(n) for n in body).split())
 
@@ -2653,27 +2658,27 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def test_profile_writes_are_only_name_and_picture(self) -> None:
         """Every Hermes profile method the bridge names is a read, except set_asset (the avatar). `profiles.describe` is
         rule 52's read of a bot's computer_use switch."""
-        names = {n.value for n in ast.walk(self.tree)
+        names = {n.value for n in _bridge_nodes(self.tree)
                  if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith("profiles.")}
         self.assertTrue(names <= {"profiles.list", "profiles.set_asset", "profiles.describe"}, sorted(names))
-        writes = {n.value for n in ast.walk(self.tree)
+        writes = {n.value for n in _bridge_nodes(self.tree)
                   if isinstance(n, ast.Constant) and n.value in {"profiles.configure", "profiles.create", "profile.yaml"}}
         self.assertEqual(writes, {"profile.yaml"})  # named only by the display-name writer
 
     def test_folder_chats_come_only_from_session_create_with_a_folder(self) -> None:
         """A folder chat id is minted by the bridge (``folder.open`` → ``session.create`` with the picked cwd);
         ``_target`` resolves ``session`` only through ``conn.folders`` and never forwards a client id."""
-        target = [f for f in ast.walk(self.tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "_target"]
+        target = [f for f in _bridge_nodes(self.tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "_target"]
         self.assertEqual(len(target), 1)
         fn = target[0]
         code = [n for n in fn.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]  # no docstring
         body = "\n".join(ast.unparse(n) for n in code)
         assert_contains(self, body, "conn.folders.get(fid)", "return (chat.runtime_id, chat)")
         self.assertNotIn("session_id", body)
-        writes = [n for n in ast.walk(self.tree) if isinstance(n, ast.Subscript) and ast.unparse(n.value) == "conn.folders"
+        writes = [n for n in _bridge_nodes(self.tree) if isinstance(n, ast.Subscript) and ast.unparse(n.value) == "conn.folders"
                   and isinstance(n.ctx, ast.Store)]
         self.assertEqual(len(writes), 1, "folder chats are registered in one place")
-        opener = [f for f in ast.walk(self.tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_folder_open"][0]
+        opener = [f for f in _bridge_nodes(self.tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_folder_open"][0]
         self.assertIn("'session.create'", ast.unparse(opener))
         self.assertIn("cwd=cwd", ast.unparse(opener))
 
@@ -2682,14 +2687,13 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         when omher's own record holds it for this bot and folder, and its saved title (state.db, read-only) is still
         ``FOLDER_CHAT_PREFIX`` + the folder's name, all before its one ``session.resume``; the chat it keeps is a
         folder chat through ``_keep_chat``, and the folder chat cap holds."""
-        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        front = ast.unparse(fns["op_folder_resume"])
-        self.assertIn("'folder.resume': self.op_folder_resume", ast.unparse(fns["__init__"]) if "__init__" in fns else self.source)
+        front = ast.unparse(self.fns["op_folder_resume"])
+        self.assertIn("'folder.resume': self.op_folder_resume", ast.unparse(self.fns["__init__"]) if "__init__" in self.fns else self.source)
         self.assertIn("if stored in conn.main_ids:", front)
         self.assertLess(front.index("conn.resuming.get(key)"), front.index("async with conn.admit:"))
         self.assertLess(front.index("async with conn.admit:"), front.index("await self._folder_resume(conn, cwd, stored)"))
         self.assertNotIn("self._call(", front)
-        body = ast.unparse(fns["_folder_resume"])
+        body = ast.unparse(self.fns["_folder_resume"])
         proof = body.index("is_folder_chat, self.omher_home, conn.name, cwd, stored")
         check = body.index("saved[0] != FOLDER_CHAT_PREFIX + leaf")
         self.assertLess(proof, check)
@@ -2701,33 +2705,33 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("self._keep_chat(conn, chat)", body)
         self.assertNotIn("session.create", body)
         # folder.open takes the same admission and records its chat; thread.list leaves every recorded one out
-        opener = ast.unparse(fns["op_folder_open"])
+        opener = ast.unparse(self.fns["op_folder_open"])
         self.assertLess(opener.index("async with conn.admit:"), opener.index("MAX_FOLDER_CHATS"))
         self.assertLess(opener.index("'session.create'"), opener.index("record_folder_chat, self.omher_home, conn.name, cwd, chat.stored_id"))
-        self.assertIn("folder_chat_ids, self.omher_home, conn.name", ast.unparse(fns["op_thread_list"]))
+        self.assertIn("folder_chat_ids, self.omher_home, conn.name", ast.unparse(self.fns["op_thread_list"]))
         # the record: omher's own folder only, a new 600 temp file replaced over it, read without following a link
         self.assertIn('FOLDER_CHATS_FILE = "folder-chats.json"', self.source)
-        writer = ast.unparse(fns["record_folder_chat"])
+        writer = ast.unparse(self.fns["record_folder_chat"])
         self.assertIn("tmp = home / f'.{FOLDER_CHATS_FILE}", writer)
         self.assertIn("_write_new(tmp,", writer)
         self.assertIn("os.replace(tmp, home / FOLDER_CHATS_FILE)", writer)
         self.assertIn("0o600)", self.source.split("def _write_new(", 1)[1].split("\n\n", 1)[0])
-        reader = ast.unparse(fns["_chat_records"])
+        reader = ast.unparse(self.fns["_chat_records"])
         self.assertIn("O_NOFOLLOW", reader)
         self.assertIn("except FileNotFoundError:", reader)
         self.assertIn("if for_update:\n            raise OSError", reader)
-        self.assertIn("change(_read_thread_doc(home, name, for_update=True))", ast.unparse(fns["_update_thread_records"]))
+        self.assertIn("change(_read_thread_doc(home, name, for_update=True))", ast.unparse(self.fns["_update_thread_records"]))
         # one shape and one size policy for reader and writer; the write is under the cross-process lock and never
         # publishes a document the reader refuses; folder.open passes every attached chat and says when it failed
-        self.assertIn("_FOLDER_CHATS_BYTES, _folder_chat_row, for_update=for_update", ast.unparse(fns["read_folder_chats"]))
+        self.assertIn("_FOLDER_CHATS_BYTES, _folder_chat_row, for_update=for_update", ast.unparse(self.fns["read_folder_chats"]))
         assert_contains(self, reader, "if valid(row)", "len(raw) > limit")
-        self.assertIn("len(data) <= _FOLDER_CHATS_BYTES", ast.unparse(fns["_folder_chats_doc"]))
+        self.assertIn("len(data) <= _FOLDER_CHATS_BYTES", ast.unparse(self.fns["_folder_chats_doc"]))
         self.assertIn('FOLDER_CHATS_LOCK = "folder-chats.lock"', self.source)
         self.assertIn("FOLDER_CHATS_KEEP_SECONDS = 30 * 86400", self.source)
         self.assertLess(writer.index("with _folder_chats_locked(home):"), writer.index("read_folder_chats(home, for_update=True)"))
         self.assertLess(writer.index("_kept_folder_chats(rows, held"), writer.index("_write_new(tmp, data)"))
         self.assertIn("if data is None:", writer)
-        locker = ast.unparse(fns["_folder_chats_locked"])
+        locker = ast.unparse(self.fns["_folder_chats_locked"])
         self.assertIn("fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)", locker)
         self.assertIn("msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)", locker)
         self.assertIn("FOLDER_CHATS_LOCK_WAIT", locker)
@@ -2737,25 +2741,25 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertLess(writer.index("with _folder_chats_locked(home):"), writer.index("attached() if callable(attached)"))
         self.assertLess(writer.index("attached() if callable(attached)"), writer.index("_kept_folder_chats(rows, held"))
         self.assertIn("self._held_folder_chats()", opener)
-        held = ast.unparse(fns["_held_folder_chats"])
+        held = ast.unparse(self.fns["_held_folder_chats"])
         assert_contains(self, held, "c.folders.values()", "c.resuming")
-        proof = ast.unparse(fns["is_folder_chat"])
+        proof = ast.unparse(self.fns["is_folder_chat"])
         self.assertLess(proof.index("_FOLDER_CHATS_LOCK.acquire("), proof.index("read_folder_chats(omher_home)"))
-        front = ast.unparse(fns["op_folder_resume"])
+        front = ast.unparse(self.fns["op_folder_resume"])
         self.assertLess(front.index("conn.resuming[key] = fut"), front.index("await self._folder_resume(conn, cwd, stored)"))
         assert_contains(self, opener, "log.error(", "'recorded': recorded")
         # its one caller is folder.open
-        callers = {f.name for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+        callers = {f.name for f in _bridge_nodes(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                    and any(isinstance(n, ast.Name) and n.id == "record_folder_chat" for n in ast.walk(f))}
         self.assertEqual(callers, {"op_folder_open"})
-        reader = ast.unparse(fns["read_session_title"])
+        reader = ast.unparse(self.fns["read_session_title"])
         assert_contains(self, reader, "ro_uri(db)", "'SELECT title, cwd FROM sessions WHERE id = ?'")
         for write in ("INSERT", "UPDATE", "DELETE", "write", "commit"):
             self.assertNotIn(write, reader, write)
 
     def test_media_read_checks_the_bots_own_messages_read_only(self) -> None:
         """`media.read` serves a path only after looking it up in state.db (opened with ``ro_uri``)."""
-        fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, ast.FunctionDef)}
+        fns = {n.name: n for n in _bridge_nodes(self.tree) if isinstance(n, ast.FunctionDef)}
         named = ast.unparse(fns["media_named"])
         assert_contains(self, named, "ro_uri(db)", "role = 'assistant'")
         self.assertIn("media_named(profile_dir, path)", ast.unparse(fns["read_media"]))
@@ -2782,15 +2786,14 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         """Rule 19: `skills.list` is `read_skills` on the bot's own profile folder. The reader follows symlinked
         folders as Hermes does but reads each real folder once, skips hidden folders, opens only `SKILL.md` for
         reading and only its first 8 KB, writes nothing and calls nothing in Hermes."""
-        fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        self.assertIn("'skills.list': self.op_skills_list", ast.unparse(fns["__init__"]))
-        op = ast.unparse(fns["op_skills_list"])
+        self.assertIn("'skills.list': self.op_skills_list", ast.unparse(self.fns["__init__"]))
+        op = ast.unparse(self.fns["op_skills_list"])
         self.assertIn("asyncio.to_thread(read_skills, bot['path'])", op)
         self.assertNotIn("conn", op)  # no gateway call: a file read
         names = ("read_skills", "skill_roots", "_scan_skills", "read_skill_head", "_frontmatter_value")
-        reader = "\n".join(ast.unparse(fns[n]) for n in names)
+        reader = "\n".join(ast.unparse(self.fns[n]) for n in names)
         # the profile's own folder first, then the config's skills.external_dirs (parsed, never written)
-        roots = ast.unparse(fns["skill_roots"])
+        roots = ast.unparse(self.fns["skill_roots"])
         self.assertIn("roots = [profile_dir / 'skills']", roots)
         self.assertIn("_load_yaml(profile_dir / 'config.yaml').get('skills')", roots)
         self.assertIn("cfg.get('external_dirs')", roots)
@@ -2799,7 +2802,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             "n.startswith('.')", "skill = here / 'SKILL.md'", "read_skill_head(skill)", "fh.read(SKILL_HEAD_MAX)",
         )
         self.assertIn("SKILL_HEAD_MAX = 8 * 1024", self.source)
-        opens = [c for n in names for c in ast.walk(fns[n])
+        opens = [c for n in names for c in ast.walk(self.fns[n])
                  if isinstance(c, ast.Call) and ast.unparse(c.func) == "open"]
         self.assertEqual([ast.unparse(c) for c in opens], ["open(path, 'rb')"])
         for banned in ("write", "unlink", "rename", "mkdir", "rmdir", "touch", "chmod", "subprocess", "self."):
@@ -2826,7 +2829,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def test_chat_attach_takes_a_bridge_made_chat_id_and_bytes_only(self) -> None:
         """Every Hermes attach call is made by `op_chat_attach`, with the id `_target` gives (the main chat, or a thread
         or folder chat the bridge created; never a client-supplied id), and no path."""
-        fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, ast.AsyncFunctionDef)}
+        fns = {n.name: n for n in _bridge_nodes(self.tree) if isinstance(n, ast.AsyncFunctionDef)}
         attach = fns["op_chat_attach"]
         body = ast.unparse(attach)
         self.assertIn("main, _chat = await self._target(conn, p)", body)
@@ -2846,12 +2849,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             "omh": ("registry.npmjs.org", "/oh-my-hermes/latest"),
             "hermes": ("api.github.com", "/repos/NousResearch/hermes-agent/releases/latest"),
         })
-        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        body = ast.unparse(fns["component_release_request"])
+        body = ast.unparse(self.fns["component_release_request"])
         for fixed in ("host, path = _COMPONENT_FEEDS[component]", "HTTPSConnection(host, timeout=5)",
                       "conn.request('GET', path,", "response.read(512 * 1024 + 1)", "response.status != 200"):
             self.assertIn(fixed, body)
-        self.assertEqual([n for n, f in fns.items() if any(
+        self.assertEqual([n for n, f in self.fns.items() if any(
             isinstance(c, ast.Name) and c.id == "component_release_request" for c in ast.walk(f))], ["component_update"])
         self.assertIn('"updates.component": { send: "never"', (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8"))
         self.assertIn("102. On this computer only, `updates.component`", (UI_SRC.parents[2] / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8"))
@@ -2863,9 +2865,8 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         redirect (http.client reads no proxy and follows no redirect)."""
         banned = {"requests", "httpx", "aiohttp", "urllib3", "openai", "anthropic", "urllib.request", "http.client"}
         imported: list[tuple[str, str]] = []
-        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        owner = {id(n): name for name, f in fns.items() for n in ast.walk(f)}
-        for node in ast.walk(self.tree):
+        owner = {id(n): name for name, f in self.fns.items() for n in ast.walk(f)}
+        for node in _bridge_nodes(self.tree):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             for name in names:
                 if name in banned or name.split(".")[0] in banned:
@@ -2880,7 +2881,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                 ("http.client", "voice_request"),
             ],
         )
-        conns = [(owner.get(id(c), "<module>"), ast.unparse(c.func)) for c in ast.walk(self.tree) if isinstance(c, ast.Call)
+        conns = [(owner.get(id(c), "<module>"), ast.unparse(c.func)) for c in _bridge_nodes(self.tree) if isinstance(c, ast.Call)
                  and ast.unparse(c.func).split(".")[-1] in ("HTTPConnection", "HTTPSConnection", "urlopen", "build_opener", "Request")]
         self.assertEqual(
             sorted(conns),
@@ -2894,7 +2895,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         )
         for word in ("ProxyHandler", "set_tunnel", "urlopen", "HTTPRedirectHandler", "voice-config"):
             self.assertNotIn(word, self.source, word)
-        body = ast.unparse(ast.Module(body=fns["voice_request"].body[1:], type_ignores=[]))  # the code, without its docstring
+        body = ast.unparse(ast.Module(body=self.fns["voice_request"].body[1:], type_ignores=[]))  # the code, without its docstring
         self.assertNotIn("HTTPSConnection", body)
         self.assertIn("path = VOICE_PATHS[which]", body)
         self.assertIn("method = VOICE_METHODS[which]", body)
@@ -2907,9 +2908,9 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("watchdog = threading.Timer(timeout, _voice_cut, (held, expired))", body)
         self.assertIn("if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):", body)
         self.assertIn("except ValueError:\n    raise VoiceError('voice_failed', 'omher could not build the request to Hermes.')", body)
-        self.assertIn("sock.shutdown(socket.SHUT_RDWR)", ast.unparse(fns["_voice_cut"]))
+        self.assertIn("sock.shutdown(socket.SHUT_RDWR)", ast.unparse(self.fns["_voice_cut"]))
         self.assertLess(body.index("host, port = voice_target(origin)"), body.index("http.client.HTTPConnection("))
-        target = ast.unparse(fns["voice_target"])
+        target = ast.unparse(self.fns["voice_target"])
         self.assertIn("ipaddress.ip_address(host).is_loopback", target)
         self.assertIn("parsed.scheme not in ('http', 'https')", target)
         # https is refused with its own reason: there is no TLS client
@@ -2927,10 +2928,10 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             },
         )
         # the one caller hands it the origin and ticket from Hermes' own discovery and mint, never from the page
-        callers = sorted(n for n, f in fns.items() if n != "voice_request" and any(isinstance(c, ast.Name) and c.id == "voice_request" for c in ast.walk(f)))
+        callers = sorted(n for n, f in self.fns.items() if n != "voice_request" and any(isinstance(c, ast.Name) and c.id == "voice_request" for c in ast.walk(f)))
         self.assertEqual(callers, ["_voice_send", "exchange"])  # `exchange` is the worker-thread step inside _voice_send
         # discord_emoji_request: strictly pinned to discord.com:443 and Discord Application Emoji endpoints only
-        discord_body = ast.unparse(ast.Module(body=fns["discord_emoji_request"].body[1:], type_ignores=[]))
+        discord_body = ast.unparse(ast.Module(body=self.fns["discord_emoji_request"].body[1:], type_ignores=[]))
         self.assertIn("http.client.HTTPSConnection(DISCORD_API_HOST, DISCORD_API_PORT, timeout=timeout)", discord_body)
         self.assertIn("DISCORD_EMOJI_ME_PATH", discord_body)
         self.assertIn("DISCORD_EMOJI_LIST_PATH.fullmatch(path)", discord_body)
@@ -2944,7 +2945,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def test_git_reads_take_no_inherited_redirection_and_never_fetch(self) -> None:
         """Rule 10: _git builds its child's environment from os.environ minus every name _GIT_REDIRECT matches, and
         sets the two no-fetch keys; bridge/tests/test_git_env.py runs it against real repositories."""
-        fn = next(f for f in ast.walk(self.tree) if isinstance(f, ast.FunctionDef) and f.name == "_git")
+        fn = next(f for f in _bridge_nodes(self.tree) if isinstance(f, ast.FunctionDef) and f.name == "_git")
         body = ast.unparse(fn)
         self.assertIn("if not _GIT_REDIRECT.fullmatch(k.upper())", body)
         self.assertIn("'GIT_NO_LAZY_FETCH': '1'", body)
@@ -2961,7 +2962,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
     def test_the_only_gh_call_is_the_fixed_pr_view(self) -> None:
         """Rule 21: one `gh` call site, in gh_pr_view, with a fixed argv, a 3 s timeout, no prompt, and a repo and
         number checked before it runs; nothing passes a token to it."""
-        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, ast.FunctionDef)}
+        fns = {f.name: f for f in _bridge_nodes(self.tree) if isinstance(f, ast.FunctionDef)}
         calls = [(fn.name, c) for fn in fns.values() for c in ast.walk(fn)
                  if isinstance(c, ast.Call) and ast.unparse(c.func) == "subprocess.run"]
         # _hermes_run: rule 24's one `hermes -p <bot> cron create` for the briefing (rule 41's run_hermes_mcp is a
@@ -2981,8 +2982,8 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("PR_THREAD_CALLS_PER_MIN = 20", self.source)
         self.assertIn("PR_TTL_MISS = 60.0", self.source)
         self.assertIn("PR_THREAD_MAX = 3", self.source)
-        refs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Name) and c.id == "gh_pr_view"]
-        prstates = next(c for c in ast.walk(self.tree) if isinstance(c, ast.ClassDef) and c.name == "PrStates")
+        refs = [c for c in _bridge_nodes(self.tree) if isinstance(c, ast.Name) and c.id == "gh_pr_view"]
+        prstates = next(c for c in _bridge_nodes(self.tree) if isinstance(c, ast.ClassDef) and c.name == "PrStates")
         # one use: PrStates' default look-up; op_runs_prs and op_thread_prs reach it only through PrStates
         self.assertEqual(len(refs), 1)
         self.assertIn(refs[0], list(ast.walk(prstates)))
@@ -2990,7 +2991,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("with self._gate:", one)  # at most PR_POOL at once
         self.assertIn("if not self._may_call(now, thread):", one)  # at most PR_CALLS_PER_MIN a minute, threads fewer
         self.assertIn("pr_checks_of(view.get('statusCheckRollup'))", one)  # the rollup reduced to one word
-        users = sorted(f.name for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+        users = sorted(f.name for f in _bridge_nodes(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                        and any(isinstance(c, ast.Attribute) and c.attr == "prs" and ast.unparse(c) == "self.prs"
                                for c in ast.walk(f)))
         self.assertEqual(users, ["__init__", "op_runs_prs", "op_thread_prs"])  # __init__: the one shared PrStates
@@ -3003,7 +3004,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # rule 93's one `gh pr create` lives only in ship_pr and its runner _ship_gh (DiffShipRowIsRule93)
         rest = self.source
         for own in ("ship_pr", "_ship_gh"):
-            fn = next(f for f in ast.walk(self.tree) if isinstance(f, ast.FunctionDef) and f.name == own)
+            fn = next(f for f in _bridge_nodes(self.tree) if isinstance(f, ast.FunctionDef) and f.name == own)
             rest = rest.replace(_function_source(self.source, fn), "")
         bridge = [ln for ln in rest.splitlines() if not ln.lstrip().startswith("#")]
         gh_lines = [ln for ln in bridge if "gh" in ln and "[" in ln]
@@ -3030,7 +3031,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         banned_roots = {"slack_sdk", "slack_bolt", "discord", "telegram"}
         banned_parts = ("send_message", "gateway.platforms", "plugins.platforms", "gateway.delivery")
         imported = []
-        for node in ast.walk(self.tree):
+        for node in _bridge_nodes(self.tree):
             if isinstance(node, ast.Import):
                 imported += [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -3038,7 +3039,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         offenders = [n for n in imported if n.split(".")[0] in banned_roots or any(p in n for p in banned_parts)]
         self.assertEqual(offenders, [])
         # Rule 17's Windows quota probe builds STARTUPINFO, which launches no process.
-        runs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call)
+        runs = [c for c in _bridge_nodes(self.tree) if isinstance(c, ast.Call)
                 and ast.unparse(c.func).startswith("subprocess.") and ast.unparse(c.func) != "subprocess.STARTUPINFO"]
         self.assertEqual(sorted(ast.unparse(c.args[0]) for c in runs),
                          ["['git', '-c', 'core.quotepath=off', *args]",  # rule 93's _git_ship (DiffShipRowIsRule93)
@@ -3054,11 +3055,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # rule 117's read-only _run_gh_capped, and rule 118's allow-listed _probe_agent_version
         for host in ("slack.com/api", "discord.com/api", "api.telegram.org", "hooks.slack.com"):
             self.assertNotIn(host, self.source)
-        hermes_send = [fn.name for fn in ast.walk(self.tree) if isinstance(fn, ast.FunctionDef)
+        hermes_send = [fn.name for fn in _bridge_nodes(self.tree) if isinstance(fn, ast.FunctionDef)
                        and any(isinstance(c, ast.Constant) and isinstance(c.value, str) and "hermes send" in c.value
                                for c in ast.walk(fn))]
         self.assertEqual(hermes_send, ["reply_block"])
-        for call in ast.walk(self.tree):
+        for call in _bridge_nodes(self.tree):
             if isinstance(call, ast.Call):
                 self.assertFalse(any(isinstance(a, ast.Constant) and a.value in {"send_message", "send.message"}
                                      for a in call.args), ast.unparse(call))
@@ -3094,7 +3095,7 @@ class ThreadPullRequests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.source, cls.tree, _ = _bridge_ast()
+        cls.source, cls.tree, cls.fns = _bridge_ast()
 
     def test_the_doc_states_rule_40(self) -> None:
         _assert_documented(self, self.RULE_40)
@@ -3103,8 +3104,7 @@ class ThreadPullRequests(unittest.TestCase):
         """Rule 40: a thread's PR is a full link in one of the bot's own answers of that thread, read from its state.db
         with no gateway call (never resumed), only for a thread this bridge created or listed; the link is checked
         strictly before any call; a check's name is never read."""
-        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        op = ast.unparse(fns["op_thread_prs"])
+        op = ast.unparse(self.fns["op_thread_prs"])
         self.assertIn("tid = self._thread_known(conn, p.get('thread'))", op)
         self.assertIn("sid, running = (chat.stored_id if chat else tid, bool(chat and chat.in_turn))", op)
         self.assertIn("await asyncio.to_thread(thread_last_row, conn.bot['path'], sid)", op)
@@ -3112,7 +3112,7 @@ class ThreadPullRequests(unittest.TestCase):
         self.assertIn("thread_pr_refs(chat_messages(rows", op)
         self.assertNotIn("self._call(", op)  # no gateway call: never a history read of a stored id, never a resume
         for name in ("read_thread_rows", "thread_last_row", "thread_lineage"):
-            rows = ast.unparse(ast.Module(body=fns[name].body[1:], type_ignores=[]))  # without its docstring
+            rows = ast.unparse(ast.Module(body=self.fns[name].body[1:], type_ignores=[]))  # without its docstring
             if name != "thread_lineage":  # it reads through the caller's read-only connection
                 self.assertIn("ro_uri(db)", rows)  # read-only
                 self.assertIn("ids = thread_lineage(con, session_id)", rows)  # across Hermes' compression of it
@@ -3121,14 +3121,14 @@ class ThreadPullRequests(unittest.TestCase):
                 self.assertNotIn(word, rows)
         self.assertIn("LINEAGE_STEPS = 32", self.source)
         self.assertIn("LINEAGE_MAX = 64", self.source)
-        self.assertIn("role IN ('user', 'assistant')", ast.unparse(fns["read_thread_rows"]))
+        self.assertIn("role IN ('user', 'assistant')", ast.unparse(self.fns["read_thread_rows"]))
         self.assertIn("if text.lstrip().startswith(COMPACTION_PREFIXES) or any((m in text for m in COMPACTION_MARKERS)):\n"
-                      "            text = ''", ast.unparse(fns["read_thread_rows"]))  # Hermes' compaction summary is never the bot's answer
-        refs = ast.unparse(fns["thread_pr_refs"])
+                      "            text = ''", ast.unparse(self.fns["read_thread_rows"]))  # Hermes' compaction summary is never the bot's answer
+        refs = ast.unparse(self.fns["thread_pr_refs"])
         assert_contains(self, refs, "m.get('role') != 'assistant'", "THREAD_PR_URL.finditer")
         url = re.search(r'THREAD_PR_URL = re\.compile\((.*?)\)\n', self.source, re.S).group(1)
         assert_contains(self, url, r"https://github\.com/", "[1-9][0-9]{0,6}", "(?![A-Za-z0-9_/])")
-        checks = ast.unparse(fns["pr_checks_of"])
+        checks = ast.unparse(self.fns["pr_checks_of"])
         for word in ("'name'", "'context'", "'description'", "'detailsUrl'", "'targetUrl'", "'workflowName'"):
             self.assertNotIn(word, checks)
         # a peer bot's threads cross (rule 31, #3172), but a thread's PRs are read on this computer only
@@ -4024,14 +4024,14 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
     def test_readiness_is_one_read_only_gateway_call(self) -> None:
         _, tree, _ = _bridge_ast()
         owners: dict[str, set[str]] = {}
-        for fn in ast.walk(tree):
+        for fn in _bridge_nodes(tree):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for c in ast.walk(fn):
                     if isinstance(c, ast.Constant) and isinstance(c.value, str) and c.value.startswith("setup."):
                         owners.setdefault(c.value, set()).add(fn.name)
         # Hermes' readiness probe only, from one op; never setup.status writes, onboarding or free-tier provisioning
         self.assertEqual(owners, {"setup.runtime_check": {"op_bots_ready"}})
-        body = ast.unparse(next(f for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_bots_ready"))
+        body = ast.unparse(next(f for f in _bridge_nodes(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_bots_ready"))
         self.assertEqual(re.findall(r"_call\(conn, '([a-z._]+)'", body), ["setup.runtime_check"])
         # the probe's provider is a checked id; which ids may open a terminal is the shell's SIGN_IN list
         self.assertIn("PROVIDER_ID.fullmatch(provider)", body)
@@ -4068,7 +4068,7 @@ class AutomationsAndPlugins(unittest.TestCase):
         cls.src, cls.tree, _ = _bridge_ast()
 
     def _fn(self, name: str) -> ast.AST:
-        found = [f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == name]
+        found = [f for f in _bridge_nodes(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == name]
         self.assertEqual(len(found), 1, name)
         return found[0]
 
@@ -4080,7 +4080,7 @@ class AutomationsAndPlugins(unittest.TestCase):
 
     def test_each_manage_rpc_has_one_call_site_behind_an_allow_list(self) -> None:
         owners: dict[str, set[str]] = {}
-        for fn in ast.walk(self.tree):
+        for fn in _bridge_nodes(self.tree):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for c in ast.walk(fn):
                     if isinstance(c, ast.Constant) and c.value in ("cron.manage", "plugins.manage"):
@@ -4117,7 +4117,7 @@ class AutomationsAndPlugins(unittest.TestCase):
         self.assertIn("JOB_ID.fullmatch(job_id)", ast.unparse(self._fn("_watch_monitor_output")))
 
     def test_jobs_json_is_only_read(self) -> None:
-        readers = {f.name for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+        readers = {f.name for f in _bridge_nodes(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                    and any(isinstance(c, ast.Constant) and c.value == "jobs.json" for c in ast.walk(f))}
         self.assertEqual(readers, {"_read_jobs", "poll_routines"})
         for name in readers:
@@ -5321,27 +5321,28 @@ class TailscalePeerSuggestionsIsRule107(unittest.TestCase):
             self.assertIn(sentence, rule)
 
 
+def _async_source(src: str, tree: ast.AST, name: str) -> str:
+    fn = [f for f in _bridge_nodes(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == name][0]
+    return _function_source(src, fn)
+
+
 class GoalThroughHermesOwnControls(unittest.TestCase):
     """Rule 46: a typed `/goal` goes through Hermes' own `slash.exec` and its handed-back turn through the one
     `prompt.submit` call site; Stop pauses only an `active` goal, through Hermes' own `session.control` `goal.pause`,
     before the interrupt, and the bridge never resumes, clears or sets a goal itself."""
 
-    def _fn(self, src: str, tree: ast.AST, name: str) -> str:
-        fn = [f for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == name][0]
-        return _function_source(src, fn)
-
     def test_goal_and_stop_use_only_hermes_own_controls(self) -> None:
         src, tree, _ = _bridge_ast()
-        goal = self._fn(src, tree, "_goal_command")
+        goal = _async_source(src, tree, "_goal_command")
         self.assertEqual(re.findall(r'_call\(conn, "([a-z._]+)"', goal), ["slash.exec"])
         self.assertNotIn("prompt.submit", goal)
-        pause = self._fn(src, tree, "_pause_goal")
+        pause = _async_source(src, tree, "_pause_goal")
         self.assertEqual(re.findall(r'_call\(conn, "([a-z._]+)"', pause), ["session.control.read", "session.control"])
         self.assertIn('goal.get("status") != "active"', pause)
         self.assertEqual(re.findall(r'action="([a-z.]+)"', src), ["goal.pause"])
         for verb in ("goal.resume", "goal.clear", "goal resume", "goal clear"):
             self.assertNotIn(verb, src, verb)
-        stop = self._fn(src, tree, "op_chat_interrupt")
+        stop = _async_source(src, tree, "op_chat_interrupt")
         self.assertLess(stop.index("self._pause_goal("), stop.index('"session.interrupt"'))
         self.assertEqual(src.count('"slash.exec"'), 1)
 
@@ -5350,18 +5351,14 @@ class MidTurnCommands(unittest.TestCase):
     """Rule 48: `/usage` and `/status` typed during a turn run through rule 46's one `slash.exec` call site
     (`chat.command`, which takes only those names), their answer as `command.output`; nothing else runs mid-turn."""
 
-    def _fn(self, src: str, tree: ast.AST, name: str) -> str:
-        fn = [f for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == name][0]
-        return _function_source(src, fn)
-
     def test_chat_command_takes_only_the_read_commands_and_reuses_the_one_slash_exec(self) -> None:
         src, tree, _ = _bridge_ast()
-        op = self._fn(src, tree, "op_chat_command")
+        op = _async_source(src, tree, "op_chat_command")
         self.assertIn('RUN_NOW_COMMANDS = frozenset({"usage", "status"})', src)
         assert_contains(self, op, "not in RUN_NOW_COMMANDS", "self._goal_command(")
         self.assertEqual(re.findall(r'_call\(conn, "([a-z._]+)"', op), [])  # its one Hermes call is _goal_command's
         self.assertEqual(src.count('"slash.exec"'), 1)
-        note = self._fn(src, tree, "_command_note")
+        note = _async_source(src, tree, "_command_note")
         self.assertIn('"command.output"', note)
 
     def test_the_page_runs_at_once_only_usage_status_and_a_bare_model(self) -> None:
@@ -5373,8 +5370,8 @@ class MidTurnCommands(unittest.TestCase):
         self.assertIn("Only a matching `session.updated` for that chat's latest queued target produces a `model.outcome`",
                       DOC.read_text(encoding="utf-8"))
         src, tree, _ = _bridge_ast()
-        self.assertIn('"status": "deferred"', self._fn(src, tree, "op_set_model"))
-        outcome = self._fn(src, tree, "_model_updated")
+        self.assertIn('"status": "deferred"', _async_source(src, tree, "op_set_model"))
+        outcome = _async_source(src, tree, "_model_updated")
         self.assertIn('self._chat_emit(conn, chat, "model.outcome"', outcome)
         self.assertIn('p.get("session_id")', outcome)
         self.assertIn("target.pending_model", outcome)
@@ -5384,7 +5381,7 @@ class MidTurnCommands(unittest.TestCase):
     def test_restore_default_only_resets_the_two_session_picks(self) -> None:
         self.assertIn("Restore Default uses that same `chat.set_model`", DOC.read_text(encoding="utf-8"))
         src, tree, _ = _bridge_ast()
-        restore = self._fn(src, tree, "restore_defaults")
+        restore = _async_source(src, tree, "restore_defaults")
         self.assertIn('(("model", {"model": "reset"}), ("reasoning", {"effort": None}))', restore)
         self.assertEqual(set(re.findall(r'_call\(conn, "([a-z._]+)"', restore)), {"session.resume", "session.mutate"})
 
@@ -5399,14 +5396,14 @@ class MidTurnCommands(unittest.TestCase):
         self.assertIn("At creation only, an omher thread takes the model and provider together from the same bot's "
                       "main `Bot Chat`", doc)
         src, tree, _ = _bridge_ast()
-        route = self._fn(src, tree, "_thread_start_route")
+        route = _async_source(src, tree, "_thread_start_route")
         self.assertIn('self._read_call(conn, "session.info", session_id=conn.main_id)', route)
         self.assertIn("self._ensure_main(conn, existing_only=True)", route)
         self.assertIn('return {"model": model, "provider": provider}', route)
         self.assertNotIn("session.mutate", route)
-        entry = self._fn(src, tree, "op_thread_create")
+        entry = _async_source(src, tree, "op_thread_create")
         self.assertIn("async with conn.thread_create_lock:", entry)
-        create = self._fn(src, tree, "_create_thread")
+        create = _async_source(src, tree, "_create_thread")
         assert_contains(self, create, "await self._thread_start_route(conn)", '"follow_profile_config": True')
         self.assertNotIn("op_set_model", create)
         ui = ROOT / "apps" / "omher" / "src"
@@ -5423,7 +5420,7 @@ class MidTurnCommands(unittest.TestCase):
         self.assertIn("<Picker key={thread} bot={bot} chat={chat} thread={thread} />", thread)
         # the bridge: one target rule for every chat op, and the only Hermes calls of the op are resume and mutate
         src, tree, _ = _bridge_ast()
-        op = self._fn(src, tree, "op_set_model")
+        op = _async_source(src, tree, "op_set_model")
         self.assertIn("main, _chat = await self._target(conn, p)", op)
         self.assertEqual(set(re.findall(r'_call\(conn, "([a-z._]+)"', op)), {"session.resume", "session.mutate"})
         self.assertEqual(set(re.findall(r'operation="([a-z]+)"', op)), {"model"})
@@ -5439,7 +5436,7 @@ class BotThreads(unittest.TestCase):
 
     def test_thread_remove_archives_and_never_deletes(self) -> None:
         src, tree, _ = _bridge_ast()
-        op = [f for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_thread_remove"][0]
+        op = [f for f in _bridge_nodes(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "op_thread_remove"][0]
         body = _function_source(src, op)
         assert_contains(self, body, '"archive"', "archived=True")
         self.assertLess(body.index('"session.interrupt"'), body.index('"archive"'))
@@ -5447,7 +5444,7 @@ class BotThreads(unittest.TestCase):
         for word in ("delete", "unlink", "rmtree"):
             self.assertNotIn(word, body.replace("never a delete", ""), word)
         # the one archive path: session.mutate's `archive` (or rename), else the older gateway's own verb, and nothing else
-        meta = [f for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "_set_meta"][0]
+        meta = [f for f in _bridge_nodes(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "_set_meta"][0]
         helper = _function_source(src, meta)
         self.assertIn('"session.mutate"', helper)
         self.assertIn('{"rename": "session.title", "archive": "session.archive"}[operation]', helper)
@@ -6199,7 +6196,7 @@ class BackupModelThroughHermesOwnConfigSet(_BridgeTest):
                     other.append(f"{name}: {ast.unparse(up) if up is not None else 'p'}")
         self.assertEqual(reads, {"bot", "chain", "base"})
         self.assertEqual(other, [])
-        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "self.ops")
+        ops = next(n.value for n in _bridge_nodes(self.tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "self.ops")
         handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)}
         self.assertEqual({k: v for k, v in handlers.items() if k.startswith("fallback.")},
                          {"fallback.get": "op_fallback_get", "fallback.set": "op_fallback_set"})
@@ -6315,7 +6312,7 @@ class ComputerUseThroughHermesOwnCommands(_BridgeTest):
         self.assertEqual(self._body("op_computer_install"), "return await self._computer_driver('install')")
         grant = self._body("op_computer_grant")
         self.assertLess(grant.index("if sys.platform != 'darwin':"), grant.index("self._computer_driver('grant')"))
-        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "self.ops")
+        ops = next(n.value for n in _bridge_nodes(self.tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "self.ops")
         handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)}
         self.assertEqual({k: v for k, v in handlers.items() if k.startswith("computer.")},
                          {"computer.status": "op_computer_status", "computer.bot": "op_computer_bot",
@@ -6784,7 +6781,7 @@ class AppsThroughTheBotsOwnHermes(_BridgeTest):
             self.assertNotIn(f"apps.{verb}", forward)
 
 
-class BotPageReadsPersonaAndMemoryOnly(unittest.TestCase):
+class BotPageReadsPersonaAndMemoryOnly(_BridgeTest):
     """Rule 42: `bots.page` reads the bot's own `SOUL.md`, `memories/MEMORY.md` and `memories/USER.md`, read-only,
     at most 1 MB each, never through a link out of the profile; nothing in the bridge or the desktop shell writes or
     opens those paths otherwise, nothing logs them, and Edit only drafts a chat message. A bot on another computer is
@@ -6792,9 +6789,6 @@ class BotPageReadsPersonaAndMemoryOnly(unittest.TestCase):
 
     READER = ("read_bot_page", "read_page_file", "_open_fixed", "_is_link", "memory_entries", "_memory_limit",
               "_memory_on", "_truthy")
-
-    def setUp(self) -> None:
-        self.source, self.tree, self.fns = _bridge_ast()
 
     def _consts(self) -> dict:
         return {t.id: n.value for n in self.tree.body if isinstance(n, ast.Assign)
@@ -6819,9 +6813,9 @@ class BotPageReadsPersonaAndMemoryOnly(unittest.TestCase):
         self.assertEqual(ast.unparse(c["MEMORY_FILE_BYTES"]), "1 << 20")
         # the only places the bridge names these files are those constants
         for name in ("SOUL.md", "MEMORY.md", "USER.md"):
-            sites = [n for n in ast.walk(self.tree) if isinstance(n, ast.Constant) and n.value == name]
+            sites = [n for n in _bridge_nodes(self.tree) if isinstance(n, ast.Constant) and n.value == name]
             self.assertEqual(len(sites), 1, name)
-        uses = [n for n in ast.walk(self.tree) if isinstance(n, ast.Name) and n.id in ("SOUL_FILE", "MEMORY_DIR")]
+        uses = [n for n in _bridge_nodes(self.tree) if isinstance(n, ast.Name) and n.id in ("SOUL_FILE", "MEMORY_DIR")]
         users = {f.name for f in self.fns.values() for n in ast.walk(f) if n in uses}
         self.assertEqual(users, {"read_bot_page"})
 
@@ -6887,7 +6881,7 @@ class BotPageReadsPersonaAndMemoryOnly(unittest.TestCase):
         self.assertEqual(sorted(hits), ["lib/protocol.ts", "lib/remoteOps.ts", "state/store.ts"])
 
 
-class MessagingPlatformsThroughOmh(unittest.TestCase):
+class MessagingPlatformsThroughOmh(_BridgeTest):
     """Rule 43: `bots.platforms` runs OMH's own read-only `omh --hermes-home <root> hermes platforms`, one fixed argv,
     and keeps only checked, clipped fields of its answer; the bridge opens no Hermes log; the page shows a restart
     command to copy and runs nothing; the OMH producer behind it carries no log line, token or webhook path."""
@@ -6919,9 +6913,6 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         " another computer (rule 31) is not read by this computer's `omh`: that computer's own bridge reads it there,"
         " under rule 45.",
     )
-
-    def setUp(self) -> None:
-        self.source, self.tree, self.fns = _bridge_ast()
 
     def _bridge(self):
         import importlib.util
@@ -6960,18 +6951,18 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         self.assertIn("if not k.startswith('PYTHON') and k not in _GATEWAY_MARKERS", run)
         self.assertIn("out.seek(0, os.SEEK_END) > OMH_READ_OUTPUT_MAX", run)
         assert_excludes(self, run, "shell=", "PIPE")
-        self.assertIn("OMH_READ_TIMEOUT = 20.0", self.source)
-        self.assertIn("OMH_READ_OUTPUT_MAX = 1 << 20", self.source)
-        self.assertIn("PLATFORMS_TTL = 30.0", self.source)
-        self.assertIn("PLATFORMS_TTL_MISS = 120.0", self.source)
+        self.assertIn("OMH_READ_TIMEOUT = 20.0", self.src)
+        self.assertIn("OMH_READ_OUTPUT_MAX = 1 << 20", self.src)
+        self.assertIn("PLATFORMS_TTL = 30.0", self.src)
+        self.assertIn("PLATFORMS_TTL_MISS = 120.0", self.src)
         # only run_omh_read builds an `omh` argv; PlatformStates runs it (its default runner) for `platforms`, rule
         # 44's op_bots_templates for `bot_templates`, rule 77's op_bots_kanban_board for `kanban_board`, and rule 95's
         # op_automations_proof for `cron_proof`, nothing else
         builders = [n for n, f in self.fns.items() if n != "omh_read_argv"
                     and any(isinstance(c, ast.Name) and c.id == "omh_read_argv" for c in ast.walk(f))]
         self.assertEqual(builders, ["run_omh_read"])
-        states = next(c for c in ast.walk(self.tree) if isinstance(c, ast.ClassDef) and c.name == "PlatformStates")
-        refs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Name) and c.id == "run_omh_read"]
+        states = next(c for c in _bridge_nodes(self.tree) if isinstance(c, ast.ClassDef) and c.name == "PlatformStates")
+        refs = [c for c in _bridge_nodes(self.tree) if isinstance(c, ast.Name) and c.id == "run_omh_read"]
         self.assertEqual(len(refs), 4)
         self.assertIn(refs[0], list(ast.walk(states)))
         self.assertIn(refs[1], list(ast.walk(self.fns["op_bots_templates"])))
@@ -6989,7 +6980,7 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
 
     def test_the_bridge_opens_no_hermes_log(self) -> None:
         for name in ("gateway.log", "gateway.error.log", "logs/gateway", "\"logs\""):
-            self.assertNotIn(name, self.source, name)
+            self.assertNotIn(name, self.src, name)
 
     def test_the_producers_answer_reaches_the_page_without_a_log_line_or_a_credential(self) -> None:
         import json
@@ -7233,7 +7224,7 @@ class ProgramStatusReport(unittest.TestCase):
         self.assertIn("options: [], name })", sessions[sessions.index('from: "report", agent: who'):][:260])
 
 
-class KanbanBoardThroughOmh(unittest.TestCase):
+class KanbanBoardThroughOmh(_BridgeTest):
     """Rule 77: `bots.kanban_board` runs OMH's own read-only `omh --hermes-home <root> hermes kanban` through rule 43's
     runner, one more fixed `OMH_READS` entry, takes nothing from the page, keeps only checked, clipped fields, and is
     never forwarded to a peer. The OMH producer behind it opens Hermes' databases read-only and carries no task body,
@@ -7261,9 +7252,6 @@ class KanbanBoardThroughOmh(unittest.TestCase):
         " `dependency`) or did not type at all (listed as not typed)",
     )
 
-    def setUp(self) -> None:
-        self.source, self.tree, self.fns = _bridge_ast()
-
     def _const(self, name: str):
         return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
                     and any(isinstance(t, ast.Name) and t.id == name for t in n.targets))
@@ -7282,7 +7270,7 @@ class KanbanBoardThroughOmh(unittest.TestCase):
         self.assertIn("omh = omh_path()", body)
         self.assertIn("kanban_board_rows(await asyncio.to_thread(run_omh_read, omh, self.home, 'kanban_board'))", body)
         self.assertNotIn("p.get", body)  # nothing from the page
-        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign)
+        ops = next(n.value for n in _bridge_nodes(self.tree) if isinstance(n, ast.Assign)
                    and ast.unparse(n.targets[0]) == "self.ops")
         handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)}
         self.assertEqual(handlers["bots.kanban_board"], "op_bots_kanban_board")
@@ -7317,7 +7305,7 @@ class KanbanBoardThroughOmh(unittest.TestCase):
                 self.assertFalse(bad in text, bad)
 
 
-class CronProofThroughOmh(unittest.TestCase):
+class CronProofThroughOmh(_BridgeTest):
     """Rule 95: `automations.proof` runs OMH's own read-only `omh --hermes-home <root> hermes cron-proof` through
     rule 43's runner, one more fixed `OMH_READS` entry, takes nothing from the page, keeps only checked, clipped
     fields, and is never forwarded to a peer. The OMH producer behind it opens Hermes' databases read-only without
@@ -7336,9 +7324,6 @@ class CronProofThroughOmh(unittest.TestCase):
         " which reads its own profiles.",
     )
 
-    def setUp(self) -> None:
-        self.source, self.tree, self.fns = _bridge_ast()
-
     def _const(self, name: str):
         return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
                     and any(isinstance(t, ast.Name) and t.id == name for t in n.targets))
@@ -7353,7 +7338,7 @@ class CronProofThroughOmh(unittest.TestCase):
         self.assertIn("omh = omh_path()", body)
         self.assertIn("cron_proof_rows(await asyncio.to_thread(run_omh_read, omh, self.home, 'cron_proof'))", body)
         self.assertNotIn("p.get", body)  # nothing from the page
-        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign)
+        ops = next(n.value for n in _bridge_nodes(self.tree) if isinstance(n, ast.Assign)
                    and ast.unparse(n.targets[0]) == "self.ops")
         assert isinstance(ops, ast.Dict)
         handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)
@@ -7590,7 +7575,7 @@ class PeerPlatformsThroughTheirOwnBridge(unittest.TestCase):
         forward = ast.literal_eval(self._const("PEER_FORWARD").args[0])
         assert_excludes(self, forward, "bots.platforms", "bots.templates")
         # no op a peer's bot forwards reaches an `omh` read, through its handler or anything it calls
-        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign)
+        ops = next(n.value for n in _bridge_nodes(self.tree) if isinstance(n, ast.Assign)
                    and ast.unparse(n.targets[0]) == "self.ops")
         handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)}
         # Each successful traversal proved the entire reachable subgraph safe.
@@ -7634,7 +7619,7 @@ class PeerPlatformsThroughTheirOwnBridge(unittest.TestCase):
 
     def test_the_one_ask_carries_no_argument_and_shares_one_per_interval(self) -> None:
         # the only `bots.platforms` sent over a link, its params a literal empty dict: nothing from the page or a caller
-        sends = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and ast.unparse(c.func).endswith(".call")
+        sends = [c for c in _bridge_nodes(self.tree) if isinstance(c, ast.Call) and ast.unparse(c.func).endswith(".call")
                  and c.args and isinstance(c.args[0], ast.Constant) and c.args[0].value == "bots.platforms"]
         self.assertEqual(len(sends), 1)
         self.assertEqual(ast.unparse(sends[0]), "link.call('bots.platforms', {}, PEER_PLATFORMS_TIMEOUT)")
@@ -8105,7 +8090,7 @@ class VoiceThroughHermesOwnAudioRoutes(_BridgeTest):
         self.assertIn("return await asyncio.to_thread(exchange)", send)
         self.assertIn("if conn is None or not conn.connected:", send)
         self.assertNotIn("self._conn(", send)
-        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "self.ops")
+        ops = next(n.value for n in _bridge_nodes(self.tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "self.ops")
         handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)}
         self.assertEqual(
             {k: v for k, v in handlers.items() if k.startswith("voice.")},
@@ -8398,6 +8383,10 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
         self.assertIn("  folderGit: true,\n", settings)
 
 
+def _rust_body(src: str, sig: str) -> str:
+    return src.split(sig, 1)[1].split("\n}\n", 1)[0]
+
+
 class PeerLocalhostForward(unittest.TestCase):
     """Rule 63: a peer bot's localhost link opens through a forward of one port over the person's own `ssh`, only after
     the person's Open, with a fixed argv, loopback at both ends, bounded in time and number, stopped on every way out."""
@@ -8414,20 +8403,17 @@ class PeerLocalhostForward(unittest.TestCase):
         cls.ask = (cls.APP / "src" / "peers" / "ForwardAsk.tsx").read_text(encoding="utf-8").replace("\r\n", "\n")
         cls.chip = (cls.APP / "src" / "chat" / "parts" / "LinkChip.tsx").read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    def _fn(self, src: str, sig: str) -> str:
-        return src.split(sig, 1)[1].split("\n}\n", 1)[0]
-
     def test_one_spawn_site_with_a_fixed_argv_and_the_gate(self) -> None:
         # two starts: `ssh -G` (read_config) and the forward (spawn_forward), each gated and in SPAWNS
         self.assertEqual(self.fwd.count("Command::new("), 2)
-        look = self._fn(self.fwd, "fn read_config(")
+        look = _rust_body(self.fwd, "fn read_config(")
         self.assertIn("crate::session_end::may_start()?;", look)
         self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());", look)
         self.assertIn("cmd.process_group(0);", look)
         self.assertIn("kept.extend_from_slice(&buf[..n.min(room)]);", look)
         self.assertIn('("forward.rs", "read_config", Site::Gated),', self.end)
         self.assertEqual(self.fwd.count("read_config("), 2)  # the fn and its one call in open
-        spawn = self._fn(self.fwd, "fn spawn_forward(")
+        spawn = _rust_body(self.fwd, "fn spawn_forward(")
         self.assertIn("crate::session_end::may_start()", spawn)
         self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());", spawn)
         self.assertIn("cmd.process_group(0);", spawn)
@@ -8436,7 +8422,7 @@ class PeerLocalhostForward(unittest.TestCase):
         # the link's own options end with ControlMaster=no ControlPath=none, so the forward's argv is the one rule 63 names
         extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 3\] = \[(.*?)\];", self.fwd, re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', extra), ["ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"])
-        args = self._fn(self.fwd, "pub fn forward_args(")
+        args = _rust_body(self.fwd, "pub fn forward_args(")
         self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", args)
         self.assertEqual(re.findall(r'a\.push\("([^"]*)"', args), ["-o", "-N", "-T", "-x", "-L", "-L", "-p", "--"])
         self.assertIn('a.push(format!("127.0.0.1:{local}:127.0.0.1:{port}"));', args)
@@ -8444,17 +8430,17 @@ class PeerLocalhostForward(unittest.TestCase):
         self.assertIn("a.push(host.into());", args)
         # the config look: -G with the same options, port and host; what it may not show; it comes first
         # the look is the start with `-G` in front and only its `-L` specs taken out (review F7)
-        look = self._fn(self.fwd, "pub fn config_args(")
+        look = _rust_body(self.fwd, "pub fn config_args(")
         self.assertIn('let mut a: Vec<String> = vec!["-G".into()];', look)
         self.assertIn("let mut start = forward_args(host, ssh_port, 0, 0, false).into_iter();", look)
         self.assertIn('if w == "-L" {\n            start.next();', look)
         # output past the cap is refused (review F8)
         self.assertIn('return Err(format!("ssh -G printed more than {} KB for this computer", CONFIG_MAX / 1024));',
-                      self._fn(self.fwd, "fn read_config("))
+                      _rust_body(self.fwd, "fn read_config("))
         keys = re.search(r"pub const REFUSED_KEYS: \[&str; 6\] = \[(.*?)\];", self.fwd, re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', keys),
                          ["localforward", "remoteforward", "dynamicforward", "tunnel", "forkafterauthentication", "remotecommand"])
-        verdict = self._fn(self.fwd, "pub fn config_refusal(")
+        verdict = _rust_body(self.fwd, "pub fn config_refusal(")
         for line in ('"tunnel" => !v.eq_ignore_ascii_case("false"),', '"forkafterauthentication" => !v.eq_ignore_ascii_case("no"),',
                      '"remotecommand" => !v.is_empty() && !v.eq_ignore_ascii_case("none"),', "_ => true,"):
             self.assertIn(line, verdict)
@@ -8465,7 +8451,7 @@ class PeerLocalhostForward(unittest.TestCase):
             self.assertNotIn(word, self.fwd, word)
 
     def test_only_a_loopback_link_with_a_high_port_applies(self) -> None:
-        link = self._fn(self.fwd, "pub fn local_link(")
+        link = _rust_body(self.fwd, "pub fn local_link(")
         self.assertIn('if !matches!(host, "localhost" | "127.0.0.1" | "[::1]")', link)
         self.assertIn("if authority.contains('@') || authority.contains('\\\\')", link)
         self.assertIn("pub const MIN_PORT: u16 = 1024;", self.fwd)
@@ -8475,7 +8461,7 @@ class PeerLocalhostForward(unittest.TestCase):
         self.assertIn("if (u.username || u.password) return null;", self.ui)
         sig = re.search(r"async fn forward_open\((.*?)\) -> ", self.lib, re.S).group(1)
         self.assertEqual([x.split(":", 1)[0].strip() for x in sig.split(",") if ":" in x], ["shell", "peer", "url"])
-        body = self._fn(self.lib, "async fn forward_open(")
+        body = _rust_body(self.lib, "async fn forward_open(")
         self.assertIn("no_peer_links_in_remote_mode(&shell.remote)?;", body)
         self.assertIn("if !web_link(&to) {", body)
         self.assertIn("system_open_url(&to)?;", body)
@@ -8496,18 +8482,18 @@ class PeerLocalhostForward(unittest.TestCase):
         ):
             self.assertIn(line, self.fwd, line)
         # the one check connection writes nothing
-        ready = self._fn(self.fwd, "fn wait_ready(")
+        ready = _rust_body(self.fwd, "fn wait_ready(")
         self.assertNotIn("write", ready)
         self.assertIn("thread::sleep(CONFIRM_WAIT);", ready)
         # an ssh that exited 0 while <local> still answers went to the background: refused, never listed
-        self.assertIn("if st.success() {", self._fn(self.fwd, "fn ended_line("))
-        self.assertIn("crate::tasks::mask_secrets(", self._fn(self.fwd, "pub fn failure_line("))
+        self.assertIn("if st.success() {", _rust_body(self.fwd, "fn ended_line("))
+        self.assertIn("crate::tasks::mask_secrets(", _rust_body(self.fwd, "pub fn failure_line("))
 
     def test_every_way_out_stops_the_forwards(self) -> None:
-        self.assertIn("self.forwards.peer_gone(id);", self._fn(self.peers, "pub fn remove("))
-        self.assertIn("self.forwards.stop_all();", self._fn(self.peers, "pub fn stop_all("))
-        self.assertIn("shell.peers.stop_all();", self._fn(self.lib, "pub(crate) fn quit_cleanup<"))
-        arm = self._fn(self.end, "fn arm<")
+        self.assertIn("self.forwards.peer_gone(id);", _rust_body(self.peers, "pub fn remove("))
+        self.assertIn("self.forwards.stop_all();", _rust_body(self.peers, "pub fn stop_all("))
+        self.assertIn("shell.peers.stop_all();", _rust_body(self.lib, "pub(crate) fn quit_cleanup<"))
+        arm = _rust_body(self.end, "fn arm<")
         self.assertIn("shell.peers.forwards.stop_all();", arm)
 
     def test_the_page_asks_first_and_remembers_only_in_memory(self) -> None:
@@ -8796,9 +8782,6 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
         cls.end = (SHELL / "session_end.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    def _fn(self, src: str, sig: str) -> str:
-        return src.split(sig, 1)[1].split("\n}\n", 1)[0]
-
     def test_the_rule_says_it(self) -> None:
         for sentence in self.RULE:
             self.assertIn(_flat(sentence), self.doc)
@@ -8812,21 +8795,21 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertIn('pub const TMUX_DIRS: &str = "/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin";', self.rs)
         self.assertIn("pub const NO_TMUX: u32 = 97;", self.rs)
         self.assertIn('valid_id(id).then(|| format!("PATH=\\"$PATH:{TMUX_DIRS}\\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; {then}"))',
-                      self._fn(self.rs, "fn script("))
-        self.assertIn('attach_command_with(id, None, None)', self._fn(self.rs, "pub fn attach_command("))
-        self.assertIn('exec tmux new-session -A -s {SESSION_PREFIX}{id}', self._fn(self.rs, "pub fn attach_command_with("))
+                      _rust_body(self.rs, "fn script("))
+        self.assertIn('attach_command_with(id, None, None)', _rust_body(self.rs, "pub fn attach_command("))
+        self.assertIn('exec tmux new-session -A -s {SESSION_PREFIX}{id}', _rust_body(self.rs, "pub fn attach_command_with("))
         self.assertIn('script(id, &format!("tmux has-session -t {name} 2>/dev/null || exit {NO_SESSION}; exec tmux kill-session -t {name}"))',
-                      self._fn(self.rs, "pub fn end_command("))
+                      _rust_body(self.rs, "pub fn end_command("))
         self.assertIn("pub const NO_SESSION: u32 = 98;", self.rs)
         later = re.search(r"pub const LATER_OPTIONS: \[&str; 3\] = \[(.*?)\];", self.rs, re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', later), ["ForkAfterAuthentication=no", "SessionType=default", "StdinNull=no"])
-        self.assertIn("id.len() == ID_LEN && id.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))", self._fn(self.rs, "pub fn valid_id("))
-        start = self._fn(self.rs, "pub fn start_args_with(")
+        self.assertIn("id.len() == ID_LEN && id.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))", _rust_body(self.rs, "pub fn valid_id("))
+        start = _rust_body(self.rs, "pub fn start_args_with(")
         self.assertIn("if !valid_host(host) || !valid_port(port) {", start)
         self.assertEqual(re.findall(r'a\.push\("([^"]*)"', start), ["-t", "-x", "-a"])
-        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', self._fn(self.rs, "pub fn end_args(")), ["-T", "-x", "-a"])
-        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', self._fn(self.rs, "pub fn probe_args(")), ["-T", "-x", "-a"])
-        self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", self._fn(self.rs, "fn options("))
+        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', _rust_body(self.rs, "pub fn end_args(")), ["-T", "-x", "-a"])
+        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', _rust_body(self.rs, "pub fn probe_args(")), ["-T", "-x", "-a"])
+        self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", _rust_body(self.rs, "fn options("))
         for word in ('"-L"', '"-R"', '"-D"', '"-f"', '"-N"', "fs::write", "create_dir", "reqwest"):
             self.assertNotIn(word, self.rs, word)
 
@@ -8835,21 +8818,21 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertEqual(re.findall(r'"([^"]+)"', keys), ["localforward", "remoteforward", "dynamicforward", "tunnel", "forkafterauthentication",
                                                          "remotecommand", "sessiontype", "stdinnull", "forwardagent", "forwardx11",
                                                          "permitlocalcommand", "controlmaster"])
-        self.assertIn('std::iter::once("-G".to_string()).chain(start.iter().cloned()).collect()', self._fn(self.rs, "pub fn look_args("))
+        self.assertIn('std::iter::once("-G".to_string()).chain(start.iter().cloned()).collect()', _rust_body(self.rs, "pub fn look_args("))
         for fn in ("pub fn prepare_with(", "pub fn end("):
-            body = self._fn(self.rs, fn)
+            body = _rust_body(self.rs, fn)
             self.assertLess(body.index("if !valid_id(id) {"), body.index("target(home, remote_active, on)?"))
             self.assertIn("looked(program, args,", body)
-        looked = self._fn(self.rs, "fn looked(")
+        looked = _rust_body(self.rs, "fn looked(")
         # the look, its refusal, and when this ssh knows the later keys, the start with them looked at once more
         self.assertEqual(looked.count("crate::forward::read_config(program, &look_args(&args), wait)?"), 2)
         self.assertEqual(looked.count("if let Some(why) = config_refusal(&config) {"), 2)
         self.assertLess(looked.index("if !knows_later_keys(&config) {"), looked.index("let args = with_later(&args);"))
-        end = self._fn(self.rs, "pub fn end(")
+        end = _rust_body(self.rs, "pub fn end(")
         self.assertLess(end.index("looked(program, args,"), end.index("run_ssh_once(program, &args, wait, 0)"))
-        probe_host = self._fn(self.rs, "pub fn probe_host(")
+        probe_host = _rust_body(self.rs, "pub fn probe_host(")
         self.assertLess(probe_host.index("looked(program, args,"), probe_host.index("run_ssh_once(program, &args, wait, PROBE_MAX_BYTES)"))
-        run = self._fn(self.rs, "fn run_ssh_once(")
+        run = _rust_body(self.rs, "fn run_ssh_once(")
         self.assertIn("crate::session_end::may_start()?;", run)
         self.assertIn(".stdin(Stdio::null())", run)
         self.assertIn("cmd.process_group(0);", run)
@@ -8861,12 +8844,12 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         sig = re.search(r"async fn rterm_start\((.*?)\) -> ", self.lib, re.S).group(1)
         # `moved`: rule 70 moved conversation; `agent` & `cwd`: optional allow-listed remote agent and validated folder
         self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"shell", "on", "link", "cols", "rows", "moved", "agent", "cwd", "on_data", "on_exit"})
-        body = self._fn(self.lib, "async fn rterm_start(")
+        body = _rust_body(self.lib, "async fn rterm_start(")
         # one `ssh`, found once by its absolute path, for the look and the start, and for End session (review S6)
         self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", body)
         self.assertIn("rterm::prepare_with(&ssh, &home, remote_active, &on, &link, agent.as_deref(), cwd.as_deref(), rterm::LOOK_WAIT)?", body)
         self.assertIn("std::iter::once(ssh).chain(", body)
-        self.assertIn("rterm::end(rterm::ssh_here()?.as_os_str(),", self._fn(self.lib, "async fn rterm_end("))
+        self.assertIn("rterm::end(rterm::ssh_here()?.as_os_str(),", _rust_body(self.lib, "async fn rterm_end("))
         self.assertIn("sessions.spawn(argv, &home, None, &[], cols, rows,", body)
         self.assertNotIn("watch_foreground", body)
         end = re.search(r"async fn rterm_end\((.*?)\) -> ", self.lib, re.S).group(1)
@@ -9156,9 +9139,6 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
         cls.end = (SHELL / "session_end.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    def _fn(self, src: str, sig: str) -> str:
-        return src.split(sig, 1)[1].split("\n}\n", 1)[0]
-
     def test_the_rule_says_it(self) -> None:
         for sentence in self.RULE + self.CHANGED:
             self.assertIn(_flat(sentence), self.doc)
@@ -9171,29 +9151,29 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertIn("pub const COPY_WAIT: Duration = Duration::from_secs(15 * 60);", self.rs)
         self.assertIn("pub const STOP_WAIT: Duration = Duration::from_secs(3);", self.rs)
         self.assertIn('pub const CLI_DIRS: &str = "$HOME/.local/bin";', self.rs)
-        self.assertIn("crate::sessions::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase())", self._fn(self.rs, "pub fn valid_conv_id("))
-        folder = self._fn(self.rs, "pub fn valid_folder(")
+        self.assertIn("crate::sessions::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase())", _rust_body(self.rs, "pub fn valid_conv_id("))
+        folder = _rust_body(self.rs, "pub fn valid_folder(")
         for part in ("cwd.len() <= FOLDER_MAX", "cwd.starts_with('/')", "c.is_control() || c == '\\\\'", 'p != "." && p != ".."'):
             self.assertIn(part, folder)
         # every input of a script is checked or quoted; the folder only through sh_quote
         for fn in ("pub fn check_script(", "pub fn copy_script(", "pub fn resume_inner("):
-            body = self._fn(self.rs, fn)
+            body = _rust_body(self.rs, fn)
             self.assertTrue("project_dir(cwd)?" in body or "valid_folder(cwd)" in body, fn)
             self.assertIn("valid_conv_id(id)", body)
-        self.assertIn("dir = sh_quote(cwd)", self._fn(self.rs, "pub fn check_script("))
-        self.assertIn("!valid_sha(sha) || bytes == 0 || bytes > MAX_BYTES", self._fn(self.rs, "pub fn copy_script("))
+        self.assertIn("dir = sh_quote(cwd)", _rust_body(self.rs, "pub fn check_script("))
+        self.assertIn("!valid_sha(sha) || bytes == 0 || bytes > MAX_BYTES", _rust_body(self.rs, "pub fn copy_script("))
 
     def test_the_copy_writes_through_a_temporary_name_and_never_overwrites(self) -> None:
-        copy = self._fn(self.rs, "pub fn copy_script(")
+        copy = _rust_body(self.rs, "pub fn copy_script(")
         for part in ("umask 077", ".omher-part", "( set -C; cat > ", "sha256sum < ", "shasum -a 256 < ", "ln -- ", "trap 'fail {WRITE_FAILED}'",
                      "rmdir -- ", "trap - HUP INT TERM PIPE; rm -f -- ", "[ -O \\\"$p\\\" ]", "[ ! -L \\\"$s\\\" ]", "CLAUDE_CODE_PROJECT_DIR_NAME",
                      "if [ -e \\\"$f\\\" ] || [ -L \\\"$f\\\" ]; then exit {ALREADY_THERE}; fi;"):
             self.assertIn(part, copy, part)
         self.assertNotIn("mv ", copy)
-        check = self._fn(self.rs, "pub fn check_script(")
+        check = _rust_body(self.rs, "pub fn check_script(")
         for word in ("mkdir", " cat ", "ln ", "rm ", "mv "):
             self.assertNotIn(word, check, word)
-        send = self._fn(self.rs, "pub fn send(")
+        send = _rust_body(self.rs, "pub fn send(")
         self.assertLess(send.index("Moving::take()?"), send.index("check(program"))
         # the hash first, then rule 68's look, then the one stream; a failure once it streamed says it may be there now
         order = ["sha256_of(open_plain(&here.file)?)?", "crate::rterm::looked(program, args, crate::rterm::LOOK_WAIT.min(wait))?",
@@ -9206,28 +9186,28 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
 
     def test_every_ssh_is_looked_at_first_and_starts_from_one_gated_place(self) -> None:
         # rule 68's own look (rterm.rs `looked`: refusal, the later options when this ssh knows them, a second look)
-        run = self._fn(self.rs, "fn run(")
+        run = _rust_body(self.rs, "fn run(")
         self.assertLess(run.index("crate::rterm::looked(program, args, crate::rterm::LOOK_WAIT.min(wait))?"), run.index("run_ssh(program, &args, stdin, wait)"))
-        ssh = self._fn(self.rs, "fn run_ssh(")
+        ssh = _rust_body(self.rs, "fn run_ssh(")
         self.assertIn("crate::session_end::may_start()?;", ssh)
         self.assertIn("cmd.process_group(0);", ssh)
         self.assertIn("stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })", ssh)
         self.assertEqual(self.rs.count("Command::new("), 1)
         self.assertIn('("conv_move.rs", "run_ssh", Site::Gated),', self.end)
-        args = self._fn(self.rs, "pub fn ssh_args(")
+        args = _rust_body(self.rs, "pub fn ssh_args(")
         assert_contains(self, args, '["-T", "-x", "-a"]', "crate::rterm::options(&mut a);")
-        start = self._fn(self.rs, "pub fn start_args(")
+        start = _rust_body(self.rs, "pub fn start_args(")
         self.assertIn('["-t", "-x", "-a"]', start)
-        prep = self._fn(self.rs, "pub fn prepare(")
+        prep = _rust_body(self.rs, "pub fn prepare(")
         self.assertLess(prep.index("crate::rterm::valid_id(link)"), prep.index("crate::rterm::target("))
         self.assertIn("crate::rterm::looked(program, args, wait)", prep)
         for word in ('"-L"', '"-R"', '"-D"', '"-f"', '"-N"', "reqwest"):
             self.assertNotIn(word, self.rs, word)
 
     def test_the_start_is_rule_68s_script_with_claudes_own_resume(self) -> None:
-        inner = self._fn(self.rs, "pub fn resume_inner(")
+        inner = _rust_body(self.rs, "pub fn resume_inner(")
         self.assertIn('"{path}; unset CLAUDE_CONFIG_DIR CLAUDE_CODE_PROJECT_DIR_NAME; cd -- {dir} || exit 1; claude --resume {id}; exec \\"${{SHELL:-/bin/sh}}\\" -l"', inner)
-        cmd = self._fn(self.rs, "pub fn start_command(")
+        cmd = _rust_body(self.rs, "pub fn start_command(")
         self.assertIn('format!("exec tmux new-session -A -s {SESSION_PREFIX}{link} {}", sh_quote(&format!("sh -c {}", sh_quote(&inner))))', cmd)
         self.assertIn("crate::rterm::script(link, &tmux)", cmd)
 
@@ -9237,9 +9217,9 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertEqual({p.split(":")[0].strip() for p in check.split(",") if ":" in p}, {"shell", "on", "conv", "pty"})
         send = re.search(r"async fn move_send\((.*?)\) -> ", self.lib, re.S).group(1)
         self.assertEqual({p.split(":")[0].strip() for p in send.split(",") if ":" in p}, {"shell", "on", "conv", "pty"})
-        cbody = self._fn(self.lib, "async fn move_check(")
+        cbody = _rust_body(self.lib, "async fn move_check(")
         self.assertIn("conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;", cbody)
-        body = self._fn(self.lib, "async fn move_send(")
+        body = _rust_body(self.lib, "async fn move_send(")
         order = ["let listed = agent_state::list_now(&seen.home, &seen.account_env);",
                  "conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;",
                  "sessions.close_wait(pty, conv_move::STOP_WAIT)",
@@ -9250,22 +9230,22 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertNotIn("listed_now", body)
         # and right before the file is read and after the copy landed (review S-R1)
         self.assertIn("let not_open_here = || conv_move::not_open(agent_state::list_now(&seen.home, &seen.account_env).as_deref(), &conv, conv_move::pid_alive);", body)
-        send_fn = self._fn(self.rs, "pub fn send(")
+        send_fn = _rust_body(self.rs, "pub fn send(")
         steps = ["check(program, home, remote_active, on, root, id, CHECK_WAIT.min(wait))?;", "not_open_here()?;",
                  "sha256_of(open_plain(&here.file)?)?", "match run_ssh(program, &args, Some(file), wait) {",
                  "not_open_here().map_err(may_be_there)?;", "Ok(Sent { cwd: here.cwd, bytes })"]
         self.assertEqual([send_fn.index(x) for x in steps], sorted(send_fn.index(x) for x in steps))
         # every "cannot tell" refuses
-        bound = self._fn(self.rs, "pub fn bound(")
+        bound = _rust_body(self.rs, "pub fn bound(")
         assert_contains(self, bound, "let listed = listed.ok_or_else(", "if mine.is_empty() {")
-        self.assertIn("let listed = listed.ok_or_else(", self._fn(self.rs, "pub fn not_open("))
-        start = self._fn(self.lib, "async fn rterm_start(")
+        self.assertIn("let listed = listed.ok_or_else(", _rust_body(self.rs, "pub fn not_open("))
+        start = _rust_body(self.lib, "async fn rterm_start(")
         self.assertIn("conv_move::prepare(&ssh, &home, remote_active, &on, &link, &m.cwd, &m.conv, rterm::LOOK_WAIT)?", start)
         # the same `ssh` file as rule 68's rows, by its absolute path, for the check, the copy and the start there;
         # found before the row here is stopped
         self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", start)
-        self.assertIn('let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;', self._fn(self.lib, "async fn move_check("))
-        self.assertIn("conv_move::check(ssh.as_os_str(),", self._fn(self.lib, "async fn move_check("))
+        self.assertIn('let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;', _rust_body(self.lib, "async fn move_check("))
+        self.assertIn("conv_move::check(ssh.as_os_str(),", _rust_body(self.lib, "async fn move_check("))
         self.assertLess(body.index('let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;'), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
         # every refusal after the stop says the row's terminal was stopped (review M7); none before it does
         self.assertLess(body.index("conv_move::bound("), body.index("let stopped = |mut r: conv_move::Refusal|"))
@@ -9273,7 +9253,7 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertIn("r.stopped = true;", body)
         # a task that panics after the stop still reports the row stopped (review S-1)
         self.assertLess(body.index("stop_seen.store(true, std::sync::atomic::Ordering::SeqCst);"), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
-        self.assertIn("conv_move::joined(got, &stop_begun)", self._fn(self.lib, "async fn move_send("))
+        self.assertIn("conv_move::joined(got, &stop_begun)", _rust_body(self.lib, "async fn move_send("))
         self.assertIn("conv_move::send(ssh.as_os_str(),", body)
 
     def test_the_page_offers_it_behind_a_switch_on_the_persons_click_only(self) -> None:
@@ -9927,7 +9907,7 @@ class NextPromptIsRule96(unittest.TestCase):
         _assert_documented(self, self.RULE_96)
 
     def test_the_bridge_reads_omhs_contract_and_never_the_instruction(self) -> None:
-        imports = [n for n in ast.walk(self.tree) if isinstance(n, ast.ImportFrom)
+        imports = [n for n in _bridge_nodes(self.tree) if isinstance(n, ast.ImportFrom)
                    and any(a.name == "next_prompt" for a in n.names)]
         self.assertEqual([(n.module, [a.name for a in n.names]) for n in imports],
                          [("omh.plugin_bundle.omh", ["next_prompt"])])
@@ -10413,7 +10393,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertNotIn("sock.pipe(upstream)", server_src)
 
         node = next(
-            n.value for n in ast.walk(self.tree)
+            n.value for n in _bridge_nodes(self.tree)
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PHONE_OPS" for t in n.targets)
         )
         self.assertEqual(frozenset(ast.literal_eval(node.args[0])), frozenset(named))
@@ -10425,7 +10405,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertLess(handle_body.index("await self._phone_frame(frame)"), handle_body.index("self.ops.get(frame['op'])"))
         self.assertLess(handle_body.index("await self._phone_frame(frame)"), handle_body.index("fn = self._peer_op"))
         self.assertNotIn("PHONE_REFUSED", self.src)
-        slash = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.AnnAssign) and n.target.id == "PHONE_SLASH")
+        slash = next(n.value for n in _bridge_nodes(self.tree) if isinstance(n, ast.AnnAssign) and n.target.id == "PHONE_SLASH")
         rules = {k.value: {f.value: v for f, v in zip(rule.keys, rule.values)} for k, rule in zip(slash.keys, slash.values)}
         self.assertEqual(set(rules), {"new", "clear", "stop", "status", "usage", "help", "undo", "context", "title", "btw",
                                       "deny", "compress", "goal"})
