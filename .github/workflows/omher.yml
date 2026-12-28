@@ -82,7 +82,7 @@ jobs:
       - name: Install Chromium and its Linux libraries, with CJK fonts
         working-directory: apps/omher
         run: |
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install --with-deps --only-shell chromium
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       # Left out here and run in the macOS job: specs that measure text or terminal cells against the macOS and
       # Windows UI fonts (Linux's fallback fonts run wider and its cells round to whole pixels).
@@ -153,7 +153,7 @@ jobs:
       # WebKit too on macOS: the macOS window is WebKit, and e2e/cards-webkit.spec.ts runs there
       - name: Install Chromium (and WebKit on macOS) for Playwright
         working-directory: apps/omher
-        run: pnpm exec playwright install chromium ${{ runner.os == 'macOS' && 'webkit' || '' }}
+        run: pnpm exec playwright install --only-shell chromium ${{ runner.os == 'macOS' && 'webkit' || '' }}
       # The whole suite runs in the e2e job on Linux. Here only the specs whose keys, fonts, paths or engine differ
       # per platform: the macOS runner queue alone used to hold a PR 45-65 minutes before an hour of e2e.
       - name: End-to-end tests that behave per platform
