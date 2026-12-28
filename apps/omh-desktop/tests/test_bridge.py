@@ -404,6 +404,72 @@ class TestBridge(unittest.TestCase):
                 self.call("message.react", session_id=sid, row_id=9, emoji="👍")
         self.assertEqual([m for m, _ in self.peer.calls].count("message.react"), 4)
 
+    def test_compaction_counters_use_only_observed_usage_in_this_session(self):
+        self.call("session.list")
+        self.peer.returned["session.resume"] = {"session_id": "live", "info": {"usage": {"compressions": 0}}}
+        resumed = self.call("session.resume", session_id="allowed")
+        self.assertEqual(resumed["info"]["usage"]["compressions"], 0)
+        sid = resumed["session_id"]
+        self.peer.inbound = [
+            Event("status.update", sid, {"kind": "compacting", "text": "Compacting"}),
+            Event("session.usage", "other", {"usage": {"compressions": 99}}),
+            Event("session.usage", sid, {"compression_count": 1}),
+            Event("session.info", sid, {"usage": {"compressions": 2, "context_max": 32}}),
+            Event("message.complete", sid, {"usage": {"compressions": 3}, "compression_count": 40}),
+        ]
+        self.conn.poll()
+        self.assertEqual(self.events[0][1]["kind"], "compacting")
+        self.assertEqual([entry[1]["usage"]["compressions"] for entry in self.events[1:]], [1, 2, 3])
+        self.assertEqual(self.events[2][1]["usage"]["context_max"], 32)
+        self.assertEqual(self.call("session.info", session_id=sid)["usage"], {"compressions": 3})
+        self.peer.returned["session.stats"] = {"total_tokens": 900, "compression_count": 3}
+        self.assertEqual(self.call("session.usage", session_id=sid)["usage"], {"compressions": 3})
+        for invalid in (-1, True, "4", 1.5, 2**53, None):
+            self.peer.inbound = [Event("session.usage", sid, {"usage": {"compressions": invalid, "context_max": 32},
+                                                            "compression_count": invalid})]
+            self.conn.poll()
+            self.assertEqual(self.events[-1][1], {"session_id": sid, "usage": {"context_max": 32}})
+
+    def test_limit_errors_keep_only_bounded_diagnostics_and_preserve_partial_reply(self):
+        sid = self.call("session.create", project="none")["session_id"]
+        surface = {"code": "usage_window", "retryable": False, "layer": "billing", "resets_at": 1900000000.5,
+                   "tools_may_have_run": True, "usage_limit": {"resets_at_ms": 1900000000500}}
+        self.peer.inbound = [
+            Event("message.complete", sid, {"status": "error", "partial": True, "text": "Visible",
+                  "error": "Usage limit reached", "failure_reason": "billing",
+                  "error_surface": {**surface, "org_id": "private", "billing_url": "private",
+                                    "usage_limit": {**surface["usage_limit"], "suggestions": ["private"]}}}),
+            Event("error", sid, {"error": {"response": {"status": 429, "headers": "private",
+                  "data": {"error": {"code": "insufficient_quota", "request": "private"}}}}}),
+            Event("error", sid, {"error_surface": {"resets_at": True, "code": "x" * 101,
+                  "usage_limit": {"resets_at_ms": -1}}, "error": "x" * 4096}),
+        ]
+        self.conn.poll()
+        complete, nested, malformed = [e[1] for e in self.events]
+        self.assertEqual(complete["error_surface"], surface)
+        self.assertEqual(complete["failure_reason"], "billing")
+        self.assertEqual(complete["text"], "Visible")
+        self.assertTrue(complete["partial"])
+        self.assertEqual(nested["error"], {"response": {"status": 429,
+                                                        "data": {"error": {"code": "insufficient_quota"}}}})
+        self.assertFalse(malformed["error_surface"])
+        self.assertEqual(len(malformed["error"]), 2048)
+        self.assertNotIn("private", json.dumps(self.events))
+
+    def test_resume_retained_failure_excludes_raw_inflight_and_never_resends(self):
+        self.call("session.list")
+        failure = {"status": "error", "error": "Unable to continue", "recoverable": True,
+                   "error_surface": {"code": "rate_limit", "retryable": True}}
+        inflight = {**failure, "user": "private", "assistant": "private", "display_metadata": {"key": "private"}}
+        self.peer.returned["session.resume"] = {"session_id": "active", "inflight": inflight,
+                                                "messages": [{"role": "user", "text": "Visible"}]}
+        resumed = self.call("session.resume", session_id="allowed")
+        self.assertEqual(resumed["inflight"], failure)
+        self.assertNotIn("private", json.dumps(resumed))
+        self.assertNotIn("prompt.submit", [verb for verb, _ in self.peer.calls])
+        self.assertEqual(protocol.failed_inflight({"running": True, "inflight": inflight}), {})
+        self.assertEqual(protocol.failed_inflight({"inflight": {"status": "running", "user": "private"}}), {})
+
     def test_admission_unknown_is_never_replayed(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         self.peer.returned["prompt.submit"] = GatewayTimeout("prompt.submit", 60)

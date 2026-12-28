@@ -7,6 +7,7 @@ import { gallery, imageMarkdown, sentFiles } from "./media.js"
 import { layers, textOf } from "./state.js"
 import { activityLine, toolCountLabel, toolFlow, toolRow, toolSummary } from "./activity.js"
 import { replyActions } from "./replyActions.js"
+import { conversationFold } from "./conversationFold.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -145,7 +146,7 @@ function delegationNotice(text) {
 
 // On resume, Hermes can supply the expanded workflow in a user-role row.
 // Keep its exact content available without making it the entire conversation.
-function historyWorkflow(text) {
+export function historyWorkflow(text) {
   const skill = text.match(/^\[IMPORTANT: The user has invoked the "([\w.:-]+)" skill, indicating they want you to follow its instructions\. The full skill content is loaded below\.\]/)
   const instruction = "\n\nThe user has provided the following instruction alongside the skill invocation: "
   if (skill) {
@@ -190,7 +191,9 @@ export function toolInspector(c, type) {
 }
 
 export function transcript(c, catalog = builtins) {
-  const rows = c.messages.map((r, i) => {
+  const fold = conversationFold(c)
+  const rows = c.messages.slice(fold.start).map((r, offset) => {
+    const i = fold.start + offset
     if (r.role === "user") {
       const workflow = r.history && historyWorkflow(r.text)
       const message = workflow ? workflow.prompt : r.text
@@ -201,7 +204,8 @@ export function transcript(c, catalog = builtins) {
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
     }
-    if (r.role === "notice") return '<div class="noticeRow">' + esc(r.text) + "</div>"
+    if (r.role === "notice" || r.display_kind === "failed_turn")
+      return '<div class="noticeRow">' + esc(r.text) + "</div>"
     if (r.role === "side")
       return (
         '<details class="log sideAnswer" open><summary>' +
@@ -228,6 +232,7 @@ export function transcript(c, catalog = builtins) {
       "</div></div>"
     )
   })
+  if (fold.html) rows.splice(fold.cut - fold.start, 0, fold.html)
   const edits = c.messages.filter(r => r.finished && inInspector(r, "review"))
   if (edits.length && !c.running)
     rows.push(

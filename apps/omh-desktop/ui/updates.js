@@ -44,6 +44,7 @@ function versionRow(s, target, title, version, disabled) {
 export function versionsPage(s) {
   const block = updateBlock(s)
   const drafts = !!s.saveDrafts
+  const recovery = !!s.saveRecovery
   return '<div class="generalPane scroll versionsPane">' +
     '<div class="row"><h2 class="space">Updates &amp; recovery</h2>' +
     btn("checkUpdates", (s.updateChecking ? spin : icon("refresh")) + "Check for updates", "soft", "", !!(s.updateChecking || s.updating || s.offline || s.restoring)) +
@@ -67,7 +68,13 @@ export function versionsPage(s) {
       (drafts ? " active" : "") + '"></i>', "wide preferenceAction", "Keep drafts after quitting",
       !!(s.restoring || s.updating || s.offline), drafts) +
     '<p>Desktop saves open session IDs to reopen tabs automatically. Turn this on to save unsent text ' +
-    'in plaintext on this device for this profile. Attachments are never saved and drafts are never sent automatically.</p></div>'
+    'in plaintext on this device for this profile. Attachments are never saved and drafts are never sent automatically.</p>' +
+    btn("toggleRecovery", icon("clock") + 'Keep interrupted prompts after quitting<span class="end">' +
+      (recovery ? "On" : "Off") + '</span><i aria-hidden="true" class="settingSwitch' +
+      (recovery ? " active" : "") + '"></i>', "wide preferenceAction", "Keep interrupted prompts after quitting",
+      !!(s.restoring || s.updating || s.offline), recovery) +
+    '<p>Save one pending or interrupted prompt per open session in local plaintext for this profile. ' +
+    'Prompts over 32,768 characters, attachments and terminal output are excluded. You choose what to resend.</p></div>'
 }
 
 export function requestUpdate(s, target, { confirmAction, render, notify, invoke, recover, restartPrompt }) {

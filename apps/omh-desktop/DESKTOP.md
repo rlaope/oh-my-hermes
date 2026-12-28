@@ -204,6 +204,33 @@ also stores unsent text in local plaintext when enabled. Turning it off removes
 those saved drafts. File access and staged approvals do not survive a restart.
 A fresh draft needs an explicit project choice again.
 
+Interrupted turns appear under **Needs you** and in the Inbox. If the original
+prompt is available, **Restore prompt** puts its text back in the composer.
+Check the latest replies and terminal results before sending again. For a full
+context window, **Prepare /compress** stages the Hermes command for review.
+For provider limits you can switch models or wait until the displayed reset
+time, when the provider supplies one.
+
+**Settings → Updates → Keep interrupted prompts after quitting** is off by
+default. When enabled, Desktop saves one pending or interrupted prompt per
+open session in local plaintext, up to 32,768 characters. Dismissing recovery
+removes the saved prompt for that session. Disabling the option clears these
+copies for the current profile. Hermes can also identify a failed turn in its
+own history even when this option is off. Reattach files yourself.
+
+Use **+ → Command history** to search up to 200 recent prompts and terminal
+commands in the current conversation. You can restore a prompt as text or copy
+a command. **No result** means Desktop has no completion receipt. The list is
+rebuilt from Hermes history and recent in-memory entries. The app does not
+save a second terminal log. Some entries, including likely credentials and
+internal instructions, are excluded.
+
+**Context compacted** appears when the Hermes compression count increases.
+Expand the divider to inspect earlier turns still available in this window.
+Desktop also folds long conversations locally, keeping the last six turns
+visible once a conversation reaches twelve turns. Expanding and collapsing
+the display never changes the model's context.
+
 ## Model routing and approvals
 
 The picker caches model choices in memory for one minute per live session and
@@ -359,6 +386,8 @@ Desktop asks Hermes to expand the selected skill in the active session.
 | Ctrl+Tab, Ctrl+Shift+Tab | Move to the next or previous tab. |
 | Cmd/Ctrl+1–8, 9 | Go to a numbered tab or the last tab. |
 | Cmd/Ctrl+Shift+I | Open the approval and interview inbox. |
+| Cmd/Ctrl+Shift+H | Search prompts and terminal commands in this conversation. |
+| Up, Down | Recall recent text prompts from an empty composer, then move back toward a blank draft. |
 | Cmd/Ctrl+K, P, Shift+P | Search conversations and actions, find files, or open the command palette. |
 | Cmd/Ctrl+O, B, Alt+O | Choose a project, toggle the sidebar, or toggle overview. |
 | Cmd/Ctrl+comma, Cmd/Ctrl+/ | Open settings or the shortcut guide. |

@@ -12,6 +12,7 @@ import { routingPage } from "./routing.js"
 import { projectArgs } from "./project.js"
 import { tabStrip } from "./tabs.js"
 import { keys } from "./shortcuts.js"
+import { recoveryBar } from "./turnRecovery.js"
 import { sidebar, title } from "./sidebar.js"
 export { title }
 import { textOf } from "./state.js"
@@ -47,6 +48,7 @@ export const commands = [
   ["files", "file", "Files", keys.files],
   ["review", "review", "Review changes"],
   ["terminal", "term", "Terminal activity"],
+  ["commandHistory", "clock", "Command history", keys.commandHistory],
   ["browser", "globe", "Browser"],
   ["gateway", "gateway", "Gateway conversations and bots", keys.gateway],
   ["agentWork", "agents", "Agent activity"],
@@ -177,7 +179,7 @@ export function overview(s) {
     ic("overview", "x", "Close overview", "end") +
     "</div>" +
     commands
-      .filter(([key]) => ["review", "files", "terminal", "browser", "agentWork", "plugins"].includes(key))
+      .filter(([key]) => ["review", "files", "terminal", "commandHistory", "browser", "agentWork", "plugins"].includes(key))
       .map(([key, i, n]) => btn(key, icon(i) + n, "wide"))
       .join("") +
     section("agents", "Subagents", c.agents) +
@@ -256,6 +258,7 @@ function menu(s) {
         ["files", "folder", "Browse workspace"],
         ["btw", "chat", "Ask a side question"],
         ["commands", "term", "Commands"],
+        ["commandHistory", "clock", "Command history"],
       ]
         .map(([k, i, t]) => btn(k, icon(i) + t, "wide"))
         .join("") +
@@ -302,6 +305,7 @@ function composer(s, home) {
     (home ? "" : "bottom") +
     '">' +
     decision(c) +
+    (s.restoring ? "" : recoveryBar(c)) +
     persistent(c) +
     (s.snow === false
       ? '<div class="composer">'
