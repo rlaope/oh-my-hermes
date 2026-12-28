@@ -146,7 +146,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck
         working-directory: apps/omher
-        run: pnpm typecheck
+        # The following Tauri build rechecks this tree with tsc -b in the same job.
+        run: pnpm typecheck --incremental
       - name: Unit tests (vitest)
         working-directory: apps/omher
         run: pnpm test
