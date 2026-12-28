@@ -1,4 +1,17 @@
+import { wallLayer } from "./appearance-view.js"
+import { distinctModelLabels } from "./modelLabel.js"
+import { familyKey } from "./modelContext.js"
+import { shopPage } from "./shop.js"
+import { catalogFor, suggestionMenu } from "./invocations.js"
+import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
+import { filePrompt } from "./uploads.js"
+import { draftFiles } from "./media.js"
+import { dictating, dictationControls } from "./dictation.js"
+import { intro } from "./welcome.js"
+import { routingPage } from "./routing.js"
 import { projectArgs } from "./project.js"
+import { tabStrip } from "./tabs.js"
+import { keys } from "./shortcuts.js"
 import { sidebar, title } from "./sidebar.js"
 export { title }
 import { textOf } from "./state.js"
@@ -27,78 +40,34 @@ export const item = (key, i, label, meta = "", end = "") =>
 export const caption = (text) => '<div class="caption">' + esc(text) + "</div>"
 export const ref = (s, session) => s.open.find((t) => t.stored === session.id || t.id === session.id)
 export const commands = [
-  ["new", "plus", "New conversation", "⌘N"],
-  ["project", "folder", "Choose project", "⌘O"],
-  ["files", "file", "Files", "⌘P"],
+  ["new", "plus", "New conversation", keys.new],
+  ["newTab", "chat", "New tab", keys.newTab],
+  ["reopenTab", "stack", "Reopen closed tab", keys.reopenTab],
+  ["project", "folder", "Choose project", keys.project],
+  ["files", "file", "Files", keys.files],
   ["review", "review", "Review changes"],
   ["terminal", "term", "Terminal activity"],
-  ["browser", "globe", "Browser activity"],
+  ["browser", "globe", "Browser"],
+  ["gateway", "gateway", "Gateway conversations and bots", keys.gateway],
+  ["agentWork", "agents", "Agent activity"],
   ["btw", "chat", "Ask a side question"],
   ["models", "box", "Switch model"],
   ["usage", "usage", "Session usage"],
   ["fork", "branch", "Fork conversation"],
+  ["attention", "inbox", "Inbox", keys.attention],
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
+  ["shop", "puzzle", "Plugin shop"],
+  ["appearance", "palette", "Appearance"],
+  ["versions", "refresh", "Versions and updates"],
+  ["routing", "route", "Model routing"],
+  ["settings", "gear", "Settings and memory", keys.settings],
+  ["shortcuts", "keyboard", "Keyboard shortcuts", keys.shortcuts],
   ["profiles", "agents", "Switch profile"],
-  ["overview", "panel", "Toggle overview", "⌘⌥O"],
+  ["collapse", "side", "Toggle sidebar", keys.collapse],
+  ["overview", "panel", "Toggle overview", keys.overview],
 ]
-export const workflows = [
-  ["/todos", "Show session Todo"],
-  ["/dag", "View the graph or enter a task to run"],
-  ["/agents", "Delegate a task"],
-  ["/persistent start", "Continue toward a goal"],
-  ["/persistent status", "Check progress"],
-  ["/persistent pause", "Pause this goal"],
-  ["/persistent resume", "Resume this goal"],
-  ["/persistent stop", "Stop this goal"],
-  ["/persistent background", "Request a background goal"],
-  ["/btw", "Ask a side question"],
-]
-
-function intro(s) {
-  const p = s.env?.profiles.find((p) => p.name === s.profile)
-  const row = (i, n, v, ok) =>
-    '<div class="row">' +
-    icon(i) +
-    n +
-    '<span class="end clip ' +
-    (ok ? "green" : "amber") +
-    '">' +
-    esc(v) +
-    "</span></div>"
-  return (
-    '<div class="intro scroll"><div class="drag" data-tauri-drag-region></div>' +
-    brand() +
-    '<div class="introbox"><h1>Open Oh-My-Hermes</h1><p>Use the profiles and models already set up on this computer.</p>' +
-    (s.env
-      ? '<div class="introcard line">' +
-        row("stack", "Hermes Agent", s.env.hermes ? "Detected" : "Not found", s.env.hermes) +
-        row("spark", "Oh-My-Hermes", p?.omh ? "Plugin detected" : "Check OMH setup", p?.omh) +
-        btn(
-          "profiles",
-          icon("agents") + 'Profile<span class="end clip">' + esc(s.profile) + "</span>" + mini(),
-          "row",
-        ) +
-        (p?.model
-          ? '<div class="row">' +
-            icon("box") +
-            'Default model<span class="end row clip">' +
-            mark(p.model, p.provider) +
-            esc(p.model) +
-            "</span></div>"
-          : "") +
-        "</div>"
-      : "") +
-    (s.error ? '<p class="error" role="alert">' + esc(s.error) + "</p>" : "") +
-    (s.busy
-      ? '<div class="waiting">' + spin + esc(s.busy) + "</div>"
-      : s.env
-        ? btn("connect", "Continue " + icon("right"), "primary") +
-          btn("offline", "Browse local history", "historyLink")
-        : btn("retry", "Check again", "primary")) +
-    "</div></div>"
-  )
-}
+export { workflows } from "./invocations.js"
 
 function projectButton(c) {
   const selection = projectArgs(c)
@@ -107,13 +76,13 @@ function projectButton(c) {
   return btn(
     "project",
     icon(none ? "chat" : "folder") + '<span class="clip">' + esc(label) + "</span>" + mini(),
-    c.id ? "crumb" : "projectChoice" + (selection ? "" : " required"),
+    "crumb projectChoice" + (!c.id && !selection ? " required" : ""),
     c.id
       ? (c.info.cwd || label) + " · Start a new conversation elsewhere"
       : c.info.cwd ||
           (none
             ? "No project · Separate folder for this conversation"
-            : "Choose project or work without one (⌘O)"),
+            : "Choose project or work without one (" + keys.project + ")"),
   )
 }
 
@@ -149,23 +118,21 @@ export function projectMenu(s) {
 function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
-  const name =
-    s.offline && !s.c.id
-      ? "Local history"
-      : s.page === "plugins"
-        ? "Plugins"
-        : s.page === "automations"
-          ? "Automations"
-          : title(c)
+  const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
+    memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", shop: "Plugin shop" }
+  const name = pages[s.page] || (s.offline && !c.id ? "Local history" : title(c))
   return (
     '<div class="top ' +
     (s.collapsed ? "withLights" : "") +
     '" data-tauri-drag-region>' +
     (s.collapsed ? ic("collapse", "side", "Show sidebar") : "") +
-    (c.id && !s.page && !s.offline ? projectButton(c) + '<span class="slash">/</span>' : "") +
-    '<span class="subject clip">' +
-    esc(name) +
-    '</span><div class="space" data-tauri-drag-region></div>' +
+    (s.page ? ic("backToChat", "left", "Back to conversation") :
+      !s.offline ? projectButton(c) + '<span class="slash">/</span>' +
+        (s.menu === "projects" ? '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' +
+          projectMenu(s) + "</div>" : "") : "") +
+    (!s.page && s.tabs?.length > 1 ? tabStrip(s) : '<span class="subject clip">' + esc(name) + "</span>") +
+    (!s.page && !s.offline ? ic("newTab", "plus", "New tab (" + keys.newTab + ")", "addTab") : "") +
+    '<div class="space" data-tauri-drag-region></div>' +
     (!s.page && showTasks
       ? ic(
           "collapseTasks",
@@ -175,7 +142,8 @@ function topbar(s) {
         )
       : "") +
     (c.id && !s.page && !c.readOnly ? ic("fork", "branch", "Fork conversation") : "") +
-    ic("search", "search", "Find actions and work") +
+    ic("gateway", "gateway", "Gateway (" + keys.gateway + ")") +
+    ic("search", "search", "Find actions and work (" + keys.search + ")") +
     (s.offline
       ? '<small class="tag">Local history · Read only</small>'
       : ic("overview", "panel", "Overview", s.drawer ? "sel" : "")) +
@@ -209,7 +177,7 @@ export function overview(s) {
     ic("overview", "x", "Close overview", "end") +
     "</div>" +
     commands
-      .filter(([key]) => ["review", "files", "terminal", "browser", "plugins"].includes(key))
+      .filter(([key]) => ["review", "files", "terminal", "browser", "agentWork", "plugins"].includes(key))
       .map(([key, i, n]) => btn(key, icon(i) + n, "wide"))
       .join("") +
     section("agents", "Subagents", c.agents) +
@@ -236,39 +204,33 @@ function modelFeatures(model) {
 
 function menu(s) {
   const c = s.c
-  if (s.menu === "projects")
-    return (
-      '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' +
-      projectMenu(s) +
-      "</div>"
-    )
   if (s.menu === "models") {
     const models = s.models
+    const selected = pickedModel(s)
+    const labels = models && distinctModelLabels(models)
     return (
-      '<div class="pop scroll" role="dialog" aria-label="Model selection"><div class="caption row">Model' +
-      ic("refreshModels", "refresh", "Refresh models", "end") +
-      '</div><div class="row modelsearch">' +
-      icon("search") +
-      '<input id="modelQuery" autocorrect="off" autocapitalize="off" spellcheck="false" autocomplete="off" aria-label="Find a model" placeholder="Search models or providers"></div>' +
-      (!models
+      '<div class="pop modelPicker scroll" role="dialog" aria-label="Model &amp; reasoning">' +
+      '<div class="row modelsearch">' + icon("search") +
+      '<input id="modelQuery" autocorrect="off" autocapitalize="off" spellcheck="false" autocomplete="off" aria-label="Find a model" placeholder="Search models or providers">' +
+      ic("refreshModels", "refresh", "Refresh models") + '</div>' +
+      '<div class="modelRows scroll">' + (!models
         ? '<div class="waiting">' + spin + "Loading models</div>"
         : models.length
           ? models
               .map((m, i) => {
-                const current =
-                  m.model === c.info.model && (!c.info.provider || c.info.provider === m.provider)
+                const current = selected && familyKey(m) === familyKey(selected)
                 return btn(
                   "model:" + i,
                   mark(m.model, m.provider) +
                     '<span class="clip space">' +
-                    esc(m.name || m.model) +
+                    esc(labels[i]) +
                     (m.unavailable
                       ? '<small class="modeltype">Unavailable</small>'
                       : m.vision
                         ? icon("view", "modeltype")
                         : "") +
                     '</span><small class="clip">' +
-                    esc(m.provider) +
+                    esc((m.provider_name || m.provider || "").replace(/ \(subscription\)$/i, "")) +
                     "</small>" +
                     (current
                       ? icon("tick", "pink")
@@ -276,15 +238,13 @@ function menu(s) {
                         ? icon("shield")
                         : ""),
                   "wide choice" + (current ? " sel" : ""),
-                  [m.provider, m.model, ...modelFeatures(m)].filter(Boolean).join(" · "),
+                  [m.provider_name, m.provider, ...(m.variants?.map(r => r.model) || [m.model]), ...modelFeatures(m)]
+                    .filter(Boolean).join(" · "), false, !!current,
                 )
               })
-              .join("")
+              .join("") + '<p class="modelEmpty" role="status">No matching models</p>'
           : '<p class="inset">No available models reported by Hermes.</p>') +
-      '<div class="modelActions row">' +
-      btn("effort", icon("spark") + "Reasoning effort", "wide") +
-      (c.id ? btn("usage", icon("usage") + "View usage", "wide") : "") +
-      "</div>" +
+      '</div>' + (models ? modelEffort(s) : "") +
       "</div>"
     )
   }
@@ -292,8 +252,8 @@ function menu(s) {
     return (
       '<div class="pop">' +
       [
-        ["attach", "plus", "Attach images"],
-        ["files", "file", "Browse workspace"],
+        ["attach", "paperclip", "Attach images & files"],
+        ["files", "folder", "Browse workspace"],
         ["btw", "chat", "Ask a side question"],
         ["commands", "term", "Commands"],
       ]
@@ -301,16 +261,7 @@ function menu(s) {
         .join("") +
       "</div>"
     )
-  if (s.menu === "slash") {
-    const matches = s.catalog
-      .map(([name, desc], i) =>
-        name.startsWith(c.draft.trim())
-          ? btn("insert:" + i, esc(name) + '<small class="clip">' + esc(desc) + "</small>", "wide")
-          : "",
-      )
-      .filter(Boolean)
-    return matches.length ? '<div class="pop scroll">' + matches.join("") + "</div>" : ""
-  }
+  if (s.menu === "slash") return suggestionMenu(s.pick)
   return ""
 }
 
@@ -329,7 +280,8 @@ function decision(c) {
     '<div class="row">' +
     (d.choices || []).map((label, i) => btn("decision:" + i, esc(label), "soft")).join("") +
     (!d.choices?.length || /clarif/.test(d.kind)
-      ? '<input id="answer" type="text" aria-label="Your answer" placeholder="Your answer">' +
+      ? '<input id="answer" type="text" aria-label="Your answer" placeholder="Your answer" value="' +
+        esc(d.answerDraft || "") + '">' +
         btn("decision", "Reply", "primary")
       : "") +
     "</div></section>"
@@ -338,8 +290,6 @@ function decision(c) {
 
 function composer(s, home) {
   const c = s.c
-  const model = c.info.model
-  const effort = c.info.reasoning_effort || (c.info.reasoning_effort_wire ? "Reasoning" : "")
   if (c.readOnly) return '<div class="readonly">' + icon("view") + "Read-only transcript</div>"
   if (c.gap)
     return (
@@ -356,38 +306,25 @@ function composer(s, home) {
     (s.snow === false
       ? '<div class="composer">'
       : '<div class="composer winter"><canvas class="snowfall" aria-hidden="true" width="0" height="0"></canvas>') +
-    (c.files.length
-      ? '<div class="attachments">' +
-        c.files
-          .map((file, i) => btn("remove:" + i, icon("file") + esc(base(file)) + icon("x"), "soft", file))
-          .join("") +
-        "</div>"
-      : "") +
-    '<textarea id="draft" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
-    (home
-      ? "Ask Hermes anything, or type / for commands"
+    draftFiles(c) +
+    (c.files.length && c.running ? '<div class="fileNotice">Attachments can be sent when this turn finishes.</div>' : "") +
+    '<div class="draftEditor"><div class="draftHighlight" aria-hidden="true"></div>' +
+    '<textarea id="draft" aria-autocomplete="list" aria-controls="invocations" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
+    (c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
+      ? "Ask Hermes anything, / for commands, $ for skills"
       : c.running
         ? "Steer this turn"
         : "Reply to Hermes…") +
     '">' +
     esc(c.draft) +
-    '</textarea><div class="row tools">' +
+    '</textarea></div><div class="row tools">' +
     ic("add", "plus", "Add context") +
-    btn(
-      "models",
-      mark(model, c.info.provider) +
-        '<span class="clip">' +
-        esc(model || "Choose model") +
-        "</span>" +
-        mini(),
-      "model",
-      "Session model",
-    ) +
-    (effort ? btn("effort", esc(effort) + mini(), "eff mini", "Reasoning effort") : "") +
+    modelButton(c) +
     '<span class="space"></span>' +
-    (!c.id ? projectButton(c) : "") +
+    approvalControl(c) +
     (c.running ? ic("interrupt", "close", "Interrupt", "soft") : "") +
-    (c.id ? ic("usage", "usage", "Session usage") : "") +
+    (c.id ? ic("usage", "usage", "Session usage", "usageControl") : "") +
+    dictationControls(s) +
     btn(
       "send",
       icon("arrow"),
@@ -397,7 +334,7 @@ function composer(s, home) {
         : c.running
           ? "Steer this turn"
           : "Send message",
-      c.pending || (!c.id && !projectArgs(c)),
+      s.restoring || s.updating || dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
     menu(s) +
@@ -413,7 +350,8 @@ function integrations(s) {
     (cron ? "Automations" : "Plugins") +
     "</h2>" +
     (cron ? btn("addJob", icon("plus") + "New automation", "soft end") : "") +
-    ic(s.page, "refresh", "Refresh", cron ? "" : "end") +
+    (cron ? "" : btn("shop", icon("puzzle") + "Plugin shop", "soft end")) +
+    ic(s.page, "refresh", "Refresh") +
     "</div><p>" +
     esc(s.profile) +
     " · " +
@@ -460,16 +398,18 @@ export function body(s, includeSidebar = true) {
     !c.tasks.dag &&
     !c.tasks.persistent
   const stage =
-    s.offline && !c.id
+    s.offline && !c.id && !s.page
       ? '<div class="home">' +
         brand() +
         "<h3>Choose a conversation from the sidebar</h3><p>Connect to Hermes to continue a session.</p></div>"
       : s.page
-        ? integrations(s)
+        ? s.page === "routing" ? routingPage(s) :
+            s.page === "shop" ? shopPage(s) :
+            ["memory", "general", "appearance", "agentWork", "versions"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : '<div class="content scroll"><div class="threadCanvas">' +
-            transcript(c) +
+            transcript(c, catalogFor(s)) +
             "</div></div>" +
             taskView(c) +
             composer(s, false)
@@ -478,11 +418,15 @@ export function body(s, includeSidebar = true) {
     "<main>" +
     topbar(s) +
     '<div class="deck"><div class="stage">' +
+    (!s.page && !s.offline ? wallLayer(home) : "") +
     stage +
     "</div>" +
     (s.drawer ? overview(s) : "") +
     "</div></main>" +
-    (s.busy ? '<div class="busy">' + spin + esc(s.busy) + "</div>" : "")
+    (s.restoring && !s.updating ? '<div class="busy recovery" role="status">' + spin +
+      (s.restoreError ? esc(s.restoreError) + btn("retryConnection", "Retry now", "soft") :
+        "Reconnecting to Hermes…") + "</div>" : "") +
+    (s.busy && !s.restoring ? '<div class="busy">' + spin + esc(s.busy) + "</div>" : "")
   )
 }
 export { menu }

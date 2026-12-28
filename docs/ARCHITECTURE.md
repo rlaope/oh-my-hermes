@@ -336,6 +336,18 @@ have changed the files. Edits reverted in the window and writes outside the
 workspace are invisible. OMH never rolls back files. Fanout, carry-forward
 and Kanban receipt checks retain their own contracts.
 
+DAG `carry_forward` stores the original handoff paths. A run can read them
+even after it finishes, when an `extend` adds a dependent. At the session
+limit, retention skips sources referenced by any retained, uncancelled run
+in the same OMH home. It tries the next finished run and refuses the new
+plan if none can be removed safely.
+
+Only matching earlier work or considering a possible source for removal
+needs the home's carry lock. Under the session admission lock, the first
+of those operations scans the sessions once and holds the carry lock
+through publication and cleanup. A reader in another session therefore
+cannot choose a report between the reference check and deletion.
+
 An unknown `[omh-role:...]` marker in a delegate goal is warned in
 the child's own turn by `pre_llm_call`, since Hermes reads only `action` from a
 `pre_tool_call` result. A `[omh-identity:name]` marker in the person's request

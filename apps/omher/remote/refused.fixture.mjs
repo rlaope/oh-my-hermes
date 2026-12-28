@@ -13,5 +13,5 @@ export const REFUSED_OPS = [
   "panel.diff", "panel.terminal", "panel.session_terminal", "panel.commit", "panel.push", "files.read", "files.tree", "runs.session_get",
   "bots.delete", "bots.create", "bots.routes_set", "bots.restart", "computer.toggle", "computer.grant", "device.authorize",
   "device.exec", "device.declare", "machines.set", "machines.list", "cloud.machines", "cloud.connect", "peers.probe", "peers.attach", "peers.detach", "fallback.set", "plugins.toggle", "plugins.install", "apps.list", "apps.install", "apps.login", "apps.remove", "mcp.status", "mcp.test", "mcp.reload", "folder.open", "rooms.create",
-  "rooms.disband", "thread.remove", "rollback.restore", "vault.unlock_prompt", "secure.hold", "secure.request",
+  "rooms.disband", "thread.remove", "rollback.restore", "vault.unlock_prompt", "secure.hold", "secure.request", "chat.speed",
 ];

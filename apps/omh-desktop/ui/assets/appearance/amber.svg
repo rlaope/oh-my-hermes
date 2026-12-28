@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Oh-My-Hermes · Amber</title>
+  <defs>
+    <linearGradient id="bronze" x2=".55" y2="1">
+      <stop stop-color="#56372a"/>
+      <stop offset=".46" stop-color="#261918"/>
+      <stop offset="1" stop-color="#140f0e"/>
+    </linearGradient>
+    <linearGradient id="ink" x1=".16" y1="0" x2=".81" y2="1">
+      <stop stop-color="#ffe7a0"/>
+      <stop offset=".5" stop-color="#ffb645"/>
+      <stop offset="1" stop-color="#ed682e"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".43" y2="1">
+      <stop stop-color="#fad699"/>
+      <stop offset="1" stop-color="#864422"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="192" fill="url(#bronze)"/>
+  <rect x="8" y="8" width="1008" height="1008" rx="184" fill="none" stroke="url(#rim)" stroke-opacity=".56" stroke-width="16"/>
+  <path fill="url(#ink)" d="M96 192C188 238 339 194 416 264
+    V440H608V264
+    C685 194 836 238 928 192Q905 291 736 308V340Q818 328 873 305Q850 393 736 410V442Q786 434 816 418Q796 488 736 505
+    V816H608V560H416V752H288V505
+    Q228 488 208 418Q238 434 288 442V410Q174 393 151 305Q206 328 288 340V308Q119 291 96 192Z"/>
+</svg>

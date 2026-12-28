@@ -25,7 +25,7 @@ from _delegation_state import PARENT, continued_before_the_update, homes, start 
 from _module_patch import patch_modules  # noqa: E402
 
 from omh.plugin_bundle.omh.dag_run import handoff_path  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import ledger_path, observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks  # noqa: E402
 
@@ -176,6 +176,35 @@ class ReviewLineTest(_Card):
                     "status": "completed", "observed_at": now, "duration_ms": 10})
                 (self.assertIndependent if last == "completed" else self.assertNotIndependent)()
                 self.home.execute("DELETE FROM sessions WHERE id = 'review'")
+
+    def test_a_failure_told_of_a_continued_review_counts_whatever_the_clock_said(self) -> None:
+        """Until its present run's own end is known. Mutations: ask only for the stops since it was continued; or let the
+        failure count after Hermes' result named this helper; or take a notice that names no run for its end."""
+        from _delegation_state import dispatched, stop
+        self.home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+        now = time.time() + 1
+        for case, word, older, state, named, clean in (
+                ("older OMH", "error", True, "", False, False), ("older OMH", "completed", True, "", False, True),
+                ("result gone", "error", False, "completed", False, False), ("result names it", "error", False, "completed", True, True),
+                ("still runs", "completed", False, "running", False, False)):
+            with self.subTest(case=case, word=word):
+                self.home.execute("DELETE FROM sessions WHERE id LIKE 'review%'")
+                self.home.execute("DELETE FROM async_delegations")
+                ledger_path(self.home.omh, PARENT).unlink(missing_ok=True)
+                self.child("review", GEMINI, goal=REVIEW, status="")
+                self.home.rotate("review", "review-2")
+                self.home.usage("review-2", GEMINI, last_seen=2.0)
+                start(self.home, "review", "sa-review", REVIEW, turn="turn-9", now=now + 20)
+                dispatched(self.home, ["sa-review"], delegation_id="deleg-9", turn="turn-9", now=now + 20)
+                stop(self.home, "review-2", word, now=now + 18)  # the clock was set back
+                if older:
+                    continued_before_the_update(self.home, delegation_id="deleg-1", stop={
+                        "status": "completed", "observed_at": now + 21, "duration_ms": 10})
+                else:
+                    stop(self.home, "review", now=now + 21)
+                    self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, result_json) VALUES (?, ?, ?, ?)", (
+                        "deleg-9", PARENT, state, json.dumps({"results": [{"status": "completed", "subagent_id": "sa-review"}]}) if named else None))
+                (self.assertIndependent if clean else self.assertNotIndependent)()
 
     def test_a_review_that_ran_out_of_steps_is_no_clean_review(self) -> None:
         """Mutation: ask only for the word Hermes ended it with, which is "completed" for these too."""

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "it",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "165bc92439348b33dc53c30a1ed94962a73ec64b",
   "common": {
     "home_label": "Home",
     "docs_label": "Documentazione",
@@ -28,14 +28,15 @@
     "FAQ": "FAQ",
     "Open OMH on GitHub": "Apri OMH su GitHub",
     "GitHub repository": "Repository GitHub",
-    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes è un progetto indipendente e non ufficiale per Hermes Agent, distribuito con licenza MIT."
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes è un progetto indipendente e non ufficiale per Hermes Agent, distribuito con licenza MIT.",
+    "Download": "Scarica"
   },
   "i18n_overrides": {},
   "pages": {
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "5455388eb604622d17fed6388e0a8ff4f133026ca47954a631a500e6d3b5c02b"
       },
       "metadata": {
         "title": "Domande frequenti su Oh My Hermes | Guida e assistenza",

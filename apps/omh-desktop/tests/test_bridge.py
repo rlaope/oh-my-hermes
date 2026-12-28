@@ -13,6 +13,7 @@ from unittest.mock import patch, Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
 
 from bridge import Bridge, Connection, Environment
+from environment import _workspaces
 import protocol
 from omh.tui.gateway import Event, GatewayCallError, GatewayTimeout, GatewayUnavailable, ServerRequest
 
@@ -40,6 +41,7 @@ class Peer:
                 {"id": "allowed", "title": "CLI", "source": "cli"},
                 {"id": "held", "title": "CLI", "source": "cli", "owner_runtime": "other"},
                 {"id": "remote", "source": "telegram", "resumable": True},
+                {"id": "moved", "source": "local", "created_source": "slack"},
                 {"id": "no", "source": "tui", "resumable": False},
             ]}
         if method == "session.active_list":
@@ -124,7 +126,7 @@ class TestBridge(unittest.TestCase):
             with self.subTest(params=params), self.assertRaises(ValueError):
                 self.call("session.create", **params)
         self.assertFalse(self.peer.calls)
-        self.assertFalse((self.root / "Library").exists())
+        self.assertFalse(_workspaces(self.conn.env).exists())
         selected = self.call("session.create", project="folder", cwd=str(self.root))
         self.assertEqual(self.peer.calls[-1], ("session.create", {"cwd": str(self.root), "cols": 140}))
         self.assertEqual(selected["info"]["project"], "folder")
@@ -134,8 +136,9 @@ class TestBridge(unittest.TestCase):
         for item in (first, second):
             self.assertEqual(item["info"]["project"], "none")
             workspace = Path(item["info"]["cwd"])
-            self.assertTrue(workspace.is_relative_to(self.root / "Library/Application Support"))
-            self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
+            self.assertTrue(workspace.is_relative_to(_workspaces(self.conn.env)))
+            if sys.platform != "win32":
+                self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
             self.assertEqual(list(workspace.iterdir()), [])
         self.assertEqual(self.peer.calls[-1][1]["cwd"], second["info"]["cwd"])
         with self.assertRaises(ValueError):
@@ -149,7 +152,7 @@ class TestBridge(unittest.TestCase):
     def test_scratch_storage_cannot_follow_a_link_to_a_project(self):
         project = self.root / "project"
         project.mkdir()
-        support = self.root / "Library/Application Support"
+        support = _workspaces(self.conn.env).parent.parent
         support.mkdir(parents=True)
         (support / "dev.ohmyhermes.desktop").symlink_to(project, target_is_directory=True)
         with self.assertRaises(ValueError):
@@ -177,9 +180,10 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("session.resume", session_id="allowed")
         items = self.call("session.list")["sessions"]
-        self.assertEqual([True, False, False, False], [item["resumable"] for item in items])
+        self.assertEqual(["allowed", "held", "no"], [item["id"] for item in items])
+        self.assertEqual([True, False, False], [item["resumable"] for item in items])
         self.assertTrue(items[0]["needs_you"])
-        for name in ("held", "remote", "no", "invented"):
+        for name in ("held", "remote", "moved", "no", "invented"):
             with self.assertRaises(ValueError):
                 self.call("session.resume", session_id=name)
         self.assertEqual(self.call("session.transcript", session_id="held")["history"][0]["content"], "read me")
@@ -269,6 +273,137 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("model.reasoning", session_id=sid, effort="show")
 
+    @patch("bridge.context_settings")
+    def test_context_edit_requires_a_fresh_offered_profile_route_and_confirmation(self, settings):
+        settings.side_effect = lambda *a: {"revision": "c" * 64, "editable": True, "maximum": 872000}
+        target = {"model": "gpt-6-sol-900k", "provider": "openai-codex"}
+        self.peer.returned["model.options"] = {
+            "providers": [{"slug": target["provider"], "models": [target["model"], "second"],
+                           "capabilities": {target["model"]: {"context_window": 872000}}}]}
+        with self.assertRaises(ValueError):
+            self.call("model.context", **target)
+        self.call("model.options")
+        details = self.call("model.context", **target)
+        settings.assert_called_once_with(self.conn.env, target["provider"], target["model"], 872000, None)
+        change = {**target, "revision": details["revision"], "confirmed": True, "tokens": 128000}
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        self.call("model.options", session_id=sid)
+        for invalid in ({"model": "second"}, {"confirmed": 1}, {"tokens": True}, {"session_id": sid},
+                        {"session_id": "stale"}, {"model": "missing"}, {"provider": "ghost"}):
+            with self.assertRaises(ValueError):
+                self.call("model.context.set", **{**change, **invalid})
+        self.assertEqual(settings.call_count, 1)
+        self.call("model.context.set", **change)
+        settings.assert_called_with(self.conn.env, target["provider"], target["model"], 872000,
+                                    {"revision": "c" * 64, "tokens": 128000})
+        live = self.call("model.context", session_id=sid, **target)
+        self.conn.sessions[sid]["info"]["running"] = True
+        with self.assertRaisesRegex(ValueError, "after this turn"):
+            self.call("model.context.set", **{**change, "revision": live["revision"], "session_id": sid})
+        self.peer.returned["model.options"] = {"providers": []}
+        self.call("model.options")
+        with self.assertRaises(ValueError):
+            self.call("model.context.set", **change)
+
+    def test_session_accept_checks_the_actual_handle_confirmation_and_returned_scope(self):
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        second = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        self.peer.returned["approval.pending"] = {"approvals": []}
+        self.peer.returned["config.set"] = {"value": "1", "scope": "session"}
+        for rejected in (
+            {"enabled": True}, {"enabled": 1, "confirmed": True},
+            {"enabled": True, "confirmed": True, "scope": "global"},
+        ):
+            with self.assertRaises(ValueError):
+                self.call("session.yolo", session_id=sid, **rejected)
+        with self.assertRaises(ValueError):
+            self.call("session.yolo", session_id="stale", enabled=True, confirmed=True)
+        self.peer.returned["approval.pending"] = {"approvals": [{"id": "review-me"}]}
+        with self.assertRaisesRegex(ValueError, "pending"):
+            self.call("session.yolo", session_id=sid, enabled=True, confirmed=True)
+        self.assertFalse(any(m == "config.set" for m, _ in self.peer.calls))
+        self.peer.returned["approval.pending"] = {"approvals": []}
+        result = self.call("session.yolo", session_id=sid, enabled=True, confirmed=True)
+        self.assertTrue(result["info"]["yolo"])
+        self.assertIn(("config.set", {"session_id": sid, "key": "yolo", "value": "on"}), self.peer.calls)
+        self.assertFalse(self.call("session.info", session_id=second).get("yolo"))
+        self.peer.returned["config.set"] = {"value": "0", "scope": "global"}
+        with self.assertRaisesRegex(ValueError, "confirm"):
+            self.call("session.yolo", session_id=sid, enabled=False)
+        self.peer.returned["config.set"] = {"value": "0", "scope": "session"}
+        self.assertFalse(self.call("session.yolo", session_id=sid, enabled=False)["info"]["yolo"])
+
+    def test_default_controls_filter_all_other_profile_data(self):
+        self.peer.returned["config.get"] = {"value": "high", "token": "private"}
+        self.assertEqual(self.call("session.defaults"), {"reasoning_effort": "high"})
+        self.peer.returned["config.get"] = {"value": "off"}
+        self.assertEqual(self.call("session.defaults"), {"approval_mode": "off"})
+
+    def test_react_persists_only_an_exact_assistant_row_and_projects_authoritative_state(self):
+        sid = self.call("session.create", project="none")["session_id"]
+        thumb = {"author": "user", "emoji": "👍", "at": 123, "seen": True}
+        agent = {"author": "agent", "emoji": "❤️"}
+        metadata = {"reactions": [{**thumb, "extra": "private"}, agent], "internal": "private"}
+        self.peer.returned["session.history"] = {"messages": [
+            {"role": "assistant", "row_id": 7, "text": "Earlier", "timestamp": 123, "display_metadata": metadata},
+            {"role": "user", "row_id": 8, "text": "Next"},
+            {"role": "assistant", "_row_id": 9, "text": "Later"},
+        ]}
+        history = self.call("session.history", session_id=sid)["history"]
+        self.assertEqual(history[0], {"role": "assistant", "row_id": 7, "content": "Earlier", "timestamp": 123,
+                                      "reactions": [thumb, agent]})
+        self.assertEqual(history[-1]["row_id"], 9)
+        for target, row_id, emoji in [({"row_id": 7}, 7, "👎"), ({"row_id": 7}, 7, None),
+                                      ({"latest_text": "Later"}, 9, "👍")]:
+            answer = {"row_id": row_id, "reactions": [{"author": "user", "emoji": emoji}] if emoji else []}
+            self.peer.returned["message.react"] = {**answer, "other": "private"}
+            self.assertEqual(self.call("message.react", session_id=sid, emoji=emoji, **target), answer)
+            self.assertEqual(self.peer.calls[-2:], [("session.history", {"session_id": sid}),
+                ("message.react", {"session_id": sid, "row_id": row_id, "emoji": emoji, "author": "user"})])
+
+    def test_react_rejects_unbound_stale_ambiguous_and_unauthorized_targets(self):
+        sid = self.call("session.create", project="none")["session_id"]
+        messages = [{"role": "user", "row_id": 1, "text": "Hello"},
+                    {"role": "assistant", "row_id": 2, "text": "Done"}]
+        self.peer.returned["session.history"] = {"messages": messages}
+        valid = {"session_id": sid, "row_id": 2, "emoji": "👍"}
+        for changed in ({"session_id": "foreign"}, {"emoji": "❤️"}, {"author": "agent"}, {"latest_text": "Done"},
+                        {"newest_role": "assistant"}, {"row_id": 1}, {"row_id": 3}, {"row_id": False},
+                        {"row_id": 2.0}, {"row_id": 2**53}, {"row_id": None}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.call("message.react", **{**valid, **changed})
+        with self.assertRaises(ValueError):
+            self.call("message.react", session_id=sid, row_id=2)
+        latest = {"session_id": sid, "latest_text": "Done", "emoji": "👍"}
+        for role, body in (("assistant", "New"), ("user", "Continue"), ("assistant", "Done")):
+            messages.append({"role": role, "row_id": 3, "text": body})
+            with self.assertRaises(ValueError):
+                self.call("message.react", **latest)
+            messages.pop()
+        self.conn.sessions[sid]["info"]["running"] = True
+        with self.assertRaises(ValueError):
+            self.call("message.react", **latest)
+        self.assertNotIn("message.react", [m for m, _ in self.peer.calls])
+
+    def test_reaction_receipts_events_and_legacy_gateway(self):
+        sid = self.call("session.create", project="none")["session_id"]
+        receipt = {"row_ids": [8, 9], "complete": True, "final_assistant_row_id": 9}
+        update = {"role": "assistant", "row_id": 9, "reactions": [{"author": "agent", "emoji": "❤️"}]}
+        self.peer.inbound = [Event("message.complete", sid, {"text": "Hi", "persisted_turn": receipt}),
+                             Event("message.reaction", "other", update),
+                             Event("message.reaction", sid, {**update, "row_id": False}),
+                             Event("message.reaction", sid, {**update, "extra": "private"})]
+        self.conn.poll()
+        self.assertEqual(self.events[0][1]["persisted_turn"], receipt)
+        self.assertEqual(self.events[1:], [("message.reaction", {**update, "session_id": sid})])
+        self.peer.returned["session.history"] = {"messages": [update]}
+        for response in ({}, {"row_id": 8, "reactions": []}, {"row_id": 9, "reactions": [{}]},
+                         GatewayCallError("message.react", -32601, "unknown")):
+            self.peer.returned["message.react"] = response
+            with self.assertRaisesRegex(ValueError, "Hermes"):
+                self.call("message.react", session_id=sid, row_id=9, emoji="👍")
+        self.assertEqual([m for m, _ in self.peer.calls].count("message.react"), 4)
+
     def test_admission_unknown_is_never_replayed(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         self.peer.returned["prompt.submit"] = GatewayTimeout("prompt.submit", 60)
@@ -312,12 +447,74 @@ class TestBridge(unittest.TestCase):
     def test_rejected_images_get_unstaged(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         path = self.root / "image.png"
-        path.write_bytes(b"image")
+        path.write_bytes((Path(__file__).resolve().parents[1] / "src-tauri/icons/32x32.png").read_bytes())
         self.peer.returned["image.attach"] = {"path": "/staged/image.png"}
         self.peer.returned["prompt.submit"] = GatewayCallError("prompt.submit", 4000, "refused")
         with self.assertRaises(GatewayCallError):
             self.call("prompt.submit", session_id=sid, text="inspect", attachments=[str(path)])
         self.assertEqual(self.peer.calls[-1], ("image.detach", {"session_id": sid, "path": "/staged/image.png"}))
+
+    def test_plugin_shop_is_a_separate_explicit_read_without_gateway_actions_or_custom_sources(self):
+        with patch("bridge.plugin_shop", return_value={"plugins": [], "source": "unavailable"}) as shop:
+            self.call("plugins.list")
+            self.call("commands.catalog")
+            for params in ({"action": "install"}, {"url": "https://example.org"}, {"profile": "other"}):
+                with self.assertRaises(ValueError):
+                    self.call("plugins.catalog", **params)
+            shop.assert_not_called()
+            self.peer.calls.clear()
+            self.assertEqual(self.call("plugins.catalog")["source"], "unavailable")
+            shop.assert_called_once_with(self.conn.env)
+            self.assertEqual(self.peer.calls, [])
+
+    def test_draft_catalog_lists_profile_skills_without_creating_or_authorizing_a_session(self):
+        pairs = [["/status", "Status"], ["/yolo", "Bypass"], ["/project-skill", "Read project"]]
+        self.peer.returned["commands.catalog"] = {"pairs": pairs, "skills": {"/project-skill": {}}}
+        result = self.call("commands.catalog")
+        self.assertEqual(result["pairs"], [tuple(pairs[0]), tuple(pairs[2])])
+        self.assertEqual(result["commands"], [
+            {"name": "/status", "description": "Status", "skill": False},
+            {"name": "/project-skill", "description": "Read project", "skill": True},
+        ])
+        self.assertEqual(self.peer.calls, [("commands.catalog", {})])
+        with self.assertRaises(ValueError):
+            self.call("commands.catalog", session_id="unknown")
+        with self.assertRaises(ValueError):
+            self.call("slash", text="/project-skill inspect")
+        self.assertEqual(len(self.peer.calls), 1)
+
+    def test_first_turn_skill_checks_the_live_project_before_submitting_the_hermes_message(self):
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        self.peer.returned["commands.catalog"] = {"pairs": [["/review-notes", "Inspect"]],
+                                                  "skills": {"/review-notes": {}}}
+        self.peer.returned["slash.exec"] = {"type": "skill", "message": "instructions and task"}
+        self.peer.returned["prompt.submit"] = {"status": "started"}
+        result = self.call("slash", session_id=sid, text="/review-notes Read the notes")
+        self.assertEqual(result["status"], "started")
+        self.assertEqual(self.peer.calls[-3:], [
+            ("commands.catalog", {"session_id": sid}),
+            ("slash.exec", {"session_id": sid, "command": "/review-notes Read the notes"}),
+            ("prompt.submit", {"session_id": sid, "text": "instructions and task"}),
+        ])
+        self.peer.returned["slash.exec"] = {"type": "send", "message": "other command"}
+        with self.assertRaises(ValueError):
+            self.call("slash", session_id=sid, text="/review-notes Read the notes")
+        self.assertEqual(self.peer.calls[-1][0], "slash.exec")
+
+    def test_session_catalog_overrides_stale_profile_suggestions_and_rejects_collisions(self):
+        pair = ["/check", "Inspect"]
+        self.peer.returned["commands.catalog"] = {"pairs": [pair], "skills": {"/check": {}}}
+        self.assertTrue(self.call("commands.catalog")["commands"][0]["skill"])
+        sid = self.call("session.create", project="none")["session_id"]
+        self.assertTrue(self.call("commands.catalog", session_id=sid)["commands"][0]["skill"])
+        for result in ({"pairs": [pair]}, {"pairs": [pair], "skills": {}},
+                       {"pairs": [pair], "categories": [{"pairs": [pair]}], "skills": {"/check": {}}}):
+            with self.subTest(catalog=result):
+                self.peer.returned["commands.catalog"] = result
+                with self.assertRaises(ValueError):
+                    self.call("slash", session_id=sid, text="/check read")
+                self.assertEqual(self.peer.calls[-1], ("commands.catalog", {"session_id": sid}))
+        self.assertNotIn("slash.exec", [m for m, _ in self.peer.calls])
 
     def test_filtered_skills_branch_and_side_question(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
@@ -433,6 +630,13 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.handle("session.create", {})
         client = protocol.DesktopClient(None)
+        frame = {"session_id": "sid", "row_id": 5, "author": "user", "emoji": "👍"}
+        with patch.object(client, "_write") as write:
+            request = client._send_call("message.react", frame, set())
+            write.assert_called_once_with({"jsonrpc": "2.0", "id": request, "method": "message.react", "params": frame})
+        for bad in ({"author": "agent"}, {"emoji": "other"}, {"row_id": True}, {"newest_role": "assistant"}):
+            with self.assertRaises(ValueError):
+                client.call("message.react", {**frame, **bad})
         for method, params in (("plugins.manage", {"action": "install"}), ("session.usage", {}),
                                ("cron.manage", {"action": "remove"}), ("config.set", {"key": "yolo"})):
             with self.assertRaises(ValueError):

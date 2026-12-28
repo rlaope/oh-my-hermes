@@ -2433,7 +2433,12 @@ class ReadOnlyRule(BridgeCase):
             self.assertIsNone(re.search(rf"\b{re.escape(needle)}\b", src), needle)
         # `openai` (voice notice, rule 54) and `anthropic` (Hermes `session_model_usage.billing_provider` slug)
         # appear as provider ids only: neither client library is ever imported or called.
-        self.assertIsNone(re.search(r"\b(?:import openai|from openai|openai\.)", src))
+        # One exception, the quoted host name `.openai.azure.com`: rule 126 compares an address from the settings with it, as
+        # Hermes gives such a host the OpenAI key. It is text only, nothing connects to it from here.
+        client = r"\b(?:import openai|from openai|openai\.(?!azure\.com\"))"
+        self.assertIsNone(re.search(client, src))
+        for use in ("import openai", "from openai import OpenAI", "openai.chat.completions", "openai.AzureOpenAI(", "openai.azure.chat"):
+            self.assertIsNotNone(re.search(client, use), use)
         self.assertIsNone(re.search(r"\b(?:import anthropic|from anthropic|anthropic\.)", src))
         # HTTP stays in the audited voice, emoji, cloud, ACP and rule 102 component metadata readers.
         # tests/test_omher_boundary.py pins each function and connection type.

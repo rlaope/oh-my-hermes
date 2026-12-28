@@ -77,6 +77,12 @@ export function readConnections(bots: readonly string[], fresh: boolean, back = 
 /** A password manager of `bot` was turned on or off, unlocked or locked: its rows are read again, nothing else is. */
 export const rereadManagers = (bot: string) => readBots([bot], true, true, ["managers"]);
 
+/** A model key of `bot` was saved or removed. */
+export const rereadModels = (bot: string) => void readBots([bot], true, true, ["models"]);
+
+/** An app of `bot` was added or got a key. */
+export const rereadApps = (bot: string) => void readBots([bot], true, true, ["apps"]);
+
 export function useConnections(bots: readonly string[]): Reads {
   const names = bots.join("\n");
   const opened = useRef(false);

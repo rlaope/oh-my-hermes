@@ -1,0 +1,125 @@
+/* A request stays legible even when the project is folded or motion is off. */
+nav .threadWait {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 16px;
+  color: var(--pink);
+}
+nav .threadWait svg.i { width: 13px; height: 13px; }
+nav .hasRequests:not(.byFolder) .groupHead,
+nav .threadGroup.hasRequests:not(.byFolder) .groupCount { color: var(--pink); }
+nav .threadGroup.hasRequests:not(.byFolder) .groupCount {
+  background: color-mix(in srgb, var(--pink) 12%, transparent);
+}
+
+nav .profile {
+  flex: none;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 6px;
+}
+nav .profileSwitch {
+  gap: 7px;
+  padding: 6px 8px;
+  height: 32px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.profileSwitch .mini { display: flex; color: var(--dim); }
+.profileSwitch .mini svg.i { width: 13px; height: 13px; }
+.profileSwitch .status { width: 6px; height: 6px; }
+.profileSwitch .online { color: var(--green); }
+.profileSwitch .offline { background: none; border: 1px solid var(--dim); }
+nav .runtimeVersion {
+  max-width: 40%;
+  color: var(--faint);
+  line-height: 1.4;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A few grains lift off the lower corners, away from the text and controls.
+   Nothing animates over the middle of the composer while Hermes works. */
+.composer.workingDust::before,
+.composer.workingDust::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  bottom: -5px;
+  width: 36px;
+  height: 26px;
+  color: var(--pink);
+  background:
+    radial-gradient(circle at 6px 10px, currentColor .8px, transparent 1.5px),
+    radial-gradient(circle at 11px 17px, var(--violet) .7px, transparent 1.1px),
+    radial-gradient(circle at 16px 14px, currentColor .5px, transparent 1.2px),
+    radial-gradient(circle at 25px 21px, currentColor .85px, transparent 1.4px),
+    radial-gradient(circle at 32px 19px, var(--ink) .5px, transparent 1px);
+  animation: cornerDust 4s ease-in-out var(--dust-delay, 0s) infinite;
+}
+.composer.workingDust::before { left: -5px; }
+.composer.workingDust::after {
+  right: -5px;
+  --dust-side: -1;
+  animation-delay: calc(var(--dust-delay, 0s) - 1.65s);
+}
+@keyframes cornerDust {
+  0%, 58%, 100% { opacity: 0; }
+  0% { transform: scaleX(var(--dust-side, 1)) translate(1px, 3px); }
+  20% { opacity: .72; }
+  58%, 100% { transform: scaleX(var(--dust-side, 1)) translate(-5px, -8px); }
+}
+
+/* The rim belongs to the current window, outside scrolling chat content. */
+#app.needsInput::before,
+#app.needsInput::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+}
+#app.needsInput::before {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--pink) 48%, transparent),
+    inset 0 0 16px color-mix(in srgb, var(--pink) 17%, transparent);
+  animation: requestRim 3.6s ease-in-out infinite alternate;
+}
+#app.needsInput::after {
+  color: var(--pink);
+  background:
+    radial-gradient(circle, currentColor .8px, transparent 1.6px) 2px 21%,
+    radial-gradient(circle, currentColor .7px, transparent 1.3px) 5px 73%,
+    radial-gradient(circle, var(--violet) .9px, transparent 1.6px) 2px 74%,
+    radial-gradient(circle, currentColor .85px, transparent 1.6px) calc(100% - 2px) 40%,
+    radial-gradient(circle, currentColor .6px, transparent 1.3px) calc(100% - 5px) 42%,
+    radial-gradient(circle, var(--violet) .9px, transparent 1.5px) calc(100% - 2px) 85%,
+    radial-gradient(circle, currentColor .9px, transparent 1.6px) 33% 4px,
+    radial-gradient(circle, var(--violet) .6px, transparent 1.3px) 72% 2px,
+    radial-gradient(circle, currentColor .9px, transparent 1.5px) 24% calc(100% - 3px),
+    radial-gradient(circle, currentColor .85px, transparent 1.4px) 83% calc(100% - 3px);
+  background-repeat: no-repeat;
+  background-size: 4px 4px;
+  animation: requestSpecks 4.8s ease-in-out infinite;
+}
+@keyframes requestRim { from { opacity: .42; } to { opacity: .88; } }
+@keyframes requestSpecks {
+  0%, 100% { opacity: .12; transform: translateY(2px); }
+  45% { opacity: .8; }
+  85% { opacity: .2; transform: translateY(-2px); }
+}
+#app.presencePaused::before,
+#app.presencePaused::after,
+.presencePaused .composer.workingDust::before,
+.presencePaused .composer.workingDust::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .composer.workingDust::before,
+  .composer.workingDust::after,
+  #app.needsInput::after { display: none; animation: none; }
+  #app.needsInput::before { animation: none; opacity: .55; }
+}

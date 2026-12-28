@@ -150,6 +150,43 @@ class TaskTests(unittest.TestCase):
         checkpoint = persistent_input.state_path(self.omh, self.home, "stored")
         self.assertNotIn("Complete the reading", checkpoint.read_text())
 
+    def test_timeline_is_private_and_freezes_duration_and_session_spend_on_reopen(self):
+        with patch("timeline.session_cost", side_effect=[{}, {"usd": 0.25, "partial": True, "estimated": True}]) as cost:
+            self.run_command("/persistent start do not retain these words")
+            self.event("message.start")
+            mode = self.tasks.sessions["live"].controller.mode
+            with patch.object(mode, "_clock", return_value=mode._record["started"] + 17):
+                self.event("message.complete", status="complete", text="All done.\nPersistent: complete")
+            for _ in range(5):
+                snapshot = self.view()["persistent"]
+            self.assertEqual(cost.call_count, 2)
+            self.assertEqual([item["state"] for item in snapshot["timeline"]], ["active", "done"])
+            self.assertEqual(snapshot["duration_seconds"], 17)
+            history = persistent_input.state_path(self.omh, self.home, "stored").with_suffix(".desktop-history")
+            self.assertNotIn("these words", history.read_text())
+            self.assertNotIn("All done", history.read_text())
+            self.tasks.close()
+            restored = self.tasks.open("live", "stored", [])["persistent"]
+            self.assertEqual(restored["elapsed_seconds"], 17)
+            self.assertEqual(restored["session_cost"], {"usd": 0.25, "partial": True, "estimated": True})
+            self.assertEqual(restored["timeline"], snapshot["timeline"])
+        self.run_command("/persistent start Another goal")
+        self.assertEqual(len(self.view()["persistent"]["timeline"]), 1)
+
+    def test_unavailable_timeline_does_not_interfere_with_control_or_claim_old_duration(self):
+        self.run_command("/persistent start Review files")
+        self.event("message.start")
+        self.event("message.complete", status="complete", text="Done.\nPersistent: complete")
+        self.tasks.close()
+        history = persistent_input.state_path(self.omh, self.home, "stored").with_suffix(".desktop-history")
+        history.write_text("malformed")
+        restored = self.tasks.open("live", "stored", [])["persistent"]
+        self.assertEqual(restored["status"], "completed")
+        self.assertIsNone(restored["elapsed_seconds"])
+        self.assertFalse(restored["timeline_saved"])
+        self.assertEqual(restored["session_cost"], {})
+        self.assertEqual(history.read_text(), "malformed")
+
     def test_missing_or_wrong_admission_never_replays(self):
         self.replies["prompt.submit"] = {"status": "queued"}
         self.assertFalse(self.run_command("/persistent start investigate logs")["submitted"])

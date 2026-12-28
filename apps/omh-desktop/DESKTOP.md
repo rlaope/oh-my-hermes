@@ -4,16 +4,52 @@ A standalone Tauri client for a local Hermes Agent installation with OMH. The ap
 identifier is `dev.ohmyhermes.desktop`. It can coexist with omher. It has no dependency on
 omher's build products, terminal emulator, chat history, profiles or process manager.
 
+## Download and install
+
+Choose the [Desktop release](https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest)
+for this computer. Each package has an adjacent SHA256 checksum.
+
+| System | Package | Setup |
+| --- | --- | --- |
+| macOS 12+ | Apple Silicon or Intel ZIP | Extract the ad-hoc signed app to `~/Applications`. The app can open setup in Terminal. |
+| Windows x64 | NSIS installer (.exe) | Install the unsigned package for your account. Use a native Windows Hermes installation. |
+| Linux x64 | Debian package or AppImage | Install the .deb with your package manager or mark the AppImage executable before opening it. |
+
+On Windows and Linux, follow the [OMH installation guide](https://omher.app/#install),
+configure Hermes Agent and run `omh setup` before opening Desktop. Choose
+**Check again** after installing. A separate WSL environment has its own tools
+and profiles. Windows needs a native Hermes executable for in-app runtime
+updates and gateway restarts. Memory files remain readable where protected
+history snapshots are unavailable. Voice dictation and Dock icons use macOS APIs.
+Outside the standard macOS install location, **Downloads** opens the download
+page when a newer app version is available.
+
+### macOS CLI
+
+Run `omh desktop install` with an OMH version that includes the Desktop command.
+The installer selects the official build for the current Mac, verifies its
+checksum, bundle identity and signature, and installs it in `~/Applications`.
+Use `omh desktop status` to inspect the installation without a network request.
+The default download requires a published Desktop release. Before publication
+or for a local build, quit Desktop and use
+`omh desktop install --from /path/to/Oh-My-Hermes.app`. A local release ZIP
+also works with its adjacent `.sha256` file. The CLI leaves a running app alone.
+
 ## Start or resume a conversation
 
-1. Install and configure Hermes Agent and OMH first. Check the profile in `omh` and run
-   `omh doctor` if necessary. The desktop client does not install a model, change the
-   active CLI profile or collect credentials.
-2. Launch Oh-My-Hermes. A configured active Hermes profile with the OMH plugin opens
-   directly. Otherwise, review the detected profile and choose **Continue**. The profile
-   menu at the bottom of the sidebar lets you switch accounts.
+1. Launch Oh-My-Hermes. An existing configured Hermes profile with the OMH plugin
+   opens directly. On a new Mac, choose **Install Oh-My-Hermes** and confirm **Open
+   Terminal**. Terminal runs the official installer bundled at build time. It needs
+   network access to install or update OMH and install Hermes Agent if missing. It
+   skips the separate omher app and model test. Finish any provider sign-in there
+   and select **Check again** in Desktop. Closing the confirmation starts nothing.
+2. When only a profile needs setup, choose it and select **Set up Hermes Agent** to
+   configure it or **Enable Oh-My-Hermes** to add the OMH plugin and skills. The
+   app does not switch the active CLI profile or collect credentials. The profile
+   menu at the bottom of the sidebar lets you switch accounts. On other platforms,
+   install both tools separately and run `omh setup` before opening Desktop.
 3. Resume a conversation from the sidebar to keep its working directory, or start a new
-   one. In a new conversation select **Choose project** (Cmd/Ctrl+O) beside Send. Pick a
+   one. In a new conversation select **Choose project** (Cmd/Ctrl+O) in the top bar. Pick a
    recent project, select **Open folder…**, or explicitly choose **No project**. You can
    draft and choose a model before making this choice. Enter opens the picker if needed.
    Closing it keeps the draft and sends nothing. Selecting a folder in an existing
@@ -23,6 +59,17 @@ omher's build products, terminal emulator, chat history, profiles or process man
    model change. The draft remains available to send after that confirmation. Only the
    installed Hermes decides which reasoning levels apply. The provider may charge for
    turns or tool use, including automatic follow-ups.
+
+Choose **Context** in the model picker. Desktop groups window variants from
+the same provider and defaults to **Max**, the largest available window.
+Choose a smaller variant, a preset or **Custom…** for an exact token count.
+You can enter `128000`, `128,000` or `128K`.
+The picker remembers a variant per profile and model. A confirmed numeric
+limit changes that model’s Hermes profile setting, including bots using the
+same model. **Max** clears that limit on the largest route. Other chats may
+need to reload the model. Check the reported usage after the next reply.
+Existing overrides stay in effect until changed. Managed settings and
+unverified limits stay under Hermes control.
 
 **No project** gives each new chat its own durable directory beneath
 `~/Library/Application Support/dev.ohmyhermes.desktop/Workspaces/`. This sets the initial
@@ -44,17 +91,236 @@ or selects it for your current unsent draft. Sending is still a separate action.
 When a reply arrives in another chat or an inactive window, its unread
 marker remains until the conversation is focused. Read markers use session IDs and activity
 metadata stored locally per profile. The first inventory is a baseline. Offline history has
-temporary handles and does not change live read markers. Drafts and loaded messages stay in
-memory. Switching profiles detaches the previous client on the next connection.
+temporary handles and does not change live read markers. Switching profiles detaches the
+previous client on the next connection.
 For an unavailable gateway, **Browse local history** uses the local read-only inventory.
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
 
-## Appearance
+## Gateway on this computer
 
-Select the gear next to the active profile to toggle **Typing particles**. Small dots
+Open **Gateway** in the top bar or press **⌘⇧G**. It opens on **Bots**.
+Escape clears a bot filter or search first, then returns to the previous
+view. Chat drafts and the selected Hermes profile stay in place.
+
+- **Conversations** groups locally saved messenger sessions by Hermes route,
+  newest first. Search titles, channels and previews, or filter by platform
+  and bot. Select a row to read it. The platform icon opens the recorded
+  Slack, Discord or Telegram destination when there is enough information
+  to build it. Reading here never sends a message or marks a thread read.
+- **Bots** gives each profile a consistent mark across the list, graph and
+  usage breakdown. **Online** profiles run their own gateway. **Shared**
+  profiles use the host named in their details. Filter by state or search
+  for a model, profile, host, platform or file. Choose SOUL.md, USER.md, MEMORY.md
+  or AGENTS.md when present. **Restart gateway** previews the affected
+  profiles and checks for active work. Recovery requires a replacement
+  process, its profiles and previously connected platforms to return.
+- **Graph** connects verified hosts to their bots and platforms. Click a
+  platform to filter the archive. Saved history can outlive its gateway.
+- **Usage** groups all locally recorded model counters by provider and model,
+  including background calls. Expand a model for the profile breakdown,
+  cache and reasoning tokens. Estimates and recorded costs may overlap.
+
+The archive reads local SQLite stores without joining or resuming a chat.
+It checks for changes about every 2.5 seconds while focused, uses bounded
+previews and reads one conversation at a time. It can show up to 1,500
+conversations from the latest 2,500 messenger sessions per profile.
+Closing the view releases its cache. Desktop does not import remote history.
+
+## Suggestions, web links and active agents
+
+**Settings → General** controls the gray next prompt in an empty composer.
+Press Tab to fill the draft, Escape to dismiss it, and Enter to send a draft
+you have reviewed. Typing, changing conversations or starting a new turn
+clears the suggestion. Suggestions never send themselves.
+
+The Desktop display switch is local to this device. The separate **Suggestion
+source** setting follows the connected OMH profile. Choosing a source requires
+confirmation and changes that profile for the terminal as well. **Tasks**
+uses active work, explicit next steps and observed tool results. **Hermes**
+can include a follow-up in the same reply, without a separate model call.
+**Off** suppresses both. Profiles without a saved choice use local hints in
+Desktop and keep their existing terminal behavior. An explicit off is respected.
+
+Click a web link in chat or open **Overview → Browser** and enter a full address.
+Desktop opens a private web preview by default. Each preview shows the origin
+in its title and has no Desktop command access. ⌘W closes the focused preview.
+Right-click a chat link to copy its address or open it elsewhere. **General →
+Web links** can also route links to the system browser, Aside on macOS, or a
+chooser. A failed launch returns to the chooser. The plugin marketplace keeps
+its separate Aside action. Previews support public HTTP and HTTPS addresses
+and explicit localhost development addresses. Pop-ups, downloads and permission
+requests are disabled in previews. Use an external browser for those workflows.
+
+**Settings → Agents** groups current work, pending requests and paused or
+blocked runs for the connected profile. Select a row to open the conversation
+and inspect the work. Enable **Show overview when a subagent starts** to reveal
+activity for the conversation in view. It never switches tabs or approves work.
+
+## Updates and recovery
+
+Open **Settings → Updates** to see installed versions of Hermes Agent, OMH
+and Desktop. When a newer release is available, **Update available** appears
+above the sidebar profile. Open it to review the versions and choose what to
+install. **Update Desktop** is separate from **Update both** and requires the
+app in `~/Applications`. Checks run off the chat thread. They use public release
+metadata from GitHub and the npm registry, without prompts or credentials.
+**Check for updates** refreshes cached results. An unavailable feed is marked
+as such. Set `OMH_DESKTOP_UPDATE_CHECK=0` to disable release checks. Desktop
+also respects the OMH launch and TUI update check opt-outs.
+
+**Update Hermes** and **Update OMH** run the selected installation's updater.
+**Update both** runs Hermes first and stops if that step fails. Confirm once for
+the selected operation. Desktop checks for known running work and decisions.
+From **Browse local history**, check that work is idle yourself before confirming.
+The updaters require network access. Their fixed commands are
+`hermes update --yes --no-gateway-restart` and
+`omh update --yes --no-restart-gateway`. Desktop calls OMH through its installed
+Python interpreter and refreshes its own adapter after activation. A shared gateway
+may keep older code until its next restart. A profile repair warning remains
+visible even when the new OMH version is active. During long updates the
+page shows elapsed time and available Hermes stages. A macOS permission
+dialog may be waiting behind another window.
+
+After a successful update, select **Restart Desktop** or **Later**. The shared
+gateway stays running unless you explicitly select it. The gateway has its own
+restart action in **Settings → Updates**. Desktop requests the selected
+profile's guarded Hermes restart. It never overrides a live-work refusal.
+If the gateway refuses, Desktop stays open. Wait until work across the
+affected profiles is idle before trying again. Finish or clear pending drafts
+and attachments before restarting Desktop.
+
+After a disconnect, Desktop retries the local connection with increasing delays.
+Returning to the app or coming online also checks the connection. The renderer
+keeps drafts while open, reads the profile's inventory again and resumes only
+sessions that Hermes lists as resumable. It refreshes histories, tasks and pending
+approvals. Check the latest response before manually retrying interrupted work.
+Recovery never submits a prompt, answers a decision or restarts an interrupted
+model request. Foreground Persistent work can need an explicit resume.
+
+Across launches, Desktop stores IDs for up to 24 open tabs per profile and the
+selected tab. It does not save a copy of chat history. **Keep drafts after quitting**
+also stores unsent text in local plaintext when enabled. Turning it off removes
+those saved drafts. File access and staged approvals do not survive a restart.
+A fresh draft needs an explicit project choice again.
+
+## Model routing and approvals
+
+The picker caches model choices in memory for one minute per live session and
+separately for new drafts. It keeps prior results visible during refresh and
+clears them when the profile or connection changes. **Refresh models** asks
+Hermes for an updated list.
+
+The composer shows the conversation model and reasoning level together. Choose a
+model and click an effort level to apply both, or select **Use model** to keep a
+compatible current level. The picker narrows the available levels for known models.
+Hermes controls what is actually used. If the route clamps the level, hover over the
+model to compare the requested and effective settings.
+
+Open **Model routing** to see the active profile, settings file, provider matches and
+category overrides. Choose a category and select the effort next to a model to save
+that combination. **Apply** keeps the current effort if supported. **Reset to default**
+asks for confirmation for that category. Expand **Routing order** to compare the saved
+order and available routes. Changes affect new delegations.
+
+For a folder, switch the routing scope to the project and select **Use profile** to
+create a preset. Duplicate the active preset to try a different route. Reset a category
+to inherit the profile again. The active selection applies to future delegations in
+that exact directory on that profile. OMH saves overrides under
+`$OMH_HOME/routing/projects/`, keyed by profile and folder. No checkout configuration
+is loaded. Configured backend policies and explicit owner routes retain precedence.
+Other sessions in the same folder share the selection.
+
+In the DAG, a corner icon identifies the planned category, such as a pen for
+writing. Colored lines follow the worker models reported for this run.
+Cards and **Layers** show a short task description and the worker's recorded
+reasoning level when available. Select a card to read the unclipped summary.
+**Expand DAG** opens a model legend and a live inspector. Select a node to see
+execution time, output tokens, attempts, tools and dependencies. **Completed**
+describes the worker, **Accepted** describes its result and **Verified** applies
+to the goal. A missing model stays unattributed. Open **Commands** to inspect available command records, receipt
+results and exit codes. Missing evidence stays unobserved. A failed node can show
+**Retry node** when OMH permits another repair. Choose the original route or an
+available alternative and confirm. Hermes receives the request in this conversation
+and can add a new repair node. The failed attempt remains visible. The model picker
+respects pinned owners and the profile’s delegation backend. Choosing a model for a
+repair leaves the saved routes unchanged.
+
+If all workers have returned but a handoff still needs to be accepted, choose
+**Continue DAG**. Review the next step before sending it. Desktop rechecks the
+same run, session, workers, pending decisions and remaining budget. It sends the
+OMH follow-up only after confirmation. Starting another run is unnecessary.
+
+With the updated OMH plugin, a local DAG checks its automated criteria before saving
+a new graph or extension. If a command is unsupported, correct that criterion and
+retry the same run ID. The check still has to run successfully. Previously recorded
+graphs and their evidence stay intact.
+
+Select the shield next to the microphone and confirm **YOLO** to auto-accept command
+approvals in this conversation. Only enable it for work you trust. Select it again to
+turn it off. An inherited profile setting is identified separately. This control never
+rewrites your profile's approval mode. Clarifications still require an answer.
+
+Open **Inbox** for pending approvals and interviews across conversations in the
+connected profile. Choose one to answer in its original conversation. Waiting entries
+from history can require the original client. Cancelled requests disappear.
+
+Select a foreground **Persistent** goal to see its progress, round and time limits,
+and the latest 96 observed transitions. Costs come from Hermes session records,
+including earlier work and recorded child sessions. A tilde marks estimates and ≥
+marks incomplete totals. An unpriced session has no dollar figure. The timeline
+stores counters, timestamps relative to start, state and recorded cost beside the
+checkpoint. A completed goal keeps its observed duration when reopened. Older
+checkpoints without a finish observation have no duration.
+
+On macOS, select the microphone to dictate into an editable draft. The first use requests
+microphone and speech recognition access. Dictation requires on-device recognition for
+your language and stops after 55 seconds. Review the text before sending. Switching
+conversations or leaving the app cancels capture.
+
+## Memory
+
+Select the gear next to the profile to open **Memory**. Choose whether new conversations
+use long-term notes and profile preferences, whether memory writes require review and
+when OMH recalls reviewed context. These settings apply to the active profile. The
+usage counts cover local files only. In **Memory graph**, switch between personal and
+project records, then select a node to explore its recorded connections. Select a project
+first to see project records. Pending candidates stay separate from the graph.
+Open **Review** to inspect pending Hermes changes and personal or project OMH
+candidates. Confirm approval or rejection for the selected item.
+
+Open **MEMORY.md** for long-term notes or **USER.md** for your preferences. Switch
+between **Entries** and **Source** to read the active profile's local files. In Entries,
+press Cmd/Ctrl+F to search. The viewer is read-only and loads each file on demand.
+It keeps the contents separate from the reviewed OMH graph. Open **History** to save
+a local snapshot and compare a prior version line by line before confirming a restore.
+Desktop also takes snapshots around approvals and restores. It keeps up to 20 versions
+per file. External edits between visits may have no snapshot. If the file changes
+while comparing, reopen the comparison before restoring. Escape returns to the overview.
+
+Under **General**, toggle **Typing particles**. Small dots
 appear briefly above the composer as you type or send a message. The effect stays
 idle between inputs and respects reduced motion.
+
+## Appearance
+
+Open **Settings → Appearance** to change this device across all Hermes profiles.
+Choose Dark, Light, OMH Rose, Amethyst, Pure Black, Graphite, Burgundy or Hermes
+Agent. **Follow system** switches between Dark and Light. On macOS, select one
+of eight Dock icons or use **Match theme**. Your choice returns when Desktop
+launches. Finder and the signed app bundle keep the packaged icon.
+
+Under **Chat background**, choose Aurora, Contours, Dots, a color or a local
+photo. Adjust intensity in the preview. Photos also have blur, fit and alignment
+controls. Desktop dims the background behind messages. **New chats only** hides
+it after the first message. Reduce Transparency hides decorative backgrounds.
+
+On Mac, choose a still PNG, JPEG, WebP or HEIC file up to 32 MiB, 64 megapixels
+and 16,384 pixels on either side. Desktop saves one local JPEG copy up to 2,560
+pixels on its longest side, without source metadata. It never attaches the
+background to a message. **Restore defaults** returns to Dark, Classic and None.
+Use **Remove photo** to delete the saved copy. Your original file stays intact.
+
 The app icon joins the wordmark’s three-feather wings to a geometric H and uses its violet,
 pink and rose gradient on the desktop’s charcoal background. Regenerate the tracked icon sizes
 from `icon.svg` with `pnpm tauri icon icon.svg --output <temporary-directory>`, then
@@ -71,25 +337,98 @@ with the pending question in memory when you switch conversations.
 
 ## In a conversation
 
+Type `$` to find a skill or start a message with `/` for commands and skills.
+Arrow keys move through suggestions and Tab completes one. The composer and
+user messages highlight recognized skills in violet and commands in blue.
+Desktop asks Hermes to expand the selected skill in the active session.
+
 | Action | Behavior |
 | --- | --- |
 | Enter, Shift+Enter | Submit or steer the active turn, or insert a newline. IME composition keeps Enter. |
-| + | Attach up to 12 images, inspect workspace files, ask a side question or find a command. |
+| + | Attach images and files, inspect workspace files, ask a side question or find a command. |
 | /todos | Show the session checklist. Hermes Todo updates replace the list. An OMH projection fills in for older sessions. |
-| /dag, /dag followed by a task | Inspect the latest session graph, or send the installed OMH workflow through Hermes. Select a node for its recorded status and evidence. |
+| /dag, /dag followed by a task | Inspect the latest session graph, or send the installed OMH workflow through Hermes. Switch between the graph and **Layers** to see dependencies. Select a node for its recorded status and evidence. |
 | /agents followed by a task | Ask Hermes to load the installed delegation workflow. |
 | /persistent start followed by a goal | Begin bounded foreground work. Pause, resume and stop are available above the composer. Leaving the view pauses automatic continuation. |
 | /persistent background followed by a goal | Review the board and objective before creating a Hermes Kanban card. A receipt establishes registration. A worker must run separately for the goal to advance. |
 | /persistent status followed by the task ID and board | Read the bound card status. |
 | /btw followed by a question | Show the side answer in a separate disclosure in this conversation. |
 | Fork | Branch via the Hermes session owner. |
-| Cmd/Ctrl+K, P, Shift+P, N, B, Alt+O | Search listed conversations and actions, find files, find commands, start a conversation, toggle the sidebar, toggle overview. |
+| Cmd/Ctrl+T, N | Open a tab in the current project, or start a conversation with no project selected. |
+| Cmd/Ctrl+W, Shift+T | Close a tab or the last window, or reopen the most recently closed tab. |
+| Ctrl+Tab, Ctrl+Shift+Tab | Move to the next or previous tab. |
+| Cmd/Ctrl+1–8, 9 | Go to a numbered tab or the last tab. |
+| Cmd/Ctrl+Shift+I | Open the approval and interview inbox. |
+| Cmd/Ctrl+K, P, Shift+P | Search conversations and actions, find files, or open the command palette. |
+| Cmd/Ctrl+O, B, Alt+O | Choose a project, toggle the sidebar, or toggle overview. |
+| Cmd/Ctrl+comma, Cmd/Ctrl+/ | Open settings or the shortcut guide. |
+
+Tabs retain drafts and attachments in the current window. Reopening works for the last
+12 closed tabs while the window stays open. A new tab starts with its own approval settings.
+
+Choose **+ → Attach images & files**, drop files on the conversation, or paste an image
+into the draft. A regular message can include up to 12 files, including at most
+10 images, up to 20 MiB each and 40 MiB total. Without text the draft shows the default request to review the files.
+The desktop checks selected paths before sending. Remove an attachment with its ×.
+Click a thumbnail to review the image before sending. Check the contents yourself
+before sharing anything with your model provider.
+
+Sent photos appear above your message. Images from a reply or a sequence of tool
+calls appear together in the conversation. Scroll sideways or use the arrows to
+see the rest. Expand **Tool details** for the underlying calls. When Hermes only
+records references, the group does not claim that the images were viewed.
+The original caption stays separate from generated OMH context and document text.
+
+In the image viewer, use **←** and **→** to switch images, **+** and **−** to
+zoom, **1** for actual size and **0** to fit. Drag a zoomed image to pan. Copy
+the visible image as a PNG where clipboard access is available. **Esc** returns
+to the selected thumbnail.
+
+Previews load locally as images come into view. Desktop keeps small thumbnails
+in memory for the current chat. Reopening a session depends on the files or
+embedded data Hermes retained. Read-only local history can recover cached
+attachments without opening workspace paths. Missing or unsupported images
+offer a retry. Remote links never fetch images automatically.
+
+PNG, JPEG, GIF and WebP use Hermes image input. UTF-8 text and source files, PDF,
+DOCX, XLSX, PPTX, MP3, WAV, M4A, MP4 and MOV use Hermes file references. Reading
+their contents depends on the installed gateway, model and tools. Older Hermes
+versions may lack file attachments. The desktop does not upload files independently.
+
+The chat shows **Thinking** while Hermes is preparing its response and names active
+file, command and delegation work as events arrive. Open a command to inspect available
+output, elapsed time and exit status. Copy commands and output separately. Consecutive
+calls of the same kind share a count starting with the second command, file
+operation, search, GitHub request, Git command or browser navigation. The
+summary updates as results arrive. Expand it to see every call in order.
+Monochrome icons distinguish Git, GitHub, GitLab, browser navigation and
+recognized messaging, productivity and issue tracking tools. Chat messages
+separate groups.
+Failed, blocked or interrupted steps remain visible. A recorded call with
+no result stays unconfirmed.
+
+File actions show the path or search term alongside the action. For example,
+you can follow `Reading src/app.js` and expand it to inspect the line range
+and output. Repeated reads of one path are counted separately from reads of
+different paths. Review, Terminal and Browser use the same activity labels
+as chat. Expand **Raw details** for the original tool name and payload.
+
+For a foreground timer such as `sleep 600`, the chat counts down from the
+observed start. When the timer expires it waits for the tool result. A process
+wait shows elapsed time. Restored calls with no reliable start show no clock.
+
+Copy a reply or check its age below the text. In a local session, use the
+thumbs to add, switch or remove a reaction on a saved reply. Hermes stores the
+reaction with that message. This requires a gateway with `message.react`.
+Fork on the latest reply copies the whole idle conversation into a new session.
 
 The overview groups session tool output, subagents and background jobs when returned.
-Review, Terminal activity and Browser activity show recorded tool calls. They do not
-execute a shell or embed a browser. The file view previews bounded, visible UTF-8 files
+Review, Terminal activity and Browser activity show recorded tool calls.
+The file view previews bounded, visible images and UTF-8 files
 inside the selected folder, skips links and sensitive file types, and can insert a path
-into a draft. **Plugins** inspects the installed catalog. **Automations** lists Hermes
+into a draft. **Plugins** shows installed plugins. **Plugin shop** opens the official Hermes catalog on demand. Search, filter by category or choose **For OMH** to see matching integrations. The shop labels live, cached and bundled results. **Copy install** copies a command for review in your terminal. Only running that command installs a plugin. **Marketplace** opens the official site.
+
+**Automations** lists Hermes
 jobs including paused ones and offers confirmed creation, pause and resume.
 
 ## Runtime boundary
@@ -99,13 +438,14 @@ jobs including paused ones and offers confirmed creation, pause and resume.
   `-I -B -u` and the bundled adapter on private JSON-line pipes.
 - The default interpreter comes from the installed `omh` entry point or the managed
   OMH environment. Set `OMH_DESKTOP_PYTHON` to an absolute interpreter path to select
-  another installation. Hermes discovery uses its existing source and virtualenv,
+  another installation. Hermes discovery uses its packaged Python launcher or virtualenv,
   including `HERMES_PYTHON_SRC_ROOT` and `HERMES_PYTHON` overrides.
 - The adapter uses the OMH TUI gateway transport. A busy attach may retry before
   any session request. There is no new network listener, model client, shell RPC or
   modification to Hermes core. Hermes owns its shared gateway, prompts, history,
   model execution, tool approvals and automation scheduling.
-- The renderer only sees the permitted operations in `adapter/bridge.py`. The adapter
+- Native setup accepts only install, plugin activation and account setup actions for
+  validated profile names. These operations open Terminal after confirmation. The adapter
   restricts session operations to the connected profile and live handles. Approval
   and clarification choices must match a live request. Secret requests are declined.
   Execution still uses the person's actual Hermes tool permissions.
@@ -117,7 +457,8 @@ jobs including paused ones and offers confirmed creation, pause and resume.
 ## Build and verify
 
 The UI uses native ES modules without a bundler. Use Rust, platform Tauri 2 prerequisites,
-Node 22.12 or later and pnpm. From this directory run the following commands.
+Node 22.12 or later and pnpm. Keep the repository's `install.sh` two levels above this
+directory for the macOS build. From this directory run the following commands.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -138,13 +479,18 @@ uv run python apps/omh-desktop/tests/live_smoke.py --hermes-source "$HOME/.herme
 The second command is an opt-in macOS integration test. It requires a Hermes checkout
 with a virtualenv, no project `.env`, and macOS sandbox-exec. It creates disposable
 profile and project directories, a loopback-only scripted model endpoint and a real
-Hermes gateway. It verifies model selection, streamed replies, tool calls, Todo and
+Hermes gateway. It verifies mixed file and image submissions, six-photo messages and byte-for-byte
+image recovery after temporary files are released, including in offline history.
+It also checks model selection, streamed replies, tool calls, Todo and
 DAG recovery, foreground continuation, side questions, branching, and a Kanban receipt.
 The test server and scripts are excluded from the packaged app.
 
 The local build has been exercised with OMH 6.0.1, the 7.0.0 source tree and Hermes
-Agent 1.0.8. Other gateway versions may offer a different catalog or reject an operation.
-No provider quality, unattended background completion or cross-platform release is implied.
+Agent 1.0.8 and 1.1.2. Other gateway versions may offer a different catalog or reject an operation.
+The **OMH Desktop release** workflow builds all four native targets on pull
+requests. The manual publish step runs on main after all five packages pass
+their checks. Publication includes downloading each file and checking its bytes.
+An installer check does not measure provider quality or background task completion.
 
 The gradient wordmark uses the repository's Oswald font. Model marks come from Lobe Icons.
 The font and icon notices ship under `ui/assets`.

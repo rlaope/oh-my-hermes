@@ -431,7 +431,7 @@ export type SecureItem = {
   expired?: AskExpiry;
 };
 export type SecureWay = "cloudflare" | "unknown" | "insecure";
-export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}`>;
+export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}` | `keys.${string}` | "apps.keys" | "apps.add" | "apps.key_set">;
 /** Longer than the slowest answer the bridge waits for, so its own word for a failure is the one shown. */
 const VAULT_WAIT_MS = 180_000;
 /** Why a vault call failed: a code, and never the words of the error. */
@@ -2080,6 +2080,7 @@ export type Action =
   /** The machine woke from sleep: each running turn's quiet clock starts at `now` (silence while asleep is not news). */
   | { type: "woke"; now: number }
   | { type: "chat.failed"; bot: string; message: string }
+  | { type: "chat.retried"; bot: string }
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
@@ -3111,6 +3112,9 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "chat.failed":
       // read again (or tried): the steer queue no longer waits on a re-read that is not coming
       return touchChat(state, a.bot, (c) => ({ ...c, loaded: true, openError: a.message, stale: false }));
+    case "chat.retried":
+      // read again after a failure: the old reason is not true any more; a chat never read says "Loading…" again
+      return touchChat(state, a.bot, (c) => ({ ...c, loaded: !!c.sessionId, openError: null }));
     case "hello":
       return { ...state, hello: a.hello };
     case "error":
@@ -4480,6 +4484,7 @@ export interface Actions {
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
   loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
+  speed(params: OpMap["chat.speed"]["params"]): Promise<OpMap["chat.speed"]["result"]>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: ModelChange, bot?: string): Promise<void>;
   /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
@@ -5353,6 +5358,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     newestRead.set(key, n);
     const target = key.startsWith("fold:") ? chatTarget(key, botNames(state)) : null;
     const isHer = !!target?.session && state.herSession[target.bot] === target.session;
+    const failed = !!state.chats[key]?.openError; // loadChat clears it as this read starts
     const work = target
       ? isHer
         ? actions.openHer(target.bot).then(() => {})
@@ -5366,8 +5372,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // given up: its late reply (or error) must not land in the chat any more, even before the next read starts
         if (newestRead.get(key) === n) {
           newestRead.delete(key);
-          // a chat never read would say "Loading…" for good: it says why, and a click reads it again
-          if (!key.startsWith("fold:") && !state.chats[key]?.loaded) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
+          // a chat never read would say "Loading…" for good, and one whose error went as this read started would look
+          // read: it says why, and a click reads it again
+          if (!key.startsWith("fold:") && (failed || !state.chats[key]?.loaded)) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
         }
         reject({ code: "timeout", message: READ_LOST });
       }, CHAT_READ_MS);
@@ -5533,6 +5540,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadChat = async (bot: string, current: () => boolean = () => true) => {
     let res: ChatOpenResult;
     const since = now();
+    if (state.chats[bot]?.openError) dispatch({ type: "chat.retried", bot });
     const previous = state.chats[bot];
     try {
       res = await bridge.request("chat.open", { bot });
@@ -6476,7 +6484,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           for (const [key, writes] of modelWrites) if (writes.bot === ev.bot) modelWrites.delete(key);
           modelsSeq[ev.bot] = (modelsSeq[ev.bot] ?? 0) + 1;
           delete modelsLoadedAt[ev.bot];
-          if (interrupted || state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
+          // the first read of a Hermes that has just started can time out while it warms up: read once more
+          if (interrupted || state.chats[ev.bot]?.loaded)
+            void readChat(ev.bot)
+              .catch((e) => (e?.code === "timeout" ? readChat(ev.bot) : undefined))
+              .catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
           if (state.selectedBot === ev.bot) void loadModels(ev.bot);
           // its threads that were read — or any listed/selected bot whose initial thread.list failed while offline —
@@ -7008,6 +7020,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       setLang(lang);
       dispatch({ type: "ui.lang", lang });
     },
+    speed: (params) => bridge.request("chat.speed", params),
     async setModel(change, which) {
       const bot = which ?? state.selectedBot;
       if (!bot) return;

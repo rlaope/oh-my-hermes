@@ -48,16 +48,65 @@ All notable changes will be documented here.
     key file stays locked, the answer is an error and not "paired". `ssh-copy-id` takes no lock.
   - A record OMH cannot read is named and left as it is. Before, some commands replaced it.
     When another command holds a record for too long, this one says so and exits 2.
-- **omher manages a bot's site logins and password managers.** Settings › Connections has
-  a Site logins view for each bot that is running: add, change or remove the logins its
-  Hermes fills in, with an optional 2FA key, and turn 1Password or Bitwarden on or off,
-  unlock and lock it. A changed site or username needs the password again. omher keeps no
-  copy, and an unlock lasts until you lock it or the bot stops. Not on a phone.
-  - Leaving a login form you typed in asks first, wherever you go. If you leave while it is
-    saving, a notice says what came of it, and a save that failed keeps the site and
-    username, never the password.
-  - Recent use, once you open it, says when a login was last filled in and on which site.
-    It comes from the bot's own chat history, so it is no proof and can be incomplete.
+- **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
+  bot that is running: save, replace or remove the key its Hermes keeps for a provider such
+  as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside
+  the field, with a warning when it is not the provider's own. Other addresses found for the key
+  in the bot's settings are named too, and no key is saved when one of them cannot be read. The
+  page says that Hermes, its plugins and programs can use the key elsewhere as well. A further
+  key that Hermes may use instead is named. omher keeps no copy and never
+  shows a saved key. OpenRouter and a few others still use Add key in Settings › Providers.
+  Not on a phone.
+- **omher adds an app by its address and saves its key.** Settings › Connections has an App
+  keys view for each bot that is running: add an app with a name, an address and, if it needs
+  one, a key, or set the key of an app that is there. An address that Hermes would fill a
+  stored key into is refused. Apps that start a program, sign in through the browser or send
+  other headers keep their ways in Hermes. omher keeps no copy. Not on a phone.
+- **A terminal on an external drive starts by itself when the drive comes a little late.**
+  At login a drive is often there a few seconds after omher. Its terminals were paused and
+  each one had to be resumed by hand. Now omher looks for the drive for a minute and then
+  resumes them in their folders. A drive that comes later still needs Resume, or Enter in
+  the bottom panel.
+- **omher drops the "is not reachable" line once a bot is back.** After you pressed Start in
+  the chat of a bot that was off, the line stayed until the chat was read, though the bot was
+  connected. When that first read timed out, the chat stayed on an error. Now the line goes
+  when the bot is back, and a first read that times out is tried once more.
+- **A skill you call by name in omher stays short after a reload.** The bubble showed the
+  skill's whole text in place of what you typed. Now it shows the skill's name and your
+  words. The name is the skill's own, so a typed `/dag` may read `/dag-ulw`.
+- **omher 1.4.0.** Terminals can have a picture or a gradient behind the text, bots ask for logins and passwords on a secure card, one page shows every connection and manages site logins, and your answers to a bot's questions are kept as you pick them. The page for your phone is now for bots only.
+  - Terminal backgrounds: **Settings › Terminal › Background** puts a gradient or your own picture behind the terminals. It is off until you turn it on. A slider sets how much of it shows and stops where the text would get hard to read, and one picture runs across all panes of a split. omher keeps its own copy, without details such as where a photo was taken; Remove deletes that copy, never your file (#4199, #4242).
+  - Eight terminal themes with a background come with omher: Moonlit Ridge, Harbour Lights, Northern Lights, Paper Hills, Ember, Deep Tide, Apricot Dawn and Sea Glass. A change to one makes your own copy (#4254).
+  - Terminal themes are files that you and an agent can edit: a folder in `~/.omher/term-themes` with `theme.json` and a still picture. A saved change shows in the open terminals within a second or two. A file with a mistake keeps the last look that worked, and Settings › Terminal says which field is wrong (#4199).
+  - Ask an agent for a terminal theme, for example "make my terminal feel like rainy Tokyo at night"; the new skill `omh-terminal-theme` tells it how. `omher theme` checks what it wrote, draws it as a picture and shows it, and refuses one that is hard to read unless `--allow-findings` says you want it so. Settings › Terminal says when a theme was not picked there, with Undo (#4218).
+  - Secure cards: when Hermes asks for a site's login, a one-time code, a password manager's master password, a skill's key or the sudo password, a card in the chat on your computer takes it. Before, omher could not ask you, so the bot was told no. What you type goes to Hermes once, and omher keeps no copy. A login card shows the address of the site, and a shown password hides again when you leave the field or the window. A bot on another computer still cannot ask you (#4214, #4231).
+  - Typing logins and codes on a phone is coming soon. For now the phone says that a bot waits for one while omher is open on the computer, and you enter it there.
+  - **Settings › Connections** lists the messengers, apps, model providers, GitHub and GitLab accounts, password managers and plugin keys your bots use, with what needs you first. The list only reads: it starts no bot and unlocks nothing, and what it cannot tell it calls "Not checked". It is not on a phone. Accounts also marks a sign-in that Hermes 1.0.6 calls "signed out" (#4217).
+  - Site logins, in Connections, for each bot that is running: add, change or remove the logins its Hermes fills in, with an optional 2FA key, and turn 1Password or Bitwarden on or off, unlock and lock it. A changed site or username needs the password again. omher keeps no copy, and an unlock lasts until you lock it or the bot stops (#4264).
+  - Leaving a login form you typed in asks first. If you leave while it is saving, a notice says what came of it, and a save that failed keeps the site and username, never the password (#4273).
+  - Recent use, once you open it, says when a login was last filled in and on which site. It comes from the bot's own chat history, so it is no proof and can be incomplete (#4276).
+  - Questions: each answer you pick is kept before you press Submit. It is there again after a reload, and the bot gets it when time runs out. The card shows the time left. A question whose time ran out names the answers the bot got, and "Answer anyway" sends the rest as a message; before, a late Submit looked as if it had worked. Text you have not finished typing never goes by itself, and neither does an answer to a question that seems to ask for a password or key. To skip every question you press "Skip all" (#4255, #4267).
+  - Waiting time for questions, in **Settings › Bots** › your bot › Work: 90 seconds, 5 minutes, 15 minutes or no limit. It is Hermes' own setting, so it counts in every app that uses Hermes, from the bot's next question. For a bot on another computer, set it there (#4260).
+  - The remote address shows bots only. Every browser there, on a phone or on a computer, gets a small page and not the desktop page: chats and threads, what needs your answer, Rooms to read and reply in, and settings. Terminals, coding agents, files, diffs, accounts and bot setup are in omher on the computer. So are files a bot sent that are not a picture, video or sound, the `@` file menu, making a room or changing its settings, and moving a thread to a project. Only the common slash commands work there, such as `/new`, `/stop` and `/goal`; "Always allow", `/yolo`, `/persistent` and a shell check in `/goal` are refused. Notifications no longer tell of account quotas or of a terminal that waits. A phone you already use with omher loses all of this too once you update (#4219).
+  - On the phone page a bot's questions come one at a time, with Back and Next, and you check all answers before Submit (#4260). A long thread title leaves room for the bot's name, and the buttons under an answer stay clear of the next one (#4272).
+  - With the Cloudflare Access check off (`OMHER_ACCESS=off`), which Tailscale needs today, everyone who can open the remote address can use your bots. The server now says so when it starts. Use it only in a Tailscale network of your own, and never with Funnel (#4280).
+  - After an update from inside omher, the first start shows the main changes once. **Settings › General** › What's new opens the list again. It comes with the app, so it needs no connection (#4190).
+  - omher no longer uploads the Star Codex emoji to your Discord bot or changes its `config.yaml` on its own. It does so only when you press Sync now in Settings › Memory, and keeps the file's line endings (#4202, by @chaneegyu1892).
+  - What you opened stays open. Settings, a page, a room or another bot opened while omher is still starting stays open; the last chat no longer takes its place (#4269). A new thread that could not start, a Stop that failed or a restored checkpoint no longer takes you out of Settings or another page you opened meanwhile (#4275).
+  - Typed words stay with the right bot. When the computer of the open bot was removed or not yet connected again, the first bot in the list took its place, and what you typed next could go to it. Now the chat stays, or closes and says why. When a thread you have open is removed elsewhere, your words move to the bot's main chat, which says that the thread was removed. A computer that finishes connecting no longer opens its bot's chat while you type somewhere else. You can also type in a new thread while it is being made (#4258).
+  - While the link is down you can go on typing. A line under the message box says that it cannot be sent yet, and nothing is sent by itself. When a bot on this computer is off, the box keeps the keyboard and takes text again when the bot is back (#4231, #4258).
+  - omher no longer says "Not sent" about a message Hermes has. When the link dropped after a message went out, "Send again" gave Hermes the same task a second time. Now omher says that the delivery is unconfirmed, reads the chat when the link is back and shows the message once if Hermes has it (#4207, by @Sefurio).
+  - When Hermes drops part of a running answer, omher reads the chat again; before, the bot could look busy for ever (#4235). After a short break the side panel's tabs load again by themselves, a bot is selected even when the first try to list the bots failed, and a Stop that failed says so in the main chat (#4249). One bot that does not answer no longer keeps omher from saving your drafts and open chats for the next start (#4246). An answer that arrives while another page covers the chat counts as unread (#4234). All by @chaneegyu1892.
+  - When restoring a checkpoint also undoes the newest turn, that turn now leaves the chat too (#4278).
+  - A terminal whose folder is on an external drive that is not there at launch keeps its folder and says so. Connect the drive and press Resume, or Enter in the bottom terminal. Before, it opened in your home folder and forgot the old one (#4253).
+  - Connected to a server, New thread in a Hermes project starts there (#4244), and when a bot splits your request into threads, a part that names a project opens in it (#4245), both by @jaehyeokl.
+  - omher runs on the Hermes you use. With the Hermes desktop app installed, it still looked only for the older install in `~/.hermes/hermes-agent`. It now follows your `hermes` command to the app, on macOS and Linux (#4220, by @Sefurio).
+  - The Apps page works with current Hermes again: it lists the MCP servers your bot has, with Sign in and Remove, and shows the command that adds a new one. Remove names the exact entry, and says that omher cannot bring it back and that a saved key stays in the bot's `.env`. A web address in what Hermes prints no longer shows a login or key it carries (#4212).
+  - A sign-in omher did not check is no longer shown as connected: an app says Connected only when the bot is connected to it, and a coding login known only from a file says "sign-in not checked" (#4212).
+  - Commit in the Diff tab takes only the files the diff shows. With every file ticked it committed the whole folder as it was at that moment, so a file the bot wrote after you opened the diff, such as a `.env`, went in unseen. Files inside a new folder are now listed one by one (#4206, by @Sefurio). Changed lines that start with `++` or `--` are counted (#4197, by @delta-yankee-C4I).
+  - Files and folders with current Hermes: a PDF can be attached, a picture whose message was never sent no longer goes with your next one, and "Move to project…" moves a thread (#4208, by @Sefurio).
+  - Worktrees are checked and removed in the repository they belong to (#4183), the folder of a thread on another computer is no longer used as a folder on this one (#4182), and the activity list shows a symbol rename as "Renamed `old → new`" (#4192), all by @Sefurio.
+  - Other fixes: Download on a file in a Room works in the macOS app and opens the Save dialog (#4252). On Windows, omher finds coding agents that npm installed as `.cmd` files (#4238, by @chaneegyu1892). A notification and the Needs-you list name the bot, never the internal name of a chat (#4280). With more than one omher page open, an account at its limit is switched once, not twice (#4264). omher gives its bridge the start token through a pipe, so it no longer stands in the list of running programs or in the bridge's environment (#4256).
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.
@@ -65,41 +114,22 @@ All notable changes will be documented here.
   for a fitting skill before the model sees it. Tens of thousands of spaces, commas, dots,
   hyphens, slashes or line breaks in a row, as in a pasted table or log, took it many
   seconds, and the gateway stood still meanwhile. Now it takes a fraction of a second.
-- **omher's remote address shows bots only.** Every browser there, on a phone or on a
-  computer, now gets a small page for bots and not the desktop page: chats and threads,
-  what needs your answer, Rooms to read and reply in, and settings.
-  - Terminals, coding agents, files, diffs, accounts and bot setup are in omher on the
-    computer. So are files a bot sent that are not a picture, video or sound, the `@`
-    file menu, making a room or changing its settings, and moving a thread to a project.
-  - Notifications no longer tell of account quotas or of a terminal that waits.
-  - The page can use only what one list in omher names. "Always allow", `/yolo`,
-    `/persistent` and a shell check in `/goal` are refused from there.
-- **omher shows every connection on one page.** Settings › Connections lists the
-  messengers, apps, model providers, GitHub and GitLab accounts, password managers and
-  plugin keys your bots use, with what needs you first. It only reads: it starts no bot
-  and unlocks nothing, and what it cannot tell it calls "Not checked". The page is not
-  on a phone yet. Accounts now also marks a sign-in that Hermes 1.0.6 calls "signed out".
-- **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
-  after a message went out, omher showed it twice, once as not sent, and "Send again"
-  gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
-  reads the chat when the link is back and shows the message once if Hermes has it.
-  "Send again" on such a message reads the chat first.
 - **Scripts of an agent count right.** OMH shortened long command output for the model, and
   did the same inside `execute_code` scripts: one that added up 1,000 printed numbers got
   122 lines and a wrong sum, without an error. A script now gets all that Hermes returns.
 - **Agents keep what a script already loaded.** OMH told every agent that `execute_code`
   forgets its variables between calls, so agents wrote files and read them again. Hermes
   keeps them for the whole conversation. The wrong advice is gone.
-- **omher runs on the Hermes you use.** With the Hermes desktop app installed, omher
-  still looked only for the older install in `~/.hermes/hermes-agent`: it ran on that old
-  Hermes, or said "Hermes not found" when there was none. It now follows your `hermes`
-  command to the app (macOS and Linux).
 - `omh codegraph tests --changed` now finds tests that depend on a changed
   module through a package's `__init__.py`, even when they import a different
   submodule of that package.
 - Two DAG runs starting together now share the same 16-run session limit.
   A new plan that fails validation or cannot be saved leaves earlier runs
   and their handoff reports intact.
+- When a DAG run carries work forward, making room for another run keeps
+  the original reports available to its verifier, even across conversations.
+  The reports stay protected until the last run using them is cancelled or
+  removed. A finished run can still add work that reads them.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
@@ -115,14 +145,6 @@ All notable changes will be documented here.
   A close OMH checked says so on the card ("✓ OMH checked the close of ...: ... passed"), so one
   without a check can be told apart.
   See [Hold a card to its own contract](docs/AGENT-BOARD.md#hold-a-card-to-its-own-contract).
-- **omher and current Hermes agree on files and folders again.**
-  - A PDF can be attached. Hermes' own PDF call no longer knows the chats of its
-    gateway, so omher sends a PDF like any other file.
-  - A picture whose message was never sent, for example because another file could not be
-    attached, no longer goes to the bot with your next message.
-  - "Move to project…" moves a thread. While the thread is working omher says so, and
-    you move it when its turn ends.
-
 - **Breaking: `/persistent outcome` of 7.0.0 is gone,** with its `approve`, `reject`
   and `unwatch`. The entry above takes its place. What it still watches in a home ends
   with the first check after the update, and its chat hears once how to go on.
@@ -135,7 +157,6 @@ All notable changes will be documented here.
   still compared the gateway with the older checkout in `~/.hermes/hermes-agent` and asked
   for a restart that changed nothing, and it could not check whether Hermes loads OMH. It
   now follows your `hermes` command to the app (macOS and Linux).
-
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
   the work itself and nothing said so. Now ten chats can, connected before or after.
@@ -144,7 +165,6 @@ All notable changes will be documented here.
   chat that cannot hand over and the command that changes it. Whoever
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
-
 - **The PR delivery gate holds `hermes chat -q` and Kanban workers on current Hermes
   too.** Hermes runs both through its gateway now and no longer sets the variable OMH
   looked for, so OMH took them for a chat with a person in it. A command such as
@@ -152,11 +172,6 @@ All notable changes will be documented here.
   now needs `omh capability-policy pr-delivery on` to push its branch or open a pull
   request, as every other run without a person does. A chat you are in is unchanged,
   also when you resume such a run.
-- **Commit in omher's Diff tab takes only the files the diff shows.** With every file
-  ticked it committed the whole folder as it was at that moment, so a file the bot
-  wrote after you opened the diff, such as a `.env`, went in unseen. The tab now also
-  lists the files inside a new folder one by one instead of the folder's name.
-
 - **`omh setup` asks nothing and ends by telling you whether your agent answers.**
   It asked up to seven questions. Now it uses safe defaults and sends your agent
   one message (one model call; `--skip-test` leaves it out), also with `--yes`,
@@ -171,53 +186,12 @@ All notable changes will be documented here.
     `provider subscription claude-code`.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
-- **omher: the Apps page works with current Hermes again.** Hermes dropped its list of
-  apps, so the page was empty and told you to update. It now lists the MCP servers your
-  bot has, with Sign in and Remove, and shows the command that adds a new one. An
-  older Hermes with the list works as before. Remove names the exact entry, and says
-  that omher cannot bring it back and that a saved key stays in the bot's `.env`.
-- **omher hides keys in the addresses Hermes prints.** When a sign-in, a test or a
-  reload fails, the Apps page shows what Hermes said. A web address in it no longer
-  shows a login or key it carries.
-- **omher no longer shows a sign-in it did not check.** An app says Connected only when
-  the bot is connected to it, and a coding login known only from a file says "sign-in
-  not checked". Linear and GitLab in Tasks say what was not confirmed instead of
-  guessing. Which accounts new sessions use stays the same.
-- **omher: a gradient or your own picture behind the terminals.** Settings › Terminal ›
-  Background; it is off until you turn it on. A slider sets how much of it shows and
-  stops where the text would get hard to read. One picture runs across all the panes of
-  a split. omher keeps its own copy without details such as where a photo
-  was taken, and Remove deletes that copy, never a file you put there. A phone's page
-  has no backgrounds.
-- **omher: terminal themes you and an agent can edit as files.** A theme is a folder in
-  `~/.omher/term-themes`: `theme.json` with colours, background, font, cursor and
-  padding, and a still picture beside it. A saved change shows in the open terminals within
-  a second or two. A file with a mistake keeps the last look that worked, and
-  Settings › Terminal says which field is wrong and what it accepts. Your own terminal
-  settings and themes stay as they are.
-- **omher: ask an agent for a terminal theme.** `omher theme` checks a theme it wrote
-  (text, colours, selection and cursor: what is hard to read, and a value that is not),
-  draws it as a picture to look at, and shows it in the look omher is in, dark or light.
-  A theme that is hard to read, or whose picture could not be measured, is refused unless
-  `--allow-findings` says you want it so. Settings › Terminal says when a
-  theme was not picked there, with Undo; `omher theme undo` does the same. The new skill `omh-terminal-theme` tells
-  the agent how: "make my terminal feel like rainy Tokyo at night" is enough to ask.
-- **omher: eight terminal themes with a background come with it.** Moonlit Ridge, Harbour
-  Lights, Northern Lights, Paper Hills, Ember, Deep Tide, Apricot Dawn and Sea Glass are in
-  Settings › Terminal under "With a background", and in `omher theme list`. A change to
-  one makes your own copy; a theme of yours with the same id is used instead.
-
 - **OMH finds the language server Hermes installed itself.** With a local model,
   go to definition, find references and rename turn on by themselves when a Python
   language server is there. OMH looked for one only on `PATH`, but Hermes keeps its
   own copy in `<hermes_home>/lsp`, so the tools stayed off although the server was
   installed. `omh doctor` and the impact check after an edit look there too.
   `lsp_tools: false` still keeps the tools off.
-
-- **omher names a symbol rename.** The activity list shows "Renamed
-  `old → new`" in all four languages and groups renames with the other file edits,
-  instead of "lsp rename" and a file path. A rename that only asks what would
-  change ends with "(preview)".
 
 ## 7.0.0 - 2026-12-25
 

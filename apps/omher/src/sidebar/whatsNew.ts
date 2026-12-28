@@ -15,6 +15,13 @@ export const WHATS_NEW_SHOWN_KEY = "omher.whatsNew.shown";
 
 /** Hand-written user-visible changes per omher release, taken from `CHANGELOG.md`. */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
+  "1.4.0": [
+    "Terminals can have a gradient, your own picture or one of eight new themes behind the text",
+    "Bots ask for logins, codes, keys and passwords on a secure card on your computer",
+    "Settings › Connections shows every connection and manages a bot's site logins and password managers",
+    "Your answers to a bot's questions are kept as you pick them, and you choose how long a bot waits",
+    "The phone page is for bots only: chats, what needs your answer, Rooms and settings",
+  ],
   "1.3.10": [
     "Approval cards show the full command and warn when hidden parts are masked",
     "Scheduled job approvals let you pick individual jobs with checkboxes",

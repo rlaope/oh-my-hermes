@@ -257,6 +257,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_pr_delivery_opened_pr/v1",
     "omh_progress_event/v1",
     "omh_progress_report/v1",
+    "omh_project_routes/v1",
     "omh_remote_wait/v1",
     "omh_role_catalog/v1",
     "omh_role_context/v1",
