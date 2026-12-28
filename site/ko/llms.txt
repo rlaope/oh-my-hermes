@@ -11,7 +11,7 @@ OMH만 설치하려면 macOS와 Linux에서는 `curl -fsSL https://omher.app/ins
 
 ## 한국어 페이지
 
-- [Oh My Hermes(OMH) · Hermes용 병렬 에이전트와 데스크톱 앱](https://omher.app/ko/): Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 연결합니다. omher는 Hermes 봇과 코딩 에이전트를 한 창에 보여 주는 데스크톱 앱입니다.
+- [omher, OMH Desktop, Oh My Hermes(OMH) · Hermes Agent용 앱과 플러그인](https://omher.app/ko/): omher는 Hermes 봇과 코딩 에이전트를 한 창에 보여 줍니다. OMH Desktop은 곧 나옵니다. Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인으로 작업별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. 모바일 앱도 곧 나옵니다.
 - [Oh My Hermes 시작 가이드 · 설치, model과 DAG](https://omher.app/ko/guide/): Oh My Hermes를 설치하고 모델을 고르는 법, Agents, DAG, Persistent의 차이와 사용 예시를 안내합니다. OMH 터미널과 omher 데스크톱 앱에서 작업을 이어가는 방법도 확인하세요.
 - [omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh My Hermes](https://omher.app/ko/desktop/): omher는 macOS, Windows, Linux에서 Hermes Agent 봇을 사용하는 오픈소스 데스크톱 앱입니다. Hermes profile별 봇, 채팅, 스레드, 터미널, 계획을 한 창에서 살펴보고 읽기 전용 관측의 범위를 확인하세요.
 - [OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh My Hermes](https://omher.app/ko/features/): OMH의 워크플로 안내, model 선택, 검토된 장기 메모리, 터미널·데스크톱 화면, 작업 그래프를 비교합니다. 각 기능이 준비하는 것, 실행하는 주체, 실제로 관측한 증거의 경계를 구분하세요.

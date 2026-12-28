@@ -2,7 +2,7 @@
 
 `tools/render_site_locales.py` uses only the Python standard library. All
 nine translation catalogs are required. Their 36 main partials and the existing
-dictionaries generate 42 translated pages alongside 39 English URLs. Missing input is a
+dictionaries generate 42 translated pages alongside 41 English URLs. Missing input is a
 deployment error, not an English-body fallback.
 
 The FAQ covers all ten README languages. The `de`, `es`, `fr`, `it`, `pt-br`
