@@ -6,6 +6,7 @@
 // Only a single version string is persisted locally (`omher.whatsNew.shown`); no network call is made.
 import { useSyncExternalStore } from "react";
 import pkg from "../../package.json";
+import type { Lang } from "../i18n";
 
 /** Version embedded in this copy of omher (matches package.json, tauri.conf.json, Cargo.toml). */
 export const BUNDLED_VERSION: string = pkg.version;
@@ -37,8 +38,82 @@ export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-export function whatsNewItems(version: string): readonly string[] {
-  return WHATS_NEW[version.trim()] ?? [];
+
+/** Hand-written translations of the release notes for each supported desktop language. */
+export const WHATS_NEW_LOCALIZED: Readonly<
+  Record<string, Partial<Record<Exclude<Lang, "en">, readonly string[]>>>
+> = {
+  "1.4.0": {
+    zh: [
+      "终端文字背景现在可使用渐变、自己的图片或八款新主题",
+      "机器人会通过电脑上的安全卡片请求登录信息、验证码、密钥和密码",
+      "“设置 › 连接”会显示所有连接，并可管理机器人的网站登录和密码管理器",
+      "你可以边选择边保存对机器人问题的回答，也可以设置机器人等待多久",
+      "手机页面专为机器人设计：聊天、待你处理的事项、房间和设置",
+    ],
+    ja: [
+      "ターミナルの文字の背景に、グラデーションや自分の画像、8種類の新しいテーマを設定できます",
+      "ログイン情報、コード、キー、パスワードは、パソコン上の安全なカードでボットに渡せます",
+      "「設定 › 接続」からすべての接続を確認し、ボットのサイトログインやパスワードマネージャーを管理できます",
+      "ボットへの回答は選びながら保存され、ボットの待ち時間も設定できます",
+      "スマートフォンのページはボット専用です。チャット、対応が必要な項目、ルーム、設定を利用できます",
+    ],
+    ko: [
+      "터미널 글자 뒤에 그라데이션, 내 사진 또는 새 테마 8개를 배경으로 설정할 수 있어요",
+      "봇이 로그인 정보, 코드, 키, 비밀번호를 요청하면 컴퓨터의 보안 카드에 입력해요",
+      "설정 › 연결에서 모든 연결을 확인하고 봇의 사이트 로그인과 비밀번호 관리자를 관리해요",
+      "봇의 질문에 답을 고르는 즉시 저장되고, 봇이 기다릴 시간도 정할 수 있어요",
+      "모바일 페이지는 봇 전용이에요. 채팅, 답변이 필요한 항목, 룸과 설정을 볼 수 있어요",
+    ],
+  },
+  "1.3.10": {
+    zh: [
+      "审批卡片会显示完整命令，并提示隐藏部分已被遮挡",
+      "审批定时任务时，可以通过复选框逐项选择任务",
+      "未读数量和输入状态提示会直接显示在每个机器人的头像上",
+      "房间、新建机器人和侧边栏在手机及较矮的窗口中显示更合适",
+      "附加的图片和文件会随消息进入线程，并在重新加载后保留",
+    ],
+    ja: [
+      "承認カードにコマンド全体が表示され、隠された部分がマスクされている場合は警告します",
+      "スケジュール済みジョブの承認では、チェックボックスで個別に選べます",
+      "未読数と入力中の表示が各ボットのアバターに直接表示されます",
+      "ルーム、新しいボット、サイドバーがスマートフォンや高さの低いウィンドウに収まります",
+      "添付した画像やファイルはメッセージと一緒にスレッドへ引き継がれ、再読み込み後も残ります",
+    ],
+    ko: [
+      "승인 카드에 전체 명령이 표시되고 가려진 부분이 있으면 알려 줘요",
+      "예약 작업 승인 시 체크박스로 작업을 하나씩 선택할 수 있어요",
+      "읽지 않은 메시지 수와 입력 중 표시가 각 봇 아바타에 바로 나타나요",
+      "룸, 새 봇, 사이드바가 휴대폰과 높이가 낮은 창에서도 보기 좋게 맞춰져요",
+      "첨부한 이미지와 파일이 스레드의 메시지에 따라가고 새로고침 후에도 남아요",
+    ],
+  },
+  "1.3.9": {
+    zh: [
+      “代理”侧边栏标签恢复了按状态分组的结构化列表",
+      "重新连接后聊天会重新接入，并刷新“其他位置”列表",
+      "使用 /login 切换账号后，用量仪表会立即更新",
+      "多机器人房间会跟随你最新发送的消息，并保持舒适的聊天宽度",
+    ],
+    ja: [
+      "サイドバーの「エージェント」タブに、状態ごとにまとまった一覧が戻りました",
+      "再接続後にチャットが再び接続され、「ほかの場所」の一覧も更新されます",
+      "/login で別のアカウントに切り替えると、使用量メーターがすぐ更新されます",
+      "複数ボットのルームは最新のメッセージに追従し、読みやすいチャット幅を保ちます",
+    ],
+    ko: [
+      "에이전트 사이드바 탭에 상태별로 묶인 구조화된 목록이 다시 표시돼요",
+      "다시 연결하면 채팅이 재연결되고 다른 위치 목록도 새로고침돼요",
+      "/login으로 다른 계정에 로그인하면 사용량 표시가 바로 업데이트돼요",
+      "여러 봇이 있는 룸은 최신 메시지를 따라가고 읽기 편한 채팅 폭을 유지해요",
+    ],
+  },
+};
+
+export function whatsNewItems(version: string, language: Lang = "en"): readonly string[] {
+  const clean = version.trim();
+  return (language === "en" ? undefined : WHATS_NEW_LOCALIZED[clean]?.[language]) ?? WHATS_NEW[clean] ?? [];
 }
 
 export function readShownVersion(storage: Pick<Storage, "getItem"> | null): string | null {
