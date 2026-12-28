@@ -459,24 +459,15 @@ def inspect_canonical_scope(
             connection_epoch=connection_epoch, reason="root_resolution_failed",
         )
     inode = (st.st_dev, st.st_ino)
-    if expected_inode is not None and inode != expected_inode:
-        return InspectionVerdict(
-            outcome="REPLACED",
-            profile=clean_profile,
-            principal=principal,
-            connection_epoch=connection_epoch,
-            resolved_root=target,
-            root_inode=inode,
-            reason="root_inode_replaced",
-        )
-
+    replaced = expected_inode is not None and inode != expected_inode
     return InspectionVerdict(
-        outcome="RESOLVED",
+        outcome="REPLACED" if replaced else "RESOLVED",
         profile=clean_profile,
         principal=principal,
         connection_epoch=connection_epoch,
         resolved_root=target,
         root_inode=inode,
+        reason="root_inode_replaced" if replaced else "",
     )
 
 
