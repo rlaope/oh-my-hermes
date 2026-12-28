@@ -1085,6 +1085,29 @@ class ContinuedHelperTests(unittest.TestCase):
                                        "duration_ms": 30_000, "tool_call_history": [{"tool": used}, {"tool": "write_file"}], **home.hooks()}, now=moment + 130)
                 self.assertEqual(self._settle(parent, moment + 131).get("reason"), reason)
 
+    def test_the_last_of_a_helpers_runs_counts_also_when_the_clock_went_back(self) -> None:
+        """Mutations: take the record with the newest start, at a continuation or when the records are read."""
+        moment = time.time() - 300
+        for second, third, compacted, back in itertools.product(("completed", "error"), ("completed", "error"), (True, False), (True, False)):
+            with self.subTest(second=second, third=third, compacted=compacted, back=back), homes() as home:
+                parent = self._continued(home, "background", moment)
+                self._ends(home, "background", parent, now=moment + 130, seconds=30, status=second)
+                if compacted:
+                    parent = self.LATER
+                    home.rotate(PARENT, parent, at=moment + 140)
+                again = moment + (50 if back else 150)
+                for number in range(2):  # the fourth run finds both records, too
+                    start(home, "child-a", "sa-a", "Node api [dag:feat/api]", parent=parent, turn=f"turn-{number}", now=again + number)
+                home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state) VALUES ('deleg-10', ?, 'running')", (parent,))
+                dispatched(home, ["sa-a"], delegation_id="deleg-10", session=parent, turn="turn-1", now=again + 1)
+                stop(home, "child-a", third, parent=parent, duration_ms=9000, now=again + 10)
+                home.execute("UPDATE async_delegations SET state = 'completed', result_json = ? WHERE delegation_id = 'deleg-10'",
+                             (json.dumps({"results": [{"task_index": 0, "status": third, "subagent_id": "sa-a", "duration_seconds": 9}]}),))
+                child = max((child for segment in {PARENT, parent} for child in (read_ledger(home.omh, segment) or {"children": []})["children"]),
+                            key=lambda child: child.get("resumes", 0))
+                self.assertEqual(child["resumes"], 3)
+                self.assertEqual(self._settle(parent, moment + 200).get("reason"), "child_reported_failure" if third == "error" else None)
+
     def test_what_was_told_against_a_continued_helper_counts_whatever_is_told_after(self) -> None:
         """No stored result says how the continued run ended, so nobody knows which run a notice is of.
         Mutations: keep the notices in the shared list alone, which 32 others empty and a clock set back hides; let the newest `completed` win;
