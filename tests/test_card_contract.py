@@ -449,6 +449,17 @@ class CardGateTests(CardBoard):
                 self.assertNotEqual(kanban_lifecycle.code_state(str(self.repo)), before)
         self.assertIn(f"`Review {TASK}", self.close_hears())
 
+    @requires_posix
+    def test_a_line_end_in_a_name_is_part_of_the_code(self) -> None:
+        """Git's bytes differ, their text with line ends made alike does not. Mutation: ask with -z."""
+        states = []
+        for name in ("a\rb.py", "a\nb.py", "a\r\nb.py", "docs/a\rb.md", "docs/메모.md"):
+            _commit_file(self.repo, name, "x\n", "more")
+            states.append(kanban_lifecycle.code_state(str(self.repo)))
+            _git(self.repo, "rm", "-q", name)
+            _git(self.repo, "commit", "-qm", "away")
+        self.assertEqual((len({*states[:3]}), {*states[3:]}), (3, {kanban_lifecycle.code_state(str(self.repo))}), "docs are no code under any name")
+
     def test_a_workspace_inside_the_repository_answers_for_all_of_it(self) -> None:
         """Also where the person's git shows only the folder it is asked in."""
         _commit_file(self.repo, "part/notes.md", "text\n", "a part")

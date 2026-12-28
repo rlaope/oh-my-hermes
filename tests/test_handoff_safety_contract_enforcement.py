@@ -2595,7 +2595,7 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "changed code that somebody else should read. Read-only local object lookup, names no remote, writes nothing"
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "ls-tree")): (
-        "`git ls-tree -r -z --full-tree <commit>`, HEAD when a card's worker or a reader starts and when the card closes, and the "
+        "`git ls-tree -r --full-tree <commit>`, HEAD when a card's worker or a reader starts and when the card closes, and the "
         "commit a check passed on: one digest of the committed code, to tell whether it is what was read. Read-only local object "
         "lookup, names no remote, writes nothing"
     ),

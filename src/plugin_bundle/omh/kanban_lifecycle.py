@@ -1402,11 +1402,11 @@ def kanban_lifecycle_pre_tool_directive(
 def code_state(where: str, commit: str = "HEAD") -> str:
     """The code of a commit in a workspace's whole repository as one digest, without its docs; "" where git cannot tell. Never raises."""
     try:
-        code, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "-z", "--full-tree", commit]) if where else (None, "")
+        code, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "--full-tree", commit]) if where else (None, "")  # no -z: git escapes a line end in a name, and text loses nothing
     except (OSError, ValueError):  # no folder any more, or a file name that is no text
         return ""
-    kept = [line for line in files.split("\0") if line and dag_run.writes_code({"write_scope": [line.partition("\t")[2]]})]
-    return _sha256_text("\0".join(kept)) if code == 0 else ""
+    kept = [line for line in files.split("\n") if line and dag_run.writes_code({"write_scope": [line.partition("\t")[2].strip('"')]})]
+    return _sha256_text("\n".join(kept)) if code == 0 else ""
 
 
 def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) -> str:
