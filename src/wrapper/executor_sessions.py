@@ -106,30 +106,12 @@ class _ExecutorSessionObservationAdapter:
         status = build_executor_session_status(self.paths, self.session)
         observations: list[Mapping[str, object]] = []
         if status.get("dispatch") == "observed":
-            observations.append(
-                {
-                    "event": "dispatch",
-                    "status": "observed",
-                    "evidence_refs": _status_evidence_refs(status),
-                }
-            )
+            observations.append(_status_observation(status, "dispatch", "observed"))
         result = str(status.get("result", "not_observed"))
         if result in EXECUTOR_SESSION_OBSERVED_RESULTS:
-            observations.append(
-                {
-                    "event": "result",
-                    "status": result,
-                    "evidence_refs": _status_evidence_refs(status),
-                }
-            )
+            observations.append(_status_observation(status, "result", result))
         if status.get("verification") == "observed":
-            observations.append(
-                {
-                    "event": "verification",
-                    "status": "observed",
-                    "evidence_refs": _status_evidence_refs(status),
-                }
-            )
+            observations.append(_status_observation(status, "verification", "observed"))
         return tuple(observations)
 
 
@@ -160,12 +142,14 @@ def _require_matching_maestro_handoff(
         )
 
 
-def _status_evidence_refs(status: Mapping[str, object]) -> list[str]:
+def _status_observation(status: Mapping[str, object], event: str, value: str) -> dict[str, object]:
     record = status.get("record")
-    if not isinstance(record, dict):
-        return []
-    refs = record.get("evidence_refs", [])
-    return [str(item) for item in refs] if isinstance(refs, list) else []
+    refs = record.get("evidence_refs") if isinstance(record, dict) else None
+    return {
+        "event": event,
+        "status": value,
+        "evidence_refs": [str(item) for item in refs] if isinstance(refs, list) else [],
+    }
 
 
 def build_fanout_session_followup(paths: OmhPaths, *, fanout_id: str, unit_id: str) -> dict[str, object]:
@@ -489,24 +473,65 @@ def open_executor_session(
 ) -> dict[str, object]:
     if external_session_ref.strip() and not observed:
         raise ExecutorSessionError("open-executor --external-session-ref requires --observed")
+    return _start_executor_session(
+        paths, session_id, attach=False, observed=observed, external_session_ref=external_session_ref,
+        evidence_refs=evidence_refs, summary=summary, codex_session_ref=codex_session_ref,
+        codex_thread_ref=codex_thread_ref, codex_progress_summary=codex_progress_summary,
+    )
+
+
+def attach_executor_session(
+    paths: OmhPaths,
+    session_id: str,
+    *,
+    external_session_ref: str,
+    evidence_refs: list[str] | tuple[str, ...] | None = None,
+    summary: str = "",
+    codex_session_ref: str = "",
+    codex_thread_ref: str = "",
+    codex_progress_summary: dict[str, object] | None = None,
+) -> dict[str, object]:
+    if not external_session_ref.strip():
+        raise ExecutorSessionError("attach-executor requires --external-session-ref")
+    return _start_executor_session(
+        paths, session_id, attach=True, observed=True, external_session_ref=external_session_ref,
+        evidence_refs=evidence_refs, summary=summary, codex_session_ref=codex_session_ref,
+        codex_thread_ref=codex_thread_ref, codex_progress_summary=codex_progress_summary,
+    )
+
+
+def _start_executor_session(
+    paths: OmhPaths,
+    session_id: str,
+    *,
+    attach: bool,
+    observed: bool,
+    external_session_ref: str,
+    evidence_refs: list[str] | tuple[str, ...] | None,
+    summary: str,
+    codex_session_ref: str,
+    codex_thread_ref: str,
+    codex_progress_summary: dict[str, object] | None,
+) -> dict[str, object]:
     session = _existing_session(paths, session_id)
     require_not_terminal(
         session,
         "status",
         ("cancelled",),
-        "open an executor session for this wrapper session",
+        "attach an executor session to this wrapper session" if attach else "open an executor session for this wrapper session",
         error_type=ExecutorSessionError,
     )
     _require_prepared_handoff(session)
     _require_no_observed_result(paths, session)
+    attached_summary = "Wrapper attached an observed executor session reference."
     patch = {
         "status": "running" if observed else "prepared",
         "open_action": "observed" if observed else "prepared",
-        "attached": bool(observed and external_session_ref),
+        "attached": attach or bool(observed and external_session_ref),
         "external_session_ref": external_session_ref,
         "dispatch_observed": observed,
         "evidence_refs": list(evidence_refs or []),
-        "summary": summary or _open_summary(session, observed=observed),
+        "summary": summary or (attached_summary if attach else _open_summary(session, observed=observed)),
     }
     patch.update(
         _codex_observation_patch(
@@ -528,78 +553,25 @@ def open_executor_session(
             session,
             record,
             event_type="executor_dispatched",
-            summary=summary or "Wrapper observed opening the selected coding executor.",
+            summary=summary or (attached_summary if attach else "Wrapper observed opening the selected coding executor."),
             evidence_refs=list(evidence_refs or []),
             codex_progress_summary=codex_progress_summary,
             codex_session_ref=codex_session_ref,
             codex_thread_ref=codex_thread_ref,
         )
-    _append_executor_event(paths, session_id, "executor_session_opened", record)
+    event = "executor_session_attached" if attach else "executor_session_opened"
+    _append_executor_event(paths, session_id, event, record)
     return {"schema_version": "executor_session_result/v1", "executor_session": record, "status": build_executor_session_status(paths, session)}
 
 
-def attach_executor_session(
-    paths: OmhPaths,
-    session_id: str,
-    *,
-    external_session_ref: str,
-    evidence_refs: list[str] | tuple[str, ...] | None = None,
-    summary: str = "",
-    codex_session_ref: str = "",
-    codex_thread_ref: str = "",
-    codex_progress_summary: dict[str, object] | None = None,
-) -> dict[str, object]:
-    if not external_session_ref.strip():
-        raise ExecutorSessionError("attach-executor requires --external-session-ref")
-    session = _existing_session(paths, session_id)
-    require_not_terminal(
-        session,
-        "status",
-        ("cancelled",),
-        "attach an executor session to this wrapper session",
-        error_type=ExecutorSessionError,
-    )
-    _require_prepared_handoff(session)
-    _require_no_observed_result(paths, session)
-    patch = {
-        "status": "running",
-        "open_action": "observed",
-        "attached": True,
-        "external_session_ref": external_session_ref,
-        "dispatch_observed": True,
-        "evidence_refs": list(evidence_refs or []),
-        "summary": summary or "Wrapper attached an observed executor session reference.",
-    }
-    patch.update(
-        _codex_observation_patch(
-            session,
-            external_session_ref=external_session_ref,
-            codex_session_ref=codex_session_ref,
-            codex_thread_ref=codex_thread_ref,
-            evidence_refs=evidence_refs or [],
-            progress_summary=codex_progress_summary,
-        )
-    )
-    record = _build_executor_session_record(
-        paths,
-        session,
-        patch,
-    )
-    _observe_dispatch(paths, session, record, summary=summary, evidence_refs=list(evidence_refs or []))
-    record = _write_executor_session(paths, record)
-    _record_session_progress(
-        paths,
-        session,
-        record,
-        event_type="executor_dispatched",
-        summary=summary or "Wrapper attached an observed executor session reference.",
-        evidence_refs=list(evidence_refs or []),
-        codex_progress_summary=codex_progress_summary,
-        codex_session_ref=codex_session_ref,
-        codex_thread_ref=codex_thread_ref,
-    )
-    _append_executor_event(paths, session_id, "executor_session_attached", record)
-    return {"schema_version": "executor_session_result/v1", "executor_session": record, "status": build_executor_session_status(paths, session)}
+def _executor_result_context(
+    paths: OmhPaths, session_id: str, session: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    current = read_executor_session(paths, session_id) or _default_executor_session(session)
+    linked_status, linked_status_error = _linked_status_result(paths, session)
+    if linked_status_error:
+        raise ExecutorSessionError(linked_status_error)
+    return current, linked_status
 
 
 def record_executor_session_result(
@@ -622,10 +594,7 @@ def record_executor_session_result(
         error_type=ExecutorSessionError,
     )
     _require_prepared_handoff(session)
-    current = read_executor_session(paths, session_id) or _default_executor_session(session)
-    linked_status, linked_status_error = _linked_status_result(paths, session)
-    if linked_status_error:
-        raise ExecutorSessionError(linked_status_error)
+    current, linked_status = _executor_result_context(paths, session_id, session)
     if not _dispatch_observed(current, linked_status, _runtime_status(paths, session)) and not bool(current.get("attached", False)):
         raise ExecutorSessionError("cannot record executor result before an executor session is opened or attached")
     refs = list(evidence_refs or [])
@@ -679,10 +648,7 @@ def request_executor_session_verification(
 ) -> dict[str, object]:
     session = _existing_session(paths, session_id)
     _require_prepared_handoff(session)
-    current = read_executor_session(paths, session_id) or _default_executor_session(session)
-    linked_status, linked_status_error = _linked_status_result(paths, session)
-    if linked_status_error:
-        raise ExecutorSessionError(linked_status_error)
+    current, linked_status = _executor_result_context(paths, session_id, session)
     if _result_status(current, linked_status) != "completed":
         raise ExecutorSessionError("cannot request Hermes verification before executor completion is recorded")
     record = _merge_executor_session(
@@ -1387,10 +1353,7 @@ def _require_prepared_handoff(session: dict[str, Any]) -> None:
 
 
 def _require_no_observed_result(paths: OmhPaths, session: dict[str, Any]) -> None:
-    current = read_executor_session(paths, str(session.get("session_id", ""))) or _default_executor_session(session)
-    linked_status, linked_status_error = _linked_status_result(paths, session)
-    if linked_status_error:
-        raise ExecutorSessionError(linked_status_error)
+    current, linked_status = _executor_result_context(paths, str(session.get("session_id", "")), session)
     if _result_status(current, linked_status) != "not_observed":
         raise ExecutorSessionError("cannot open or attach an executor session after executor result is recorded")
 
