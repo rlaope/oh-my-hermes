@@ -47,6 +47,26 @@ class CheckRollupCitationHonestyMixin:
         self.assertNotRegex(rendered, r"\bref-[0-9a-f]{6,}")
 
 
+def _prepared_plan(run_id: str) -> dict:
+    return {
+        "schema_version": "delegated_coding_status/v1",
+        "run_id": run_id,
+        "prepared": {
+            "workflow": "plan",
+            "harness": "coding-handling",
+            "status": "prepared_not_observed",
+            "executor_target": "codex",
+        },
+    }
+
+
+def _optional_gates() -> dict:
+    return {
+        gate: {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []}
+        for gate in ("review", "ci", "merge")
+    }
+
+
 class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
     def test_plain_text_reports_are_default_and_not_json_or_code_fences(self) -> None:
         summary = build_work_observation_summary(
@@ -169,14 +189,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
     def test_status_integration_keeps_prepared_boundaries_plain(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-prepared",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-prepared"),
             "execution": {"observed": False, "status": "not_observed", "evidence_refs": []},
             "verification": {"observed": False, "expected": ["pytest"]},
             "review": {"required": True, "status": "not_observed", "evidence_refs": []},
@@ -203,20 +216,11 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
     def test_status_projection_advances_after_dispatch_even_if_prepared_status_remains(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-dispatched",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-dispatched"),
             "wrapper": {"prompt_dispatched": True, "completion_status": "started"},
             "execution": {"observed": False, "status": "not_observed", "evidence_refs": []},
             "verification": {"observed": False, "status": "not_observed", "satisfied": False, "expected": ["pytest"]},
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "wait_for_executor_evidence",
             "lifecycle_status": "dispatched",
             "safe_summary": "A codex coding handoff was dispatched, but executor completion is not observed yet.",
@@ -233,20 +237,11 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
     def test_status_projection_advances_after_executor_result_even_if_prepared_status_remains(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-awaiting-verification",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-awaiting-verification"),
             "wrapper": {"prompt_dispatched": True, "completion_status": "started"},
             "execution": {"observed": True, "status": "completed", "evidence_refs": ["executor-result.json"]},
             "verification": {"observed": False, "status": "not_observed", "satisfied": False, "expected": ["pytest"]},
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "record_verification_evidence",
             "lifecycle_status": "awaiting_verification",
             "safe_summary": "The codex executor is observed as completed, but verification evidence is not observed yet.",
@@ -263,14 +258,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
     def test_status_projection_does_not_complete_or_render_unobserved_refs(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-overclaim",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-overclaim"),
             "execution": {"observed": False, "status": "not_observed", "evidence_refs": ["unobserved-exec.log"]},
             "verification": {"observed": False, "expected": ["pytest"]},
             "review": {"required": True, "observed": False, "status": "pending", "evidence_refs": ["pending-review.md"]},
@@ -292,19 +280,10 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
     def test_status_projection_completes_only_with_observed_stage_evidence(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-complete",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-complete"),
             "execution": {"observed": True, "status": "completed", "evidence_refs": ["executor-result.json"]},
             "verification": {"observed": True, "status": "passed", "satisfied": True, "expected": ["pytest"]},
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "report_completion_with_evidence",
             "lifecycle_status": "reportable",
         }
@@ -360,14 +339,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
     def test_status_projection_rejects_terminal_completion_when_verification_failed(self) -> None:
         status_payload = {
-            "schema_version": "delegated_coding_status/v1",
-            "run_id": "run-failed-verification",
-            "prepared": {
-                "workflow": "plan",
-                "harness": "coding-handling",
-                "status": "prepared_not_observed",
-                "executor_target": "codex",
-            },
+            **_prepared_plan("run-failed-verification"),
             "execution": {"observed": True, "status": "completed", "evidence_refs": ["executor-result.json"]},
             "verification": {
                 "observed": True,
@@ -376,9 +348,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
                 "expected": ["pytest"],
                 "evidence_refs": ["pytest-failed"],
             },
-            "review": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "ci": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
-            "merge": {"required": False, "observed": True, "status": "not_required", "satisfied": True, "evidence_refs": []},
+            **_optional_gates(),
             "next_action": "report_completion_with_evidence",
             "lifecycle_status": "reportable",
             "safe_summary": "Verification failed after executor completion.",
