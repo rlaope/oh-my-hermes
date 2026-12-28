@@ -262,7 +262,8 @@ class RunGateTests(unittest.TestCase):
     def test_every_two_writes_of_a_run_in_both_orders(self) -> None:
         """One write waits for the run's lock while another one lands, all in the same second. Mutations: compare what the
         records say; keep the number of a result taken back, of a failed check or of new work; hand one command in
-        without `proof`; judge a late result as a failure that is always saved; let a note raise a number."""
+        without `proof`; judge a late result as a failure that is always saved; let a note raise a number; take the flag
+        for the check with exit statuses; let a start behind a check say only that work started."""
         waiting, case = self.waiting(), {}
 
         def runtime(command: str, *args: str):
@@ -294,6 +295,8 @@ class RunGateTests(unittest.TestCase):
             "exit 0": (coding("verify", "--postcondition-exit", "tests=0"), checked(True)),
             "exit 2": (coding("verify", "--postcondition-exit", "tests=2"), checked(False)),
             "failed": (runtime("wrapper", "--completion-status", "failed"), says("wrapper", completion_status="failed")),
+            "no exits": (coding("verify"), checked(False)),
+            "flag": (runtime("wrapper", "--verification-observed"), says("wrapper", verification_observed=True)),
             "note": (runtime("delegate", "--message", "a note"), says("delegation", message="a note")),
             "wrapper note": (runtime("wrapper", "--message", "a note", "--prompt-dispatched"), says("wrapper", message="a note")),
             "review": gate("review", "passed"), "review failed": gate("review", "failed"),
@@ -302,6 +305,7 @@ class RunGateTests(unittest.TestCase):
         }
         writes["sent again"] = steps("result", "taken back", "dispatch"), lambda: True
         writes["another result"] = steps("sent again", "coding result"), lambda: True
+        writes["exit 2 and flag"] = steps("exit 2", "flag"), checked(False)
         starts = {"prepared": (), "sent": ("dispatch",)}
         starts["taken back"] = (*starts["sent"], "result", "taken back")
         starts["exit 1"] = (*starts["sent"], "result", "exit 2")
@@ -310,56 +314,64 @@ class RunGateTests(unittest.TestCase):
         starts["passed"] = (*starts["reviewed"], "ci")
         table = {  # who waits, on what run: behind whom it is refused, and whose word it takes the place of
             ("result", "prepared"): ("failed result, dispatch, started, sent again, another result",
-                "taken back, failed"),
-            ("dispatch", "prepared"): ("result, failed result, failed, sent again, another result",
+                "taken back, failed, flag"),
+            ("dispatch", "prepared"): ("result, failed result, failed, flag, sent again, another result, exit 2 and flag",
                 ""),
             ("result", "sent"): ("failed result, coding result, sent again, another result",
-                "taken back, dispatch, started, failed"),
+                "taken back, dispatch, started, failed, flag"),
             ("failed result", "sent"): ("result, sent again, another result",
-                "taken back, dispatch, started, failed"),
+                "taken back, dispatch, started, failed, flag"),
             ("coding result", "sent"): ("result, failed result, coding result, sent again, another result",
-                "taken back, dispatch, started, failed"),
+                "taken back, dispatch, started, failed, flag"),
             ("taken back", "sent"): ("result, failed result, coding result, another result",
                 ""),
-            ("dispatch", "sent"): ("result, failed result, coding result, failed, sent again, another result",
+            ("dispatch", "sent"): ("result, failed result, coding result, failed, flag, sent again, another result, exit 2 and flag",
                 ""),
-            ("started", "sent"): ("result, failed result, coding result, failed, sent again, another result",
+            ("started", "sent"): ("result, failed result, coding result, failed, flag, sent again, another result, exit 2 and flag",
                 ""),
             ("result", "taken back"): ("failed result, coding result, dispatch, started, sent again, another result",
-                "taken back, failed"),
+                "taken back, failed, flag"),
             ("failed result", "taken back"): ("result, dispatch, started, sent again, another result",
-                "taken back, failed"),
+                "taken back, failed, flag"),
             ("coding result", "taken back"): ("result, failed result, coding result, dispatch, started, sent again, another result",
-                "taken back, failed"),
-            ("dispatch", "taken back"): ("result, failed result, coding result, failed, sent again, another result",
+                "taken back, failed, flag"),
+            ("dispatch", "taken back"): ("result, failed result, coding result, failed, flag, sent again, another result, exit 2 and flag",
                 ""),
             ("taken back", "exit 1"): ("another result",
-                "result, started, exit 0, failed"),
-            ("started", "exit 1"): ("taken back, exit 0, exit 2, failed, sent again, another result",
+                "result, started, exit 0, failed, flag"),
+            ("started", "exit 1"): ("taken back, exit 0, exit 2, failed, no exits, flag, sent again, another result, exit 2 and flag",
                 ""),
-            ("exit 0", "exit 1"): ("taken back, started, exit 2, failed, sent again, another result",
+            ("exit 0", "exit 1"): ("taken back, started, exit 2, failed, no exits, flag, sent again, another result, exit 2 and flag",
                 ""),
             ("exit 2", "exit 1"): ("taken back, sent again, another result",
-                "started, exit 0, failed"),
+                "started, exit 0, failed, flag"),
+            ("no exits", "exit 1"): ("taken back, started, exit 0, exit 2, failed, no exits, sent again, another result",
+                "flag"),
+            ("flag", "exit 1"): ("taken back, started, exit 2, failed, no exits, sent again, another result",
+                ""),
+            ("no exits", "verified"): ("taken back, started, exit 0, exit 2, failed, no exits, flag, sent again, another result",
+                ""),
+            ("flag", "verified"): ("taken back, started, exit 2, failed, no exits, sent again, another result",
+                ""),
             ("note", "exit 1"): ("",
                 ""),
             ("wrapper note", "exit 1"): ("",
                 ""),
             ("exit 2", "verified"): ("taken back, sent again, another result",
-                "started, exit 0, failed"),
+                "started, exit 0, failed, flag"),
             ("failed", "verified"): ("taken back, sent again, another result",
-                "started, exit 0"),
-            ("review", "verified"): ("taken back, started, exit 2, failed, review, review failed, ci, ci failed, merge blocked, sent again, another result",
+                "started, exit 0, flag"),
+            ("review", "verified"): ("taken back, started, exit 2, failed, no exits, review, review failed, ci, ci failed, merge blocked, sent again, another result, exit 2 and flag",
                 ""),
             ("review failed", "verified"): ("taken back, sent again, another result",
                 "review"),
-            ("ci", "reviewed"): ("taken back, started, exit 2, failed, review failed, ci, ci failed, sent again, another result",
+            ("ci", "reviewed"): ("taken back, started, exit 2, failed, no exits, review failed, ci, ci failed, sent again, another result, exit 2 and flag",
                 ""),
             ("ci failed", "reviewed"): ("taken back, sent again, another result",
                 "ci"),
-            ("merge", "passed"): ("taken back, started, exit 2, failed, review failed, ci failed, merge blocked, sent again, another result",
+            ("merge", "passed"): ("taken back, started, exit 2, failed, no exits, review failed, ci failed, merge blocked, sent again, another result, exit 2 and flag",
                 ""),
-            ("merge blocked", "passed"): ("taken back, started, exit 2, failed, review failed, ci failed, merge blocked, sent again, another result",
+            ("merge blocked", "passed"): ("taken back, started, exit 2, failed, no exits, review failed, ci failed, merge blocked, sent again, another result, exit 2 and flag",
                 "merge"),
         }
         seen = {}
@@ -395,6 +407,57 @@ class RunGateTests(unittest.TestCase):
                                 if not landed["code"] and not writes[other][1]():
                                     replaced.append(other)
                     seen[name, start] = ", ".join(refused), ", ".join(replaced)
+        self.maxDiff = None
+        self.assertEqual(seen, table)
+
+    def test_every_two_writes_around_the_first_result_in_both_orders(self) -> None:
+        """A note costs no verification, whoever waits. Mutations: take every record for a result that came before; let a
+        note raise the number; keep the verification behind a request, or behind a word that nothing was observed."""
+        waiting = self.waiting()
+        writes = {
+            "answer": ("wrapper", "--verification-observed", "--completion-status", "completed"),
+            "result": ("delegate", "--observed", "--evidence-ref", "log:1"),
+            "note": ("delegate", "--message", "a note"),
+            "wrapper note": ("wrapper", "--message", "a note"),
+            "request": ("delegate", "--requested"),
+            "taken back": ("delegate", "--not-observed"),
+        }
+        table = {  # who waits: behind whom it is refused, and behind whom the result still asks for a verification
+            ("sent", "answer"): ("result", "result, request, taken back"),
+            ("sent", "result"): ("", "result, note, wrapper note, request, taken back"),
+            ("sent", "note"): ("", "result, note, wrapper note, request, taken back"),
+            ("sent", "wrapper note"): ("", "result, note, wrapper note, request, taken back"),
+            ("sent", "request"): ("", "answer, result, note, wrapper note, request, taken back"),
+            ("sent", "taken back"): ("result", "answer, result, note, wrapper note, request, taken back"),
+            ("answered", "answer"): ("result", "request, taken back"),
+            ("answered", "result"): ("", "request, taken back"),
+            ("answered", "note"): ("", "request, taken back"),
+            ("answered", "wrapper note"): ("", "request, taken back"),
+            ("answered", "request"): ("", "answer, note, wrapper note, request, taken back"),
+            ("answered", "taken back"): ("result", "answer, note, wrapper note, request, taken back"),
+        }
+        seen = {}
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
+            for start in ("sent", "answered"):
+                for name, (command, *flags) in writes.items():
+                    refused, asked = [], []
+                    for other in writes:
+                        with self.subTest(start=start, waits=name, lands=other):
+                            run_id = lifecycle.start_codex_delegation_lifecycle(self.paths, "risky refactor")["run"]["run_id"]
+                            lifecycle.record_codex_dispatch(self.paths, run_id)
+
+                            def write(which: str) -> int:
+                                return self.runtime(writes[which][0], run_id, *writes[which][1:])
+
+                            if start == "answered":
+                                self.assertEqual(write("answer"), 0, said.getvalue())
+                            waiting.append(lambda: self.assertEqual(write(other), 0, said.getvalue()))
+                            if self.runtime(command, run_id, *flags):
+                                refused.append(other)
+                            self.assertEqual((waiting, write("result")), ([], 0), said.getvalue())
+                            if self.next_action(run_id) == "record_verification_evidence":
+                                asked.append(other)
+                    seen[start, name] = ", ".join(refused), ", ".join(asked)
         self.maxDiff = None
         self.assertEqual(seen, table)
 
@@ -821,7 +884,7 @@ class RunGateTests(unittest.TestCase):
         self.assertEqual(self.next_action(run_id), "record_verification_evidence")
 
     def test_a_result_taken_back_by_an_older_omh_left_a_verification_that_does_not_count(self) -> None:
-        """Mutation: end it for one of the two words of a result that was not observed."""
+        """Mutations: end it for one of the two words of a result that was not observed; take a missing number for a note's."""
         for word in ("not_observed", "not_available"):
             for made in (self.verified_run, self.contract_run):
                 with self.subTest(word=word, made=made.__name__), redirect_stdout(io.StringIO()):
@@ -831,6 +894,9 @@ class RunGateTests(unittest.TestCase):
                     self.assertEqual(self.runtime("delegate", run_id, "--not-observed", "--result", word), 0)
                     for path, before in verified.items():
                         path.write_bytes(before)
+                    delegation = json.loads((run_dir / "delegation.json").read_text(encoding="utf-8"))
+                    del delegation["revision"]
+                    artifacts.atomic_write_json(run_dir / "delegation.json", {**delegation, "requested": False})
                     self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
                     self.assertEqual(self.next_action(run_id), "record_verification_evidence")
                     self.assertEqual([path for path in verified if path.name != "wrapper.json" and path.exists()], [])

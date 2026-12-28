@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -89,15 +90,14 @@ def _job_evidence(
     return "job_missing", None
 
 
-def _binding_key(record: Mapping[str, Any]) -> tuple[str, str] | None:
-    binding = record.get("cron_binding")
-    if not isinstance(binding, Mapping):
-        return None
-    return str(binding.get("profile", "")), str(binding.get("job_id", ""))
+def _active_links(records: list[dict[str, Any]]) -> Counter[tuple[str, str]]:
+    """How many activated intents link each job. A paused one is reported but does not block the active one."""
+    bindings = [_dict_at(record, "cron_binding") for record in records if _dict_at(record, "lifecycle").get("state") == "activated"]
+    return Counter((str(binding.get("profile")), str(binding.get("job_id"))) for binding in bindings)
 
 
 def _reconcile_record(
-    record: dict[str, Any], proof: Mapping[str, Any], observed: datetime | None, records: list[dict[str, Any]],
+    record: dict[str, Any], proof: Mapping[str, Any], observed: datetime | None, links: Counter[tuple[str, str]],
 ) -> tuple[dict[str, Any], dict[str, tuple[datetime, str]]]:
     entry: dict[str, Any] = {"intent_id": record.get("intent_id", ""), "drift_flags": [], "recorded_run_refs": []}
     if validate_recurring_intent(record):
@@ -120,11 +120,7 @@ def _reconcile_record(
         flags.append("paused_mismatch")
     # One Hermes run cannot be the receipt of two intents: while several
     # activated intents link the same job, none of them may claim its runs.
-    # A paused one is reported but does not block the active one.
-    shared = sum(
-        _binding_key(other) == _binding_key(record) and _dict_at(other, "lifecycle").get("state") == "activated"
-        for other in records
-    ) > 1
+    shared = links[binding["profile"], binding["job_id"]] > 1
     pending = {} if shared else _new_executions(record, job, observed)
     if shared:
         flags.append("shared_job_binding")
@@ -173,7 +169,7 @@ def reconcile_recurring_intents(
         if updated["revision"] != record["revision"]:
             return None  # the runs of the proof were looked up for the revision before
         # The list may be older than the lock: links and runs are looked up again.
-        _, pending = _reconcile_record(updated, cron_proof, observed, list_recurring_intents_for_reconcile(paths))
+        _, pending = _reconcile_record(updated, cron_proof, observed, _active_links(list_recurring_intents_for_reconcile(paths)))
         for run_id, (_, outcome) in pending.items():
             if updated["lifecycle"]["state"] != "activated":
                 break
@@ -185,12 +181,12 @@ def reconcile_recurring_intents(
             recorded.append(run_id)
         return updated if recorded else None
 
-    results = []
+    results, links = [], _active_links(records)
     for record in selected:
-        entry, pending = _reconcile_record(record, cron_proof, observed, records)
+        entry, pending = _reconcile_record(record, cron_proof, observed, links)
         if record_observed and pending and record["lifecycle"]["state"] == "activated":
             updated = update_recurring_intent(paths, record["intent_id"], record_pending)
-            entry, _ = _reconcile_record(updated, cron_proof, observed, list_recurring_intents_for_reconcile(paths))
+            entry, _ = _reconcile_record(updated, cron_proof, observed, _active_links(list_recurring_intents_for_reconcile(paths)))
             entry["recorded_run_refs"] = list(recorded)
         results.append(entry)
     return {

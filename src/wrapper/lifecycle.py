@@ -55,7 +55,7 @@ class CodingLifecycleError(ValueError):
 
 
 @contextmanager
-def _locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object]) -> Iterator[Path]:
+def _locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, dict[str, object]]) -> Iterator[Path]:
     try:
         with locked_run(paths, run_id, proof=proof) as run_dir:
             yield run_dir
@@ -138,7 +138,7 @@ def start_codex_delegation_lifecycle(
 
 
 def record_codex_dispatch(paths: OmhPaths, run_id: str) -> dict[str, object]:
-    with _locked_run(paths, run_id, proof=(WRAPPER_FILE, "completion_status", "started")) as run_dir:
+    with _locked_run(paths, run_id, proof=(WRAPPER_FILE, {"completion_status": "started", "verification_observed": False})) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         next_action = str(status.get("next_action", ""))
         if next_action not in {"dispatch_to_executor", "wait_for_executor_evidence"}:
@@ -173,7 +173,7 @@ def record_codex_result(
     participants: list[str] | tuple[str, ...] | None = None,
     evidence_refs: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, object]:
-    with _locked_run(paths, run_id, proof=(DELEGATION_FILE, "observed", True)) as run_dir:
+    with _locked_run(paths, run_id, proof=(DELEGATION_FILE, {"observed": True})) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         if str(status.get("next_action")) != "wait_for_executor_evidence":
             raise CodingLifecycleError(f"cannot record Codex result while next_action is {status.get('next_action')}")
@@ -219,8 +219,9 @@ def record_codex_verification(
     observed: `completion_status="completed"` with no exit statuses writes a
     receipt that says `prepared_not_observed`, and verification stays pending.
     """
-    passes = completion_status == "completed" and not gaps and not any((postcondition_exit_statuses or {}).values())
-    with _locked_run(paths, run_id, proof=(WRAPPER_FILE, "verification_observed", passes or "failed")) as run_dir:
+    exits = dict(postcondition_exit_statuses or {})
+    says = {} if completion_status != "completed" or gaps or any(exits.values()) else {"verification_observed": True, "exit_statuses": exits}
+    with _locked_run(paths, run_id, proof=(WRAPPER_FILE, says)) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         execution = status.get("execution", {})
         if not isinstance(execution, dict) or not execution.get("observed"):
@@ -229,29 +230,26 @@ def record_codex_verification(
             raise CodingLifecycleError(
                 "cannot record successful verification for a blocked, cancelled, or failed executor result"
             )
-        unobserved_gaps = list(gaps or [])
-        verification_observed = completion_status == "completed" and not unobserved_gaps
         contract = stored_handoff_contract(run_dir)
         receipt: dict[str, object] | None = None
         if contract is None:
-            if postcondition_exit_statuses:
+            if exits:
                 raise CodingLifecycleError(
                     "this run's handoff declares no handoff_contract/v1; exit statuses have no postcondition to record against"
                 )
         else:
             try:
-                receipt = build_handoff_contract_receipt(contract, dict(postcondition_exit_statuses or {}))
+                receipt = build_handoff_contract_receipt(contract, exits)
             except HandoffContractError as exc:
                 raise CodingLifecycleError(str(exc)) from exc
-            verification_observed = verification_observed and contract_verification_observed(contract, receipt)
         wrapper = write_wrapper_contract(
             run_dir,
             {
                 "prompt_dispatched": True,
                 "hermes_response_observed": True,
-                "verification_observed": verification_observed,
+                "verification_observed": bool(says) and (contract is None or contract_verification_observed(contract, receipt)),
                 "completion_status": completion_status,
-                "unobserved_gaps": unobserved_gaps,
+                "unobserved_gaps": list(gaps or []),
             },
         )
         # Last: a check that failed ended the old receipt above, so one that breaks off here leaves no earlier pass.

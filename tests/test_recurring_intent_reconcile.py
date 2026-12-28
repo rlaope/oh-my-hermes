@@ -203,6 +203,25 @@ class RecurringIntentReconcileTests(unittest.TestCase):
         self.assertLess(started, activated["lifecycle"]["transitions"][-1]["recorded_at"].replace("Z", "+00:00"))
         self.assertLess(started, linked["cron_binding"]["bound_at"].replace("Z", "+00:00"))
 
+    def test_the_links_are_counted_once_however_many_intents_there_are(self) -> None:
+        """Mutation: look through every intent again for each linked one."""
+        read = []
+
+        class Records(list):
+            def __iter__(self):
+                read.append(len(self))
+                return super().__iter__()
+
+        records, proof = recurring_intent_reconcile.list_recurring_intents_for_reconcile, cron_proof_payload(self.home)
+        with mock.patch.object(recurring_intent_reconcile, "list_recurring_intents_for_reconcile", lambda paths: Records(records(paths))):
+            for count in (1, 12):
+                while len(records(self.paths)) < count:
+                    self.intent()
+                read.clear()
+                rows = reconcile_recurring_intents(self.paths, proof)["intents"]
+                self.assertEqual(["shared_job_binding" in row["drift_flags"] for row in rows], [count > 1] * count)
+                self.assertEqual(read, [count] * 2)
+
     def test_a_job_linked_twice_between_list_and_write_takes_no_runs(self) -> None:
         """Mutation: count the links from the list: one Hermes run can become the receipt of two intents."""
         first, second = self.intent(), self.intent("other")

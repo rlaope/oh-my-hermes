@@ -234,31 +234,36 @@ def _revision(stored: dict[str, Any], word: bool) -> int:
 
 
 @contextmanager
-def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] | None = None) -> Iterator[Path]:
+def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, dict[str, object]] | None = None) -> Iterator[Path]:
     """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves.
 
-    A ``proof`` names its record, the field that decides there and what it says. A result is meant for the dispatch it
-    finds before it waits, every other word for the result (`_revision`); when that has another number by then, it is
-    refused. A newer word in its own record refuses it too, unless that says the same or the proof is a failure. A
-    review, CI, a merge and a record of an older OMH have no number: every write of them is a new file, and that counts.
+    A ``proof`` names its record and all it says there; a failure says nothing, for it is always saved. A result is meant
+    for the dispatch it finds before it waits, every other word for the result (`_revision`); when that has another number
+    by then, it is refused. So it is when its own record has a newer word, unless all it says stands there. A review, CI,
+    a merge and a record of an older OMH have no number: every write of them is a new file, and that counts.
     """
     run_dir = paths.runtime_runs_dir / run_id
     (run_dir / RUN_FILE).stat()  # a wrong id leaves no lock file
-    file, field, word = proof or (DELEGATION_FILE, "", "")
+    file, word = proof or (DELEGATION_FILE, {})
 
     def number(name: str, key: str = "revision") -> object:
         stamp = stamps(run_dir, [name])[0]  # first: a file replaced before it is read is then another one
         return (read_runtime_record(run_dir / name) or {}).get(key, stamp or 0)
 
-    def seen() -> tuple[object, object, object]:
+    def seen() -> tuple[object, object]:
         meant_for = (number(DELEGATION_FILE) if file != DELEGATION_FILE else
-                     word is True and number(WRAPPER_FILE, "dispatch"))  # taking a result back is for no dispatch
-        return meant_for, number(file), (read_runtime_record(run_dir / file) or {}).get(field)
+                     word["observed"] and number(WRAPPER_FILE, "dispatch"))  # taking a result back is for no dispatch
+        return meant_for, number(file)
+
+    def stands() -> bool:
+        rows = (read_handoff_contract_receipt(run_dir) or {}).get("postconditions", []) if "exit_statuses" in word else []
+        stored = {**(read_runtime_record(run_dir / file) or {}), "exit_statuses": {row["id"]: row["exit_status"] for row in rows}}
+        return word.get("status") in ("failed", "blocked", "not_ready") or word.items() <= stored.items()
 
     before = proof and seen()
     with file_lock(run_dir / RUN_FILE, private=True):
         now = proof and seen()
-        if now and (now[0] != before[0] or now[1] != before[1] and word not in ("failed", "blocked", "not_ready", now[2])):
+        if now and (now[0] != before[0] or now[1] != before[1] and not stands()):
             raise ValueError("the run changed meanwhile and nothing was saved: look at its result and checks, then say it again")
         yield run_dir
 
@@ -285,7 +290,7 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
 
     A stored result that goes or comes ends the verification, first: a write that breaks off in between leaves a
     result nobody verified. Only the very first one keeps a verification given with a completed answer: that answer
-    is this result (`write_wrapper_contract`).
+    is this result (`write_wrapper_contract`), also behind a note. A request and a withdrawal ask for another one.
     """
     stored = read_runtime_record(run_dir / DELEGATION_FILE) or {}
     record = build_delegation_record({**stored, **delegation})
@@ -297,7 +302,8 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     moved = record["observed"] != bool(stored.get("observed"))
     record["revision"] = _revision(stored, moved)
     wrapper = read_runtime_record(run_dir / WRAPPER_FILE)
-    if wrapper and moved and (stored or wrapper.get("completion_status") != "completed"):
+    note = not stored or (stored.get("revision"), stored.get("requested"), stored.get("result")) == (0, False, "not_available")
+    if wrapper and moved and (not note or wrapper.get("completion_status") != "completed"):
         write_wrapper_contract(run_dir, {"completion_status": "unknown"})
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
@@ -327,7 +333,7 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
                 stored["completion_status"] = "unknown"
         record = build_wrapper_record({**stored, **wrapper, "verification_observed": not refused and (said or stands)})
         record["revision"] = _revision(stored, not wrapper.keys().isdisjoint(("verification_observed", "completion_status", "unobserved_gaps")))
-        record["dispatch"] = record["revision"] if status == "started" != stored.get("completion_status") else stored.get("dispatch", record["revision"] if stored else 0)
+        record["dispatch"] = record["revision"] if status == "started" != stored.get("completion_status") else stored.get("dispatch", record["revision"] if "schema_version" in stored else 0)
         if not stands and (said is not None or refused or status != "completed"):
             (run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME).unlink(missing_ok=True)
         return record
