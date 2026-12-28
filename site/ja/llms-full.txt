@@ -33,8 +33,8 @@ Hermes のボットを複数使う人、Claude Code や Codex、ターミナル�
 
 OMH のチャット用アプリ
 
-主に Hermes と会話し、シンプルなウィンドウが一つあれば十分な人に。OMH が必要です。
-近日公開
+Hermes の会話を再開し、モデルを選んで、並列タスクの進み具合をリアルタイムのグラフで確認できます。
+ダウンロード
 
 ### OMH
 
@@ -90,9 +90,25 @@ omher の「設定 › ターミナル」を開いて選ぶ： Moonlit Ridge
 
 ## OMH Desktop
 
-OMH のチャットだけのための、静かなウィンドウ。
+このパソコンの Hermes の会話、モデル、プロジェクトを一つのウィンドウで管理できます。
 
-近日公開
+### macOS
+
+Apple silicon
+Intel
+
+### Windows x64
+
+インストーラー (.exe)
+
+### Linux x64
+
+.deb
+AppImage
+
+Windows と Linux では、先に Hermes Agent と OMH をインストールしてください。 OMH のセットアップ
+
+Mac 版はアドホック署名です。Windows 版のインストーラーは未署名です。 SHA-256 チェックサム
 
 ### プロジェクトごとに整理
 

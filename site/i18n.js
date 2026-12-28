@@ -96,10 +96,10 @@ window.OMH_I18N = {
       zh: "OMH 对话应用"
     },
     "home.pick.desk.b": {
-      en: "Pick it if you mostly talk with Hermes and want one simple window for that. It needs OMH.",
-      ko: "주로 Hermes와 대화하고, 단순한 창 하나면 충분할 때 고르세요. OMH가 필요합니다.",
-      ja: "主に Hermes と会話し、シンプルなウィンドウが一つあれば十分な人に。OMH が必要です。",
-      zh: "如果你主要和 Hermes 聊天，只想要一个简单的窗口，就选它。需要先安装 OMH。"
+      en: "Resume a Hermes chat, choose a model and follow parallel tasks in a live graph.",
+      ko: "Hermes 대화를 이어가고 모델을 선택하세요. 병렬 작업의 진행 상황은 실시간 그래프로 볼 수 있습니다.",
+      ja: "Hermes の会話を再開し、モデルを選んで、並列タスクの進み具合をリアルタイムのグラフで確認できます。",
+      zh: "继续之前的 Hermes 对话，选择模型，通过实时图表跟踪并行任务。"
     },
     "home.pick.omh.k": {
       en: "The plugin for Hermes Agent",
@@ -282,10 +282,46 @@ window.OMH_I18N = {
       zh: "查看全部八个主题的大图"
     },
     "home.desk.lead": {
-      en: "A quiet window for your OMH chats, and nothing else.",
-      ko: "OMH 대화만을 위한 조용한 창입니다.",
-      ja: "OMH のチャットだけのための、静かなウィンドウ。",
-      zh: "一个安静的窗口，只用来进行 OMH 对话。"
+      en: "Bring your local Hermes conversations, models and projects into one window.",
+      ko: "내 컴퓨터의 Hermes 대화와 모델, 프로젝트를 한 창에서 관리하세요.",
+      ja: "このパソコンの Hermes の会話、モデル、プロジェクトを一つのウィンドウで管理できます。",
+      zh: "在一个窗口中管理本机的 Hermes 对话、模型和项目。"
+    },
+    "home.desk.download": {
+      en: "Download OMH Desktop",
+      ko: "OMH Desktop 다운로드",
+      ja: "OMH Desktop をダウンロード",
+      zh: "下载 OMH Desktop"
+    },
+    "home.desk.exe": {
+      en: "Installer (.exe)",
+      ko: "설치 파일 (.exe)",
+      ja: "インストーラー (.exe)",
+      zh: "安装程序 (.exe)"
+    },
+    "home.desk.setup": {
+      en: "On Windows and Linux, install Hermes Agent and OMH first.",
+      ko: "Windows와 Linux에서는 먼저 Hermes Agent와 OMH를 설치하세요.",
+      ja: "Windows と Linux では、先に Hermes Agent と OMH をインストールしてください。",
+      zh: "在 Windows 和 Linux 上，请先安装 Hermes Agent 和 OMH。"
+    },
+    "home.desk.setupLink": {
+      en: "Set up OMH",
+      ko: "OMH 설치 방법",
+      ja: "OMH のセットアップ",
+      zh: "设置 OMH"
+    },
+    "home.desk.signing": {
+      en: "Mac builds use ad hoc signing. The Windows installer is unsigned.",
+      ko: "Mac 앱은 임시 서명(ad hoc)을 사용합니다. Windows 설치 파일은 서명되지 않았습니다.",
+      ja: "Mac 版はアドホック署名です。Windows 版のインストーラーは未署名です。",
+      zh: "Mac 版使用临时签名，Windows 安装程序未签名。"
+    },
+    "home.desk.checksums": {
+      en: "SHA-256 checksums",
+      ko: "SHA-256 체크섬",
+      ja: "SHA-256 チェックサム",
+      zh: "SHA-256 校验值"
     },
     "home.desk.shot1": {
       en: "The first screen of OMH Desktop, with chats grouped by project on the left",
@@ -528,10 +564,10 @@ window.OMH_I18N = {
       zh: "OMH 插件"
     },
     "home.foot.desk": {
-      en: "OMH Desktop (soon)",
-      ko: "OMH Desktop (예정)",
-      ja: "OMH Desktop（近日）",
-      zh: "OMH Desktop（即将推出）"
+      en: "OMH Desktop",
+      ko: "OMH Desktop",
+      ja: "OMH Desktop",
+      zh: "OMH Desktop"
     },
     "home.foot.mob": {
       en: "Mobile app (soon)",

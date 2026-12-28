@@ -4472,7 +4472,7 @@ class RouterContentTests(unittest.TestCase):
         install = site.split('id="install"', 1)[1].split("</section>", 1)[0]
         self.assertIn("curl -fsSL https://omher.app/install | sh", install)
         self.assertIn("omh setup", install)
-        # Two products are not out yet. In no language may their parts offer a download.
+        # Desktop ships separately from omher. Mobile is still a preview.
         for locale, soon in (("", "Coming soon"), ("ko", "곧 나옵니다"), ("ja", "近日公開"), ("zh", "即将推出")):
             words = Path("site/i18n.js").read_text(encoding="utf-8").split('"home.soon": {', 1)[1].split("}", 1)[0]
             self.assertIn(f'{locale or "en"}: "{soon}"', words)
@@ -4484,10 +4484,28 @@ class RouterContentTests(unittest.TestCase):
                 self.assertIn(f'{locale or "en"}: "{button.group(2)}"', label)
                 self.assertNotRegex(button.group(1), r'(?<!href)lang="')
                 self.assertIn('href="/desktop/download/"', button.group(1))
+            desktop = home.split('<section class="desk" id="desktop"', 1)[1].split("</section>", 1)[0]
+            card = home.split('class="pn pn--desk"', 1)[1].split("</article>", 1)[0]
+            menu = home.split('class="dl__m"', 1)[1].split("</details>", 1)[0]
+            with self.subTest(homepage=locale or "en", product="OMH Desktop"):
+                self.assertIn('href="#desktop"', card)
+                self.assertIn('href="#desktop"><b>OMH Desktop</b>', menu)
+                self.assertIn('data-i18n="home.foot.desk">OMH Desktop</a>', home)
+                self.assertNotIn(f">{soon}<", desktop + card)
+                self.assertNotRegex(desktop, r"data-dl|data-mac-install|releases\?q=omher")
+                release = "https://github.com/rlaope/oh-my-hermes/releases/"
+                downloads = re.findall(r'href="([^"]+/download/[^"]+)"', desktop)
+                self.assertCountEqual(downloads, [
+                    f"{release}download/omh-desktop-latest/Oh-My-Hermes-{suffix}" for suffix in (
+                        "macos-arm64.zip", "macos-x86_64.zip", "windows-x86_64.exe",
+                        "linux-x86_64.deb", "linux-x86_64.AppImage",
+                    )
+                ])
+                self.assertIn(f'href="{release}tag/omh-desktop-latest"', desktop)
+                self.assertIn('href="#install"', desktop)
+                self.assertIn("SHA-256", desktop)
             parts = {
-                "desktop": home.split('<section class="desk" id="desktop"', 1)[1].split("</section>", 1)[0],
                 "mobile": home.split('<section class="mob" id="mobile"', 1)[1].split("</section>", 1)[0],
-                "desktop card": home.split('class="pn pn--desk"', 1)[1].split("</article>", 1)[0],
                 "mobile card": home.split('class="pn pn--mob"', 1)[1].split("</article>", 1)[0],
             }
             for name, part in parts.items():

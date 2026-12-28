@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "165bc92439348b33dc53c30a1ed94962a73ec64b",
+  "source_commit": "b80cc229c1b9d6e3a4157c38456673d0fd61e726",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -54,12 +54,12 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "111c8b48d838504c07523cddaf9a19e907cc5efaae3d23be151ac15971eb037b",
-        "site/i18n.js": "b85c3d9a603fdc5a96c90889ba2df1cd588ed99f9da30532566bbd32a4342fe9"
+        "site/index.html": "54cf8f5ff0723ca54ad42185edd1fafbca771fe361ccb845e5435ee4244cfa81",
+        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf"
       },
       "metadata": {
         "title": "omher、OMH Desktop 与 Oh My Hermes（OMH）：Hermes Agent 的应用和插件",
-        "description": "omher 在一个窗口中显示你的 Hermes 机器人和编码智能体。OMH Desktop 即将推出。Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。手机应用也即将推出。",
+        "description": "下载适用于 macOS、Windows 和 Linux 的 OMH Desktop，继续本机的 Hermes 对话并跟踪并行任务。用 omher 管理机器人，或用 Oh My Hermes（OMH）插件为 Hermes Agent 添加模型链和技能。",
         "breadcrumb_name": "首页",
         "image_alt": "Oh My Hermes 并行智能体与任务验证",
         "jsonld_strings": {
@@ -85,7 +85,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "87854b80891f2618285babcfef07b0eafe46c8261e13d0daf16957dafffe8399",
-        "site/i18n.js": "b85c3d9a603fdc5a96c90889ba2df1cd588ed99f9da30532566bbd32a4342fe9",
+        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
