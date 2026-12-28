@@ -1169,23 +1169,9 @@ def read_worktrees(profile_dir: Path, runs: list[dict] | None = None, max_repos:
             norm[path] = _norm(path)
         return norm[path]
 
-    def under(cwd: str, wt: str) -> bool:
-        """cwd is the worktree or a folder in it that is not inside a nested repository."""
-        c, root = nm(cwd), nm(wt).rstrip(os.sep)
-        if c == root:
-            return True
-        if not c.startswith(root + os.sep):
-            return False
-        d = c
-        while d != root:
-            if os.path.lexists(os.path.join(d, ".git")):
-                return False
-            d = os.path.dirname(d)
-        return True
-
     repos: dict[str, dict] = {}
     for cwd, ts in sorted(seen_at.items(), key=lambda kv: -kv[1]):
-        known = [w for rp in repos.values() for w in rp["worktrees"] if under(cwd, w["path"])]
+        known = [w for rp in repos.values() for w in rp["worktrees"] if _under_worktree(cwd, w["path"], nm)]
         if known:
             # already inside a listed worktree: no rev-parse needed (the deepest one owns the folder)
             w = max(known, key=lambda w: len(nm(w["path"])))
@@ -1199,39 +1185,18 @@ def read_worktrees(profile_dir: Path, runs: list[dict] | None = None, max_repos:
         key = _norm(common.strip())
         if key not in repos:
             listing = _git(["worktree", "list", "--porcelain"], cwd) or ""
-            wts, cur = [], {}
-            for line in listing.splitlines() + [""]:
-                if not line.strip():
-                    if cur.get("path"):
-                        wts.append(cur)
-                    cur = {}
-                elif line.startswith("worktree "):
-                    cur = {"path": line[9:], "branch": "", "head": "", "last": 0.0, "dirty": None}
-                elif line.startswith("HEAD "):
-                    cur["head"] = line[5:][:9]
-                elif line.startswith("branch "):
-                    cur["branch"] = line[7:].removeprefix("refs/heads/")
-                elif line == "detached":
-                    cur["branch"] = ""
+            wts = _worktree_records(listing)
             main = Path(common.strip()).parent
             wts = _with_repo_root([w for w in wts if os.path.isdir(w["path"])], listing)
             repos[key] = {"repo": main.name, "worktrees": wts}
-        owners = [w for w in repos[key]["worktrees"] if under(cwd, w["path"])]
+        owners = [w for w in repos[key]["worktrees"] if _under_worktree(cwd, w["path"], nm)]
         if owners:
             w = max(owners, key=lambda w: len(nm(w["path"])))
             w["last"] = max(w["last"], ts)
     out = [{**w, "repo": rp["repo"]} for rp in repos.values() for w in rp["worktrees"] if w["last"] > 0]
     out.sort(key=lambda w: -w["last"])
     out = out[:30]
-
-    def dirty(w: dict) -> int | None:
-        status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"])
-        return None if status is None else len(_status_entries(status))
-
-    if out:
-        with ThreadPoolExecutor(max_workers=min(GIT_POOL, len(out))) as pool:
-            for w, n in zip(out, pool.map(dirty, out)):
-                w["dirty"] = n
+    _compute_worktrees_dirty(out)
     if scan:
         with _WORKTREES_LOCK:
             _WORKTREES[str(profile_dir)] = (time.monotonic(), out)
@@ -2065,7 +2030,7 @@ def user_picture(profile_dir: Path, path: str) -> str | None:
 
 
 
-def _parse_worktrees_porcelain(listing: str) -> list[dict]:
+def _worktree_records(listing: str) -> list[dict]:
     wts, cur = [], {}
     for line in listing.splitlines() + [""]:
         if not line.strip():
@@ -2080,7 +2045,11 @@ def _parse_worktrees_porcelain(listing: str) -> list[dict]:
             cur["branch"] = line[7:].removeprefix("refs/heads/")
         elif line == "detached":
             cur["branch"] = ""
-    return [w for w in wts if os.path.isdir(w["path"])]
+    return wts
+
+
+def _parse_worktrees_porcelain(listing: str) -> list[dict]:
+    return [w for w in _worktree_records(listing) if os.path.isdir(w["path"])]
 
 
 def _under_worktree(cwd: str, wt: str, norm_fn=_norm) -> bool:

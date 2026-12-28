@@ -9402,6 +9402,7 @@ class DiffShipRowIsRule93(_BridgeTest):
     )
     READERS = ("_git", "_git_capped", "_hardened", "_parse_diff_files", "_read_branch_diff", "read_diff",
                "read_worktrees", "cached_worktrees", "read_folder_git",
+               "_worktree_records", "_under_worktree", "_compute_worktrees_dirty",
                "term_git_read", "parse_status_v2", "folder_git_stamp", "_status_entries", "ship_state", "_ship_where",
                "_ship_default_with_source", "_ship_default", "op_panel_diff", "op_panel_worktrees",
                "op_term_git_status", "op_panel_ship_state")
