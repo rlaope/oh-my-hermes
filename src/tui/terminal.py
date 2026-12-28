@@ -83,14 +83,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import errno
-import fcntl
 import os
 import re
 import select
 import signal
 import struct
 import sys
-import termios
 import time
 from types import FrameType, TracebackType
 from typing import TYPE_CHECKING, Protocol
@@ -102,9 +100,10 @@ if TYPE_CHECKING:
     from .terminal_windows import WindowsConsole
 
 try:  # pragma: no cover - exercised by platform, not by a branch test
+    import fcntl
     import termios
-except ImportError:  # pragma: no cover - Windows ships no termios
-    termios = None  # type: ignore[assignment]
+except ImportError:  # pragma: no cover - Windows ships neither
+    fcntl = termios = None  # type: ignore[assignment]
 
 BRACKETED_PASTE_ON = f"{CSI}?2004h"
 BRACKETED_PASTE_OFF = f"{CSI}?2004l"
@@ -712,6 +711,8 @@ class Terminal:
 
     def cell_ratio(self) -> float:
         """A character cell's height over its width, from the window's pixel size; 2.0 where it reports none."""
+        if fcntl is None or termios is None:
+            return 2.0
         try:
             rows, cols, width, height = struct.unpack("HHHH", fcntl.ioctl(self._output, termios.TIOCGWINSZ, bytes(8)))
             return (height / rows) / (width / cols) or 2.0
