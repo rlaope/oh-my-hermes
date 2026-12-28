@@ -162,6 +162,19 @@ class ResumeTests(unittest.TestCase):
             child, = read_ledger(home.omh, PARENT)["children"]
         self.assertEqual((child["route"]["category"], child["review"]), ("quick", True))
 
+    def test_a_continued_child_keeps_the_worst_that_was_told_of_it(self) -> None:
+        """Mutations: keep the newest; take OMH's own evidence tool, which only declared checks accept, for no check at all."""
+        told = (("completed", ()), ("completed", ("terminal",)), ("completed", ("omh_gather_evidence",)), ("completed", ("read_file",)), ("error", ()))
+        for (better, better_tools), (worse, worse_tools) in zip(told, told[1:]):
+            for order in (1, -1):
+                with self.subTest(worse=(worse, worse_tools), order=order), homes() as home:
+                    start(home, "child-0", "sa-0", "goal", now=NOW)
+                    start(home, "child-0", "sa-0", "go on", turn="turn-9", now=NOW + 60)
+                    for number, (status, tools) in enumerate(((better, better_tools), (worse, worse_tools))[::order]):
+                        stop(home, "child-0", status, tools=tools, now=NOW + 70 + number)
+                    kept = read_ledger(home.omh, PARENT)["children"][0]["told"]
+                    self.assertEqual((kept["status"], tuple(kept.get("tools", ()))), (worse, worse_tools))
+
     def test_a_child_continued_in_its_newest_segment_is_the_same_child(self) -> None:
         """Mutation: compare the first session id alone: the continued run is not recorded, its first end stays."""
         with homes() as home:
