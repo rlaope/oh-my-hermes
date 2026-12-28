@@ -13,7 +13,7 @@ from ..ingress import extract_message_text, extract_source_metadata
 from ..core.errors import OmhError
 from ..system.tracker_content import loads_tracker_event_json
 from ..routing.action_copy import next_action_label, next_action_label_with_id
-from ..targets import TARGET_METADATA_KEYS
+from ..system.ingress import _TARGET_METADATA_KEYS as TARGET_METADATA_KEYS
 from .bare_launch import _paths as _paths  # one definition, shared with the bare launch
 
 
@@ -269,13 +269,8 @@ def _action_label(action: str, label: str = "") -> str:
 
 
 def _explicit_source_metadata(args: argparse.Namespace) -> dict[str, str]:
-    values = {
-        "source_event_id": getattr(args, "source_event_id", ""),
-        "channel_ref": getattr(args, "channel_ref", ""),
-        "user_ref": getattr(args, "user_ref", ""),
-        "render_profile": getattr(args, "render_profile", ""),
-    }
-    values.update({key: getattr(args, key, "") for key in TARGET_METADATA_KEYS if key != "hermes_home"})
+    keys = ("source_event_id", "channel_ref", "user_ref", "render_profile") + TARGET_METADATA_KEYS
+    values = {key: getattr(args, key, "") for key in keys if key != "hermes_home"}
     return {key: str(value) for key, value in values.items() if value}
 
 

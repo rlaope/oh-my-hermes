@@ -36,6 +36,7 @@ from ..coding.executor_capability_snapshots import (
 )
 from ..coding.executor_local_workflow import validate_executor_local_workflow
 from ..coding.executor_local_workflow_selection import availability_for
+from ..system.ingress import _TARGET_METADATA_KEYS
 from ..system.platform_envelope import SESSION_SCOPE_CONVERSATION, SESSION_SCOPE_EVENT_FALLBACK
 from ..system.platform_profiles import PLATFORM_PROFILES
 from ..executors import (
@@ -238,14 +239,7 @@ CODING_DELEGATION_STATUSES = ("prepared_not_observed",)
 CODING_WORK_OWNER_MODES = WORK_OWNER_MODES
 CODING_SELECTED_EXECUTOR_PROFILES = EXECUTOR_PROFILES
 CODING_DISPATCH_POLICIES = DISPATCH_POLICIES
-TARGET_SOURCE_METADATA_KEYS = (
-    "agent_ref",
-    "target_ref",
-    "runtime_ref",
-    "hermes_home",
-    "agent_count",
-    "target_count",
-)
+TARGET_SOURCE_METADATA_KEYS = _TARGET_METADATA_KEYS
 CODING_SOURCE_METADATA_KEYS = (
     "source_event_id",
     "channel_ref",
