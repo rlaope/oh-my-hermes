@@ -17540,6 +17540,31 @@ def _typed_ask(row: dict) -> str | None:
 WITHHELD_PROMPT = "[Message withheld: a pre_llm_call policy hook blocked it.]"
 
 
+def split_skill_text(text: str) -> str:
+    """A skill called by name (`/skill words`) is stored as the skill's whole text with the words inside it. Hermes' own
+    reader of such a row tells the command and the words; the words keep their lines here. Any other text, or a Hermes
+    without that reader, comes back as it was: where the words start is never guessed. The person's own message may
+    quote the start of such a row, and the reader names a command for that too, so only a whole first line counts."""
+    first = text.partition("\n")[0]
+    if not first.startswith("[IMPORTANT: The ") or not (
+            first.endswith((" The full skill content is loaded below.]", " Follow its instructions for this session.]"))
+            or " skill bundle," in first):
+        return text
+    try:
+        from session_rules.turns import describe_skill_invocation, extract_user_instruction_from_skill_message
+    except ImportError:
+        return text
+    shown = describe_skill_invocation(text, separator=" ")  # the command and the words, on one line
+    if not shown:
+        return text
+    words = extract_user_instruction_from_skill_message(text)
+    if words == text:  # not a skill row to Hermes: the person's own words
+        return text
+    if not words:
+        return shown
+    return f"{shown.removesuffix(' '.join(words.split())).strip()} {words}".strip()
+
+
 def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset(),
                    typed: str | None = None) -> tuple[str, dict | None, bool, str | None, list[dict]]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
@@ -17547,14 +17572,15 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
     ``watch_names``) that delivered it, and such a row is not shown; ``text`` "" with no ``files`` is nothing to show.
     What the bridge added to the person's words (the threads note, the peer hint, terminal links, a Reply there
     block) comes off; the reply target comes back as ``reply_to``. The pictures sent with it are ``files``
-    (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off."""
+    (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off.
+    A skill called by name shows as the command and the words sent with it (``split_skill_text``)."""
     if display_kind == "internal_notification" and text.strip() == WITHHELD_PROMPT:
         return "", None, False, None, []
     name = watch_of(text) if display_kind in (None, "internal_notification") else None
     if name in watch_names:
         return "", None, False, name, []
     text, files = split_user_images(text, typed)
-    text, steered = unwrap_steer(text)
+    text, steered = unwrap_steer(split_skill_text(text))
     steered = steered or display_kind == "steer"
     if not text:
         return "", None, steered, None, files
@@ -17885,8 +17911,9 @@ def _machine_input(row: dict) -> bool:
 
 def _started_unsaved(snap: dict, row: dict, text: str, files: list[dict] | None = None) -> bool:
     """Whether a ``started`` admission's words are missing from the snapshot's transcript: no user row after the
-    transcript's last answer reads the same (whitespace aside) with the same pictures. A turn whose row is already
-    flushed is shown by ``chat_messages`` and is not added twice."""
+    transcript's last answer carries this admission's id (Hermes writes it as the row's message id) or reads the same
+    (whitespace aside) with the same pictures. A turn whose row is already flushed is shown by ``chat_messages`` and is
+    not added twice."""
     if row.get("steering"):  # a queued row in transfer to the running turn: it shows as that turn's steer
         return False
     said = " ".join(text.split())
@@ -17895,6 +17922,8 @@ def _started_unsaved(snap: dict, row: dict, text: str, files: list[dict] | None 
             break
         if m.get("role") != "user":
             continue
+        if row.get("admission_id") and row["admission_id"] == (m.get("message_id") or m.get("platform_message_id")):
+            return False
         shown = user_row_shown(_row_text(m), m.get("display_kind"), typed=_typed_ask(m))
         # a row that names no picture says nothing about them, so the words alone decide
         same = not files or not shown[4] or [f["name"] for f in files] == [f["name"] for f in shown[4]]
