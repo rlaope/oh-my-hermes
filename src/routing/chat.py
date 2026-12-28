@@ -8,6 +8,7 @@ import json
 import re
 import unicodedata
 from typing import Any, Mapping
+from typing import TypedDict as _TypedDict
 
 from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..workflows.loop_command import explicit_loop_invocation_signal
@@ -2306,6 +2307,12 @@ def _route_chat_message_cached(
     return route
 
 
+class _FastPathOptions(_TypedDict):
+    routing_message: str
+    source: str
+    min_confidence: str
+
+
 def _classify_route(
     message: str,
     source: str,
@@ -2318,8 +2325,9 @@ def _classify_route(
             message, source=source, min_confidence=min_confidence, reason_code=REASON_CODE_HOST_COMMAND_TURN
         ).to_dict()
     executable_message = workflow_routing_text(executable_routing_text(message))
-    routing_message = _with_canonical_display_names(scrub_diagnostic_status_text(executable_message))
-    invocation = _invocation_as_written(scrub_diagnostic_status_text(executable_message), routing_message)
+    scrubbed = scrub_diagnostic_status_text(executable_message)
+    routing_message = _with_canonical_display_names(scrubbed)
+    invocation = _invocation_as_written(scrubbed, routing_message)
     if not routing_message.strip():
         return _direct_answer_decision(message, source=source, min_confidence=min_confidence).to_dict()
     # A complaint or a question that opens with a skill's bare name ("ultrawork broke my build", "code-review 결과가
@@ -2373,14 +2381,13 @@ def _classify_route(
         return _direct_answer_decision(
             message, source=source, min_confidence=min_confidence, reason_code=REASON_CODE_CODE_BACKLOG
         ).to_dict()
+    fast_path = _FastPathOptions(routing_message=routing_message, source=source, min_confidence=min_confidence)
     if (
         dispatches_dag_ulw(routing_message, reference_regions(message).links)
         and explicit_skill in (None, DAG_ULW)
         and not explicit_loop_invocation_signal(routing_message)
     ):
-        return _dag_ulw_by_evidence_decision(
-            message, routing_message=routing_message, source=source, min_confidence=min_confidence
-        ).to_dict()
+        return _dag_ulw_by_evidence_decision(message, **fast_path).to_dict()
     trivial_decision = _trivial_message_fast_path_decision(
         routing_message,
         query=query,
@@ -2401,43 +2408,20 @@ def _classify_route(
         # would deflect a capability toggle into a direct answer instead of the policy that applies it.
         _capability_toggle_fast_path_decision,
     ):
-        early = route_early(
-            message,
-            routing_message=routing_message,
-            query=query,
-            source=source,
-            min_confidence=min_confidence,
-        )
+        early = route_early(message, **fast_path, query=query)
         if early is not None:
             return early.to_dict()
-    fast_maintenance_task_decision = _maintenance_task_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_maintenance_task_decision = _maintenance_task_fast_path_decision(message, **fast_path)
     if fast_maintenance_task_decision is not None:
         return fast_maintenance_task_decision.to_dict()
     if not _is_specific_capability_question_shape(routing_message):
         for early_operator_skill in ("skill-scout", "skill-health"):
             fast_operator_decision = _operator_surface_fast_path_decision(
-                message,
-                routing_message=routing_message,
-                query=query,
-                source=source,
-                min_confidence=min_confidence,
-                allow_explicit_skill=True,
-                only_skill=early_operator_skill,
+                message, **fast_path, query=query, allow_explicit_skill=True, only_skill=early_operator_skill
             )
             if fast_operator_decision is not None:
                 return fast_operator_decision.to_dict()
-    bounded_direct_decision = _bounded_direct_task_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    bounded_direct_decision = _bounded_direct_task_fast_path_decision(message, **fast_path, query=query)
     if bounded_direct_decision is not None:
         return bounded_direct_decision.to_dict()
     # Retired ULW engine cues (#954 stage 5): exact legacy invocations resolve
@@ -2445,33 +2429,17 @@ def _classify_route(
     # to owner selection (Q9). Below the bounded-direct guard on purpose: a
     # bounded task named with a retired engine still de-escalates instead of
     # following the alias.
-    fast_ulw_owner_choice_decision = _ulw_owner_choice_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_ulw_owner_choice_decision = _ulw_owner_choice_fast_path_decision(message, **fast_path)
     if fast_ulw_owner_choice_decision is not None:
         return fast_ulw_owner_choice_decision.to_dict()
     if classify_workflow_intent(message).intent_class not in {
         "meta_discussion",
         "feedback_signal",
     }:
-        fast_ulw_alias_decision = _ulw_alias_fast_path_decision(
-            message,
-            routing_message=routing_message,
-            source=source,
-            min_confidence=min_confidence,
-        )
+        fast_ulw_alias_decision = _ulw_alias_fast_path_decision(message, **fast_path)
         if fast_ulw_alias_decision is not None:
             return fast_ulw_alias_decision.to_dict()
-    fast_explicit_skill_decision = _explicit_skill_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_explicit_skill_decision = _explicit_skill_fast_path_decision(message, **fast_path, query=query)
     if fast_explicit_skill_decision is not None:
         return fast_explicit_skill_decision.to_dict()
     specialist_domain_signal = specialist_domain_route_signal(routing_message)
@@ -2487,17 +2455,10 @@ def _classify_route(
         specialist_domain_signal,
     )
     for route_before_catalog in (_workflow_learning_feedback_fast_path_decision, _meta_router_fast_path_decision):
-        early = route_before_catalog(
-            message, routing_message=routing_message, source=source, min_confidence=min_confidence
-        )
+        early = route_before_catalog(message, **fast_path)
         if early is not None:
             return early.to_dict()
-    fast_catalog_decision = _catalog_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_catalog_decision = _catalog_fast_path_decision(message, **fast_path)
     if fast_catalog_decision.decision is not None:
         return fast_catalog_decision.decision.to_dict()
     for route_after_catalog in (
@@ -2507,18 +2468,10 @@ def _classify_route(
         # score 14, and this path must never take a route that is already decided.
         _coding_status_board_fast_path_decision,
     ):
-        early = route_after_catalog(
-            message, routing_message=routing_message, source=source, min_confidence=min_confidence
-        )
+        early = route_after_catalog(message, **fast_path)
         if early is not None:
             return early.to_dict()
-    fast_operator_surface_decision = _operator_surface_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_operator_surface_decision = _operator_surface_fast_path_decision(message, **fast_path, query=query)
     if (
         fast_operator_surface_decision is not None
         and not (
@@ -2537,9 +2490,7 @@ def _classify_route(
     ):
         return fast_operator_surface_decision.to_dict()
     for route_product in (_feedback_triage_fast_path_decision, _product_shaping_fast_path_decision):
-        product = route_product(
-            message, routing_message=routing_message, source=source, min_confidence=min_confidence
-        )
+        product = route_product(message, **fast_path)
         if product is not None and (
             specialist_domain_signal is None
             or (
@@ -2562,13 +2513,7 @@ def _classify_route(
             source=source,
             min_confidence=min_confidence,
         ).to_dict()
-    fast_guarded_operator_decision = _guarded_operator_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        query=query,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_guarded_operator_decision = _guarded_operator_fast_path_decision(message, **fast_path, query=query)
     if (
         fast_guarded_operator_decision is not None
         and not (
@@ -2577,12 +2522,7 @@ def _classify_route(
         )
     ):
         return fast_guarded_operator_decision.to_dict()
-    fast_direct_answer_decision = _direct_answer_fast_path_decision(
-        message,
-        routing_message=routing_message,
-        source=source,
-        min_confidence=min_confidence,
-    )
+    fast_direct_answer_decision = _direct_answer_fast_path_decision(message, **fast_path)
     if fast_direct_answer_decision is not None:
         return fast_direct_answer_decision.to_dict()
 
@@ -2609,13 +2549,7 @@ def _classify_route(
         and classify_workflow_intent(message).intent_class
         not in {"meta_discussion", "feedback_signal"}
     ):
-        late_ulw_alias_decision = _ulw_alias_fast_path_decision(
-            message,
-            routing_message=routing_message,
-            source=source,
-            min_confidence=min_confidence,
-            allow_containment=True,
-        )
+        late_ulw_alias_decision = _ulw_alias_fast_path_decision(message, **fast_path, allow_containment=True)
         if late_ulw_alias_decision is not None:
             return late_ulw_alias_decision.to_dict()
 
@@ -5241,9 +5175,7 @@ def _operator_surface_fast_path_match(
 ) -> tuple[str, str, str, str] | None:
     text = _fast_path_text(message)
     compact = _fast_path_compact(text)
-    for skill, phrase, normalized_pattern, normalized_compact, marker, reason in _operator_surface_fast_path_patterns():
-        if only_skill is not None and skill != only_skill:
-            continue
+    for skill, phrase, normalized_pattern, normalized_compact, marker, reason in _operator_surface_fast_path_patterns(only_skill):
         if marker == "operator_surface_fast_path:memory_recall_incident":
             if not contains_cue_phrase(message, (phrase,)):
                 continue
@@ -5262,7 +5194,7 @@ def _operator_surface_fast_path_match(
     skill, phrase = _screen_design_match(text)
     if not skill or only_skill not in (None, skill):
         return None
-    return next((skill, phrase, row[4], row[5]) for row in _operator_surface_fast_path_patterns() if row[0] == skill)
+    return next((skill, phrase, row[4], row[5]) for row in _operator_surface_fast_path_patterns(None) if row[0] == skill)
 
 
 def _screen_design_match(text: str) -> tuple[str, str]:
@@ -5356,10 +5288,14 @@ def _is_skill_scout_candidate_alias_intent(query: str) -> bool:
     )
 
 
-@lru_cache(maxsize=1)
-def _operator_surface_fast_path_patterns() -> tuple[tuple[str, str, str, str, str, str], ...]:
+@lru_cache(maxsize=3)
+def _operator_surface_fast_path_patterns(
+    only_skill: str | None = None,
+) -> tuple[tuple[str, str, str, str, str, str], ...]:
     patterns: list[tuple[str, str, str, str, str, str]] = []
     for skill, phrases, marker, reason in _OPERATOR_SURFACE_FAST_PATH_RULES:
+        if only_skill is not None and skill != only_skill:
+            continue
         for phrase in phrases:
             normalized_phrase = _fast_path_text(phrase)
             if normalized_phrase:
@@ -7896,7 +7832,7 @@ def _plain_answer_matches(message: str, *, fast: bool) -> bool:
         if not direct_text.startswith(("please explain", "explain ", "describe ", "tell me ")):
             return False
         return any(keyword in direct_text for keyword in _DIRECT_ANSWER_KEYWORDS + _DIRECT_ANSWER_SETUP_KEYWORDS)
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_STARTERS):
         return True
     return any(keyword in direct_text for keyword in _DIRECT_ANSWER_KEYWORDS) and "?" in text
 
@@ -8077,7 +8013,7 @@ def _strip_direct_answer_soft_prefix(text: str) -> str:
 
 
 def _is_plain_setup_how_to_question(text: str) -> bool:
-    if not any(text.startswith(starter) for starter in _DIRECT_ANSWER_HOW_TO_STARTERS):
+    if not text.startswith(_DIRECT_ANSWER_HOW_TO_STARTERS):
         return False
     if _contains_marker(text, _DIRECT_ANSWER_HARD_BLOCKERS):
         return False
@@ -8144,7 +8080,7 @@ _DIRECT_ANSWER_TIME_MARKERS = (
 
 
 def _is_plain_regex_snippet_request(direct_text: str) -> bool:
-    return any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_REGEX_STARTERS)
+    return direct_text.startswith(_DIRECT_ANSWER_REGEX_STARTERS)
 
 
 def _is_plain_time_question(text: str) -> bool:
@@ -8159,12 +8095,9 @@ def _is_plain_simple_answerable_request(text: str, direct_text: str) -> bool:
 
 
 def _is_plain_error_or_log_help_question(text: str, direct_text: str) -> bool:
-    if _contains_marker(text, _DIRECT_ANSWER_ERROR_HELP_HARD_BLOCKERS) or _contains_marker(
-        direct_text,
-        _DIRECT_ANSWER_ERROR_HELP_HARD_BLOCKERS,
-    ):
+    if _contains_marker(text, _DIRECT_ANSWER_ERROR_HELP_HARD_BLOCKERS, direct_text):
         return False
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_ERROR_HELP_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_ERROR_HELP_STARTERS):
         return True
     if any(subject in direct_text for subject in _DIRECT_ANSWER_KOREAN_ERROR_HELP_SUBJECTS):
         return any(action in direct_text for action in _DIRECT_ANSWER_KOREAN_ERROR_HELP_ACTIONS)
@@ -8174,12 +8107,9 @@ def _is_plain_error_or_log_help_question(text: str, direct_text: str) -> bool:
 def _is_plain_text_transform_question(text: str, direct_text: str) -> bool:
     if _is_single_word_translation_request(direct_text):
         return True
-    if _contains_marker(text, _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS) or _contains_marker(
-        direct_text,
-        _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS,
-    ):
+    if _contains_marker(text, _DIRECT_ANSWER_TEXT_TRANSFORM_HARD_BLOCKERS, direct_text):
         return False
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_TEXT_TRANSFORM_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_TEXT_TRANSFORM_STARTERS):
         return True
     if any(subject in direct_text for subject in _DIRECT_ANSWER_KOREAN_TEXT_TRANSFORM_SUBJECTS):
         return any(action in direct_text for action in _DIRECT_ANSWER_KOREAN_TEXT_TRANSFORM_ACTIONS)
@@ -8206,19 +8136,17 @@ def _is_single_word_translation_request(direct_text: str) -> bool:
 def _is_direct_answer_concept_question(text: str, direct_text: str) -> bool:
     if _is_blocked_term_definition_question(direct_text):
         return True
-    if _contains_marker(text, _DIRECT_ANSWER_CONCEPT_HARD_BLOCKERS) or _contains_marker(
-        direct_text, _DIRECT_ANSWER_CONCEPT_HARD_BLOCKERS
-    ):
+    if _contains_marker(text, _DIRECT_ANSWER_CONCEPT_HARD_BLOCKERS, direct_text):
         return False
     stripped = direct_text.strip(" \t\r\n.!?¿¡。！？")
-    if any(stripped.startswith(marker) for marker in _DIRECT_ANSWER_MULTILINGUAL_CONTEXT_QUESTIONS):
+    if stripped.startswith(_DIRECT_ANSWER_MULTILINGUAL_CONTEXT_QUESTIONS):
         return False
     if _is_what_means_concept_question(direct_text):
         return True
     has_concept_keyword = _contains_concept_keyword(direct_text)
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_CONCEPT_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_CONCEPT_STARTERS):
         return has_concept_keyword or _is_short_generic_concept_question(direct_text)
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_MULTILINGUAL_CONCEPT_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_MULTILINGUAL_CONCEPT_STARTERS):
         return _is_short_generic_multilingual_concept_question(direct_text)
     if any(marker in direct_text for marker in _DIRECT_ANSWER_KOREAN_CONCEPT_MARKERS):
         return has_concept_keyword or _is_short_generic_korean_concept_question(direct_text)
@@ -8231,11 +8159,9 @@ def _is_direct_answer_concept_question(text: str, direct_text: str) -> bool:
         and _is_short_generic_concept_question(direct_text)
     ):
         return True
-    if has_concept_keyword and any(
-        direct_text.startswith(starter) for starter in _DIRECT_ANSWER_CONCEPT_EXPLAIN_STARTERS
-    ):
+    if has_concept_keyword and direct_text.startswith(_DIRECT_ANSWER_CONCEPT_EXPLAIN_STARTERS):
         return True
-    if any(direct_text.startswith(starter) for starter in _DIRECT_ANSWER_MULTILINGUAL_EXPLAIN_STARTERS):
+    if direct_text.startswith(_DIRECT_ANSWER_MULTILINGUAL_EXPLAIN_STARTERS):
         return _is_short_generic_multilingual_concept_question(direct_text)
     if any(marker in direct_text for marker in _DIRECT_ANSWER_KOREAN_EXPLAIN_MARKERS):
         return has_concept_keyword or _is_short_generic_korean_concept_question(direct_text)
@@ -8337,16 +8263,27 @@ def _contains_direct_answer_blocker(text: str) -> bool:
 
 @message_cache(maxsize=0)
 def _marker_words(text: str) -> str:
-    return f" {' '.join(''.join(character if character.isalnum() else ' ' for character in text).split())} "
+    return f" {' '.join(_word_tokens(text))} "
 
 
-def _contains_marker(text: str, markers: tuple[str, ...]) -> bool:
-    word_text = _marker_words(text)
+@lru_cache(maxsize=8)
+def _marker_patterns(markers: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Compile the fixed blocker lists once. Only ASCII words need token boundaries."""
+    words, fragments = [], []
     for marker in markers:
         if marker.isascii() and marker.replace("-", "").replace(" ", "").isalnum():
-            if f" {marker} " in word_text:
-                return True
-        elif marker in text:
+            words.append(f" {marker} ")
+        else:
+            fragments.append(marker)
+    return tuple(words), tuple(fragments)
+
+
+def _contains_marker(text: str, markers: tuple[str, ...], direct_text: str | None = None) -> bool:
+    words, fragments = _marker_patterns(markers)
+    variants = (text,) if direct_text is None or direct_text == text else (text, direct_text)
+    for variant in variants:
+        padded = _marker_words(variant)
+        if any(word in padded for word in words) or any(fragment in variant for fragment in fragments):
             return True
     return False
 
