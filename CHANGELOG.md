@@ -56,6 +56,10 @@ All notable changes will be documented here.
 - Two DAG runs starting together now share the same 16-run session limit.
   A new plan that fails validation or cannot be saved leaves earlier runs
   and their handoff reports intact.
+- When a DAG run carries work forward, making room for another run keeps
+  the original reports available to its verifier, even across conversations.
+  The reports stay protected until the last run using them is cancelled or
+  removed. A finished run can still add work that reads them.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
