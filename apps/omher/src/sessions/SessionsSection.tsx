@@ -14,6 +14,7 @@
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { watchMenu } from "../lib/menuDismiss";
 import { createPortal } from "react-dom";
 import { getStore, useStore, type AppState } from "../state/store";
 import { CloseIcon, LiveRing, PlusIcon, SearchIcon, TypingDots } from "../ui";
@@ -1437,6 +1438,20 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
       </button>
     </div>
   );
+  const renderSplitCard = (c: (typeof cards)[number]) => {
+    const ids = groupSessions(c);
+    const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
+    return (
+      <Fragment key={ids.join("+")}>
+        <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
+        {asking && confirmRow(asking)}
+      </Fragment>
+    );
+  };
+  const renderTerm = (rec: SessionRec) => (
+    <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+  );
+  const renderRow = (rec: SessionRec) => confirm === rec.id ? confirmRow(rec) : renderTerm(rec);
   const renderLocalSpaces = () =>
     spaces.map((g, gi, all) => {
       // a search shows every match, collapsed or not
@@ -1462,22 +1477,11 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
             agentWork={agentWorking(members.filter((r) => r.status === "running" || r.status === "starting").map((r) => agentStateOf(r.id)))}
           />
           {!shut &&
-            mine.map((c) => {
-              const ids = groupSessions(c);
-              const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
-              return (
-                <Fragment key={ids.join("+")}>
-                  <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
-                  {asking && confirmRow(asking)}
-                </Fragment>
-              );
-            })}
+            mine.map(renderSplitCard)}
           {!shut &&
             g.rows.map((rec) => {
               if (confirm === rec.id) return confirmRow(rec);
-              const rowEl = (
-                <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-              );
+              const rowEl = renderTerm(rec);
               if (!narrow || !selectMode) return rowEl;
               const rowTitle = pickTitle(rec, termFallbackName(rec, ss.agents, narrow)).title;
               return (
@@ -1517,23 +1521,8 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                       <PlusIcon size={11} />
                     </button>
                   </div>
-                  {wMine.map((c) => {
-                    const ids = groupSessions(c);
-                    const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
-                    return (
-                      <Fragment key={ids.join("+")}>
-                        <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
-                        {asking && confirmRow(asking)}
-                      </Fragment>
-                    );
-                  })}
-                  {wt.rows.map((rec) =>
-                    confirm === rec.id ? (
-                      confirmRow(rec)
-                    ) : (
-                      <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-                    ),
-                  )}
+                  {wMine.map(renderSplitCard)}
+                  {wt.rows.map(renderRow)}
                 </div>
               );
             })}
@@ -1690,24 +1679,9 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                             >
                               <RemoteFolderHead on={rg.on} label={rg.label} cwd={rf.cwd} shut={fShut} count={fCount} />
                               {!fShut &&
-                                fMine.map((c) => {
-                                  const ids = groupSessions(c);
-                                  const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
-                                  return (
-                                    <Fragment key={ids.join("+")}>
-                                      <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
-                                      {asking && confirmRow(asking)}
-                                    </Fragment>
-                                  );
-                                })}
+                                fMine.map(renderSplitCard)}
                               {!fShut &&
-                                fRows.map((rec) =>
-                                  confirm === rec.id ? (
-                                    confirmRow(rec)
-                                  ) : (
-                                    <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-                                  ),
-                                )}
+                                fRows.map(renderRow)}
                             </div>
                           );
                         })
@@ -2147,14 +2121,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
  *  (the list forgets it; nothing on disk changes and its sessions go on). */
 function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: number }; cwd: string; all: string[]; added: boolean; onDismiss: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onDismiss();
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [onDismiss]);
+  useEffect(() => watchMenu(ref, onDismiss), [onDismiss]);
   const items: [string, string, () => void][] = [
     ["term-folder-new", t("term.here"), () => void getSessions().startTerminal(SHELL, cwd)],
     ["term-folder-others", t("term.collapseOthers"), () => setFolderPrefs(collapseOthers(getFolderPrefs(), all, cwd))],
@@ -2289,14 +2256,7 @@ const ROW_ACTION_ID: Record<RowAction, string> = {
  *  Home / End jump, Enter picks, Esc closes and gives the keyboard back to `back` (the row or cell that opened it). */
 export function SessionMenu({ at, name, actions, onPick, onDismiss, back, extra }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null; extra?: (dismiss: () => void) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onDismiss();
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [onDismiss]);
+  useEffect(() => watchMenu(ref, onDismiss), [onDismiss]);
   return (
     <div
       ref={ref}

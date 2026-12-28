@@ -2,6 +2,7 @@
 // row's connection line, and End session's confirmation. The row itself is a TermRow (SessionsSection.tsx); sessions.ts
 // starts, reconnects and ends it (rterm.ts holds the rules).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { watchMenu } from "../lib/menuDismiss";
 import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
@@ -313,14 +314,7 @@ function EndCard({ rec, at, back }: { rec: SessionRec; at: { x: number; y: numbe
   };
   const closeRef = useRef(close);
   closeRef.current = close;
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, []);
+  useEffect(() => watchMenu(ref, () => closeRef.current(false), "[data-default]"), []);
   // an answer replaces the buttons: the default one takes the keyboard again, so Esc and Enter still reach the card
   useEffect(() => {
     if (st !== "ask" && st !== "busy") ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();

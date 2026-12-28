@@ -16,7 +16,7 @@ import { useServerMode } from "../app/remote";
 import { getSessions } from "../sessions/sessions";
 import { traceLines } from "../sessions/inputTrace";
 import { openExternal } from "../lib/openExternal";
-import { isTopDialog } from "../lib/topDialog";
+import { isTopDialog, trapDialogTab } from "../lib/topDialog";
 import { updateHost } from "../sidebar/updater";
 import { reportBody, reportLines, reportUrl, type ReportLineId, type ReportSource } from "./report";
 
@@ -148,18 +148,8 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
         cancel.current();
         return;
       }
-      if (e.key !== "Tab" || !box.current) return;
-      const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      if (!els.length) return;
-      const at = document.activeElement;
-      const inside = !!at && box.current.contains(at);
-      if (e.shiftKey && (at === els[0] || !inside)) {
-        e.preventDefault();
-        els[els.length - 1]!.focus();
-      } else if (!e.shiftKey && (at === els[els.length - 1] || !inside)) {
-        e.preventDefault();
-        els[0]!.focus();
-      }
+      if (e.key !== "Tab") return;
+      trapDialogTab(e, box, FOCUSABLE);
     };
     // the window's capture: ahead of the app's own Esc, any popover under the veil and any dialog under this one
     window.addEventListener("keydown", onKey, true);
