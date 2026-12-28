@@ -71,19 +71,27 @@ def _reject_dynamic_shapes(tree: ast.Module, module: str, is_test_module: bool) 
         kind = type(node)
         if kind is ast.Name or kind is ast.Constant or not node._fields:
             continue
-        # The common expression nodes only need their executable children.
-        # Keep field order, including the callable itself and keyword values.
+        # Keep executable children in AST field order. Even a call that
+        # cannot assign a test can contain one in its callable or arguments.
         if kind is ast.Call:
             pending.append(node.func)
             pending.extend(node.args)
             pending.extend(node.keywords)
+            if not isinstance(node.func, ast.Name) or node.func.id != "setattr":
+                continue
         elif kind is ast.Attribute or kind is ast.Expr or kind is ast.keyword:
             pending.append(node.value)
+            continue
+        elif kind is ast.List or kind is ast.Tuple or kind is ast.Set:
+            pending.extend(node.elts)
             continue
         elif kind is ast.Subscript:
             pending.append(node.value)
             pending.append(node.slice)
             continue
+        elif kind is ast.Assign:
+            pending.extend(node.targets)
+            pending.append(node.value)
         else:
             pending.extend(ast.iter_child_nodes(node))
             if not isinstance(node, (ast.stmt, ast.Call)):
