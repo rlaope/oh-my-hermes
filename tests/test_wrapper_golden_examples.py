@@ -245,7 +245,21 @@ class DomainExpertQuestionGoldenTests(unittest.TestCase):
         self.assertEqual(_canonical_bytes(actual), _canonical_bytes(baseline))
 
 
+def _shim_options() -> dict:
+    return {
+        "cwd": Path.cwd(),
+        "text": True,
+        "capture_output": True,
+        "check": False,
+    }
+
+
 class WrapperGoldenExampleTests(unittest.TestCase):
+    def _shim_payload(self, result: subprocess.CompletedProcess[str]) -> dict:
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, 0)
+        return json.loads(result.stdout)
+
     def test_status_ladder_golden_examples_cover_required_scenarios(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/status-ladder.json").read_text(encoding="utf-8"))
         self.assertEqual(payload["schema_version"], "wrapper_golden_examples/v1")
@@ -458,17 +472,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, raw_message in cases:
             with self.subTest(script=script):
-                result = subprocess.run(
-                    [sys.executable, script, fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, fixture], **_shim_options())
+                payload = self._shim_payload(result)
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
                 self.assertEqual(payload["source"], source)
                 self.assertEqual(payload["redaction_policy"], "metadata_only")
@@ -507,17 +512,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, component_kind in cases:
             with self.subTest(source=source):
-                result = subprocess.run(
-                    [sys.executable, script, fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, fixture], **_shim_options())
+                payload = self._shim_payload(result)
                 native_render = payload["native_render"]
                 registration = payload["native_command_registration"]
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
@@ -591,17 +587,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, workflow, next_action, raw_message in cases:
             with self.subTest(source=source):
-                result = subprocess.run(
-                    [sys.executable, script, "--route-hint", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, "--route-hint", fixture], **_shim_options())
+                payload = self._shim_payload(result)
                 action_ids = {action["id"] for action in payload["actions"]}
 
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
@@ -638,17 +625,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
 
         for script, fixture, source, raw_message in cases:
             with self.subTest(source=source):
-                result = subprocess.run(
-                    [sys.executable, script, "--route-hint", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, "--route-hint", fixture], **_shim_options())
+                payload = self._shim_payload(result)
 
                 self.assertEqual(payload["mode"], "route_hint")
                 self.assertEqual(payload["response"]["kind"], "direct_answer_route_hint")
@@ -671,17 +649,8 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             raw_message = extract_message_text(event)
 
             with self.subTest(item["scenario"]):
-                result = subprocess.run(
-                    [sys.executable, script, "--plugin-interact", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                rendered = json.loads(result.stdout)
+                result = subprocess.run([sys.executable, script, "--plugin-interact", fixture], **_shim_options())
+                rendered = self._shim_payload(result)
                 plugin = rendered["plugin_interact"]
                 response = rendered["response"]
                 action_ids = [action["id"] for action in rendered["actions"]]
@@ -780,15 +749,9 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             with self.subTest(fixture=fixture):
                 result = subprocess.run(
                     [sys.executable, "examples/telegram-adapter-shim.py", fixture],
-                    cwd=Path.cwd(),
-                    text=True,
-                    capture_output=True,
-                    check=False,
+                    **_shim_options(),
                 )
-
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(result.returncode, 0)
-                payload = json.loads(result.stdout)
+                payload = self._shim_payload(result)
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
                 self.assertEqual(payload["source"], "telegram")
                 self.assertEqual(payload["redaction_policy"], "metadata_only")
@@ -811,15 +774,9 @@ class WrapperGoldenExampleTests(unittest.TestCase):
                 "--route-hint",
                 "examples/wrapper-events/telegram-route-hint.json",
             ],
-            cwd=Path.cwd(),
-            text=True,
-            capture_output=True,
-            check=False,
+            **_shim_options(),
         )
-
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(result.returncode, 0)
-        payload = json.loads(result.stdout)
+        payload = self._shim_payload(result)
         raw_message = "make an image explaining the cron feature"
 
         self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")

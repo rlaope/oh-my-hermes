@@ -19,6 +19,15 @@ from omh.menubar_app import MENUBAR_APP_SCHEMA_VERSION, setup_menubar_app
 from omh.paths import resolve_paths
 
 
+def _swift_options() -> dict:
+    return {
+        "text": True,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "check": False,
+    }
+
+
 class MenubarAppTests(unittest.TestCase):
     def test_embedded_character_icon_is_a_non_empty_36_pixel_png(self) -> None:
         icon_bytes = base64.b64decode(menubar_app_module.MENUBAR_ICON_BASE64, validate=True)
@@ -355,17 +364,9 @@ class MenubarAppTests(unittest.TestCase):
                 f'import Foundation\n{fixed_width_source}\nprint(fixedWidth("{long_value}", 24))\n',
                 encoding="utf-8",
             )
-            compile_result = subprocess.run(
-                [swiftc, str(harness), "-o", str(executable)],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
+            compile_result = subprocess.run([swiftc, str(harness), "-o", str(executable)], **_swift_options())
             self.assertEqual(compile_result.returncode, 0, compile_result.stderr or compile_result.stdout)
-            run_result = subprocess.run(
-                [str(executable)], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
-            )
+            run_result = subprocess.run([str(executable)], **_swift_options())
 
         self.assertEqual(run_result.returncode, 0, run_result.stderr or run_result.stdout)
         self.assertEqual(run_result.stdout.rstrip("\n"), expected)
@@ -580,17 +581,9 @@ class MenubarAppTests(unittest.TestCase):
             harness = root / "main.swift"
             executable = root / "read-parity"
             harness.write_text(f"import Foundation\n{mirrored}\n{calls}\n", encoding="utf-8")
-            compile_result = subprocess.run(
-                [swiftc, str(harness), "-o", str(executable)],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
+            compile_result = subprocess.run([swiftc, str(harness), "-o", str(executable)], **_swift_options())
             self.assertEqual(compile_result.returncode, 0, compile_result.stderr or compile_result.stdout)
-            run_result = subprocess.run(
-                [str(executable)], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
-            )
+            run_result = subprocess.run([str(executable)], **_swift_options())
 
         self.assertEqual(run_result.returncode, 0, run_result.stderr or run_result.stdout)
         observed = [line == "true" for line in run_result.stdout.split()]
@@ -615,17 +608,9 @@ class MenubarAppTests(unittest.TestCase):
             harness = root / "main.swift"
             executable = root / "backoff-parity"
             harness.write_text(f"import Foundation\n{decision_source}\n{calls}\n", encoding="utf-8")
-            compile_result = subprocess.run(
-                [swiftc, str(harness), "-o", str(executable)],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
+            compile_result = subprocess.run([swiftc, str(harness), "-o", str(executable)], **_swift_options())
             self.assertEqual(compile_result.returncode, 0, compile_result.stderr or compile_result.stdout)
-            run_result = subprocess.run(
-                [str(executable)], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
-            )
+            run_result = subprocess.run([str(executable)], **_swift_options())
 
         self.assertEqual(run_result.returncode, 0, run_result.stderr or run_result.stdout)
         observed = [float(line) for line in run_result.stdout.split()]
@@ -642,10 +627,7 @@ class MenubarAppTests(unittest.TestCase):
             source.write_text(menubar_app_module._SWIFT_SOURCE, encoding="utf-8")
             result = subprocess.run(
                 [swiftc, "-framework", "AppKit", str(source), "-o", str(executable)],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
+                **_swift_options(),
             )
 
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
