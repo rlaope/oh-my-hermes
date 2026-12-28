@@ -16,12 +16,15 @@ Windows, and every assertion below compares a digest of those exact bytes.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import _load_local_omh  # noqa: F401
+from _installed_home import InstalledHomeTests
 
 from omh.capabilities.hooks import hook_manifest
 from omh.commands import setup as setup_commands
@@ -43,7 +46,7 @@ from omh.install.hook_integrity import (
 )
 from omh.local_store import atomic_write_text, ensure_dir
 from omh.maintenance.doctor import run_doctor
-from omh.paths import resolve_paths
+from omh.paths import OmhPaths, resolve_paths
 from omh.plugin_bundle.omh.metadata import OPTIONAL_HOOKS, PROVIDED_HOOKS, REQUIRED_HOOKS
 from omh.plugin_pack import install_plugin_bundle
 
@@ -188,12 +191,20 @@ class ReviewedRecordTests(unittest.TestCase):
             self.assertEqual(validate_hook_integrity_status("not a status"), ["hook_integrity_status must be an object"])
 
 
-class ChangedHookTests(unittest.TestCase):
+class _InstalledHooks(InstalledHomeTests):
+    @contextmanager
+    def installed_paths(self) -> Iterator[OmhPaths]:
+        with self.fresh_root() as root:
+            paths = _paths(str(root))
+            self.restore_install(lambda: install_plugin_bundle(paths))
+            yield paths
+
+
+class ChangedHookTests(_InstalledHooks):
     """AC2, tamper half: a changed hook leaves the projection with a repair."""
 
     def test_a_changed_hook_is_dropped_and_names_its_capability(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _tamper(paths, "pre_llm_call")
 
             status = build_hook_integrity_status(paths)
@@ -214,8 +225,7 @@ class ChangedHookTests(unittest.TestCase):
             self.assertEqual(len(status["managed_hooks"]), len(PROVIDED_HOOKS) - 1)
 
     def test_a_deleted_hook_file_is_dropped_and_names_its_capability(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _hook_file(paths, "pre_verify").unlink()
 
             status = build_hook_integrity_status(paths)
@@ -226,8 +236,7 @@ class ChangedHookTests(unittest.TestCase):
             self.assertIn("verification nudge", _excluded(status, "pre_verify")["capability"])
 
     def test_a_repaired_hook_returns_to_the_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             original = _hook_file(paths, "pre_tool_call").read_text(encoding="utf-8")
             _tamper(paths, "pre_tool_call")
             self.assertNotIn("pre_tool_call", build_hook_integrity_status(paths)["managed_hooks"])
@@ -251,12 +260,11 @@ class ChangedHookTests(unittest.TestCase):
             self.assertEqual(sorted(status["managed_hooks"]), sorted(PROVIDED_HOOKS))
 
 
-class RevocationTests(unittest.TestCase):
+class RevocationTests(_InstalledHooks):
     """AC2, revocation half: revocation is explicit data with its own repair."""
 
     def test_a_revoked_hook_is_dropped_and_names_its_capability(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _revoke(paths, "pre_verify", "operator policy")
 
             status = build_hook_integrity_status(paths)
@@ -276,8 +284,7 @@ class RevocationTests(unittest.TestCase):
             self.assertIn("revocation ledger", excluded["repair"])
 
     def test_a_revoked_hook_stays_revoked_until_the_ledger_is_repaired(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _revoke(paths, "pre_llm_call", "operator policy")
 
             # Reinstalling restores the bytes and changes nothing about the
@@ -295,8 +302,7 @@ class RevocationTests(unittest.TestCase):
     def test_revocation_outranks_a_changed_digest_in_the_repair(self) -> None:
         # Telling an operator to reinstall a hook they deliberately withdrew is
         # the wrong instruction, even when the file also drifted.
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _tamper(paths, "on_session_end")
             _revoke(paths, "on_session_end", "operator policy")
 
@@ -307,8 +313,7 @@ class RevocationTests(unittest.TestCase):
             self.assertNotIn("omh setup --force", status["next_action"])
 
     def test_an_unreadable_ledger_reports_itself_instead_of_revoking_everything(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             ensure_dir(paths.runtime_dir)
             atomic_write_text(revocation_ledger_path(paths), "{ not json")
 
@@ -322,8 +327,7 @@ class RevocationTests(unittest.TestCase):
             self.assertIn("Repair or remove", status["next_action"])
 
     def test_a_ledger_from_an_unknown_schema_version_is_not_read_as_empty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             ensure_dir(paths.runtime_dir)
             atomic_write_text(
                 revocation_ledger_path(paths),
@@ -336,8 +340,7 @@ class RevocationTests(unittest.TestCase):
             self.assertEqual(state, "unreadable")
 
     def test_a_long_revocation_reason_is_bounded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _revoke(paths, "pre_verify", "x" * (REVOCATION_REASON_LIMIT + 50))
 
             record = _record(build_hook_integrity_status(paths), "pre_verify")
@@ -345,7 +348,7 @@ class RevocationTests(unittest.TestCase):
             self.assertEqual(len(record["revocation_reason"]), REVOCATION_REASON_LIMIT)
 
 
-class ObservationBoundaryTests(unittest.TestCase):
+class ObservationBoundaryTests(_InstalledHooks):
     """AC3: installation is never proof of load or invocation."""
 
     def test_installing_the_bundle_never_sets_an_observed_flag(self) -> None:
@@ -364,8 +367,8 @@ class ObservationBoundaryTests(unittest.TestCase):
                     self.assertFalse(record["observed_in_this_environment"])
 
     def test_the_claim_boundary_separates_review_from_invocation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            status = build_hook_integrity_status(_installed_paths(tmp))
+        with self.installed_paths() as paths:
+            status = build_hook_integrity_status(paths)
 
             boundary = status["claim_boundary"]
             self.assertIn("not evidence that Hermes loaded, registered, or invoked", boundary)
@@ -373,8 +376,8 @@ class ObservationBoundaryTests(unittest.TestCase):
             self.assertIn("unobserved", status["next_action"])
 
     def test_an_observed_flag_set_to_true_fails_validation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            status = build_hook_integrity_status(_installed_paths(tmp))
+        with self.installed_paths() as paths:
+            status = build_hook_integrity_status(paths)
 
             lying_status = {**status, "observed_in_this_environment": True}
             self.assertTrue(
@@ -390,7 +393,7 @@ class ObservationBoundaryTests(unittest.TestCase):
             )
 
 
-class DoctorSurfaceTests(unittest.TestCase):
+class DoctorSurfaceTests(_InstalledHooks):
     """The surface an operator actually reaches: `omh doctor`."""
 
     def test_doctor_reports_the_six_axes_and_stays_green_on_a_bare_home(self) -> None:
@@ -414,8 +417,7 @@ class DoctorSurfaceTests(unittest.TestCase):
             self.assertIn("digest=matches", check.message)
 
     def test_doctor_names_the_lost_capability_for_a_changed_hook(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _tamper(paths, "pre_llm_call")
 
             check = next(item for item in run_doctor(paths) if item.name == "plugin_hook_integrity")
@@ -427,8 +429,7 @@ class DoctorSurfaceTests(unittest.TestCase):
             self.assertTrue(check.remediation)
 
     def test_doctor_names_the_lost_capability_for_a_revoked_hook(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _revoke(paths, "pre_tool_call", "operator policy")
 
             check = next(item for item in run_doctor(paths) if item.name == "plugin_hook_integrity")
@@ -439,8 +440,7 @@ class DoctorSurfaceTests(unittest.TestCase):
 
     def test_the_check_lands_in_an_operator_visible_group(self) -> None:
         # A check outside every group is a check no operator ever reads.
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(tmp)
+        with self.installed_paths() as paths:
             _tamper(paths, "on_session_end")
 
             summary = setup_commands._doctor_operator_summary(run_doctor(paths))

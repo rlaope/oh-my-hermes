@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import _load_local_omh  # noqa: F401
+from _installed_home import InstalledHomeTests
 
 from omh.install.plugin_pack import (  # noqa: E402
     ENFORCEMENT_PROBE_SCOPED_TOOL,
@@ -29,9 +30,12 @@ from omh.plugin_bundle.omh.metadata import PROVIDED_TOOLS  # noqa: E402
 class InstalledBundle:
     """A managed bundle installed into a temporary Hermes home."""
 
-    def __init__(self, root: str) -> None:
+    def __init__(self, root: str, fixture: InstalledHomeTests | None = None) -> None:
         self.paths = resolve_paths(f"{root}/omh", f"{root}/hermes")
-        install_plugin_bundle(self.paths)
+        if fixture is None:
+            install_plugin_bundle(self.paths)
+        else:
+            fixture.restore_install(lambda: install_plugin_bundle(self.paths))
 
     @property
     def rules_module(self) -> Path:
@@ -61,24 +65,24 @@ class EnforcementProbeShapeTests(unittest.TestCase):
             self.assertFalse((bundle.paths.omh_home / "rules").exists())
 
 
-class EnforcementSmokeTierTests(unittest.TestCase):
+class EnforcementSmokeTierTests(InstalledHomeTests):
+    def _inspect(self, addition: str = "") -> dict[str, object]:
+        with self.fresh_root() as root:
+            bundle = InstalledBundle(str(root), self)
+            if addition:
+                source = bundle.rules_module.read_text(encoding="utf-8")
+                bundle.rules_module.write_text(source + addition, encoding="utf-8")
+            return bundle.inspect()
+
     def test_a_healthy_installed_bundle_reports_the_decision_it_returned(self) -> None:
-        with TemporaryDirectory() as tmp:
-            report = InstalledBundle(tmp).inspect()
+        report = self._inspect()
         self.assertTrue(report["plugin_enforcement_smoke"])
         self.assertEqual(report["plugin_enforcement_status"], "enforced")
         # The decision, not "the call completed".
         self.assertEqual(report["plugin_enforcement_decision"], "scoped=block unscoped=proceed")
 
     def test_a_bundle_that_decides_nothing_fails_this_tier_and_only_this_tier(self) -> None:
-        with TemporaryDirectory() as tmp:
-            bundle = InstalledBundle(tmp)
-            source = bundle.rules_module.read_text(encoding="utf-8")
-            bundle.rules_module.write_text(
-                source + "\n\ndef toolcall_rule_directive(**_kwargs):\n    return None\n",
-                encoding="utf-8",
-            )
-            report = bundle.inspect()
+        report = self._inspect("\n\ndef toolcall_rule_directive(**_kwargs):\n    return None\n")
         self.assertTrue(report["plugin_import_smoke"], "the load tier must still pass")
         self.assertTrue(report["plugin_register_smoke"], "the register tier must still pass")
         self.assertFalse(report["plugin_enforcement_smoke"])
@@ -89,14 +93,9 @@ class EnforcementSmokeTierTests(unittest.TestCase):
         # A matcher stuck on "block" is not enforcement either: it returns a
         # decision without reading the rule, and one probe could not tell the
         # two apart.
-        with TemporaryDirectory() as tmp:
-            bundle = InstalledBundle(tmp)
-            source = bundle.rules_module.read_text(encoding="utf-8")
-            bundle.rules_module.write_text(
-                source + '\n\ndef toolcall_rule_directive(**_kwargs):\n    return {"action": "block", "message": "x"}\n',
-                encoding="utf-8",
-            )
-            report = bundle.inspect()
+        report = self._inspect(
+            '\n\ndef toolcall_rule_directive(**_kwargs):\n    return {"action": "block", "message": "x"}\n'
+        )
         self.assertEqual(report["plugin_enforcement_status"], "no_decision")
         self.assertEqual(report["plugin_enforcement_decision"], "scoped=block unscoped=block")
 
@@ -106,13 +105,7 @@ class EnforcementSmokeTierTests(unittest.TestCase):
         # than deleted because the bundle's own hooks import the name at
         # module load, so removing it would fail the import tier instead and
         # the enforcement tier would never be reached.
-        with TemporaryDirectory() as tmp:
-            bundle = InstalledBundle(tmp)
-            source = bundle.rules_module.read_text(encoding="utf-8")
-            bundle.rules_module.write_text(
-                source + "\n\ntoolcall_rule_directive = None\n", encoding="utf-8"
-            )
-            report = bundle.inspect()
+        report = self._inspect("\n\ntoolcall_rule_directive = None\n")
         self.assertTrue(report["plugin_import_smoke"], "the load tier must still pass")
         self.assertFalse(report["plugin_enforcement_smoke"])
         self.assertEqual(report["plugin_enforcement_status"], "unknown")
@@ -127,8 +120,8 @@ class EnforcementSmokeTierTests(unittest.TestCase):
         self.assertEqual(report["plugin_enforcement_status"], "unknown")
 
     def test_skipping_enforcement_does_not_claim_import_smoke_failed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            bundle = InstalledBundle(tmp)
+        with self.fresh_root() as root:
+            bundle = InstalledBundle(str(root), self)
             report = inspect_plugin_bundle(bundle.paths, include_enforcement=False)
         self.assertTrue(report["plugin_import_smoke"])
         self.assertTrue(report["plugin_register_smoke"])
