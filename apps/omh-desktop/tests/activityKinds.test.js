@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { serviceActivity } from "../ui/activityKinds.js"
+import { serviceActivity, serviceNames } from "../ui/activityKinds.js"
 
 const shell = (command, cwd = "/repo") => serviceActivity("terminal", { command }, cwd)
 const ci = { glyph: "github", running: "Checking CI", done: "Checked CI", subject: "#42", group: "github" }
@@ -81,7 +81,7 @@ test("unknown tools, shell fragments, help and dry runs cannot masquerade as a s
     "gh pr create --web", "gh issue create -w", "gh pr create --web=true",
     "gh pr checks 42 | tail", "gh pr create --title 'unterminated", "git foo", null])
     assert.equal(shell(command), null, command)
-  for (const name of ["mcp__gitlab__get_issue", "not_github_get_issue", "mcp__github__unknown",
+  for (const name of ["mcp__unknown__get_issue", "not_github_get_issue", "mcp__github__unknown",
     "mcp__other__github_get_issue", "web_search", "browser_exec", "tool_call", null])
     assert.equal(serviceActivity(name, { command: "gh pr checks 42" }), null)
   assert.equal(serviceActivity("github_actions_get", { method: "create_issue" }), null)
@@ -99,4 +99,57 @@ test("Git arguments stay private and browser navigation reports only a valid hos
   })
   for (const url of ["https://user:secret@example.org/", "data:text/plain,private", "javascript:alert(0)", null])
     assert.equal(serviceActivity("browser_open", { url }).subject, "")
+})
+
+test("explicit MCP and connector operations keep their own identity and never project private fields", () => {
+  const examples = {
+    slack: "mcp__codex_apps__slack_slack_search_public_and_private", discord: "mcp__discord__get_messages",
+    telegram: "mcp_telegram_list_chats", gmail: "connectors__gmail__GMAIL_FETCH_EMAILS",
+    gdrive: "connectors__googledrive__GOOGLEDRIVE_LIST_FILES", gcalendar: "mcp__google_calendar__list_events",
+    gdocs: "mcp__codex_apps__google_drive_get_document", gsheets: "mcp__google_workspace__get_sheet_values",
+    gslides: "connectors__googleslides__GET_PRESENTATION", notion: "mcp__notion__notion-fetch",
+    linear: "mcp_linear_get_issue", gitlab: "mcp__gitlab__get_issue", figma: "mcp__figma__get_design_context",
+    youtube: "mcp__youtube__get_transcript", jira: "mcp__atlassian__getJiraIssue",
+    confluence: "mcp__atlassian__confluence_get_page", sentry: "mcp__sentry__get_issue_details",
+    asana: "connectors__asana__ASANA_GET_TASK", todoist: "mcp__todoist__find-tasks",
+  }
+  assert.deepEqual(Object.keys(serviceNames).sort(), Object.keys(examples).sort())
+  for (const [group, name] of Object.entries(examples)) {
+    const row = serviceActivity(name, { title: "private", query: "private", url: "https://private", number: 42 })
+    assert.equal(row?.group, group, name)
+    assert.equal(row.glyph, group)
+    assert.ok(row.done.includes(serviceNames[group]))
+    assert.equal(row.subject, "")
+    assert.doesNotMatch(JSON.stringify(row), /private|42/)
+  }
+})
+
+test("Hermes native Discord actions and historic send targets expose no addresses or delivery claims", () => {
+  assert.equal(serviceActivity("discord", { action: "fetch_messages" }).done, "Read Discord")
+  assert.equal(serviceActivity("discord_admin", { action: "list_guilds" }).group, "discord")
+  for (const target of ["slack", "slack:C123:1731.2", "discord:999:777", "telegram:-10023:32"]) {
+    const group = target.split(":")[0]
+    const row = serviceActivity("send_message", { action: "send", target, message: "private" })
+    assert.equal(row.group, group)
+    assert.equal(row.subject, "")
+    assert.equal(row.done, "Requested send via " + serviceNames[group])
+  }
+  for (const name of ["connectors__slack__SLACK_POST_MESSAGE", "mcp__slack__chat_postMessage",
+    "mcp__codex_apps__gmail_send_email", "mcp__linear__create_issue", "connectors__notion__UPDATE_PAGE",
+    "mcp__codex_apps__google_drive_batch_update_spreadsheet", "mcp__google_calendar__create_event"]) {
+    const row = serviceActivity(name, { subject: "private", message: "private" })
+    assert.match(row.done, /^Requested /, name)
+    assert.doesNotMatch(JSON.stringify(row), /private|delivered|sent/i)
+  }
+})
+
+test("addresses, payloads and partial names cannot assign a service to unrelated or unknown operations", () => {
+  for (const target of ["origin", "slack://bad", "slack:", "telegram:1:2:3", "discord-app", null, {}])
+    assert.equal(serviceActivity("send_message", { target }), null)
+  assert.equal(serviceActivity("send_message", { action: "list", target: "slack" }), null)
+  assert.equal(serviceActivity("discord", { action: "delete_message" }), null)
+  assert.equal(serviceActivity("discord_admin", { action: "send_message" }), null)
+  for (const name of ["connectors__execute", "mcp__calendar__list_events", "mcp__other__slack_search",
+    "mcp__slack__not_a_real_operation", "drive_preview", "react_to_message", "mcp__atlassian__search", "slackbot_send_message"])
+    assert.equal(serviceActivity(name, { target: "slack", action: "send", description: "Gmail", query: "Jira" }), null, name)
 })

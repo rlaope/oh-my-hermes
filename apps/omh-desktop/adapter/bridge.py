@@ -384,6 +384,8 @@ class Connection:
             return rpc.pick(result, "success job_id name")
         sid = self._live(p)
         params = {"session_id": sid}
+        if method == "message.react":
+            return rpc.react(self.call, sid, p, self.sessions[sid]["info"].get("running"))
         if method == "session.yolo":
             return self._accept(sid, p)
         if method in ("model.switch", "model.reasoning"):
@@ -450,6 +452,10 @@ class Connection:
                     for key in item.payload.get("request_ids") or [item.payload.get("id")]:
                         self.pending.pop(key, None)
                 payload = {**item.payload, "session_id": sid}
+                if item.type == "message.reaction":
+                    if (reaction := rpc.reaction_event(payload)) is not None:
+                        self.emit(item.type, reaction)
+                    continue
                 if item.admission_id:
                     payload["admission_id"] = item.admission_id
                 if sid and isinstance(payload.get("usage"), dict):

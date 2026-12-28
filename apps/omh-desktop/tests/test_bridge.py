@@ -339,6 +339,71 @@ class TestBridge(unittest.TestCase):
         self.peer.returned["config.get"] = {"value": "off"}
         self.assertEqual(self.call("session.defaults"), {"approval_mode": "off"})
 
+    def test_react_persists_only_an_exact_assistant_row_and_projects_authoritative_state(self):
+        sid = self.call("session.create", project="none")["session_id"]
+        thumb = {"author": "user", "emoji": "👍", "at": 123, "seen": True}
+        agent = {"author": "agent", "emoji": "❤️"}
+        metadata = {"reactions": [{**thumb, "extra": "private"}, agent], "internal": "private"}
+        self.peer.returned["session.history"] = {"messages": [
+            {"role": "assistant", "row_id": 7, "text": "Earlier", "timestamp": 123, "display_metadata": metadata},
+            {"role": "user", "row_id": 8, "text": "Next"},
+            {"role": "assistant", "_row_id": 9, "text": "Later"},
+        ]}
+        history = self.call("session.history", session_id=sid)["history"]
+        self.assertEqual(history[0], {"role": "assistant", "row_id": 7, "content": "Earlier", "timestamp": 123,
+                                      "reactions": [thumb, agent]})
+        self.assertEqual(history[-1]["row_id"], 9)
+        for target, row_id, emoji in [({"row_id": 7}, 7, "👎"), ({"row_id": 7}, 7, None),
+                                      ({"latest_text": "Later"}, 9, "👍")]:
+            answer = {"row_id": row_id, "reactions": [{"author": "user", "emoji": emoji}] if emoji else []}
+            self.peer.returned["message.react"] = {**answer, "other": "private"}
+            self.assertEqual(self.call("message.react", session_id=sid, emoji=emoji, **target), answer)
+            self.assertEqual(self.peer.calls[-2:], [("session.history", {"session_id": sid}),
+                ("message.react", {"session_id": sid, "row_id": row_id, "emoji": emoji, "author": "user"})])
+
+    def test_react_rejects_unbound_stale_ambiguous_and_unauthorized_targets(self):
+        sid = self.call("session.create", project="none")["session_id"]
+        messages = [{"role": "user", "row_id": 1, "text": "Hello"},
+                    {"role": "assistant", "row_id": 2, "text": "Done"}]
+        self.peer.returned["session.history"] = {"messages": messages}
+        valid = {"session_id": sid, "row_id": 2, "emoji": "👍"}
+        for changed in ({"session_id": "foreign"}, {"emoji": "❤️"}, {"author": "agent"}, {"latest_text": "Done"},
+                        {"newest_role": "assistant"}, {"row_id": 1}, {"row_id": 3}, {"row_id": False},
+                        {"row_id": 2.0}, {"row_id": 2**53}, {"row_id": None}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.call("message.react", **{**valid, **changed})
+        with self.assertRaises(ValueError):
+            self.call("message.react", session_id=sid, row_id=2)
+        latest = {"session_id": sid, "latest_text": "Done", "emoji": "👍"}
+        for role, body in (("assistant", "New"), ("user", "Continue"), ("assistant", "Done")):
+            messages.append({"role": role, "row_id": 3, "text": body})
+            with self.assertRaises(ValueError):
+                self.call("message.react", **latest)
+            messages.pop()
+        self.conn.sessions[sid]["info"]["running"] = True
+        with self.assertRaises(ValueError):
+            self.call("message.react", **latest)
+        self.assertNotIn("message.react", [m for m, _ in self.peer.calls])
+
+    def test_reaction_receipts_events_and_legacy_gateway(self):
+        sid = self.call("session.create", project="none")["session_id"]
+        receipt = {"row_ids": [8, 9], "complete": True, "final_assistant_row_id": 9}
+        update = {"role": "assistant", "row_id": 9, "reactions": [{"author": "agent", "emoji": "❤️"}]}
+        self.peer.inbound = [Event("message.complete", sid, {"text": "Hi", "persisted_turn": receipt}),
+                             Event("message.reaction", "other", update),
+                             Event("message.reaction", sid, {**update, "row_id": False}),
+                             Event("message.reaction", sid, {**update, "extra": "private"})]
+        self.conn.poll()
+        self.assertEqual(self.events[0][1]["persisted_turn"], receipt)
+        self.assertEqual(self.events[1:], [("message.reaction", {**update, "session_id": sid})])
+        self.peer.returned["session.history"] = {"messages": [update]}
+        for response in ({}, {"row_id": 8, "reactions": []}, {"row_id": 9, "reactions": [{}]},
+                         GatewayCallError("message.react", -32601, "unknown")):
+            self.peer.returned["message.react"] = response
+            with self.assertRaisesRegex(ValueError, "Hermes"):
+                self.call("message.react", session_id=sid, row_id=9, emoji="👍")
+        self.assertEqual([m for m, _ in self.peer.calls].count("message.react"), 4)
+
     def test_admission_unknown_is_never_replayed(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         self.peer.returned["prompt.submit"] = GatewayTimeout("prompt.submit", 60)
@@ -565,6 +630,13 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.handle("session.create", {})
         client = protocol.DesktopClient(None)
+        frame = {"session_id": "sid", "row_id": 5, "author": "user", "emoji": "👍"}
+        with patch.object(client, "_write") as write:
+            request = client._send_call("message.react", frame, set())
+            write.assert_called_once_with({"jsonrpc": "2.0", "id": request, "method": "message.react", "params": frame})
+        for bad in ({"author": "agent"}, {"emoji": "other"}, {"row_id": True}, {"newest_role": "assistant"}):
+            with self.assertRaises(ValueError):
+                client.call("message.react", {**frame, **bad})
         for method, params in (("plugins.manage", {"action": "install"}), ("session.usage", {}),
                                ("cron.manage", {"action": "remove"}), ("config.set", {"key": "yolo"})):
             with self.assertRaises(ValueError):

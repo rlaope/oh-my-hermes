@@ -1,15 +1,16 @@
 import { esc, eyes, ic, icon, spin } from "./art.js"
 import { gallery, imageList } from "./media.js"
 import { imagePath } from "./uploads.js"
-import { isTerminal, serviceActivity } from "./activityKinds.js"
+import { isTerminal, serviceActivity, serviceNames } from "./activityKinds.js"
+import { waitClock } from "./activityClock.js"
 
+const services = { github: "GitHub", git: "Git", browse: "Browser", ...serviceNames }
 const families = new Map([
   ["read_file", "read"], ["write_file", "write"], ["patch", "edit"], ["edit_file", "edit"],
   ["search_files", "search"], ["web_search", "web"],
 ])
 const batches = {
   command: ["commands", "Running", "Ran"],
-  github: ["GitHub requests", "Running", "Completed"],
   git: ["Git commands", "Running", "Ran"],
   browse: ["browser actions", "Running", "Completed"],
   read: ["file reads", "Running", "Completed"],
@@ -48,8 +49,7 @@ function outcome(row, result) {
 function describe(name, args, result, phase, cwd) {
   const service = serviceActivity(name, args, cwd)
   if (service) {
-    const label = phase === "live" ? service.running : phase === "done" ? service.done :
-      { github: "GitHub", git: "Git", browse: "Browser" }[service.group]
+    const label = phase === "live" ? service.running : phase === "done" ? service.done : services[service.group]
     return { glyph: service.glyph, label, subject: service.subject, group: service.group }
   }
   const file = first(args.path, args.file_path, args.filename, name === "vision_analyze" && args.image_url)
@@ -154,7 +154,7 @@ export function toolSummary(row, cwd) {
 function toolRow(row, index, cwd) {
   // Avoid decoding and escaping the entire tool history for each new event.
   const cached = rows.get(row)
-  if (cached && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
+  if (cached && !cached.waiting && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
       cached.missing === row.missing && cached.args === row.args && cached.sourceImages === row.images &&
       cached.text === row.text && cached.status === row.status) return cached
   const { name, args, result, phase, action } = toolSummary(row, cwd)
@@ -165,6 +165,7 @@ function toolRow(row, index, cwd) {
   const label = phase === "recorded" && !action.group ? recorded[glyph] || title(name) : action.label
   const subject = action.group ? action.subject : first(action.subject, row.context)
   const live = phase === "live"
+  const waiting = live && waitClock(row, name, args)
   const status = phase === "blocked" ? (["interrupted", "cancelled"].includes(result.status || row.status)
     ? "Stopped" : "Blocked") : phase === "failed" ? "Failed" : phase === "missing" ? "No result" : ""
   const terminal = isTerminal(name)
@@ -178,15 +179,16 @@ function toolRow(row, index, cwd) {
     : [output, first(result.stderr)].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const raw = [row.args, row.text].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const html = '<details class="toolStep ' + phase + '" data-row="' + index + '"><summary>' +
-    (live && !action.group ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
-    (subject ? '<span class="clip target' + (command && !action.group ? " cmd" : "") + '">' + esc(clean(subject)) + "</span>" : "") +
+    (waiting ? icon("clock") + waiting :
+      (live && !action.group ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
+      (subject ? '<span class="clip target' + (command && !action.group ? " cmd" : "") + '">' + esc(clean(subject)) + "</span>" : "")) +
     (status ? '<span class="toolFlag">' + esc(status) + "</span>" : "") +
     (duration ? "<small>" + duration + "</small>" : "") + icon("right", "disclose") + "</summary>" +
     '<section class="toolBody"><div class="toolMeta">' + esc([name, exit].filter(Boolean).join(" · ")) +
     "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + detail + (detail && raw ? '<details data-row="raw-' + index +
       '"><summary>Raw details</summary>' + raw + "</details>" : raw) + "</section></details>"
   const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
-    family: action.group || (terminal ? "command" : families.get(name)),
+    waiting: !!waiting, family: waiting ? undefined : action.group || (terminal ? "command" : families.get(name)),
     text: row.text, status: row.status, sourceImages: row.images, media: toolImages(row, name, args, result, phase) }
   rows.set(row, entry)
   return entry
@@ -202,7 +204,7 @@ function group(tools, label, glyph, { live = false, progress = "", images = fals
 
 function batch(tools) {
   const { family, glyph, phase } = tools[0]
-  const [noun, running, done] = batches[family]
+  const [noun, running, done] = batches[family] || [services[family] + " requests", "Running", "Completed"]
   const count = tools.length
   if (phase === "recorded") return group(tools, count + " recorded " + noun, glyph)
   const finished = tools.reduce((n, t) => n + Number(t.phase === "done"), 0)
@@ -225,7 +227,7 @@ export function toolFlow(messages, start, end, cwd) {
   // Keep unconfirmed history separate from observed calls. Failures,
   // interruptions and individual service icons stay visible in mixed runs.
   const output = []
-  const foldable = step => !step.media && !["github", "git", "browse"].includes(step.family) &&
+  const foldable = step => !step.media && !Object.hasOwn(services, step.family) &&
     ["done", "recorded"].includes(step.phase)
   const pair = (a, b) => a.family && a.family === b?.family && !a.media && !b.media &&
     (a.phase === "recorded" ? b.phase === "recorded" :

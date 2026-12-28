@@ -1,9 +1,11 @@
 .toolFlow {
+  --tool-glyph: #a8a8a8;
   color: var(--dim);
   font-size: 13px;
   line-height: 1.55;
   margin-block: -4px;
 }
+[data-palette="light"] .toolFlow { --tool-glyph: #5a5a5a; }
 .toolFlow summary {
   display: flex;
   align-items: center;
@@ -29,6 +31,7 @@
   font: 12px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace;
 }
 .toolFlow small { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.toolFlow .waitClock { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .toolFlow .verb {
   flex: none;
   max-width: 45%;
@@ -46,7 +49,9 @@
 .toolFlow > .previousSteps > summary > .verb { white-space: normal; }
 .toolFlow > .previousSteps[open] > summary:not(:hover, :focus-visible) { color: var(--body); }
 .toolFlow > :is(.previousSteps, .toolStep) summary:is(:hover, :focus-visible) > .disclose { color: inherit; }
-.toolFlow .live > summary > .i:first-child { color: var(--body); }
+/* Service identity stays neutral even when the row changes status or focus. */
+.toolFlow summary > .i:first-child,
+.toolFlow .orbit { color: var(--tool-glyph); }
 .toolFlow .live > summary > .verb.shimmer {
   background-image: linear-gradient(105deg, var(--dim) 35%, var(--ink) 50%, var(--dim) 65%);
 }
@@ -56,9 +61,7 @@
 .toolFlow .toolFlag { white-space: nowrap; }
 .toolFlow small,
 .toolFlow .toolFlag { flex: none; }
-.toolFlow .failed > summary > .i:first-child,
 .toolFlag { color: var(--amber); }
-.toolFlow .orbit,
 .liveAgents .orbit { color: var(--pink); }
 .previousSteps[open] > .toolStep { margin-left: 7px; padding-left: 15px; border-left: 1px solid var(--line); }
 .toolBody {

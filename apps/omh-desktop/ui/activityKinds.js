@@ -3,6 +3,124 @@ import { webAddress } from "./links.js"
 const terminals = new Set(["terminal", "shell", "run_command", "exec_command", "shell_command"])
 export const isTerminal = name => terminals.has(name)
 
+export const serviceNames = {
+  slack: "Slack", discord: "Discord", telegram: "Telegram", gmail: "Gmail",
+  gdrive: "Google Drive", gcalendar: "Google Calendar", gdocs: "Google Docs",
+  gsheets: "Google Sheets", gslides: "Google Slides", notion: "Notion",
+  linear: "Linear", gitlab: "GitLab", figma: "Figma", youtube: "YouTube",
+  jira: "Jira", confluence: "Confluence", sentry: "Sentry", asana: "Asana", todoist: "Todoist",
+}
+
+// Only exact server + operation pairs qualify. In particular, a search for
+// "Slack" on another server or a generic calendar tool has no Slack/Google identity.
+const services = new Map()
+function operations(group, names, ...aliases) {
+  for (const server of [group, ...aliases])
+    for (const [kind, keys] of Object.entries(names))
+      for (const key of keys.split(" ")) services.set(server + "_" + key, [group, kind])
+}
+
+operations("slack", {
+  search: "search search_messages search_all search_channels search_users search_public search_public_and_private",
+  read: "list_channels list_messages read_channel read_thread read_file get_channel_history get_thread_replies conversations_history conversations_replies",
+  send: "post post_message send_message chat_post_message conversations_add_message sends_a_message sends_a_message_to_a_slack_channel",
+  change: "edit_message delete_message delete_a_file deletes_a_message updates_a_slack_message schedule_message add_reaction",
+})
+const discord = { search: "search_members", read: "fetch_messages", change: "create_thread" }
+const discordAdmin = {
+  read: "list_guilds server_info list_channels channel_info list_roles member_info list_pins",
+  change: "pin_message unpin_message delete_message add_role remove_role",
+}
+operations("discord", discord)
+operations("discord", discordAdmin)
+operations("discord", { search: "search_messages", read: "read_messages get_messages list_messages", send: "send_message post_message" })
+operations("telegram", {
+  search: "search_messages", read: "list_chats get_chat get_messages get_history get_chat_history list_messages",
+  send: "send_message reply_to_message", change: "edit_message delete_message",
+})
+operations("gmail", {
+  search: "search search_emails search_email_ids search_messages search_gmail_messages",
+  read: "get_message get_thread get_profile fetch_emails fetch_message_by_thread_id list_messages list_threads read_email read_email_thread batch_read_email batch_read_email_threads list_drafts list_labels",
+  send: "send_email send_message send_draft reply_to_thread forward_emails",
+  change: "create_email_draft create_draft update_draft archive_emails delete_emails",
+})
+operations("gdrive", {
+  search: "search search_files find_file find_files search_drive_files",
+  read: "fetch list_files list_folder list_folder_page list_drives get_file get_file_metadata get_file_content read_file download_file export_file",
+  change: "create_file create_file_from_text create_folder upload_file update_file move_file copy_file delete_file share_file",
+})
+operations("gcalendar", {
+  search: "search search_events find_event", read: "fetch list_events list_calendars get_event read_event batch_read_event get_availability get_freebusy",
+  change: "create_event update_event respond_event delete_event",
+})
+// The Drive connector also exposes Docs, Sheets and Slides operations.
+operations("gdocs", {
+  read: "get_document get_document_text get_document_tables get_document_comments get_doc_content",
+  change: "create_document batch_update_document update_document import_document insert_text",
+}, "gdrive", "google_workspace")
+operations("gsheets", {
+  search: "search_spreadsheet_rows", read: "get_spreadsheet get_spreadsheet_metadata get_spreadsheet_cells get_spreadsheet_range get_spreadsheet_ranges get_sheet_values get_values batch_get",
+  change: "create_spreadsheet batch_update_spreadsheet update_values append_values import_spreadsheet",
+}, "gdrive", "google_workspace")
+operations("gslides", {
+  read: "get_presentation get_presentation_text get_presentation_outline get_slide get_slide_thumbnail",
+  change: "create_presentation create_presentation_from_template batch_update_presentation import_presentation",
+}, "gdrive", "google_workspace")
+operations("gmail", { search: "search_gmail_messages", read: "get_gmail_message_content get_gmail_thread_content", send: "send_gmail_message" }, "google_workspace")
+operations("gdrive", { search: "search_drive_files", read: "get_drive_file_content list_drive_items" }, "google_workspace")
+operations("gcalendar", { read: "get_events list_calendars", change: "create_event modify_event delete_event" }, "google_workspace")
+operations("notion", {
+  search: "search api_post_search", read: "fetch get_page retrieve_page api_retrieve_a_page list_block_children query_database",
+  change: "create_page create_pages update_page create_file_upload append_block_children",
+})
+operations("linear", {
+  search: "search_issues search_documents", read: "get_issue list_issues list_teams list_comments get_project list_projects",
+  change: "create_issue update_issue save_issue create_comment",
+})
+operations("gitlab", {
+  search: "search_projects search_repositories", read: "get_issue list_issues get_merge_request list_merge_requests get_file_contents list_commit_files list_pipelines get_pipeline",
+  change: "create_issue update_issue create_merge_request update_merge_request create_commit create_commit_note",
+})
+operations("figma", { read: "get_design_context get_screenshot get_metadata get_variable_defs get_figjam get_file get_file_nodes", change: "generate_diagram generate_figma_design" })
+operations("youtube", { search: "search search_videos", read: "get_transcript get_video get_video_details list_videos list_channels list_playlist_items" })
+operations("jira", { search: "search_jira_issues_using_jql", read: "get_jira_issue", change: "create_jira_issue edit_jira_issue add_comment_to_jira_issue" }, "atlassian")
+operations("confluence", { search: "search_confluence_using_cql", read: "get_confluence_page get_confluence_spaces", change: "create_confluence_page update_confluence_page" }, "atlassian")
+operations("jira", { search: "search search_issues", read: "get_issue list_projects", change: "create_issue update_issue add_comment" })
+operations("confluence", { search: "search search_pages", read: "get_page list_spaces", change: "create_page update_page" })
+operations("sentry", { search: "search_issues search_events", read: "get_issue_details get_issue get_event list_issues find_projects", change: "update_issue" })
+operations("asana", { search: "search_tasks", read: "get_task list_tasks get_project list_projects", change: "create_task update_task" })
+operations("todoist", { search: "find_tasks search_tasks", read: "get_tasks list_tasks get_task get_projects", change: "add_tasks create_task update_task update_tasks complete_tasks" })
+
+function summary(group, kind) {
+  const label = serviceNames[group]
+  const [running, done] = kind === "send" ? ["Sending via ", "Requested send via "] :
+    kind === "change" ? ["Requesting changes in ", "Requested changes in "] :
+    kind === "search" ? ["Searching ", "Searched "] : ["Reading ", "Read "]
+  return { glyph: group, group, running: running + label, done: done + label, subject: "" }
+}
+
+function workspaceActivity(name, args) {
+  // Older Hermes histories include send_message. The target is an address,
+  // never a subject. Listing destinations or asking for origin is not a send.
+  if (name === "send_message") {
+    if ((args.action !== undefined && args.action !== "send") || typeof args.target !== "string" || args.target.length > 256) return null
+    const target = /^(slack|discord|telegram)(?::[^\s:/]+){0,2}$/i.exec(args.target)
+    return target ? summary(target[1].toLowerCase(), "send") : null
+  }
+  if (name === "discord" || name === "discord_admin") {
+    const actions = name === "discord" ? discord : discordAdmin
+    const kind = Object.keys(actions).find(k => actions[k].split(" ").includes(args.action))
+    return kind ? summary("discord", kind) : null
+  }
+  const key = name.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().replace(/[_\-.]+/g, "_")
+    .replace(/^(?:mcp_codex_apps|mcp|connectors)_/, "")
+    .replace(/^([a-z]+)_\1_/, "$1_")
+    .replace(/^google_?(drive|calendar|docs|sheets|slides)_/, "g$1_")
+    .replace(/^atlassian_(jira|confluence)_/, "$1_")
+  const match = services.get(key)
+  return match ? summary(...match) : null
+}
+
 // The caller owns outcome and tense. Nothing here inspects output or assumes a
 // recorded tool succeeded. Only named operations and typed identifiers surface.
 const github = new Map()
@@ -130,5 +248,5 @@ export function serviceActivity(name, args, cwd) {
       subject: webAddress(args.url)?.hostname || "", group: "browse" }
   const normalized = name.toLowerCase().replace(/[_\-.]+/g, "_")
   const match = /^(?:(?:mcp|mcp_codex_apps|connectors)_)?github_(?:enterprise_)?(?:github_)?(.+)$/.exec(normalized)
-  return match ? connector(match[1].replace(/^get_an?_/, "get_"), args) : null
+  return match ? connector(match[1].replace(/^get_an?_/, "get_"), args) : workspaceActivity(name, args)
 }
