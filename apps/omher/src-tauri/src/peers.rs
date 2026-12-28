@@ -1875,13 +1875,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn remote_python_discovery_follows_the_local_order() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("omher-peer-sh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let exe = |p: &Path| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, "#!/bin/sh\necho 3.14.9\n").unwrap();
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(p, "#!/bin/sh\necho 3.14.9\n");
         };
         let run = |home: &Path, env: &[(&str, &str)]| -> String {
             let mut c = Command::new("/bin/sh");
@@ -1954,13 +1952,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn remote_python_discovery_reads_a_windows_hermes_home() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("omher-peer-win-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let exe = |p: &Path, body: &str| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, body).unwrap();
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(p, body);
         };
         let fake_bin = root.join("fakebin");
         exe(&fake_bin.join("uname"), "#!/bin/sh\necho MINGW64_NT-10.0-26200\n");
@@ -2055,15 +2051,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_remote_script_copies_once_and_reuses_a_matching_file() {
-        use std::os::unix::fs::PermissionsExt;
         let Ok(py3) = which("python3") else { return };
         let home = std::env::temp_dir().join(format!("omher-peer-run-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let venv = home.join(".hermes/hermes-agent/venv/bin/python");
         std::fs::create_dir_all(venv.parent().unwrap()).unwrap();
         // a "python" that runs real python3 for -c and prints its args for the bridge
-        std::fs::write(&venv, format!("#!/bin/sh\nif [ \"$1\" = -c ]; then exec {} \"$@\"; fi\nIFS= read -r token\necho \"BRIDGE $* token=$token\"\n", py3.display())).unwrap();
-        std::fs::set_permissions(&venv, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&venv, format!("#!/bin/sh\nif [ \"$1\" = -c ]; then exec {} \"$@\"; fi\nIFS= read -r token\necho \"BRIDGE $* token=$token\"\n", py3.display()));
         let body = b"print('omher bridge')\n".to_vec();
         let sha = script_sha12(&body);
         let script = remote_script(&sha, body.len(), 40123);

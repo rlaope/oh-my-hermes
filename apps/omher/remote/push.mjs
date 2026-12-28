@@ -595,8 +595,6 @@ export function createPushService({
   doneMinTurnMs = DEFAULT_DONE_MIN_TURN_MS,
   unansweredFallbackMs = DEFAULT_UNANSWERED_FALLBACK_MS,
   transport = null,
-  // whether a phone that opens this server's address may enter a login or a code (rule 121); if not, none waits for it
-  takesLogins = false,
   // whether any phone page is connected now. A page that was killed says nothing, and its last word on what it shows
   // counts for 90 s; but the bridge starts to count a waiting login down when that page's connection ends.
   phoneHere = () => true,
@@ -1287,7 +1285,7 @@ export function createPushService({
     }
     if (deadline <= Date.now()) return rememberClosed(promptKey);
     const kind = SECURE_KINDS[ev.kind];
-    if (!takesLogins || livePrompts.size >= MAX_TRACKED_MAPS || !enabledFor({ kind, bot, session })) return hold(false);
+    if (livePrompts.size >= MAX_TRACKED_MAPS || !enabledFor({ kind, bot, session })) return hold(false);
     const tag = "ask:" + crypto.randomBytes(16).toString("hex");
     const prompt = { type: "secure", bot, session, requestId: ev.request_id, tag, choices: [], deadline: Infinity };
     livePrompts.set(promptKey, prompt);
@@ -1649,7 +1647,7 @@ export function startPushWatcher(options) {
   };
 }
 
-function watchBridge({ push, findBridge, log = () => {} }) {
+function watchBridge({ push, findBridge, log = () => {}, way = "unknown" }) {
   let stopped = false;
   let ws = null;
   let connecting = false;
@@ -1696,7 +1694,7 @@ function watchBridge({ push, findBridge, log = () => {} }) {
       return;
     }
     try {
-      const sock = new WebSocket(url, { headers: { "X-Omher-Client": "phone", "X-Omher-Push": "1" } });
+      const sock = new WebSocket(url, { headers: { "X-Omher-Client": "phone", "X-Omher-Push": "1", "X-Omher-Way": way } });
       ws = sock;
       sock.onopen = () => {
         if (ws !== sock || stopped) return;

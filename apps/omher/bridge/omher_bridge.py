@@ -73,7 +73,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.3.10"
+VERSION = "1.4.0"
 # How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
 OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
@@ -19715,9 +19715,11 @@ def _clean_bg_waiting(row: dict) -> dict:
 SECURE_TIMEOUTS = {"vault.save_login": 180.0, "vault.code": 180.0, "vault.unlock_prompt": 120.0,
                    "secret": 120.0, "sudo": 120.0}
 SECURE_PHONE_KINDS = frozenset({"vault.save_login", "vault.code"})  # the others are taken on the computer only
-# The ways into the remote web server (`wayIn` in remote/server.mjs) on which a phone may take a login or a code: those
-# that end the encryption on this computer. Everything on any other way is refused; this set is the one place to change it.
-SECURE_WAYS = frozenset({"tailscale", "local"})
+# The ways into the remote web server (`wayIn` in remote/server.mjs) on which a phone page may take a login or a code.
+# Everything on any other way is refused, and this set is the one place that decides it. Only a way that ends the
+# encryption on this computer may be here: `local`, a browser on it, and `tailscale`, which stays out until typing on a
+# real phone has been tried.
+SECURE_WAYS = frozenset({"local"})
 SECURE_VALUE_MAX = 4096
 SECURE_COMMAND_MAX = 64 * 1024  # a longer sudo command is declined, never shown cut
 SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer it (a reload) before it is declined
@@ -21422,7 +21424,8 @@ class Bridge:
             return False
 
     def _phone_way(self, ws) -> str:
-        """How this phone reached the web server, as that server says it; ``unknown`` when it does not, or not once."""
+        """How this phone reached the web server, as that server says it; ``unknown`` when it does not, or not once.
+        Of the push watcher it is the best way a phone can have at that server's address."""
         try:
             ways = list(ws.request.headers.get_all("x-omher-way"))
         except Exception:
@@ -21481,7 +21484,8 @@ class Bridge:
     def _secure_frames(self, event: str, bot: str, fields: dict) -> list[tuple[object, dict]]:
         """Who is told what of a secure prompt (rules 113 and 121). A computer's page gets the card. A phone page that
         can take the value (`secure.ready`) gets it for a login or a code; every other phone, and the push watcher, only
-        hears that a bot waits and for which kind: no site, command, name or word of the prompt."""
+        hears that a bot waits and for which kind: no site, command, name or word of the prompt. The watcher hears
+        nothing where no phone could answer, so it sends no notice."""
         kind, rid = fields.get("kind"), fields.get("request_id")
         card = {"event": event, "bot": bot, **fields}
         out = []
@@ -21489,6 +21493,8 @@ class Bridge:
             if not self._is_phone_ws(ws):
                 out.append((ws, card))
             elif event != "secure.request" or kind not in SECURE_TIMEOUTS or not isinstance(rid, str):
+                continue
+            elif self._is_push_ws(ws) and self._phone_way(ws) not in SECURE_WAYS:
                 continue
             elif kind in SECURE_PHONE_KINDS and self.secure_pages.get(ws) is True and not self._is_push_ws(ws):
                 out.append((ws, card))
@@ -21549,8 +21555,8 @@ class Bridge:
             if phone and not hold:
                 await self._phone_frame(frame)
                 if frame["op"].startswith("secure.") and (way := self._phone_way(ws)) not in SECURE_WAYS:
-                    raise BridgeError(f"way_{way}", "What is typed here could be read on its way to the computer. Answer on "
-                                                    "the computer, or open this page over Tailscale.")
+                    raise BridgeError(f"way_{way}", "Typing logins and codes on a phone is coming soon. For now, answer on "
+                                                    "the computer.")
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
@@ -24811,8 +24817,10 @@ class Bridge:
         return not self.read_only and any(not phone or kind in SECURE_PHONE_KINDS for phone in phones)
 
     def _secure_push(self, kind: str) -> bool:
-        """Whether a phone can still be told of this kind: the web server that sends the notices is connected."""
-        return not self.read_only and kind in SECURE_PHONE_KINDS and any(self._is_push_ws(ws) for ws in self.clients)
+        """Whether a phone can still be told of this kind: the web server that sends the notices is connected, and a
+        phone may answer at its address."""
+        return not self.read_only and kind in SECURE_PHONE_KINDS and any(
+            self._is_push_ws(ws) and self._phone_way(ws) in SECURE_WAYS for ws in self.clients)
 
     async def op_secure_hold(self, p, ws=None) -> dict:
         """The push watcher says what became of the notice of one login or code prompt. ``accepted``: a push service took

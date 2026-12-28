@@ -250,6 +250,33 @@ test("a login opens in a sheet, by a tap only: closing answers nothing, Not now 
   await page.context().close();
 });
 
+test("a thread's login names the bot as the person named it, and its closed line shows the whole site", async ({ browser }) => {
+  await mock("bots.rename", { bot: "kami", name: "Weekend planner" });
+  const { threads: [thread] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Hotel for May", ago: 60 }] });
+  const page = await open(browser, { width: 320 });
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.getByTestId("phone-threads").tap();
+  await page.getByTestId(`phone-thread-${thread}`).tap();
+  await expect(page.getByTestId("thread-title")).toHaveText("Hotel for May");
+  const host = "accounts.long-booking-name.example";
+  await mock("mock.emit", { events: [
+    { event: "turn.start", bot: "kami", session: thread },
+    { event: "secure.request", bot: "kami", session: thread, request_id: "t1", kind: "vault.save_login", origin: `https://${host}`, host },
+  ] });
+  await page.getByTestId("secure-open").tap();
+  const sheet = page.getByTestId("phone-ask-sheet");
+  await expect(sheet.getByRole("heading")).toHaveText("Weekend planner");
+  await expect(sheet).toContainText("Weekend planner can see the username, not the password.");
+  await mock("mock.emit", { events: [{ event: "prompt.expired", bot: "kami", session: thread, request_id: "t1", reason: "timeout" }] });
+  await expect(sheet).toHaveCount(0);
+  const line = page.getByTestId("card-line");
+  await expect(line).toContainText(host);
+  await shot(page, "closed-line-320");
+  const cut = await line.locator(".line-t").evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight, e.scrollHeight - e.closest(".line")!.clientHeight]);
+  for (const over of cut) expect(over).toBeLessThanOrEqual(0);
+  await page.context().close();
+});
+
 test("an open sheet goes with a line when the login is answered elsewhere or runs out", async ({ browser }) => {
   const page = await open(browser);
   await page.getByTestId("phone-bot-kami").tap();
@@ -322,8 +349,8 @@ test("an open sheet stays through a lost link and takes the code when the bridge
 });
 
 for (const [way, says] of [
-  ["cloudflare", "Answer on your computer, or open omher over Tailscale. This page came through Cloudflare, which could read what you type."],
-  ["unknown", "Answer on your computer, or open omher over Tailscale. On this connection someone else could read what you type."],
+  ["cloudflare", "Typing logins and codes on a phone is coming soon. For now, answer on your computer."],
+  ["unknown", "Typing logins and codes on a phone is coming soon. For now, answer on your computer."], // over Tailscale too, as shipped
   ["other", "Answer on your computer. This phone cannot take it right now."], // refused for a reason this page does not know
 ] as const)
   test(`a phone the bridge takes no login from says why (${way})`, async ({ browser }) => {

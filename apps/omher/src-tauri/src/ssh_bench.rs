@@ -469,8 +469,7 @@ mod tests {
             );
             std::fs::write(dir.join("client_config"), client).unwrap();
             let ssh = dir.join("bin/ssh");
-            std::fs::write(&ssh, format!("#!/bin/sh\nexec '{}' -F '{d}/client_config' \"$@\"\n", real_ssh().display())).unwrap();
-            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&ssh, format!("#!/bin/sh\nexec '{}' -F '{d}/client_config' \"$@\"\n", real_ssh().display()));
 
             // sshd under a watchdog: when this process is gone (or after MAX_LIFE_S, or on TERM from Drop) it kills
             // every process below sshd (a session the drop rows froze with SIGSTOP included: its name does not

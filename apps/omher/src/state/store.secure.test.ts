@@ -1,11 +1,13 @@
 // Hermes' secure prompts in the store (docs/OMHER-BOUNDARY.md rule 121): the card's state, one hand-over, and never the
 // value.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askOpen, askText, createStore, selectAsks, type BridgeLike, type SecureItem } from "./store";
-import type { BridgeEvent } from "../lib/protocol";
+import { askOpen, askText, createStore, notifySessionEvent, selectAsks, type BridgeLike, type SecureItem } from "./store";
+import type { Bot, BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
-import { noteFor } from "../lib/notify";
+import { noteFor, showNote } from "../lib/notify";
 import { openAskKind } from "./workStatus";
+
+vi.mock("../lib/notify", async (original) => ({ ...(await original<typeof import("../lib/notify")>()), showNote: vi.fn() }));
 
 const T0 = 1_800_000_000_000;
 const CANARY = "c4nary-Pa55 w0rd";
@@ -181,5 +183,12 @@ describe("a secure prompt", () => {
     const ctx = { name: () => "Kami", watching: () => false };
     expect(noteFor(LOGIN, ctx)).toEqual({ title: "Kami needs you to enter something", body: "It is waiting for you.", bot: "kami", tag: "kami:secure" });
     expect(JSON.stringify(noteFor({ event: "secure.request", bot: "kami", request_id: "x", kind: "sudo", command: "sudo cat /private" }, ctx))).not.toContain("private");
+  });
+
+  it("notifies with the bot's name for a chat no list named yet", async () => {
+    const { store } = await open();
+    const kami = { name: "kami", display_name: "Weekend planner" } as Bot;
+    notifySessionEvent({ ...LOGIN, bot: "fold:kami:f1" }, { ...store.getState(), bots: [kami] });
+    expect(showNote).toHaveBeenCalledWith(expect.objectContaining({ title: "Weekend planner needs you to enter something" }), expect.anything(), false);
   });
 });
