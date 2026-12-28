@@ -167,7 +167,7 @@ Protocol version 1: 199 ops, 64 events. `?` marks an optional param. Types are T
 | `chat.open` | `bot`, `existing_only?` | `ChatOpenResult` |
 | `chat.persistent` | `bot`, `session`, `action`, `text?`, `ticket?`, `busy?` | `{ handled: boolean; state?: "idle" \| "armed" \| "active" \| "waiting" \| "paused" \| "stopped" \| "done" \| "unavailable"; line?: string; ticket?: string; input_id?: string; admission_key?: string }` |
 | `chat.reset` | `bot`, `session?` | `{ session_id: string; target_session_id: string; previous_target_session_id: string }` |
-| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
+| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `message_reply?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
 | `chat.set_model` | `bot`, `restore_default?`, `model?`, `provider?`, `reasoning?`, `session?` | `ModelCurrent & { reasoning_levels?: string[]; restore?: "inherited" \| "busy" \| "pending" \| "partial" \| "refused" \| "unconfirmed" } & ({ status?: never } \| { status: "deferred"; request_id: string; target_model: string; target_provider: string })` |
 | `chat.speed` | `bot`, `session?`, `expected`, `model`, `provider`, `ticket?`, `value?` | `{ value: string; options: string[]; ticket: string }` |
 | `chat.steer` | `bot`, `text`, `session?`, `auto_thread?` | `{ status: "queued" \| "rejected" \| "uncertain" }` |
@@ -348,7 +348,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `device.release` | `peer_host?`, `request_id`, `device_id`, `grant` |
 | `elsewhere.update` | `peer_host?`, `snapshot?` |
 | `folder.closed` | `peer_host?`, `reason?` |
-| `message` | `peer_host?`, `id`, `text`, `watch?`, `settles_progress?` |
+| `message` | `peer_host?`, `reply_stamp?`, `id`, `text`, `watch?`, `settles_progress?` |
 | `message.dropped` | `peer_host?`, `id` |
 | `message.queued` | `peer_host?`, `id` |
 | `message.taken` | `peer_host?`, `id` |

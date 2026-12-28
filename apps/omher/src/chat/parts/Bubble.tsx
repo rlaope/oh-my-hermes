@@ -9,6 +9,7 @@ import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
 import { SentFiles } from "./Attach";
 import { SkillText } from "./Skills";
+import { ReplyTag } from "./MessageReply";
 import { CopyButton } from "./Copy";
 import { PeerChips } from "../../peers/PeerChip";
 import { peerDraftsAllowed, stripPeerDrafts } from "../../peers/draft";
@@ -143,6 +144,8 @@ export const Bubble = memo(function Bubble({
   paused,
   quote,
   onQuote,
+  replyAction,
+  onRestore,
   heldWhy,
   onRetry,
   onQueueSend,
@@ -151,7 +154,7 @@ export const Bubble = memo(function Bubble({
   speak,
   speakFallback,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "waiting">
+  item: Pick<MessageItem, "kind" | "text" | "error" | "target" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "waiting">
     | { kind: "progress"; text: string };
   streaming?: boolean;
   /** Interim text does not activate final reply actions, even if Hermes settles it without a final body. */
@@ -191,6 +194,8 @@ export const Bubble = memo(function Bubble({
   /** A bot answer: the message of the person's it replies to, when that is not plain from where it sits; a click
    *  scrolls to that message. */
   quote?: Quote | null;
+  replyAction?: ReactNode;
+  onRestore?: () => void;
   onQuote?: (id: string) => void;
   /** A bot answer in that bot's main chat or one of its threads: read aloud through this bot's own Hermes (rule 54). */
   speak?: Bot;
@@ -305,6 +310,8 @@ export const Bubble = memo(function Bubble({
             </div>
           ))}
         {item.files?.length ? <SentFiles files={item.files} chatKey={chatKey} /> : null}
+        {item.target && chatKey && <ReplyTag bot={chatKey} target={item.target} />}
+        {onRestore && <button type="button" className="msg-retry" data-testid="restore-reply" onClick={onRestore}>{t("mr.restore")}</button>}
         {item.reply && (
           <div className="msg-reply" data-testid="bubble-reply">
             {t("bub.replyTarget")} <SourceIcon source={item.reply.source} size={11} /> {item.reply.label}
@@ -386,7 +393,7 @@ export const Bubble = memo(function Bubble({
           was only a draft block shows its chip alone */}
       <div className="msg-col">
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
-          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} />
+          <AnswerText replyAction={replyAction} text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} />
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `omher-peer` draft in a finished reply: its Connect over SSH chip (a bot's main chat only) */}
@@ -423,7 +430,7 @@ export const Bubble = memo(function Bubble({
 
 /** An answer's text in its bubble, with its quiet copy control and, in a bot's main chat or thread (`speak`), its read
  *  aloud control (BOUNDARY rule 54), whose notice and state go under the bubble. */
-function AnswerText({ text, streaming, allowImages, speak, speakFallback }: { text: string; streaming: boolean; allowImages: boolean; speak?: Bot; speakFallback?: boolean }) {
+function AnswerText({ text, streaming, allowImages, speak, speakFallback, replyAction }: { replyAction?: ReactNode; text: string; streaming: boolean; allowImages: boolean; speak?: Bot; speakFallback?: boolean }) {
   const voice = useReadAloud(speak && text.trim() ? speak : undefined, text, { allowBrowserFallback: Boolean(speakFallback) && Boolean(text.trim()) });
   return (
     <>
@@ -432,6 +439,7 @@ function AnswerText({ text, streaming, allowImages, speak, speakFallback }: { te
         {/* copy the answer: beside the bubble's last line, on hover; it takes no room */}
         {!streaming && text.trim() && <CopyButton className="msg-copy" text={() => text} testId="copy-answer" />}
         {voice.button}
+        {replyAction}
       </div>
       {voice.note}
     </>

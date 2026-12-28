@@ -2,6 +2,11 @@
 // key for key.
 export const en = {
   // graph (the dag box view and its header)
+  "mr.reply": "Reply",
+  "mr.clear": "Remove reply",
+  "mr.missing": "Original unavailable",
+  "mr.invalid": "Select the answer again or remove the reply.",
+  "mr.restore": "Restore draft",
   "graph.deps": "Dependencies",
   "graph.waitsFor": "waits for",
   "graph.through": "+{n} further up",

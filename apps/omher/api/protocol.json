@@ -779,6 +779,10 @@
           "optional": true,
           "type": "string"
         },
+        "reply_stamp": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -2677,6 +2681,10 @@
         "interrupted": {
           "optional": true,
           "type": "boolean"
+        },
+        "message_reply": {
+          "optional": true,
+          "type": "MessageReply"
         },
         "queued": {
           "optional": true,
