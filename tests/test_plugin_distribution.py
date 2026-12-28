@@ -1122,16 +1122,7 @@ print(json.dumps(observed, ensure_ascii=False))
             plugin_dir = hermes_home / "plugins" / "omh"
             init_py = plugin_dir / "__init__.py"
             text = init_py.read_text(encoding="utf-8")
-            removed = (
-                '    _ = ctx.register_tool(\n'
-                '        "omh_role",\n'
-                "        _TOOLSET,\n"
-                "        OMH_ROLE_SCHEMA,\n"
-                "        omh_role_handler,\n"
-                '        check_fn=make_local_tool_check("omh_role"),\n'
-                '        description=OMH_ROLE_SCHEMA["description"],\n'
-                "    )\n"
-            )
+            removed = '    _ = register_local_tool("omh_role", OMH_ROLE_SCHEMA, omh_role_handler)\n'
             self.assertIn(removed, text)
             stale_text = text.replace(removed, "")
             init_py.write_text(stale_text, encoding="utf-8", newline="")

@@ -378,22 +378,14 @@ def register(ctx: _PluginContext) -> None:
     from .tools.todo_tool import OMH_TODO_SCHEMA, omh_todo_handler
     from .tools.ui_tool import OMH_UI_SCHEMA, omh_ui_handler
 
-    _ = ctx.register_tool(
-        "omh_agent_board",
-        _TOOLSET,
-        OMH_AGENT_BOARD_SCHEMA,
-        omh_agent_board_handler,
-        check_fn=make_local_tool_check("omh_agent_board"),
-        description=OMH_AGENT_BOARD_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_dag",
-        _TOOLSET,
-        OMH_DAG_SCHEMA,
-        omh_dag_handler,
-        check_fn=make_local_tool_check("omh_dag"),
-        description=OMH_DAG_SCHEMA["description"],
-    )
+    def register_local_tool(name: str, schema: dict[str, object], handler: object) -> object:
+        return ctx.register_tool(
+            name, _TOOLSET, schema, handler,
+            check_fn=make_local_tool_check(name), description=schema["description"],
+        )
+
+    _ = register_local_tool("omh_agent_board", OMH_AGENT_BOARD_SCHEMA, omh_agent_board_handler)
+    _ = register_local_tool("omh_dag", OMH_DAG_SCHEMA, omh_dag_handler)
     _ = ctx.register_tool(
         "omh_delegate_route",
         _TOOLSET,
@@ -401,58 +393,22 @@ def register(ctx: _PluginContext) -> None:
         omh_delegate_route_handler,
         description=OMH_DELEGATE_ROUTE_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_decision_gate",
-        _TOOLSET,
-        OMH_DECISION_GATE_SCHEMA,
-        omh_decision_gate_handler,
-        check_fn=make_local_tool_check("omh_decision_gate"),
-        description=OMH_DECISION_GATE_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_gather_evidence",
-        _TOOLSET,
-        OMH_EVIDENCE_SCHEMA,
-        omh_evidence_handler,
-        check_fn=make_local_tool_check("omh_gather_evidence"),
-        description=OMH_EVIDENCE_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_decision_gate", OMH_DECISION_GATE_SCHEMA, omh_decision_gate_handler)
+    _ = register_local_tool("omh_gather_evidence", OMH_EVIDENCE_SCHEMA, omh_evidence_handler)
     # Opt-in semantic navigation tools over Hermes' own LSP service. A
     # dedicated toolset (`omh-lsp`, NOT the shared `omh` toolset) plus
     # `check_fn` keep their schema out of every turn unless the operator sets
     # OMH_LSP_TOOLS=1/true or the profile setting `lsp_tools`.
-    _ = ctx.register_tool(
-        "lsp_definition",
-        LSP_TOOLSET,
-        OMH_LSP_DEFINITION_SCHEMA,
-        lsp_definition_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_DEFINITION_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "lsp_references",
-        LSP_TOOLSET,
-        OMH_LSP_REFERENCES_SCHEMA,
-        lsp_references_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_REFERENCES_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "lsp_rename",
-        LSP_TOOLSET,
-        OMH_LSP_RENAME_SCHEMA,
-        lsp_rename_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_RENAME_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "lsp_diagnostics",
-        LSP_TOOLSET,
-        OMH_LSP_DIAGNOSTICS_SCHEMA,
-        lsp_diagnostics_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_DIAGNOSTICS_SCHEMA["description"],
-    )
+    for tool_name, schema, handler in (
+        ("lsp_definition", OMH_LSP_DEFINITION_SCHEMA, lsp_definition_handler),
+        ("lsp_references", OMH_LSP_REFERENCES_SCHEMA, lsp_references_handler),
+        ("lsp_rename", OMH_LSP_RENAME_SCHEMA, lsp_rename_handler),
+        ("lsp_diagnostics", OMH_LSP_DIAGNOSTICS_SCHEMA, lsp_diagnostics_handler),
+    ):
+        _ = ctx.register_tool(
+            tool_name, LSP_TOOLSET, schema, handler,
+            check_fn=_lsp_tools_enabled, description=schema["description"],
+        )
     # The one tool that sends data off the machine. `check_fn` keeps its
     # schema out of every turn unless a route resolves (a TypeSafe key, or an
     # OpenRouter key plus the operator setting), and `requires_env` is the
@@ -467,14 +423,7 @@ def register(ctx: _PluginContext) -> None:
         requires_env=["TYPESAFE_API_KEY"],
         description=OMH_JEV_ASK_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_loop",
-        _TOOLSET,
-        OMH_LOOP_SCHEMA,
-        omh_loop_handler,
-        check_fn=make_local_tool_check("omh_loop"),
-        description=OMH_LOOP_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_loop", OMH_LOOP_SCHEMA, omh_loop_handler)
     _ = ctx.register_tool(
         "omh_memory",
         _TOOLSET,
@@ -491,22 +440,8 @@ def register(ctx: _PluginContext) -> None:
         check_fn=omher_present,
         description=OMH_OMHER_TERMINAL_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_role",
-        _TOOLSET,
-        OMH_ROLE_SCHEMA,
-        omh_role_handler,
-        check_fn=make_local_tool_check("omh_role"),
-        description=OMH_ROLE_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_run_summary",
-        _TOOLSET,
-        OMH_RUN_SUMMARY_SCHEMA,
-        omh_run_summary_handler,
-        check_fn=make_local_tool_check("omh_run_summary"),
-        description=OMH_RUN_SUMMARY_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_role", OMH_ROLE_SCHEMA, omh_role_handler)
+    _ = register_local_tool("omh_run_summary", OMH_RUN_SUMMARY_SCHEMA, omh_run_summary_handler)
     _ = ctx.register_tool(
         "omh_status",
         _TOOLSET,
@@ -521,14 +456,7 @@ def register(ctx: _PluginContext) -> None:
         omh_todo_handler,
         description=OMH_TODO_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_ui",
-        _TOOLSET,
-        OMH_UI_SCHEMA,
-        omh_ui_handler,
-        check_fn=make_local_tool_check("omh_ui"),
-        description=OMH_UI_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_ui", OMH_UI_SCHEMA, omh_ui_handler)
     _ = ctx.register_hook("on_session_end", on_session_end)
     _ = ctx.register_hook("pre_llm_call", pre_llm_call)
     # The session-stable primer moves into the system prompt where the host
