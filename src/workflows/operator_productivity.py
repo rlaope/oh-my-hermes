@@ -7,6 +7,7 @@ from typing import Any
 
 from ..local_store import atomic_write_json, read_json_object_result, utc_now
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
 
 
 AGENT_OPERATOR_PRODUCTIVITY_SCHEMA_VERSION = "agent_operator_productivity/v1"
@@ -337,14 +338,9 @@ def write_agent_operator_productivity_card(paths: OmhPaths, record: dict[str, An
 
 
 def list_agent_operator_productivity_cards(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for card_path in sorted(paths.agent_operator_productivity_cards_dir.glob("*.json")):
-        record, error = read_json_object_result(card_path)
-        if error:
-            continue
-        if record:
-            records.append(record)
-    records.sort(key=lambda item: str(item.get("created_at", "")))
+    records = _artifacts.list_records(
+        sorted(paths.agent_operator_productivity_cards_dir.glob("*.json")), read_json_object_result,
+    )
     if limit is not None:
         if limit < 1:
             raise ValueError("limit must be at least 1")

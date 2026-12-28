@@ -14,6 +14,7 @@ from urllib.request import url2pathname
 from ..hashutil import sha256_text
 from ..local_store import atomic_write_json, compact_utc_stamp, ensure_dir, read_json_object_result, utc_now
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
 
 
 VISUAL_PROMPT_CARD_SCHEMA_VERSION = "visual_prompt_card/v1"
@@ -1057,18 +1058,10 @@ def write_visual_observation(paths: OmhPaths, record: dict[str, Any]) -> dict[st
 
 
 def list_visual_observations(paths: OmhPaths, *, card_id: str | None = None) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for observation_path in sorted(paths.visual_observations_dir.glob("*.json")):
-        if observation_path.name == "index.json":
-            continue
-        record, error = read_json_object_result(observation_path)
-        if error or not record:
-            continue
-        if card_id and record.get("visual_card_id") != card_id:
-            continue
-        records.append(record)
-    records.sort(key=lambda item: str(item.get("observed_at", "")))
-    return records
+    files = (path for path in sorted(paths.visual_observations_dir.glob("*.json")) if path.name != "index.json")
+    return _artifacts.list_records(
+        files, read_json_object_result, order_by="observed_at", filter_by="visual_card_id", value=card_id,
+    )
 
 
 def summarize_visual_observation(record: dict[str, Any]) -> dict[str, str]:
@@ -1428,25 +1421,18 @@ def _observation_path(paths: OmhPaths, observation_id: str) -> Path:
     if not _valid_visual_id(observation_id):
         raise ValueError("visual observation id must contain only letters, digits, and hyphens")
     path = paths.visual_observations_dir / f"{observation_id}.json"
-    root = paths.visual_observations_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("observation_id escapes visual observation storage")
-    return path
+    return _artifacts.checked_path(
+        path, paths.visual_observations_dir, "observation_id escapes visual observation storage",
+    )
 
 
 def _write_observations_index(paths: OmhPaths) -> None:
     records = list_visual_observations(paths)
     ensure_dir(paths.visual_observations_dir, private=True)
-    atomic_write_json(
-        paths.visual_observations_index_path,
-        {
-            "schema_version": VISUAL_OBSERVATIONS_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "observations": [summarize_visual_observation(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.visual_observations_index_path,
+        VISUAL_OBSERVATIONS_INDEX_SCHEMA_VERSION, utc_now(),
+        observations=[summarize_visual_observation(record) for record in records],
     )
 
 

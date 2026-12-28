@@ -132,146 +132,101 @@ def _command_module(module: str):
     """
     if module == "achievements":
         from . import achievements as loaded
-        return loaded
-    if module == "adapter_quality":
+    elif module == "adapter_quality":
         from . import adapter_quality as loaded
-        return loaded
-    if module == "auto_resume":
+    elif module == "auto_resume":
         from . import auto_resume as loaded
-        return loaded
-    if module == "cache":
+    elif module == "cache":
         from . import cache as loaded
-        return loaded
-    if module == "capabilities":
+    elif module == "capabilities":
         from . import capabilities as loaded
-        return loaded
-    if module == "chat":
+    elif module == "chat":
         from . import chat as loaded
-        return loaded
-    if module == "codegraph":
+    elif module == "codegraph":
         from . import codegraph as loaded
-        return loaded
-    if module == "coding":
+    elif module == "coding":
         from . import coding as loaded
-        return loaded
-    if module == "conformance":
+    elif module == "conformance":
         from . import conformance as loaded
-        return loaded
-    if module == "context":
+    elif module == "context":
         from . import context as loaded
-        return loaded
-    if module == "cross_harness_benchmark":
+    elif module == "cross_harness_benchmark":
         from . import cross_harness_benchmark as loaded
-        return loaded
-    if module == "demo":
+    elif module == "demo":
         from . import demo as loaded
-        return loaded
-    if module == "design":
+    elif module == "design":
         from . import design as loaded
-        return loaded
-    if module == "docs":
+    elif module == "docs":
         from . import docs as loaded
-        return loaded
-    if module == "ecosystem":
+    elif module == "ecosystem":
         from . import ecosystem as loaded
-        return loaded
-    if module == "goal":
+    elif module == "goal":
         from . import goal as loaded
-        return loaded
-    if module == "handoff_risk_scan":
+    elif module == "handoff_risk_scan":
         from . import handoff_risk_scan as loaded
-        return loaded
-    if module == "hermes":
+    elif module == "hermes":
         from . import hermes as loaded
-        return loaded
-    if module == "hud":
+    elif module == "hud":
         from . import hud as loaded
-        return loaded
-    if module == "learning":
+    elif module == "learning":
         from . import learning as loaded
-        return loaded
-    if module == "local_setup":
+    elif module == "local_setup":
         from . import local_setup as loaded
-        return loaded
-    if module == "loop":
+    elif module == "loop":
         from . import loop as loaded
-        return loaded
-    if module == "materials":
+    elif module == "materials":
         from . import materials as loaded
-        return loaded
-    if module == "mcp":
+    elif module == "mcp":
         from . import mcp as loaded
-        return loaded
-    if module == "memory":
+    elif module == "memory":
         from . import memory as loaded
-        return loaded
-    if module == "menubar":
+    elif module == "menubar":
         from . import menubar as loaded
-        return loaded
-    if module == "mobile":
+    elif module == "mobile":
         from . import mobile as loaded
-        return loaded
-    if module == "model_chains":
+    elif module == "model_chains":
         from . import model_chains as loaded
-        return loaded
-    if module == "ops":
+    elif module == "ops":
         from . import ops as loaded
-        return loaded
-    if module == "paper":
+    elif module == "paper":
         from . import paper as loaded
-        return loaded
-    if module == "playbook":
+    elif module == "playbook":
         from . import playbook as loaded
-        return loaded
-    if module == "plugin":
+    elif module == "plugin":
         from . import plugin as loaded
-        return loaded
-    if module == "quality_evidence":
+    elif module == "quality_evidence":
         from . import quality_evidence as loaded
-        return loaded
-    if module == "quickstart":
+    elif module == "quickstart":
         from . import quickstart as loaded
-        return loaded
-    if module == "release":
+    elif module == "release":
         from . import release as loaded
-        return loaded
-    if module == "research":
+    elif module == "research":
         from . import research as loaded
-        return loaded
-    if module == "runtime":
+    elif module == "runtime":
         from . import runtime as loaded
-        return loaded
-    if module == "skill_eval":
+    elif module == "skill_eval":
         from . import skill_eval as loaded
-        return loaded
-    if module == "setup":
+    elif module == "setup":
         from . import setup as loaded
-        return loaded
-    if module == "state":
+    elif module == "state":
         from . import state as loaded
-        return loaded
-    if module == "theme":
+    elif module == "theme":
         from . import theme as loaded
-        return loaded
-    if module == "update_check":
+    elif module == "update_check":
         from . import update_check as loaded
-        return loaded
-    if module == "use_cases":
+    elif module == "use_cases":
         from . import use_cases as loaded
-        return loaded
-    if module == "visual":
+    elif module == "visual":
         from . import visual as loaded
-        return loaded
-    if module == "watches":
+    elif module == "watches":
         from . import watches as loaded
-        return loaded
-    if module == "web_qa":
+    elif module == "web_qa":
         from . import web_qa as loaded
-        return loaded
-    if module == "worktree":
+    elif module == "worktree":
         from . import worktree as loaded
-        return loaded
-    raise LookupError(f"no command module {module!r}")
+    else:
+        raise LookupError(f"no command module {module!r}")
+    return loaded
 
 
 _GLOBAL_VALUE_OPTIONS = frozenset({"--omh-home", "--hermes-home", "--scope"})

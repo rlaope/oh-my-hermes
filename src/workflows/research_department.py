@@ -16,6 +16,8 @@ from ..local_store import (
     validate_json_artifact_dir,
 )
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
+from ._artifact_records import preview as _preview
 from ..system.append_only_store import nested_status_boundary_errors as _shared_nested_status_boundary_errors
 from .knowledge_connections import KnowledgeConnectionOptions, build_knowledge_store_intent
 
@@ -441,19 +443,9 @@ def write_research_department_plan(paths: OmhPaths, record: dict[str, Any]) -> d
 
 
 def list_research_department_plans(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for plan_path in sorted(paths.research_department_plans_dir.glob("*.json")):
-        record, error = read_json_object_result(plan_path)
-        if error:
-            continue
-        if record:
-            records.append(record)
-    records.sort(key=lambda item: str(item.get("created_at", "")))
-    if limit is not None:
-        if limit < 1:
-            return []
-        records = records[-limit:]
-    return records
+    return _artifacts.list_records(
+        sorted(paths.research_department_plans_dir.glob("*.json")), read_json_object_result, limit=limit,
+    )
 
 
 def show_research_department_plan(paths: OmhPaths, plan_id: str) -> dict[str, Any]:
@@ -495,13 +487,9 @@ def validate_research_department_store(paths: OmhPaths) -> dict[str, Any]:
         valid_index_versions=(RESEARCH_DEPARTMENT_INDEX_SCHEMA_VERSION,),
         index_error_message="research department index cache has unsupported schema_version",
     )
-    return {
-        "schema_version": RESEARCH_DEPARTMENT_VALIDATION_SCHEMA_VERSION,
-        "ok": not errors,
-        "plan_count": len(records),
-        "errors": errors,
-        "index_authority": "cache_only",
-    }
+    return _artifacts.validation_result(
+        RESEARCH_DEPARTMENT_VALIDATION_SCHEMA_VERSION, errors, plan_count=len(records),
+    )
 
 
 def research_department_plan_exists(paths: OmhPaths, plan_id: str) -> bool:
@@ -750,25 +738,18 @@ def _plan_path(paths: OmhPaths, plan_id: str):
     if not _valid_plan_id(plan_id):
         raise ValueError("plan_id must contain only letters, digits, and hyphens, and must not contain path separators")
     path = paths.research_department_plans_dir / f"{plan_id}.json"
-    root = paths.research_department_plans_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("plan_id escapes research department storage")
-    return path
+    return _artifacts.checked_path(
+        path, paths.research_department_plans_dir, "plan_id escapes research department storage",
+    )
 
 
 def _write_index_cache(paths: OmhPaths) -> None:
     records = list_research_department_plans(paths)
     ensure_dir(paths.research_department_dir, private=True)
-    atomic_write_json(
-        paths.research_department_index_path,
-        {
-            "schema_version": RESEARCH_DEPARTMENT_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "plans": [summarize_research_department_plan(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.research_department_index_path,
+        RESEARCH_DEPARTMENT_INDEX_SCHEMA_VERSION, utc_now(),
+        plans=[summarize_research_department_plan(record) for record in records],
     )
 
 
@@ -824,13 +805,6 @@ def _slugify(value: str) -> str:
 
 def _valid_plan_id(value: str) -> bool:
     return bool(_PLAN_ID_RE.fullmatch(str(value)))
-
-
-def _preview(value: str, *, limit: int) -> str:
-    clean = " ".join(str(value).split())
-    if len(clean) <= limit:
-        return clean
-    return clean[: max(0, limit - 3)].rstrip() + "..."
 
 
 def _default_title(text: str) -> str:
