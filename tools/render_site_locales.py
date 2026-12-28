@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+from functools import cache
 import hashlib
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -1326,14 +1327,18 @@ def sitemap_paths(source):
     return [u[len(ORIGIN):] for u in urls]
 
 
-def commit_date(root, paths):
-    result = subprocess.run(['git', 'log', '-1', '--format=%cs', '--', *paths], cwd=root, text=True, capture_output=True, check=False)
+def _git_log(root, *paths):
+    return subprocess.run(['git', 'log', '-1', '--format=%cs', '--', *paths], cwd=root, text=True, capture_output=True, check=False)
+
+
+def commit_date(root, paths, *, history=_git_log):
+    result = history(root, *paths)
     require(result.returncode == 0 and re.fullmatch(r'\d{4}-\d{2}-\d{2}\n?', result.stdout), 'no git lastmod for locale sources')
     # git log returns the newest commit by history, not necessarily the latest
     # calendar date across independently authored inputs.
     dates = []
     for path in paths:
-        out = subprocess.run(['git', 'log', '-1', '--format=%cs', '--', path], cwd=root, text=True, capture_output=True, check=False).stdout.strip()
+        out = history(root, path).stdout.strip()
         if re.fullmatch(r'\d{4}-\d{2}-\d{2}', out):
             dates.append(out)
     return max(dates)
@@ -1341,6 +1346,8 @@ def commit_date(root, paths):
 
 def render_sitemap(root, source, catalogs):
     tree = ET.fromstring(source)
+    # Shared English pages and per-locale catalogs need one lookup per build.
+    history = cache(_git_log)
     paths = sitemap_paths(source)
     baseline = [p for p in paths if not any(p.startswith('/' + l + '/') for l in TRANSLATIONS)]
     require(len(baseline) == ENGLISH_PAGE_COUNT and set(PATHS) <= set(baseline), f'expected existing {ENGLISH_PAGE_COUNT} English URLs')
@@ -1362,7 +1369,7 @@ def render_sitemap(root, source, catalogs):
                 inputs = list(entry['source_files']) + [f'tools/site_locales/{locale}/catalog.json']
                 if 'main_html' in entry:
                     inputs.append(f'tools/site_locales/{locale}/' + entry['main_html'])
-                date = commit_date(root, inputs)
+                date = commit_date(root, inputs, history=history)
                 date_node = node.find('{' + SM + '}lastmod')
                 if date_node is None:
                     date_node = ET.SubElement(node, '{' + SM + '}lastmod')

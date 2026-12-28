@@ -562,7 +562,14 @@ class BuildFixtureTests(unittest.TestCase):
         self.assertEqual(set(payload('ko/guide/index.html')), {'heading', 'guide.note'})
 
     def test_complete_fixture_build_is_idempotent(self):
-        output = self.mod.render_all(self.root, self.site)
+        def render():
+            with patch.object(self.mod, '_git_log', wraps=self.mod._git_log) as log:
+                output = self.mod.render_all(self.root, self.site)
+            # The same English input feeds several locales, once per build.
+            self.assertEqual(sum(call.args == (self.root, 'site/index.html') for call in log.call_args_list), 1)
+            return output
+
+        output = render()
         self.assertEqual(len([f for f in output if f.endswith('index.html')]), 54)
         self.mod.write_outputs(self.site, output)
         self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 81)
@@ -570,7 +577,7 @@ class BuildFixtureTests(unittest.TestCase):
             for language in ('ko', 'ja', 'zh'):
                 self.assertIn(f'URL: https://omher.app/{language}{path}\n', output[language + '/llms-full.txt'])
             self.assertNotIn(f'de{path}index.html', output)
-        self.assertEqual(output, self.mod.render_all(self.root, self.site))
+        self.assertEqual(output, render())
         import render_site_geo as geo
         geo.build(self.site, root=self.root)
         self.mod.verify_build(self.site)
