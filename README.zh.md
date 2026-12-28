@@ -89,7 +89,7 @@ omh setup
 在 OMH Desktop 里，你可以一边与 Hermes 对话，一边实时跟踪智能体的任务。<br>
 为当前对话选择模型，然后打开 DAG 查看每个智能体的分工和进度。
 
-<a href="https://omher.app/zh/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="OMH Desktop 显示本地对话、文件更改和审查按钮" width="100%"></a>
+<a href="https://omher.app/zh/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="OMH Desktop 的八节点 DAG，显示各智能体的任务摘要、模型和推理级别" width="100%"></a>
 
 [下载 macOS、Windows 或 Linux 版 →](https://omher.app/zh/#desktop) · [桌面版指南](apps/omh-desktop/DESKTOP.md)
 

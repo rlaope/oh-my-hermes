@@ -97,7 +97,7 @@ omh setup
 OMH Desktop brings your OMH sessions, models, and live tasks into one chat window.<br>
 Choose a model for the conversation, then open the DAG to see what each agent is working on.
 
-<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="OMH Desktop showing a local chat, file changes and a review action" width="100%"></a>
+<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="OMH Desktop showing an eight-node DAG with each agent’s task, model and reasoning level" width="100%"></a>
 
 [Download for macOS, Windows or Linux →](https://omher.app/#desktop) · [Desktop guide](apps/omh-desktop/DESKTOP.md)
 

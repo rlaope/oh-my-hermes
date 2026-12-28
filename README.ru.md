@@ -111,7 +111,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 В OMH Desktop можно общаться с Hermes и следить за работой агентов в реальном времени.<br>
 Выберите модель для беседы и откройте DAG, чтобы увидеть задачи каждого агента.
 
-<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="В окне OMH Desktop видны локальный чат, изменения в файлах и кнопка проверки" width="100%"></a>
+<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="Граф из восьми узлов в OMH Desktop с задачей, моделью и уровнем рассуждения каждого агента" width="100%"></a>
 
 [Скачать для macOS, Windows или Linux →](https://omher.app/#desktop) · [Руководство по приложению](apps/omh-desktop/DESKTOP.md)
 

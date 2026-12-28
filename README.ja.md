@@ -89,7 +89,7 @@ omh setup
 OMH Desktop では、Hermes と会話しながらエージェントの作業をリアルタイムで確認できます。<br>
 会話に使うモデルを選び、DAG を開くと各エージェントの担当と進捗がわかります。
 
-<a href="https://omher.app/ja/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="ローカルの会話、ファイルの変更点、レビューボタンを表示する OMH Desktop" width="100%"></a>
+<a href="https://omher.app/ja/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="各エージェントの作業概要、モデル、推論レベルを表示する OMH Desktop の 8 ノードの DAG" width="100%"></a>
 
 [macOS・Windows・Linux 版をダウンロード →](https://omher.app/ja/#desktop) · [デスクトップ版ガイド](apps/omh-desktop/DESKTOP.md)
 

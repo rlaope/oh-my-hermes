@@ -111,7 +111,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 Com o OMH Desktop, você conversa com o Hermes e acompanha o trabalho dos agentes em tempo real.<br>
 Escolha o modelo da conversa e abra o DAG para ver a tarefa de cada agente.
 
-<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="OMH Desktop com uma conversa local, alterações nos arquivos e o botão de revisão" width="100%"></a>
+<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="DAG de oito nós no OMH Desktop com a tarefa, o modelo e o nível de raciocínio de cada agente" width="100%"></a>
 
 [Baixar para macOS, Windows ou Linux →](https://omher.app/#desktop) · [Guia do aplicativo](apps/omh-desktop/DESKTOP.md)
 
