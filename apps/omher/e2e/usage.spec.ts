@@ -152,8 +152,7 @@ test("Settings › General › Show details on hover off: a mark opens its card 
   await page.waitForTimeout(300);
   await expect(card).toHaveCount(0);
   // back on: hover opens the card again
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("set-hover-cards").click();
+  for (const id of ["nav-settings", "set-hover-cards"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("set-hover-cards")).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("bot-kami").click();
   await page.getByTestId("usage-codex").hover();
@@ -225,8 +224,7 @@ test("many providers collapse into a calm +N pill that opens an interactive over
   const usage = page.getByTestId("usage");
   // default 248px sidebar keeps 2 highest-signal meters inline + 1 '+3' pill (never overflows foot-row)
   await expect(usage.locator(".usage-m")).toHaveCount(3);
-  await expect(page.getByTestId("usage-codex")).toBeVisible();
-  await expect(page.getByTestId("usage-claude")).toBeVisible();
+  for (const id of ["usage-codex", "usage-claude"]) await expect(page.getByTestId(id)).toBeVisible();
   const more = page.getByTestId("usage-more");
   await expect(more).toBeVisible();
   await expect(more).toHaveText("+3");

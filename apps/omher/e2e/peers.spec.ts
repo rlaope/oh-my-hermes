@@ -550,8 +550,7 @@ test("a computer that finishes connecting does not take the chat the person went
   await mock("mock.attachDelay", { ms: 1200 });
   await card.getByTestId("peer-connect").click();
   await expect(card).toHaveCount(0);
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("composer").click();
+  for (const id of ["bot-friren", "composer"]) await page.getByTestId(id).click();
   await page.keyboard.type("words for Friren");
   await expect(page.getByTestId("bot-mac-mini:mini")).toBeVisible({ timeout: 5000 }); // listed all the same
   await page.waitForTimeout(300);
@@ -568,8 +567,7 @@ test("the open bot's computer is removed while the person types: Home, and the w
   await page.getByTestId("composer").click();
   await page.keyboard.type("private words");
   await mock("peers.detach", { peer: "mac-mini" });
-  await expect(page.getByTestId("header")).toHaveCount(0);
-  await expect(page.getByTestId("composer")).toHaveCount(0);
+  for (const id of ["header", "composer"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("home-computer-gone")).toContainText("Mac mini was removed from omher");
   await page.keyboard.type(" and more");
   await page.keyboard.press("Enter");

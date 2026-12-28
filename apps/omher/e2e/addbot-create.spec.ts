@@ -154,8 +154,7 @@ test.describe("B0: the Add-bot popover fits the window", () => {
     await page.addInitScript(() => localStorage.setItem("omher.roster", JSON.stringify(["kami"])));
     await openPopover(page);
     await expect(page.getByTestId("addbot-friren")).toBeVisible();
-    await expect(page.getByTestId("addbot-omh-tui")).toHaveCount(0);
-    await expect(page.getByTestId("addbot-search")).toHaveCount(0);
+    for (const id of ["addbot-omh-tui", "addbot-search"]) await expect(page.getByTestId(id)).toHaveCount(0);
   });
 });
 
@@ -226,8 +225,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
     await expect(page.getByTestId("addbot-face-kitty")).toHaveAttribute("aria-checked", "true");
     await page.getByTestId("addbot-face-pudding").click();
     await page.getByTestId("addbot-role").fill("Watches deploys\nand `pages` me /usage");
-    await page.getByTestId("addbot-style-polite").click();
-    await page.getByTestId("addbot-create").click();
+    for (const id of ["addbot-style-polite", "addbot-create"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("addbot-done")).toContainText("ops-bot is made and its chat is open; it writes down its role and style");
     await expect(page.getByTestId("addbot-reply-note")).toContainText("Where to reply");
     expect((await calls("bots.create")).map((c) => c.params)).toEqual([{ name: "ops-bot", description: "Watches deploys and `pages` me /usage" }]);
@@ -334,8 +332,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
         await openPopover(page, "new");
         await page.getByTestId("addbot-name").fill("ops-bot");
         await page.getByTestId("addbot-role").fill("Watches deploys and pages me");
-        await page.getByTestId("addbot-style-polite").click();
-        await page.getByTestId("addbot-face-cloud").click();
+        for (const id of ["addbot-style-polite", "addbot-face-cloud"]) await page.getByTestId(id).click();
         await page.locator("#nb-dlg-t").click();
         // centred, min(760px, 100vw - 48px) wide, inside the window, Create on screen
         const box = (await page.locator(".nb-dlg").boundingBox())!;

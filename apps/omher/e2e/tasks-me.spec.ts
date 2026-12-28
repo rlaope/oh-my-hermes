@@ -123,29 +123,23 @@ test.beforeEach(mockResetHook(mock));
 
 test("with no GitHub account chosen, 나 shows one Connect GitHub button that opens Settings › Accounts", async ({ page }) => {
   await setup(page, { chosen: false });
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-me").click();
+  for (const id of ["tasks-open", "tasks-scope-me"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("me-connect")).toBeVisible();
   await expect(page.getByTestId("me-connect").getByRole("button")).toHaveCount(1);
   await expect(page.getByTestId("tasks-badge")).toHaveCount(0);
   await page.getByTestId("me-connect-btn").click();
-  await expect(page.getByTestId("accounts-page")).toBeVisible();
-  await expect(page.getByTestId("accounts-github")).toBeVisible();
+  for (const id of ["accounts-page", "accounts-github"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("Settings › Accounts › GitHub adds gh's accounts and runs gh's own sign-in in a terminal tab", async ({ page }) => {
   await setup(page, { chosen: false });
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-me").click();
-  await page.getByTestId("me-connect-btn").click();
+  for (const id of ["tasks-open", "tasks-scope-me", "me-connect-btn"]) await page.getByTestId(id).click();
   const rows = page.getByTestId("gh-account-row");
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0).getByTestId("gh-active")).toBeVisible();
   await shot(page, "accounts-github");
-  await page.getByTestId("gh-add-octo").click();
-  await page.getByTestId("gh-add-octo-work").click();
-  await expect(page.getByTestId("gh-remove-octo")).toBeVisible();
-  await expect(page.getByTestId("gh-remove-octo-work")).toBeVisible();
+  for (const id of ["gh-add-octo", "gh-add-octo-work"]) await page.getByTestId(id).click();
+  for (const id of ["gh-remove-octo", "gh-remove-octo-work"]) await expect(page.getByTestId(id)).toBeVisible();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.tasks") ?? "{}").accounts);
   expect(saved).toEqual([
     { host: "github.com", login: "octo", color: "#4c8dff" },
@@ -173,9 +167,7 @@ test("a GitHub account row's button is as wide as its label, in Korean, at any w
   // font broke it into 추 / 가 and clipped it. The label must set the width, whatever the font.
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
   await setup(page, { chosen: false });
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-me").click();
-  await page.getByTestId("me-connect-btn").click();
+  for (const id of ["tasks-open", "tasks-scope-me", "me-connect-btn"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("gh-add-octo")).toHaveText("추가");
   for (const width of [1280, 900]) { // the window's own range (tauri.conf minWidth 900)
     await page.setViewportSize({ width, height: 720 });
@@ -272,8 +264,7 @@ test("keys: j / k move, Enter opens the drawer as that row's account, o opens th
   const views = (await taskCalls(page)).filter((c) => c.op === "view");
   expect(views.at(-1)).toEqual({ op: "view", source: "github", repo: "other/lib", kind: "prs", number: 31, account: A });
   // read-only: the drawer's actions are Start in thread, Open terminal here and Open in browser
-  await expect(page.getByTestId("tasks-start")).toBeVisible();
-  await expect(page.getByTestId("tasks-browser")).toBeVisible();
+  for (const id of ["tasks-start", "tasks-browser"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("one account that must sign in again leaves the other's rows", async ({ page }) => {
@@ -289,8 +280,7 @@ test("one account that must sign in again leaves the other's rows", async ({ pag
 test("GitHub's rate limit says try again soon instead of failing", async ({ page }) => {
   await setup(page, { failB: "rate", theme: "light" });
   await openMe(page);
-  await expect(page.getByTestId("me-rate")).toBeVisible();
-  await expect(page.getByTestId("me-row-octo/app#12")).toBeVisible();
+  for (const id of ["me-rate", "me-row-octo/app#12"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("me-relogin-octo-work")).toHaveCount(0);
   await expect(page.locator(".tk-err")).toHaveCount(0);
   await shot(page, "tasks-me-light");

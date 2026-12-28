@@ -252,11 +252,9 @@ test("a folder listed under another spelling of its path is that one group: pick
   expect((await saved(page)).added).toEqual([WEB, NOTES]);
 
   // a terminal whose own folder is spelled with the separator lists under the same header
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
+  for (const id of ["session-new", "session-folder"]) await page.getByTestId(id).click();
   await pick(page, `${WEB}/`);
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-agent-shell").click();
+  for (const id of ["session-choose", "session-agent-shell"]) await page.getByTestId(id).click();
   await expect(group(page, WEB).locator(".ss-row.tr")).toHaveCount(1);
   await expect(group(page, WEB).getByTestId("term-group-empty")).toHaveCount(0);
   expect(await groups(page)).toEqual([NOTES, WEB]);

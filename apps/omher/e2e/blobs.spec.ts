@@ -101,8 +101,7 @@ test("Settings › General › Blobs in Plans turns it off, remembered with the 
   await setPlan([["a", "running"]]);
   await openPlans(page);
   await expect(scene(page)).toHaveCount(1);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   const sw = page.getByTestId("look-blobs");
   await expect(sw).toHaveAttribute("aria-checked", "true");
   await sw.click();
@@ -111,8 +110,7 @@ test("Settings › General › Blobs in Plans turns it off, remembered with the 
   const look = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.look") ?? "{}"));
   expect(look).toMatchObject({ blobs: false });
   await page.reload();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "false");
   await page.goto("/");
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
@@ -264,8 +262,7 @@ test("a stored look from before the switch (no blobs field) means on", async ({ 
   await setPlan([["a", "running"]]);
   await openPlans(page);
   await expect(scene(page)).toHaveAttribute("data-tier", /aura|blobs/);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "true");
 });
 
@@ -274,9 +271,7 @@ test("turning the switch off while the scene shows stops it at once, with no rel
   await openPlans(page);
   await expect(scene(page)).toHaveAttribute("data-loop", "frame");
   await page.evaluate(() => ((window as unknown as { __loaded: boolean }).__loaded = true));
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
-  await page.getByTestId("look-blobs").click();
+  for (const id of ["nav-settings", "settings-nav-general", "look-blobs"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "false");
   await expect(scene(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Close settings" }).click();

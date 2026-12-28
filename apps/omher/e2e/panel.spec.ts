@@ -23,12 +23,9 @@ test("opening Details starts as a floating Overview window without shrinking cha
   await page.getByTestId("places").click();
   const panel = page.getByTestId("details-panel");
   await expect(panel).toHaveAttribute("data-mode", "overview");
-  await expect(page.getByTestId("details-overview")).toBeVisible();
-  await expect(page.getByTestId("overview-review")).toBeVisible();
-  await expect(page.getByTestId("overview-files")).toBeVisible();
-  await expect(page.getByTestId("overview-terminal")).toBeVisible();
-  await expect(page.getByTestId("overview-plugins")).toBeVisible();
-  await expect(page.getByTestId("overview-details")).toBeVisible();
+  for (const id of ["details-overview", "overview-review"]) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ["overview-files", "overview-terminal"]) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ["overview-plugins", "overview-details"]) await expect(page.getByTestId(id)).toBeVisible();
   // Floating Overview does not push the chat column
   expect(Math.round((await page.locator("main.main").boundingBox())!.width)).toBe(mainBefore);
   // Clicking Details morphs into the docked sidebar with the 7-tab header
@@ -66,12 +63,10 @@ test("Details Overview quick-jump rows morph directly to Diff, Worktrees, and Te
   await page.getByTestId("overview-review").click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-diff")).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("panel-back-overview").click();
-  await page.getByTestId("overview-files").click();
+  for (const id of ["panel-back-overview", "overview-files"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-worktrees")).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("panel-back-overview").click();
-  await page.getByTestId("overview-terminal").click();
+  for (const id of ["panel-back-overview", "overview-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-terminal")).toHaveAttribute("aria-selected", "true");
 });
@@ -137,8 +132,7 @@ test("tool tabs widen the panel; Details is the normal width again", async ({ pa
 
 test("a bot with nothing yet says so instead of an empty panel", async ({ page }) => {
   await open(page);
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("panel-tab-terminal").click();
+  for (const id of ["bot-friren", "panel-tab-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("panel-terminal")).toContainText("has not run a command yet");
   await page.getByTestId("panel-tab-schedule").click();
   await expect(page.getByTestId("panel-schedule")).toContainText("No routines yet");
@@ -274,8 +268,7 @@ const BUNDLE = [
 test("Diff comments go to the bot's composer as a draft; nothing is sent", async ({ page }) => {
   await open(page);
   await twoComments(page);
-  await page.getByTestId("diff-comments-send").click();
-  await page.getByTestId("diff-send-bot").click();
+  for (const id of ["diff-comments-send", "diff-send-bot"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("composer")).toHaveValue(BUNDLE);
   await expect(page.getByTestId("diff-comments-bar")).toHaveCount(0);
   await page.waitForTimeout(500);

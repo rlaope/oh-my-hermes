@@ -251,9 +251,7 @@ test("a selected run folds the list into its header; 'All runs' unfolds it; pick
   await expect(page.getByTestId("panel-runs")).toHaveAttribute("data-list", "closed");
   await expect(toggle).toHaveText("All 7 plans"); // the bot's 4 and the CLI agents' 3
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByTestId("run-row")).toHaveCount(0);
-  await expect(page.getByTestId("cli-run-row")).toHaveCount(0);
-  await expect(page.getByTestId("run-list-more")).toHaveCount(0);
+  for (const id of ["run-row", "cli-run-row", "run-list-more"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(panel(page).getByTestId("run-state")).toHaveText("Running");
   // the run's text starts right under the section title, and its first boxes are on screen with no scrolling
   const head = (await panel(page).getByTestId("run-plan").boundingBox())!;

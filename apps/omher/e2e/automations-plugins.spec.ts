@@ -109,20 +109,17 @@ test("the toggle pauses and resumes through cron.manage with the job id; offline
 
 test("Delete asks first, then removes through cron.manage", async ({ page }) => {
   await openAutomations(page);
-  await page.getByTestId("auto-row-d01be6a4c7f3").click();
-  await page.getByTestId("auto-delete").click();
+  for (const id of ["auto-row-d01be6a4c7f3", "auto-delete"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("auto-confirm")).toContainText('Delete "Gemini price tier check"? Kami stops running it.');
   expect((await calls("automations.remove")).length).toBe(0);
   await page.getByTestId("auto-confirm-delete").click();
-  await expect(page.getByTestId("auto-row-d01be6a4c7f3")).toHaveCount(0);
-  await expect(page.getByTestId("auto-detail")).toHaveCount(0);
+  for (const id of ["auto-row-d01be6a4c7f3", "auto-detail"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect((await calls("automations.remove")).map((c) => c.params)).toEqual([{ bot: "kami", job: "d01be6a4c7f3" }]);
 });
 
 test("Run now is a chat message to the bot and opens its chat; Edit fills the box and sends nothing", async ({ page }) => {
   await openAutomations(page);
-  await page.getByTestId("auto-row-e5c2a9b81d40").click();
-  await page.getByTestId("auto-edit").click();
+  for (const id of ["auto-row-e5c2a9b81d40", "auto-edit"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("ask-input")).toHaveValue('Change automation "Weekly product-ab report": ');
   await expect(page.getByTestId("ask-input")).toBeFocused();
   await expect(page.getByTestId("ask-bot")).toContainText("Friren");
@@ -134,8 +131,7 @@ test("Run now is a chat message to the bot and opens its chat; Edit fills the bo
   await page.getByTestId("auto-run-cancel").click();
   await expect(page.getByTestId("auto-run")).toBeVisible();
   expect(await submitted("friren")).toEqual([]);
-  await page.getByTestId("auto-run").click();
-  await page.getByTestId("auto-run-confirm").click();
+  for (const id of ["auto-run", "auto-run-confirm"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bubble-user").last().locator(".b")).toHaveText('Run my automation "Weekly product-ab report" (id e5c2a9b81d40) now.');
   expect(await submitted("friren")).toEqual(['Run my automation "Weekly product-ab report" (id e5c2a9b81d40) now.']);
@@ -148,9 +144,7 @@ test("the top box sends to the picked bot's chat; a suggestion only fills it", a
   await page.getByTestId("suggestions").getByRole("button").nth(1).click();
   await expect(page.getByTestId("ask-input")).toHaveValue("Tell me when CI fails on one of my PRs");
   expect(await submitted("default")).toEqual([]);
-  await page.getByTestId("ask-bot").click();
-  await page.getByTestId("ask-bot-default").click();
-  await page.getByTestId("ask-send").click();
+  for (const id of ["ask-bot", "ask-bot-default", "ask-send"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bubble-user").last().locator(".b")).toHaveText("Tell me when CI fails on one of my PRs");
   expect(await submitted("default")).toEqual(["Tell me when CI fails on one of my PRs"]);
@@ -267,16 +261,14 @@ test("Plugins: the bot's own, the catalog and the built-in ones in three tabs", 
   await page.getByTestId("plug-search").fill("whisper");
   await expect(grid.locator("[data-testid^=plug-card-]")).toHaveCount(1);
   // the scope picker switches the bot
-  await page.getByTestId("plug-scope").click();
-  await page.getByTestId("plug-scope-friren").click();
+  for (const id of ["plug-scope", "plug-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("plug-scope")).toHaveText("Friren's plugins");
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed0");
 });
 
 test("Install: inspect, see what it adds and for which bot, then install that pin", async ({ page }) => {
   await openPlugins(page);
-  await page.getByTestId("plug-tab-browse").click();
-  await page.getByTestId("plug-install-babysit").click();
+  for (const id of ["plug-tab-browse", "plug-install-babysit"]) await page.getByTestId(id).click();
   const sheet = page.getByTestId("install-sheet");
   await expect(sheet.getByTestId("sheet-facts")).toContainText("babysit-dev/babysit");
   await expect(sheet.getByTestId("sheet-facts")).toContainText("3 tools · 1 hook");
@@ -312,11 +304,9 @@ test("toggle, update and remove (after confirm) go through plugins.manage", asyn
   const ha = page.getByTestId("plug-toggle-homeassistant");
   await ha.click();
   await expect(ha).toHaveAttribute("aria-checked", "false");
-  await page.getByTestId("plug-menu-homeassistant").click();
-  await page.getByTestId("plug-update").click();
+  for (const id of ["plug-menu-homeassistant", "plug-update"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("page-note")).toHaveText("Home Assistant updated.");
-  await page.getByTestId("plug-menu-herdr").click();
-  await page.getByTestId("plug-remove").click();
+  for (const id of ["plug-menu-herdr", "plug-remove"]) await page.getByTestId(id).click();
   expect((await calls("plugins.remove")).length).toBe(0);
   await page.getByTestId("plug-confirm-remove").click();
   await expect(page.getByTestId("plug-card-herdr")).toHaveCount(0);

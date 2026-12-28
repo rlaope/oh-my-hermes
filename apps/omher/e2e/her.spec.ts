@@ -135,8 +135,7 @@ test("fold and the options are remembered; hide takes the tab away and Settings 
   await expect(page.getByTestId("her-chat")).toBeVisible();
   await page.getByTestId("her-fold").click();
   await expect(page.getByTestId("her-view")).toBeVisible();
-  await page.getByTestId("her-menu").click();
-  await page.getByTestId("her-gaze").click();
+  for (const id of ["her-menu", "her-gaze"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("her-gaze")).toHaveAttribute("aria-checked", "false");
   await page.getByTestId("her-calm").click();
   await expect(page.getByTestId("her-calm")).toHaveAttribute("aria-checked", "true");
@@ -185,8 +184,7 @@ test.describe("the drawing", () => {
     const b = await frames();
     await page.waitForTimeout(700);
     expect(await frames()).toBe(b);
-    await page.getByTestId("her-fold").click();
-    await page.getByTestId("panel-tab-details").click();
+    for (const id of ["her-fold", "panel-tab-details"]) await page.getByTestId(id).click();
     await page.waitForTimeout(150);
     const c = await frames();
     await page.waitForTimeout(700);

@@ -121,8 +121,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(chip).toHaveText("api-server");
     await expect(row.getByTestId("session-sub")).toHaveText("~/work/api-server");
     // another agent, from the + menu: the open draft takes it and keeps its folder
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-claude").click();
+    for (const id of ["session-new", "session-agent-claude"]) await page.getByTestId(id).click();
     await expect(rows(page)).toHaveCount(1);
     await expect(chip).toHaveText("api-server");
     await expect(page.getByTestId("session-agent-fixed")).toHaveText("Claude Code");
@@ -170,8 +169,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("with no recent folder the chat opens in home; Choose folder… sets the folder, cancelling it changes nothing", async ({ page }) => {
   await open(page, { recent: [] });
-  await page.getByTestId("session-start").click();
-  await page.getByTestId("session-agent-claude").click();
+  for (const id of ["session-start", "session-agent-claude"]) await page.getByTestId(id).click();
   const chip = page.getByTestId("session-folder");
   await expect(chip).toHaveText("you");
   await expect(chip).toHaveAttribute("title", "/home/you");
@@ -300,16 +298,14 @@ test("the + menu: installed agents first by tier (the last one used has the focu
 
 test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat with no terminal view", async ({ page }) => {
   await open(page, { installed: ["omo", "dsh"], recent: [] });
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-omo").click();
+  for (const id of ["session-new", "session-agent-omo"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("OmO");
   await expect(page.getByTestId("draft-note")).toHaveText("OmO starts in you with your first message");
   await sendWithKeyboard(page, "hi");
   await expect(page.getByTestId("bubble-bot")).toHaveText("(mock OmO) You said: hi");
   expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "omo", cwd: "/home/you" });
 
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-dsh").click();
+  for (const id of ["session-new", "session-agent-dsh"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("DSH");
   await expect(page.getByTestId("draft-note")).toHaveText("DSH starts in you with your first message");
   await sendWithKeyboard(page, "Remember PLUM-42.");
@@ -318,8 +314,7 @@ test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat wit
   await sendWithKeyboard(page, "What was the codeword?");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: What was the codeword?");
   // a chat, never a terminal: no Terminal toggle, no PTY start, and one chat that the second message continued
-  await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
-  await expect(page.getByTestId("terminal")).toHaveCount(0);
+  for (const id of ["session-terminal-toggle", "terminal"]) await expect(page.getByTestId(id)).toHaveCount(0);
   // its model lives in DeepSeek Harness's own app: no "pick a model" note for a menu it does not have
   await expect(page.getByTestId("chat-no-model")).toHaveCount(0);
   const all = await calls(page);

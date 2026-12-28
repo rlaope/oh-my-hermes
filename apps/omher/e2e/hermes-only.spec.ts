@@ -295,8 +295,7 @@ test("C. running: Installing… keeps Install's outlined box and left edge, only
 test("C. the output wraps at spaces and after / only, never inside a word; one token too long for the box scrolls sideways", async ({ page }) => {
   const LONG = "sha256:" + "0123456789abcdef".repeat(4);
   await open(page, { plan: { exit: 0, lines: ["[1/4] Create isolated Python environment at ~/.local/share/omh/venv", LONG], hold: true } });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   const log = page.getByTestId("omh-pop-log");
   await expect(log).toContainText("0123456789abcdef");
   const m = await log.evaluate((el) => {
@@ -372,8 +371,7 @@ test("C. Install is the quiet outlined action: transparent, a thin border, 12px,
 
 test("C. running: the installer's output in the house style, as tall as its lines, then it scrolls; one run only", async ({ page }) => {
   await open(page, { plan: { exit: 0, lines: ["Installing oh-my-hermes 4.9.2"], hold: true } });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("omh-pop-install")).toHaveText("Installing…");
   await expect(page.getByTestId("omh-pop-install")).toBeDisabled();
   // one spinner only: the "!" turns into it; the popover has none of its own
@@ -408,8 +406,7 @@ test("C. running: the installer's output in the house style, as tall as its line
 
 test("C. the output takes the popover's whole inner width; a short line stays one line, a long one wraps", async ({ page }) => {
   await open(page, { plan: { exit: 0, lines: ["[ok] Hermes Agent", "step ".repeat(14) + "xxxx"], hold: true } });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   const log = page.getByTestId("omh-pop-log");
   await expect(log).toContainText("xxxx");
   const m = await log.evaluate((el) => {
@@ -424,8 +421,7 @@ test("C. the output takes the popover's whole inner width; a short line stays on
 
 test("C. a long output stops at five lines and scrolls, the newest line in view", async ({ page }) => {
   await open(page, { plan: { exit: 0, lines: LINES, hold: true } });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   const log = page.getByTestId("omh-pop-log");
   await expect(log).toContainText("step 12");
   const m = await log.evaluate((el) => ({ sh: el.scrollHeight, ch: el.clientHeight, top: el.scrollTop }));
@@ -439,10 +435,8 @@ test("C. a long output stops at five lines and scrolls, the newest line in view"
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("C. done: the ! and its popover go, the + row reads oh-my-hermes and its Add line is gone", async ({ page }) => {
   await open(page, { plan: { exit: 0, lines: ["Installing oh-my-hermes …", "[ok] omh installed"] } });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
-  await expect(page.getByTestId("omh-notice")).toHaveCount(0);
-  await expect(page.getByTestId("omh-pop")).toHaveCount(0);
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
+  for (const id of ["omh-notice", "omh-pop"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect(await installs(page)).toBe(1);
   await page.getByTestId("session-new").click();
   await expect(page.getByTestId("session-menu").getByTestId("session-agent-omh")).toContainText("oh-my-hermes");
@@ -451,8 +445,7 @@ test.skip("C. done: the ! and its popover go, the + row reads oh-my-hermes and i
 
 test("C. failed: the last line and Install again, which runs the same installer again", async ({ page }) => {
   await open(page, { plan: { exit: 1, lines: ["Installing oh-my-hermes …", "[failed] could not reach github.com"] } });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("omh-pop-error")).toHaveText("[failed] could not reach github.com");
   await expect(page.getByTestId("omh-pop-install")).toHaveText("Install again");
   await expect(page.getByTestId("omh-notice")).toBeVisible();
@@ -471,16 +464,14 @@ test("C. failed: the last line and Install again, which runs the same installer 
 
 test("C. a silent failure says the exit code", async ({ page }) => {
   await open(page, { plan: { exit: 7, lines: [] } });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("omh-pop-error")).toHaveText("The installer stopped (exit 7).");
 });
 
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("C+D. Don't show again hides the ! (also after a reload); the + menu's line closes the menu and opens the popover again", async ({ page }) => {
   await open(page);
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-hide").click();
+  for (const id of ["omh-notice", "omh-pop-hide"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("omh-notice")).toHaveCount(0);
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
@@ -491,8 +482,7 @@ test.skip("C+D. Don't show again hides the ! (also after a reload); the + menu's
   await expect(line).toHaveText("Add oh-my-hermes");
   await line.click();
   await expect(page.getByTestId("session-menu")).toHaveCount(0);
-  await expect(page.getByTestId("omh-notice")).toBeVisible();
-  await expect(page.getByTestId("omh-pop")).toBeVisible();
+  for (const id of ["omh-notice", "omh-pop"]) await expect(page.getByTestId(id)).toBeVisible();
   // the menu prints no output of its own, and nothing was installed by picking the line
   await expect(page.locator("[data-testid=session-add-omh-log]")).toHaveCount(0);
   expect(await installs(page)).toBe(0);
@@ -521,8 +511,7 @@ for (const height of [600, 720, 820]) {
   test(`C. the popover with a long output stays inside a ${height}px window with air at both ends`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height });
     await open(page, { plan: { exit: 0, lines: LINES, hold: true } });
-    await page.getByTestId("omh-notice").click();
-    await page.getByTestId("omh-pop-install").click();
+    for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("omh-pop-log")).toContainText("step 12");
     await page.waitForTimeout(250);
     const m = await rects(page);
@@ -559,8 +548,7 @@ for (const height of [600, 720, 820]) {
 
 test("5. Plans without omh: the plain empty state says what adds plans, no error and no spinner", async ({ page }) => {
   await open(page);
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("panel-button").click();
+  for (const id of ["bot-friren", "panel-button"]) await page.getByTestId(id).click();
   const empty = page.getByTestId("plans-empty");
   await expect(empty).toContainText("No plans yet.");
   await expect(page.getByTestId("plans-none-how")).toHaveText(/oh-my-hermes, which isn't on this computer/);

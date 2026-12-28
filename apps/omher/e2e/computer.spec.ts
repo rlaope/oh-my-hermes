@@ -86,8 +86,7 @@ test("Windows: no grants to ask for, so no Grant access", async ({ page }) => {
   await mock("mock.computer", { status: { platform: "win32", can_grant: false, accessibility: null, screen_recording: null, ready: false } });
   await openComputer(page);
   await expect(page.getByTestId("computer-platform")).toHaveText("Windows");
-  await expect(page.getByTestId("computer-accessibility")).toHaveCount(0);
-  await expect(page.getByTestId("computer-grant")).toHaveCount(0);
+  for (const id of ["computer-accessibility", "computer-grant"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("computer-check")).toHaveCount(2);
 });
 
@@ -242,9 +241,7 @@ test("a status Hermes could not give says omher can't tell, and Check again read
 
 test("the bot page's computer row opens the Computer page", async ({ page }) => {
   await openKami(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-friren").click();
-  await page.getByTestId("bot-computer").click();
+  for (const id of ["nav-settings", "settings-nav-bot-friren", "bot-computer"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("settings-nav-computer")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("computer")).toBeVisible();
 });

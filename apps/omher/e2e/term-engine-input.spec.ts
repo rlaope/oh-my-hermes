@@ -115,8 +115,7 @@ test("Ctrl+C with no selection still reaches the program, with both settings on"
 
 test("the Terminal page has both rows, off, under Clipboard, and switching one leaves the other", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const copy = page.getByTestId("term-copy-select");
   const paste = page.getByTestId("term-right-paste");
   await expect(copy.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
@@ -161,14 +160,12 @@ test("a picture pasted while the program has bracketed paste on (Claude Code, Co
 test("the GPU row's second line says what draws the terminals: standard, then GPU when it is switched on, nothing with no terminal open", async ({ page }) => {
   await openApp(page, { term: { gpu: "off" } });
   const row = page.getByTestId("term-gpu-row");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(row).toContainText("Auto"); // the row is there, with Auto / On / Off
   await expect(row).not.toContainText("In use now"); // no terminal is open yet
   await page.getByTestId("nav-bot-kami").or(page.getByTestId("bot-kami")).first().click();
   await newTerminal(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(row).toContainText("In use now: standard");
   await expect(row.getByRole("radio")).toHaveText(["Auto", "On", "Off"]);
   // switching to On re-attaches the open terminal's renderer and the line follows (the terminal is hidden here,
@@ -177,7 +174,6 @@ test("the GPU row's second line says what draws the terminals: standard, then GP
   await page.locator("[data-testid=session-list] .ss-row").first().click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await import("/src/sessions/term/engine.ts" as string)).rendererInUse())).toBe("gpu");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(row).toContainText("In use now: GPU");
 });

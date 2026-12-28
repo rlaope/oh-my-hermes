@@ -36,10 +36,8 @@ async function open(page: Page, opts: { theme?: string; lang?: string; file?: un
 }
 
 async function agentsPage(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
-  await expect(page.getByTestId("agents-page")).toBeVisible();
-  await expect(page.getByTestId("agents-row-cline")).toBeVisible();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
+  for (const id of ["agents-page", "agents-row-cline"]) await expect(page.getByTestId(id)).toBeVisible();
 }
 
 async function fill(page: Page, label: string, program: string, args = "acp") {
@@ -141,8 +139,7 @@ test.skip("Add writes it; it appears in the + menu after the generic ACP agents 
   const session = await page.evaluate(() => document.querySelector("[data-testid=session-chat]")?.getAttribute("data-pane"));
 
   // remove: one confirm, then gone; its open session ends cleanly
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await page.getByTestId("agents-remove-stub-acp").click();
   await expect(page.getByTestId("agents-remove-confirm")).toContainText("Remove Stub ACP? Its open sessions end.");
   await page.getByTestId("agents-remove-yes").click();
@@ -167,10 +164,8 @@ test.skip("a broken entry of the file is listed as broken, never offered, and ca
   await expect(page.getByTestId("session-agent-evil")).toHaveCount(0);
   await expect(page.getByTestId("session-agent-cursor")).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
-  await page.getByTestId("agents-remove-evil").click();
-  await page.getByTestId("agents-remove-yes").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
+  for (const id of ["agents-remove-evil", "agents-remove-yes"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-broken-evil")).toHaveCount(0);
   expect(await file(page)).toEqual([{ id: "cursor", label: "Cursor", program: "cursor-agent", args: ["acp"], install: "" }]);
 });

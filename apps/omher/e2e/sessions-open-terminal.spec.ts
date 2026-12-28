@@ -40,8 +40,7 @@ async function draft(page: Page, agent: string) {
 
 const terminalClaude = async (page: Page) => {
   await draft(page, "claude");
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 };
@@ -79,8 +78,7 @@ test("OpenCode both ways: Chat sends a first message and starts the chat; a seco
 
   await draft(page, "opencode");
   await expect(page.getByTestId("session-way-chat")).toHaveAttribute("aria-checked", "true");
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("opencode");
   expect(await count(page, "start", "opencode")).toBe(1);
@@ -133,8 +131,7 @@ test("a session opened as a terminal ends with its program, shows the ended line
   await page.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("session-ended")).toBeVisible();
-  await expect(page.getByTestId("session-restart")).toBeVisible();
+  for (const id of ["session-ended", "session-restart"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("session-status")).not.toHaveText("Starting");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   expect(await count(page, "chat.start")).toBe(0);
@@ -155,10 +152,8 @@ test("after omher restarts it comes back as a terminal session that is not runni
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null")))?.sessions?.[0]?.open).toBe("terminal");
   await page.evaluate(() => sessionStorage.setItem("__kept", "1"));
   await page.reload();
-  await expect(page.getByTestId("session-idle")).toBeVisible();
-  await expect(page.getByTestId("session-resume")).toBeVisible();
-  await expect(page.getByTestId("terminal")).toHaveCount(0);
-  await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
+  for (const id of ["session-idle", "session-resume"]) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ["terminal", "session-terminal-toggle"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.waitForTimeout(400);
   expect(await count(page, "start")).toBe(0);
   expect(await count(page, "chat.start")).toBe(0);
@@ -174,16 +169,14 @@ test("a terminal-opened session has no Chat toggle and its row shows the live do
   await open(page);
   await terminalClaude(page);
   const rows = page.locator("[data-testid=session-list] .ss-row");
-  await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
-  await expect(page.getByTestId("model-pill")).toHaveCount(0);
+  for (const id of ["session-terminal-toggle", "model-pill"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(rows.first().getByTestId("live-dot")).toBeVisible();
 
   await draft(page, "claude");
   await page.getByTestId("session-way-chat").click();
   await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await expect(page.getByTestId("session-terminal-toggle")).toBeVisible();
-  await expect(page.getByTestId("model-pill")).toBeVisible();
+  for (const id of ["session-terminal-toggle", "model-pill"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(rows.first().getByTestId("live-dot")).toHaveCount(0);
   expect(await count(page, "chat.start", "claude")).toBe(1);
 });

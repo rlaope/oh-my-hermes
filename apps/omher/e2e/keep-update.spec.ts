@@ -69,8 +69,7 @@ test("Restart to update names the running TERMINALS rows to keep, and none with 
     expect(typeof pty).toBe("number");
     expect(link).toMatch(/^[a-z2-7]{10}$/);
   }
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-keep-update-row")).toContainText("Keep running on update");
   const sw = page.getByTestId("term-keep-update");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
@@ -156,8 +155,7 @@ test("a kept row on another computer whose ssh ends is not connected again: it e
   await open(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-device-trigger").click();
-  await page.getByTestId("session-device-mini").click();
+  for (const id of ["session-device-trigger", "session-device-mini"]) await page.getByTestId(id).click();
   await page.getByTestId("session-agent-shell").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows').last()).toContainText("tmux");
   type Rec = { id: string; agent: string; linkId?: string; status: string; remote?: { state: string } };
@@ -209,8 +207,7 @@ test("Restart to update names a kept row as going on, not as interrupted; with t
   const id = await newTerm(page, "shell");
   // a command runs in that Shell (a program other than the shell in front)
   await page.evaluate(async (i) => (await import("/src/sessions/termActivity.ts")).termActs.patch(i, { fgOther: true }), id);
-  await page.getByTestId("update-btn").click();
-  await page.getByTestId("update-download").click();
+  for (const id of ["update-btn", "update-download"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
   const ask = async () => {
     await page.getByTestId("update-btn").click();
@@ -222,8 +219,7 @@ test("Restart to update names a kept row as going on, not as interrupted; with t
   await expect(page.getByTestId("update-go")).toHaveText("Update and restart");
   await page.getByTestId("update-cancel").click();
   // the switch off: the same row is interrupted, and named so
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await page.getByTestId("term-keep-update").getByRole("radio", { name: "Off" }).click();
   await ask();
   await expect(page.getByTestId("update-risk")).toContainText("a command in web-app/");
@@ -292,12 +288,10 @@ for (const platform of ["Linux x86_64", "Win32"]) {
     const id = await newTerm(page, "shell");
     await page.evaluate(async (i) => (await import("/src/sessions/termActivity.ts")).termActs.patch(i, { fgOther: true }), id);
     expect(await keepRows(page)).toEqual([]);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-terminal").click();
+    for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("term-remote-terms-row")).toBeVisible();
     await expect(page.getByTestId("term-keep-update-row")).toHaveCount(0);
-    await page.getByTestId("update-btn").click();
-    await page.getByTestId("update-download").click();
+    for (const id of ["update-btn", "update-download"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
     await page.getByTestId("update-btn").click();
     await expect(page.getByTestId("update-risk")).toContainText("a command in web-app/");

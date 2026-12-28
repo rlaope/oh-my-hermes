@@ -120,13 +120,10 @@ test.describe("shots", () => {
     await page.getByTestId("tasks-row-1836").click();
     await expect(page.getByTestId("tasks-drawer-body")).toContainText("measurement path");
     await shot(page, "tasks-detail");
-    await page.getByTestId("tasks-kind-prs").click();
-    await page.getByTestId("tasks-row-2907").click();
+    for (const id of ["tasks-kind-prs", "tasks-row-2907"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("tasks-drawer-checks")).toBeVisible();
     await shot(page, "tasks-detail-pr");
-    await page.getByTestId("tasks-kind-issues").click();
-    await page.getByTestId("tasks-row-1836").click();
-    await page.getByTestId("tasks-start").click();
+    for (const id of ["tasks-kind-issues", "tasks-row-1836", "tasks-start"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("tasks-page")).toBeHidden();
     await expect(page.getByText("Work on this issue.").first()).toBeVisible();
     await shot(page, "tasks-start-thread");
@@ -224,8 +221,7 @@ test("a PR's drawer lists its checks", async ({ page }) => {
   await setup(page);
   await openThreadFolder(page);
   await openOn(page, "github");
-  await page.getByTestId("tasks-kind-prs").click();
-  await page.getByTestId("tasks-row-2907").click();
+  for (const id of ["tasks-kind-prs", "tasks-row-2907"]) await page.getByTestId(id).click();
   const ck = page.getByTestId("tasks-drawer-checks");
   await expect(ck.locator(".tk-check")).toHaveCount(3);
   await expect(ck.locator('.tk-check[data-state="pending"]')).toContainText("omher / cargo test");
@@ -266,16 +262,13 @@ test("Linear: the connect screen opens the Apps page for the picked bot; a confi
   await expect(page.getByTestId("tasks-linear-connect")).toContainText("on the Apps page");
   await expect(page.getByTestId("tasks-linear-connect")).not.toContainText("hermes -p");
   await mock("mock.linear", { bot: "kami", server: "linear" });
-  await page.getByTestId("tasks-linear-bot").click();
-  await page.getByTestId("tasks-linear-bot-friren").click();
+  for (const id of ["tasks-linear-bot", "tasks-linear-bot-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("tasks-linear-connect")).toContainText("Connect Linear to Friren");
-  await page.getByTestId("tasks-linear-bot").click();
-  await page.getByTestId("tasks-linear-bot-kami").click();
+  for (const id of ["tasks-linear-bot", "tasks-linear-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("tasks-linear-on")).toContainText("Linear (linear) is in Kami's settings. Whether it is connected was not checked here");
   expect((await calls("tasks.linear")).map((c) => c.params.bot)).toEqual(["kami", "friren", "kami"]);
   // the button opens Apps on that bot, where Connect is
-  await page.getByTestId("tasks-linear-bot").click();
-  await page.getByTestId("tasks-linear-bot-friren").click();
+  for (const id of ["tasks-linear-bot", "tasks-linear-bot-friren"]) await page.getByTestId(id).click();
   await page.getByTestId("tasks-linear-apps").click();
   await expect(page.getByTestId("apps")).toBeVisible();
   await expect(page.getByTestId("apps-scope")).toContainText("Friren's apps");

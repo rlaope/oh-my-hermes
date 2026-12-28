@@ -12,8 +12,7 @@ const mock = mockReply(MOCK, "x1", "checked-result");
 async function openProviders(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-providers").click();
+  for (const id of ["nav-settings", "settings-nav-providers"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("provider-row-nous")).toBeVisible();
 }
 
@@ -149,8 +148,7 @@ test("Add key: the menu and a row's action ask the host for exactly that provide
 
 test("Add key without the desktop app shows the command to run", async ({ page }) => {
   await openProviders(page);
-  await page.getByTestId("providers-add-key").click();
-  await page.getByTestId("providers-key-nous").click();
+  for (const id of ["providers-add-key", "providers-key-nous"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("providers-key-note")).toHaveText("Run hermes -p kami auth add nous --type api-key in a terminal.");
 });
 

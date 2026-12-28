@@ -122,8 +122,7 @@ test("a folder outside the picked bot's worktrees goes with no git facts; Cancel
     ].join("\n\n"),
   );
   // another bot: its own worktrees are looked at (Friren has none)
-  await page.getByTestId("handover-bot").click();
-  await page.getByTestId("handover-bot-friren").click();
+  for (const id of ["handover-bot", "handover-bot-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("handover-bot")).toContainText("Friren");
   await expect(prev).toContainText("omher did not read");
   // a right click or a press inside the card is the card's, not the row's (no row menu, no drag)
@@ -157,8 +156,7 @@ test("a Worktrees row hands its worktree to the bot picked on the card", async (
   const card = page.getByTestId("handover");
   // the row's own bot by default; read as Kami, whose tab lists it, whichever bot it goes to
   await expect(page.getByTestId("handover-bot")).toContainText("Kami");
-  await page.getByTestId("handover-bot").click();
-  await page.getByTestId("handover-bot-friren").click();
+  for (const id of ["handover-bot", "handover-bot-friren"]) await page.getByTestId(id).click();
   await expect(card.getByTestId("handover-preview")).toHaveText([...KEEPALIVE, CLOSING].join("\n\n"));
   await page.getByTestId("handover-goal").fill("review the timeout change");
   await page.getByTestId("handover-goal").press("Enter");
@@ -236,8 +234,7 @@ test("no Hand on a Worktrees row of a bot over SSH", async ({ page }) => {
   await expect(row).toContainText("main");
   await row.click({ button: "right" });
   await page.waitForTimeout(300);
-  await expect(page.getByTestId("session-row-menu")).toHaveCount(0);
-  await expect(page.getByTestId("handover")).toHaveCount(0);
+  for (const id of ["session-row-menu", "handover"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect(await calls("panel.diff")).toHaveLength(0);
 });
 

@@ -181,15 +181,13 @@ test("a restored thread listed without a folder: opening it gives the row its fo
 
 test("SESSIONS is back as TERMINALS only (2026-11-16): ⌘N opens its + menu with no chat choice; ⌘⇧] with no terminal opens nothing", async ({ page }) => {
   await setup(page);
-  await expect(page.getByTestId("side-bots")).toBeVisible();
-  await expect(page.getByTestId("side-sessions")).toBeVisible();
+  for (const id of ["side-bots", "side-sessions"]) await expect(page.getByTestId(id)).toBeVisible();
   const mod = await page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta" : "Control"));
   await page.keyboard.press(`${mod}+Shift+BracketRight`);
   await page.waitForTimeout(200);
   await expect(page.getByTestId("session-view")).toHaveCount(0);
   await page.keyboard.press(`${mod}+n`);
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(page.getByTestId("session-agent-shell")).toBeVisible();
+  for (const id of ["session-menu", "session-agent-shell"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("session-menu").getByText(/^Chat$/)).toHaveCount(0);
 });
 
@@ -363,8 +361,7 @@ test("maximised Plans: the graph starts at the plan title's x", async ({ page })
   await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
   await motionDone(page);
-  await page.getByTestId("panel-tab-runs").click();
-  await page.getByTestId("graph-expand").click();
+  for (const id of ["panel-tab-runs", "graph-expand"]) await page.getByTestId(id).click();
   const graph = page.getByTestId("run-graph-box");
   await expect(graph).toHaveClass(/max/);
   await page.waitForTimeout(400);

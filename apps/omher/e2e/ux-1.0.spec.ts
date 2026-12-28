@@ -76,9 +76,7 @@ test("Details › Routines and the Schedule tab say cadence and last run in the 
 test("Settings: the in-use model's name is whole, and a profile id chip stays on one line", async ({ page }) => {
   await open(page);
   // OMH TUI runs Sonnet 5.5: the longest of its provider's three names, and the one with the check
-  await page.getByTestId("bot-omh-tui").click();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-providers").click();
+  for (const id of ["bot-omh-tui", "nav-settings", "settings-nav-providers"]) await page.getByTestId(id).click();
   const on = page.locator("[data-testid=provider-model].on");
   await expect(on).toHaveAttribute("data-id", "Sonnet 5.5");
   const clip = await on.locator(".pv-mn").evaluate((n) => n.scrollWidth - n.clientWidth);

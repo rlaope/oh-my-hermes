@@ -37,9 +37,7 @@ async function tagged(page: Page, gpu = false): Promise<string> {
   else {
     const term = page.getByTestId("terminal");
     const before = (await term.count()) ? await term.getAttribute("data-session") : null;
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    for (const id of ["session-new", "session-folder", "session-choose"]) await page.getByTestId(id).click();
     await page.getByTestId("session-agent-claude").click();
     await expect(term).toHaveAttribute("data-session", /./);
     if (before) await expect(term).not.toHaveAttribute("data-session", before);

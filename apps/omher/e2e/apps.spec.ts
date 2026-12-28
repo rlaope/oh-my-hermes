@@ -117,8 +117,7 @@ test("a run that ends while the page shows another bot leaves that bot's cards a
   await mock("mock.appsHold", { bot: "kami" });
   await page.getByTestId("app-login-figma").click(); // Kami's Figma needs a sign-in: no confirm
   await expect(page.getByTestId("apps-signing")).toBeVisible();
-  await page.getByTestId("apps-scope").click();
-  await page.getByTestId("apps-scope-friren").click();
+  for (const id of ["apps-scope", "apps-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("apps-scope")).toContainText("Friren's apps");
   await expect(page.getByTestId("app-state-figma")).toHaveText("Not connected");
   // Friren is not busy: its buttons work while Kami's sign-in runs, and no sign-in note is shown for it
@@ -136,16 +135,14 @@ test("a run that ends while the page shows another bot leaves that bot's cards a
   await expect(page.getByTestId("app-install-figma")).toBeEnabled();
   await expect(page.getByTestId("app-card-google-workspace")).toHaveCount(0); // a Kami-only skill
   // back on Kami: its own result and state
-  await page.getByTestId("apps-scope").click();
-  await page.getByTestId("apps-scope-kami").click();
+  for (const id of ["apps-scope", "apps-scope-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("app-state-figma")).toHaveText("Added, not checked");
   await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to Figma");
 });
 
 test("the scope chip switches bots; another bot starts with nothing connected", async ({ page }) => {
   await openApps(page);
-  await page.getByTestId("apps-scope").click();
-  await page.getByTestId("apps-scope-friren").click();
+  for (const id of ["apps-scope", "apps-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("apps-scope")).toContainText("Friren's apps");
   await expect(page.getByTestId("app-state-linear")).toHaveText("Not connected");
   await expect(page.getByTestId("app-card-google-workspace")).toHaveCount(0);
@@ -178,13 +175,11 @@ test("a Hermes without a catalog: the bot's own servers with their state, Sign i
   await expect(page.getByTestId("app-install-notion")).toHaveCount(0);
   await page.getByTestId("app-login-figma").click();
   await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to figma");
-  await page.getByTestId("app-remove-team-wiki").click();
-  await page.getByTestId("app-confirm-remove").click();
+  for (const id of ["app-remove-team-wiki", "app-confirm-remove"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("apps-result")).toHaveText("team-wiki is removed from Kami.");
   await expect(page.getByTestId("app-card-team-wiki")).toHaveCount(0);
   // a bot with none: said plainly, with the same way to add one
-  await page.getByTestId("apps-scope").click();
-  await page.getByTestId("apps-scope-friren").click();
+  for (const id of ["apps-scope", "apps-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("apps-none")).toHaveText("Friren has no apps yet.");
   await expect(page.getByTestId("apps-add-cmd")).toContainText("hermes -p friren mcp add");
 });
@@ -256,8 +251,7 @@ test("servers omher cannot name are counted, never called no apps; one with only
   await expect(page.getByTestId("app-login-wiki")).toHaveCount(0);
   await expect(page.getByTestId("apps-hidden")).toHaveText("Kami's config has servers omher does not show, because it cannot use their names: 1.");
   await page.screenshot({ path: test.info().outputPath("hidden-and-command.png") });
-  await page.getByTestId("apps-scope").click();
-  await page.getByTestId("apps-scope-friren").click();
+  for (const id of ["apps-scope", "apps-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("apps-hidden")).toContainText("Friren's config");
   await expect(page.getByTestId("apps-none")).toHaveCount(0);
 });

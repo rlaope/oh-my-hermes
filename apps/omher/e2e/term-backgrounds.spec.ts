@@ -831,8 +831,7 @@ test("the themes that come with omher have a group with what is behind them; a c
   await expect(group.getByRole("radio")).toHaveCount(BUNDLED.length);
 
   // a colour of one that is a gradient, and it stays a gradient
-  await page.getByTestId("term-theme-file:ember").click();
-  await page.getByTestId("term-colors-open").click();
+  for (const id of ["term-theme-file:ember", "term-colors-open"]) await page.getByTestId(id).click();
   await page.getByTestId("term-color-cursor-hex").fill("#00ff00");
   await expect(page.getByTestId("term-theme-file:my-ember")).toHaveAttribute("aria-checked", "true");
   await expect.poll(async () => ((await theme(page, "my-ember")).colors as Record<string, string>).cursor).toBe("#00ff00");
@@ -852,8 +851,7 @@ test("the themes that come with omher have a group with what is behind them; a c
   await expect(page.getByTestId("term-colors-unsaved")).toHaveCount(0);
 
   // a removed picture does not stay in the copy
-  await page.getByTestId("term-theme-file:northern-lights").click();
-  await page.getByTestId("term-bg-remove").click();
+  for (const id of ["term-theme-file:northern-lights", "term-bg-remove"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-theme-file:my-northern-lights")).toHaveAttribute("aria-checked", "true");
   await expect.poll(async () => (await theme(page, "my-northern-lights")).background).toEqual({ type: "none" });
   expect(await pictures(page, "my-northern-lights")).toEqual([]);

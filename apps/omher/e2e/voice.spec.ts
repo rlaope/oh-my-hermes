@@ -134,8 +134,7 @@ async function holdWarmup(page: Page) {
     });
   });
   await open(page);
-  await page.getByTestId("mic").click();
-  await page.getByTestId("mic-notice-continue").click();
+  for (const id of ["mic", "mic-notice-continue"]) await page.getByTestId(id).click();
   await expect.poll(() => replies.length).toBe(1);
   return replies;
 }
@@ -155,15 +154,13 @@ test("warm-up failure warns without blocking a successful transcript", async ({ 
 test("warm-up warnings belong only to the current recording", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "Windows NT 10.0" }));
   const replies = await holdWarmup(page);
-  await page.getByTestId("mic-cancel").click();
-  await page.getByTestId("mic").click();
+  for (const id of ["mic-cancel", "mic"]) await page.getByTestId(id).click();
   await expect.poll(() => replies.length).toBe(2);
   replies[0]("missing_msvcp");
   replies[1]("failed");
   await expect(page.getByTestId("mic-recording-status")).toContainText("Could not prepare the speech model");
   await expect(page.getByText(/Visual C\+\+/)).toHaveCount(0);
-  await page.getByTestId("mic-cancel").click();
-  await page.getByTestId("mic").click();
+  for (const id of ["mic-cancel", "mic"]) await page.getByTestId(id).click();
   await expect.poll(() => replies.length).toBe(3);
   await expect(page.getByTestId("mic-recording-status")).toHaveText("Recording");
   replies[2]("missing_msvcp");
@@ -214,8 +211,7 @@ test("a recording's transcript lands in the draft at the caret and nothing is se
   await expect(box).toHaveValue("Please check the deploy logs");
   expect(await calls("chat.send")).toEqual([]);
   // another bot asks again
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("mic").click();
+  for (const id of ["bot-friren", "mic"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("mic-notice")).toContainText("Friren’s Hermes");
   await page.getByTestId("mic-notice-cancel").click();
   await expect(page.getByTestId("mic-notice")).toHaveCount(0);
@@ -242,8 +238,7 @@ test("words that arrive while Hermes is away go into the draft and leave the key
   await open(page);
   const box = page.getByTestId("composer");
   await box.fill("Please ");
-  await page.getByTestId("mic").click();
-  await page.getByTestId("mic-notice-continue").click();
+  for (const id of ["mic", "mic-notice-continue"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("mic-recording")).toBeVisible();
   await page.getByTestId("mic").click();
   await expect.poll(() => !!arrive).toBe(true);
@@ -446,8 +441,7 @@ test("an empty transcript says no speech was heard and adds nothing", async ({ p
   await mock("mock.voice", { transcript: "" });
   await open(page);
   await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [] })));
-  await page.getByTestId("mic").click();
-  await page.getByTestId("mic").click();
+  for (const id of ["mic", "mic"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("mic-silent")).toHaveText("No speech was heard. Nothing was added.");
   await expect(page.getByTestId("composer")).toHaveValue("");
 });
@@ -480,8 +474,7 @@ test("the bridge's refusal shows a short headline over Hermes' own words", async
   await mock("mock.voice", { next: { op: "transcribe", code: "voice_no_provider", message: "No STT provider available. Install faster-whisper for free local transcription" } });
   await open(page);
   await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [] })));
-  await page.getByTestId("mic").click();
-  await page.getByTestId("mic").click();
+  for (const id of ["mic", "mic"]) await page.getByTestId(id).click();
   const err = page.getByTestId("mic-error");
   await expect(err.locator("b")).toHaveText("Hermes has no speech provider for this");
   await expect(err).toContainText("No STT provider available. Install faster-whisper for free local transcription");
@@ -518,8 +511,7 @@ test("read aloud plays an answer's parts in order, Stop stops, and a second answ
   await expect(second.getByTestId("read-aloud")).toHaveAttribute("data-state", "playing");
   await expect(first.getByTestId("read-aloud")).toHaveAttribute("data-state", "idle");
   // a chat switch stops it
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("bot-kami").click();
+  for (const id of ["bot-friren", "bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("read-aloud").first()).toHaveAttribute("data-state", "idle");
 });
 

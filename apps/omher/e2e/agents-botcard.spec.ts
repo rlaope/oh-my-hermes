@@ -71,8 +71,7 @@ test("a bot reply with a draft: chip -> the same card, filled and naming the bot
   await expect(chip).toContainText("Added");
   await expect(chip).toBeDisabled();
   // chat-mode agents are no longer in the SESSIONS + menu (terminals only); the agent is listed under Settings > Agents
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-mine-stub-acp")).toContainText("Stub ACP");
 });
 
@@ -140,8 +139,7 @@ test.skip("a SESSIONS agent's reply with a draft shows no chip", async ({ page }
 test("Ask the bot fills the current bot's composer and sends nothing", async ({ page }) => {
   await open(page);
   const before = (await mock("mock.submits")).submits.length;
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-ask-bot")).toHaveText("Ask the bot");
   await page.getByTestId("agents-ask-bot").click();
   // back in the chat, the request is in the composer, focused, not sent

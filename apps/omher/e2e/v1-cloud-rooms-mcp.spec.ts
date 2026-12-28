@@ -106,8 +106,7 @@ test("1B: Multi-Bot Rooms live member editing preserves history and appends syst
   // The popover sits inside .rm-top (a window drag region), so its inputs must opt out of it or a
   // mouse drag over the name/context boxes moves the window instead of selecting text.
   await expect(page.getByTestId("room-settings-pop")).toHaveCSS("-webkit-app-region", "no-drag");
-  await page.getByTestId("room-member-toggle-default").click();
-  await page.getByTestId("room-settings-save").click();
+  for (const id of ["room-member-toggle-default", "room-settings-save"]) await page.getByTestId(id).click();
 
   // Prior history is preserved and membership update system pill appears
   await expect(page.getByText("Review the matte token scale")).toBeVisible();
@@ -257,8 +256,7 @@ test("1B-busy: Multi-Bot Rooms disables member toggles while a discussion is act
 
   await page.goto("/");
   await expect(page.getByTestId("side-room-room-busy")).toBeVisible();
-  await page.getByTestId("side-room-room-busy").click();
-  await page.getByTestId("room-settings-btn").click();
+  for (const id of ["side-room-room-busy", "room-settings-btn"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("room-members-edit")).toBeVisible();
   await expect(page.getByTestId("room-member-toggle-default")).toBeDisabled();
 });
@@ -466,8 +464,7 @@ test("1C: Unified live MCP management shows live badges, probes tools with safet
   await expect(page.getByTestId("apps")).toBeVisible();
 
   // Header Reload MCP button + custom configured MCP section + merged catalog live status badge
-  await expect(page.getByTestId("apps-mcp-reload")).toBeVisible();
-  await expect(page.getByTestId("apps-sec-live-mcp")).toBeVisible();
+  for (const id of ["apps-mcp-reload", "apps-sec-live-mcp"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("mcp-live-status-linear")).toContainText("12");
   await expect(page.getByTestId("mcp-live-status-custom-db")).toContainText("3");
 

@@ -145,9 +145,7 @@ test("first voice call press shows Chained vs GPT-Live mode selection card with 
   await expect(page.getByTestId("voice-call")).toBeFocused();
 
   // Reopen, pick GPT-Live, then use one-click Chained fallback
-  await page.getByTestId("voice-call").click();
-  await page.getByTestId("voice-mode-live").click();
-  await page.getByTestId("voice-fallback-chained").click();
+  for (const id of ["voice-call", "voice-mode-live", "voice-fallback-chained"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("voice-call-card")).toBeHidden();
   await expect(page.getByTestId("voice-call-strip")).toBeVisible();
   await expect(page.getByTestId("voice-call-strip")).toHaveAttribute("data-engine", "chained");
@@ -176,8 +174,7 @@ test("Chained call fails cleanly with an error instead of hanging in Listening w
 
   await openKami(page);
 
-  await page.getByTestId("voice-call").click();
-  await page.getByTestId("voice-call-start").click();
+  for (const id of ["voice-call", "voice-call-start"]) await page.getByTestId(id).click();
 
   await expect(page.getByTestId("voice-call-error")).toBeVisible();
   await expect(page.getByTestId("voice-call-error")).toContainText(/Web Audio/);

@@ -155,8 +155,7 @@ test("the + menu: Shell first, then CLIs with official marks; no chat choice; pi
   await expect(menu.getByTestId("session-folder")).toContainText("web-app");
   await menu.getByTestId("session-agent-claude").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect(page.getByTestId("session-chat")).toHaveCount(0);
-  await expect(page.getByTestId("composer")).toHaveCount(0);
+  for (const id of ["session-chat", "composer"]) await expect(page.getByTestId(id)).toHaveCount(0);
   // the terminal view shows before its program is started (the start waits on the host's reset), so a slow runner
   // reads the calls before the start is in them: wait for it
   const calls = () => page.evaluate(() => (window as unknown as { __omherSessionCalls?: { op: string; agent?: string; cwd?: string }[] }).__omherSessionCalls ?? []);
@@ -376,8 +375,7 @@ test("⌘N opens the TERMINALS + menu and arrow keys move focus", async ({ page 
   const mod = mac ? "Meta" : "Control";
   await page.locator("body").click({ position: { x: 900, y: 450 } });
   await page.keyboard.press(`${mod}+n`);
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(page.getByTestId("session-agent-shell")).toBeVisible();
+  for (const id of ["session-menu", "session-agent-shell"]) await expect(page.getByTestId(id)).toBeVisible();
   const initialFocus = await page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");
   await page.keyboard.press("ArrowDown");
   const nextFocus = await page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");

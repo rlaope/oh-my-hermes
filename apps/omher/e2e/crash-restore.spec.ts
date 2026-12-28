@@ -82,9 +82,7 @@ test.beforeEach(mockResetHook(mock));
 
 test("a clean quit restores every row as before, with no question", async ({ page }) => {
   await start(page, { unclean: false, loop: false, from: null, launch: LAUNCH });
-  await expect(page.getByTestId("session-s1")).toBeVisible();
-  await expect(page.getByTestId("session-s2")).toBeVisible();
-  await expect(page.getByTestId("session-s3")).toBeVisible();
+  for (const id of ["session-s1", "session-s2", "session-s3"]) await expect(page.getByTestId(id)).toBeVisible();
   expect(await held(page)).toEqual(["s1", "s2", "s3", "s4"]);
   await expect(page.getByTestId("restore-picker")).toHaveCount(0);
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", cwd: WEB, resume: CONV })]);
@@ -130,8 +128,7 @@ test("an unclean end asks first: the rows by folder, nothing started or listed u
   await page.keyboard.press("Enter");
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId("session-s1")).toBeVisible();
-  await expect(page.getByTestId("session-s2")).toHaveCount(0);
-  await expect(page.getByTestId("session-s3")).toHaveCount(0);
+  for (const id of ["session-s2", "session-s3"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", cwd: WEB, resume: CONV })]);
   // the unticked rows go as closed rows go, after the undo window: held meanwhile, with Undo
   const toast = page.getByTestId("restore-fresh-toast");
@@ -145,15 +142,13 @@ test("an unclean end asks first: the rows by folder, nothing started or listed u
   expect(await asked(page)).toMatchObject({ launch: LAUNCH, pending: false });
   // a reload of the same run does not ask again
   await page.reload();
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await expect(page.getByTestId("session-s1")).toBeVisible();
+  for (const id of ["bot-kami", "session-s1"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("restore-picker")).toHaveCount(0);
 });
 
 test("Restore all brings every row back as a clean start does", async ({ page }) => {
   await start(page, crash());
-  await page.getByTestId("restore-row-s1").click();
-  await page.getByTestId("restore-all").click();
+  for (const id of ["restore-row-s1", "restore-all"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("restore-picker")).toHaveCount(0);
   for (const id of ["s1", "s2", "s3"]) await expect(page.getByTestId(`session-${id}`)).toBeVisible();
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", resume: CONV })]);

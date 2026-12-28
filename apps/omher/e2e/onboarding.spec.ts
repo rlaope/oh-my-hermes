@@ -89,8 +89,7 @@ test("welcome and setup switch languages in place, keeping start lowercase and i
   await expect(start).toBeVisible();
   await expect(start).toHaveText("start", { useInnerText: true });
   await expect(start).toBeFocused();
-  await expect(page.getByTestId("setup-screen")).toHaveCount(0);
-  await expect(page.getByTestId("setup-install")).toHaveCount(0);
+  for (const id of ["setup-screen", "setup-install"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("remote-host")).toHaveCount(0);
   await shot(page, "welcome");
 
@@ -170,8 +169,7 @@ test("an existing Hermes goes straight to the app even with empty storage", asyn
   await stub(page, [OK], true);
   await page.goto("/");
   await expect(page.getByTestId("sidebar")).toBeVisible();
-  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
-  await expect(page.getByTestId("setup-screen")).toHaveCount(0);
+  for (const id of ["welcome-screen", "setup-screen"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect(await setupCalls(page)).toEqual([]);
 });
 
@@ -304,8 +302,7 @@ test("Details holds the SSH choice; its form opens and the way back returns to t
   await expect(page.getByTestId("remote-host")).toBeFocused();
   await expect(page.getByTestId("setup-install")).toHaveCount(0);
   await page.getByTestId("gate-choice-install").click();
-  await expect(page.getByTestId("setup-install")).toBeVisible();
-  await expect(page.getByTestId("setup-steps")).toBeVisible();
+  for (const id of ["setup-install", "setup-steps"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("the face breathes slowly, and stands still under reduced motion", async ({ page }) => {

@@ -76,9 +76,7 @@ test("restored text above the divider selects with a plain drag while the progra
   }, FOLDER);
   await page.goto("/");
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-agent-agy").click();
+  for (const id of ["session-folder", "session-choose", "session-agent-agy"]) await page.getByTestId(id).click();
   await expect(page.locator("[data-testid=terminal] .xterm-rows")).toContainText("(mock)");
   const id = (await page.getByTestId("terminal").getAttribute("data-session"))!;
   const pty = (await ptyOf(page, id))!;

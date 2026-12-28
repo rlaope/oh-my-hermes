@@ -369,9 +369,7 @@ test("a parked terminal whose CLI ends goes on as the shell in the remade xterm,
 
 test("Korean typed into a terminal made again after parking reaches its shell exactly once", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  for (const id of ["session-new", "session-folder", "session-choose"]) await page.getByTestId(id).click();
   await page.getByTestId("session-agent-shell").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows')).toContainText("login shell in");
   const a = (await page.getByTestId("terminal").getAttribute("data-session"))!;

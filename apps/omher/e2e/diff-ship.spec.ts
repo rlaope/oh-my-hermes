@@ -136,9 +136,7 @@ test("Branch scope switches via keyboard, hides DiffShip, notes uncommitted file
   await page.getByTestId("diff-line").first().focus();
   await page.keyboard.press("c");
   await page.getByTestId("diff-comment-input").fill("check keepalive default");
-  await page.getByTestId("diff-comment-save").click();
-  await page.getByTestId("diff-comments-send").click();
-  await page.getByTestId("diff-send-bot").click();
+  for (const id of ["diff-comment-save", "diff-comments-send", "diff-send-bot"]) await page.getByTestId(id).click();
   await expect(page.locator("textarea").first()).toHaveValue(/Review comments on fix\/keepalive \(a91b0c2\.\.f123456\) \(1\):/);
 
   // Clicking the uncommitted notice link returns to Uncommitted and restores DiffShip

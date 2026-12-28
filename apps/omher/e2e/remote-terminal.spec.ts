@@ -45,8 +45,7 @@ async function open(page: Page, o: { exit?: Record<string, number>; off?: boolea
 
 async function plusMenu(page: Page) {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(page.getByTestId("session-agent-shell")).toBeVisible();
+  for (const id of ["session-menu", "session-agent-shell"]) await expect(page.getByTestId(id)).toBeVisible();
 }
 
 /** Start a Shell row on the Mac mini from the + menu's device picker; its session id once its mock `ssh` printed. */
@@ -169,8 +168,7 @@ test("with Settings › Terminal's switch off the menu offers none, and a saved 
   expect(await rterm(page, "rterm.start")).toHaveLength(0);
   expect((await list(page)).find((r) => r.id === id)?.error).toBe("Remote terminals are off in Settings › Terminal.");
   await plusMenu(page);
-  await expect(page.getByTestId("session-device-trigger")).toHaveCount(0);
-  await expect(page.getByTestId("session-remote")).toHaveCount(0);
+  for (const id of ["session-device-trigger", "session-remote"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("the switch is a row of Settings › Terminal, on by default, and search finds it", async ({ page }) => {
@@ -350,12 +348,10 @@ test("a click outside the End card closes it without pulling the keyboard back t
 test("device picker launches a remote harness in a chosen folder, groups it by machine, and shows the host chip", async ({ page }) => {
   await open(page);
   await plusMenu(page);
-  await page.getByTestId("session-device-trigger").click();
-  await page.getByTestId("session-device-mini").click();
+  for (const id of ["session-device-trigger", "session-device-mini"]) await page.getByTestId(id).click();
   await page.getByTestId("session-folder").click();
   await page.getByTestId("session-remote-cwd-input").fill("~/work");
-  await page.getByTestId("session-remote-cwd-apply").click();
-  await page.getByTestId("session-agent-claude").click();
+  for (const id of ["session-remote-cwd-apply", "session-agent-claude"]) await page.getByTestId(id).click();
   await expect.poll(async () => (await list(page)).find((r) => r.on === "mini")?.id ?? null).not.toBeNull();
   const id = (await list(page)).find((r) => r.on === "mini")!.id;
   await expect.poll(async () => (await rterm(page, "rterm.start")).length).toBe(1);

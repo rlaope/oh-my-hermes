@@ -163,8 +163,7 @@ test("Escape in Delete bot returns the keyboard to the button or the row that op
   await expect(open).toBeFocused();
 
   await page.getByTestId("bot-friren").hover();
-  await page.getByTestId("bot-more-friren").click();
-  await page.getByTestId("row-delete").click();
+  for (const id of ["bot-more-friren", "row-delete"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("delete-name")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("delete-dialog")).toHaveCount(0);
@@ -192,8 +191,7 @@ for (const [bot, next] of [["friren", "default"], ["omh-tui", "default"]] as con
 
 test("deleting a bot from its Settings page moves the keyboard to All bots in the list of pages", async ({ page }) => {
   await settings(page, "bots");
-  await page.getByTestId("bot-card-friren").click();
-  await page.getByTestId("bp-delete-open").click();
+  for (const id of ["bot-card-friren", "bp-delete-open"]) await page.getByTestId(id).click();
   await confirmDelete(page, "friren");
   await expect(page.getByTestId("settings-page-bots")).toBeVisible();
   await expect(page.getByTestId("settings-nav-bots")).toBeFocused();
@@ -223,7 +221,6 @@ test("Escape in Connect over SSH returns the keyboard to the Terminals and Setti
     await expect(opener).toBeFocused();
   };
   await back(page.getByTestId("session-add-machine"));
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   await back(page.getByTestId("remote-add"));
 });

@@ -195,8 +195,7 @@ test("room factory workspace renders memory rules, 5-column board, inline approv
 
   await page.goto("/");
   await page.getByTestId("side-room-room-eng").click();
-  await expect(page.getByTestId("room-memory-card")).toBeVisible();
-  await expect(page.getByTestId("room-board")).toBeVisible();
+  for (const id of ["room-memory-card", "room-board"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("room-workbenches")).toBeVisible();
 
   // Memory card shows pending candidate + inline Approve -> updates approved count
@@ -206,8 +205,7 @@ test("room factory workspace renders memory rules, 5-column board, inline approv
   await expect(page.getByTestId("room-memory-card")).toContainText("Exports handle empty rows without crashing");
 
   // Expand memory and inspect provenance lineage on the release rule
-  await page.getByTestId("room-memory-toggle").click();
-  await page.getByTestId("room-mem-rec-rec_release_gate").click();
+  for (const id of ["room-memory-toggle", "room-mem-rec-rec_release_gate"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("room-memory-lineage")).toContainText("Unapproved preview tag shipped before changelog check");
 
   // Board columns show all 5 lanes with cross-model Checking & Deny-first risky approval

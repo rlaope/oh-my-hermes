@@ -303,8 +303,7 @@ test("a refused copy says so in a sentence; leaving Settings closes the dialog f
     const m = await import(/* @vite-ignore */ "/src/state/store.ts");
     m.getStore().actions.closeSettings();
   });
-  await expect(page.getByTestId("settings-view")).toHaveCount(0);
-  await expect(page.getByTestId("report-dialog")).toHaveCount(0);
+  for (const id of ["settings-view", "report-dialog"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await general(page);
   await expect(page.getByTestId("report-dialog")).toHaveCount(0);
 });
@@ -374,8 +373,7 @@ test("over the update confirm the report dialog keeps the keyboard, and Enter th
     };
   });
   await open(page);
-  await page.getByTestId("update-btn").click();
-  await page.getByTestId("update-download").click();
+  for (const id of ["update-btn", "update-download"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
   await page.getByTestId("update-btn").click();
   await expect(page.getByTestId("update-confirm")).toBeVisible();

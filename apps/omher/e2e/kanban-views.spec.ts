@@ -57,8 +57,7 @@ const ITEMS = {
 async function openItems(page: Page, theme: "dark" | "light" = "dark") {
   await page.emulateMedia({ colorScheme: theme });
   await openKami(page);
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("items-view")).toBeVisible();
 }
 
@@ -100,8 +99,7 @@ test("All bots: every column from bots.kanban_board, faces, model marks, evidenc
   await cols.evaluate((el) => el.scrollTo({ left: 0 }));
   await expect(cols).toHaveAttribute("data-more", "right");
   // one board, no switcher; a dispatcher was seen, no line about it
-  await expect(page.getByTestId("kv-boards")).toHaveCount(0);
-  await expect(page.getByTestId("kv-no-dispatcher")).toHaveCount(0);
+  for (const id of ["kv-boards", "kv-no-dispatcher"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await shot(page, "kv-board-dark.png");
 
   // a card opens the existing item page on that bot (kanban.show there)
@@ -348,8 +346,7 @@ test("This bot: a plan card started elsewhere says where; the person's own plans
   // in Korean too
   await page.evaluate(() => localStorage.setItem("omher.lang", "ko"));
   await page.reload();
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("items-group-plans").locator(`[data-run="${ROOM}"]`).getByTestId("items-plan-origin")).toHaveText("룸");
   await expect(page.getByTestId("items-group-plans").locator(`[data-run="${CRON}"]`).getByTestId("items-plan-origin")).toHaveText("자동화");
 });
@@ -449,6 +446,5 @@ test("Needs you: nothing from a board that is not ok", async ({ page }) => {
   await openKami(page);
   await page.clock.runFor(61_000);
   await expect.poll(async () => (await calls("bots.kanban_board")).length).toBeGreaterThanOrEqual(1);
-  await expect(page.getByTestId("needs-blocked")).toHaveCount(0);
-  await expect(page.getByTestId("needs-strip")).toHaveCount(0);
+  for (const id of ["needs-blocked", "needs-strip"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });

@@ -29,8 +29,7 @@ async function open(page: Page, theme = "dark") {
 }
 
 async function registry(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-row-cline")).toBeVisible();
   await page.getByTestId("agents-registry").click();
   await expect(page.getByTestId("registry-row-goose")).toBeVisible();
@@ -114,8 +113,7 @@ test("the + menu's registry step searches with the launcher's filter and opens S
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("registry-step")).toHaveCount(0);
   await expect(page.getByTestId("session-agent-claude")).toBeVisible();
-  await page.getByTestId("session-registry").click();
-  await page.getByTestId("registry-row-goose").click();
+  for (const id of ["session-registry", "registry-row-goose"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("registry-browser")).toBeVisible();
   await expect(page.getByTestId("registry-search")).toHaveValue("goose");
 });
@@ -131,8 +129,7 @@ function shots(theme: string) {
     mkdirSync(SHOTS, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 820 });
     await open(page, theme);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-agents").click();
+    for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("agents-row-cline")).toBeVisible();
     await page.screenshot({ path: join(SHOTS, `${TAG}-agents-${theme}.png`) });
     await page.getByTestId("agents-registry").click();

@@ -165,8 +165,7 @@ test("empty and error states say what is there", async ({ page }) => {
 
   // nothing at all
   await botPage(page, "omh-tui");
-  await expect(page.getByTestId("bp-soul-missing")).toBeVisible();
-  await expect(page.getByTestId("bp-mem-empty-memory")).toBeVisible();
+  for (const id of ["bp-soul-missing", "bp-mem-empty-memory"]) await expect(page.getByTestId(id)).toBeVisible();
   // an empty file says so once: no empty meter track beside "Nothing remembered yet."
   await expect(page.getByTestId("bp-use-memory")).toHaveCount(0);
   await expect(page.getByTestId("bp-automations")).toHaveText("No automations.");
@@ -245,8 +244,7 @@ test("in Korean every section is in Korean", async ({ page }) => {
 test("the facts, meters and Edit links line up: places on the stats' columns, a full-width meter, Edit in each card's header", async ({ page }) => {
   await open(page);
   await botPage(page, "kami");
-  await expect(page.getByTestId("bot-places")).toBeVisible();
-  await expect(page.getByTestId("bp-use-memory")).toBeVisible();
+  for (const id of ["bot-places", "bp-use-memory"]) await expect(page.getByTestId(id)).toBeVisible();
   // every place starts on one of the four stat columns, the date in the last one
   const cols = await page.getByTestId("bot-facts").evaluate((f) => {
     const x = (el: Element) => Math.round(el.getBoundingClientRect().left);
@@ -281,8 +279,7 @@ test("a bot with no history: one quiet line instead of four empty numbers", asyn
 test("ko: the scheduled-jobs place is in Korean, the memory row and empty facts read in Korean", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-places")).toContainText("예약 작업15");
   await expect(page.getByTestId("bot-places")).not.toContainText("Cron");
   await page.getByTestId("settings-nav-bot-omh-tui").click();

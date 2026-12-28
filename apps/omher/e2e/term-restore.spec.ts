@@ -495,8 +495,7 @@ test("the scrollback comes back dimmed, under a divider, before the program's ne
 test("Keep terminal history off: one clear, and no history call after it", async ({ page }) => {
   await open(page);
   const id = await newTerm(page, "claude");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const sw = page.getByTestId("term-keep-history");
   await expect(page.getByTestId("term-keep-history-row")).toContainText("Keep history across restarts");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
@@ -534,8 +533,7 @@ test("a save already on its way when history is turned off does not make the fil
     window.dispatchEvent(new Event("pagehide"));
   });
   await expect.poll(() => page.evaluate(() => !!(window as unknown as { __savePending?: boolean }).__savePending)).toBe(true);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await page.getByTestId("term-keep-history").getByRole("radio", { name: "Off" }).click();
   await expect.poll(async () => (await history(page)).some((c) => c.op === "history.clear")).toBe(true);
   await page.evaluate(() => (window as unknown as { __releaseSave(): void }).__releaseSave());

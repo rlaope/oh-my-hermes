@@ -282,8 +282,7 @@ for (const theme of ["dark", "light"] as const) {
 
   test(`Plugins: only the restart that loads it is offered, never a per-bot one (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("nav-plugins").click();
-    await page.getByTestId("plug-tab-browse").click();
+    for (const id of ["nav-plugins", "plug-tab-browse"]) await page.getByTestId(id).click();
     await mock("mock.pluginLoad", { load: "restart" });
     await page.getByTestId("plug-install-babysit").click();
     const sheet = page.getByTestId("install-sheet");
@@ -330,8 +329,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugins), never a restart", async ({ page }) => {
   await setup(page);
-  await page.getByTestId("nav-plugins").click();
-  await page.getByTestId("plug-tab-browse").click();
+  for (const id of ["nav-plugins", "plug-tab-browse"]) await page.getByTestId(id).click();
   await mock("mock.pluginLoad", { load: "reload" });
   await page.getByTestId("plug-install-babysit").click();
   const sheet = page.getByTestId("install-sheet");
@@ -349,8 +347,7 @@ test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugi
 for (const theme of ["dark", "light"] as const) {
   test(`Plugins: the reload was enough: ready in the next conversation, no restart offered (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("nav-plugins").click();
-    await page.getByTestId("plug-tab-browse").click();
+    for (const id of ["nav-plugins", "plug-tab-browse"]) await page.getByTestId(id).click();
     await mock("mock.pluginLoad", { load: "live" });
     await page.getByTestId("plug-install-babysit").click();
     const sheet = page.getByTestId("install-sheet");

@@ -253,8 +253,7 @@ test("add bot: lists the profiles not in the list; Add attaches one, re-reads bo
   // OMH's own runtime profile is never offered
   await expect(page.getByTestId("addbot-omh-tui")).toHaveCount(0);
   // Kami is in the list already: not offered; no "Create a new bot (soon)" row
-  await expect(page.getByTestId("addbot-kami")).toHaveCount(0);
-  await expect(page.getByTestId("addbot-create")).toHaveCount(0);
+  for (const id of ["addbot-kami", "addbot-create"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("addbot-default")).toContainText("Haiku 5");
 
   await page.getByTestId("addbot-default").getByRole("button", { name: "Add" }).click();
@@ -272,8 +271,7 @@ test("screenshots: settings in dark and light", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => localStorage.removeItem("omher.theme"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("Opus 5.5");
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("2 routines");
   await page.mouse.move(700, 600);

@@ -121,10 +121,8 @@ for (const lang of LANGS) {
     // a remote bot whose SSH marker has a long label, offline too: the marker gives way, never the status word
     await mock("peers.attach", { peer: "build-box", label: "Build server in the hall closet", host: "you@build-box.local", url: `ws://127.0.0.1:5999/?token=${"0".repeat(32)}` });
     await mock("mock.botStatus", { bot: "build-box:mini", status: "offline" });
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-bots").click();
-    await expect(page.getByTestId("bot-card-default")).toBeVisible();
-    await expect(page.getByTestId("bot-addlist-friren")).toBeVisible();
+    for (const id of ["nav-settings", "settings-nav-bots"]) await page.getByTestId(id).click();
+    for (const id of ["bot-card-default", "bot-addlist-friren"]) await expect(page.getByTestId(id)).toBeVisible();
     for (const b of ["omh-tui", "build-box:mini"])
       await expect(page.getByTestId(`bot-status-${b}`)).toHaveText({ en: "Not connected", ko: "연결 안 됨", ja: "未接続", zh: "未连接" }[lang]);
     await expect(page.getByTestId("card-ssh-build-box:mini")).toBeVisible();

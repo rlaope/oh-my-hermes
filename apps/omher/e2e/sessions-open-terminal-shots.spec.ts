@@ -115,8 +115,7 @@ for (const theme of ["dark", "light"] as const) {
       // a second folder for the second session
       await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/api-server"));
       await draft(page, "opencode");
-      await page.getByTestId("session-way-terminal").click();
-      await page.getByTestId("session-go").click();
+      for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
       await expect(page.locator(".xterm-rows")).toContainText("opencode");
       await neutral();
       await shot("running-opencode");
@@ -147,8 +146,7 @@ for (const theme of ["dark", "light"] as const) {
         const folder = (p: string) => page.evaluate((v) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = v), p);
         await open(page, theme);
         await draft(page, "claude");
-        await page.getByTestId("session-way-terminal").click();
-        await page.getByTestId("session-go").click();
+        for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
         await expect(page.locator(".xterm-rows")).toContainText("(mock)");
         await page.locator(".xterm-helper-textarea").focus();
         await page.keyboard.type("exit");
@@ -156,8 +154,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(page.getByTestId("session-ended")).toBeVisible();
         await folder("/home/you/code/api-server");
         await draft(page, "opencode");
-        await page.getByTestId("session-way-terminal").click();
-        await page.getByTestId("session-go").click();
+        for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
         await expect(page.locator(".xterm-rows")).toContainText("opencode");
         await folder("/home/you/code/docs-site");
         await draft(page, "claude");
@@ -194,8 +191,7 @@ for (const theme of ["dark", "light"] as const) {
         };
         const terminal = async (agent: string, mark: string) => {
           await draft(page, agent);
-          await page.getByTestId("session-way-terminal").click();
-          await page.getByTestId("session-go").click();
+          for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
           await expect(page.locator(".xterm-rows")).toContainText(mark);
         };
         const rowOf = (name: string) => page.locator("[data-testid=session-list] .ss-row").filter({ hasText: name });

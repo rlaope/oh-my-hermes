@@ -105,18 +105,15 @@ test("a font that is not installed leaves the font as it is; Cancel puts the pre
   await open(page);
   await settings(page);
   await page.getByTestId("term-font").fill("Courier New");
-  await page.getByTestId("term-import").click();
-  await page.getByTestId("term-import-iterm2").click();
+  for (const id of ["term-import", "term-import-iterm2"]) await page.getByTestId(id).click();
   await page.getByTestId("term-import-profile-1").click();
   await expect(page.getByTestId("term-import-font")).toHaveText("NoSuchFontAnywhere-Regular is not on this computer: the font stays as it is.");
   await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#fbf8f0");
   await page.getByTestId("term-import-cancel").click();
   await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#0d0e11");
 
-  await page.getByTestId("term-import").click();
-  await page.getByTestId("term-import-iterm2").click();
-  await page.getByTestId("term-import-profile-1").click();
-  await page.getByTestId("term-import-use").click();
+  for (const id of ["term-import", "term-import-iterm2"]) await page.getByTestId(id).click();
+  for (const id of ["term-import-profile-1", "term-import-use"]) await page.getByTestId(id).click();
   const stored = JSON.parse((await page.evaluate(() => localStorage.getItem("omher.term")))!);
   expect(stored.fontFamily).toBe("Courier New");
   expect(stored.fontSize).toBe(13);
@@ -127,8 +124,7 @@ test("a font that is not installed leaves the font as it is; Cancel puts the pre
 test("Terminal: a profile that cannot be read is greyed out and cannot be used", async ({ page }) => {
   await open(page);
   await settings(page);
-  await page.getByTestId("term-import").click();
-  await page.getByTestId("term-import-terminal").click();
+  for (const id of ["term-import", "term-import-terminal"]) await page.getByTestId(id).click();
   const broken = page.getByTestId("term-import-profile-1");
   await expect(broken).toContainText("Archived");
   await expect(broken).toContainText("cannot read this profile");
@@ -189,14 +185,12 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByTestId("term-import-iterm2").click();
     await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#14202b");
     await shot("import-preview");
-    await page.getByTestId("term-import").click();
-    await page.getByTestId("term-import-terminal").click();
+    for (const id of ["term-import", "term-import-terminal"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("term-import-profile-1")).toContainText("cannot read this profile");
     await shot("import-terminal");
     // a 900x700 window: the bar wraps, nothing overlaps
     await page.setViewportSize({ width: 900, height: 700 });
-    await page.getByTestId("term-import").click();
-    await page.getByTestId("term-import-iterm2").click();
+    for (const id of ["term-import", "term-import-iterm2"]) await page.getByTestId(id).click();
     await shot("import-narrow");
   });
 }

@@ -132,8 +132,7 @@ test("inside a thread, a refused ./thread <task> keeps the typed task", async ({
 test("no New thread line under a bot: the tree holds only its threads; the row's + is the way in", async ({ page }) => {
   await setup(page);
   // demo (2026-11-19): a "+ New thread" line always under the bot is too much. Kami is open with no threads: nothing
-  await expect(page.getByTestId("threads-kami")).toHaveCount(0);
-  await expect(page.getByTestId("thread-new")).toHaveCount(0);
+  for (const id of ["threads-kami", "thread-new"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.getByTestId("bot-row-kami").hover();
   await page.getByTestId("bot-new-kami").click();
   const id = await created(page);
@@ -209,8 +208,7 @@ test("the row's + opens a new thread; an offline bot has no + and no New thread 
   await page.getByTestId("bot-row-omh-tui").hover();
   await expect(page.getByTestId("bot-new-omh-tui")).toHaveCount(0);
   await page.getByTestId("bot-omh-tui").click({ button: "right" });
-  await expect(page.getByTestId("row-new-thread")).toHaveCount(0);
-  await expect(page.getByTestId("row-menu-sep")).toHaveCount(0);
+  for (const id of ["row-new-thread", "row-menu-sep"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("the row menu sets New thread apart: its own group with an icon and a divider, then the management items", async ({ page }) => {

@@ -81,8 +81,7 @@ test("two rows that edit one file are marked and listed once; Focus, Dismiss, a 
   expect(writes).toBe(0);
 
   // Dismiss: the entry and the marks leave, and stay away while only those files overlap
-  await page.getByTestId("needs-strip").click();
-  await page.getByTestId("needs-overlap-dismiss").click();
+  for (const id of ["needs-strip", "needs-overlap-dismiss"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("needs-strip")).toHaveCount(0);
   await expect(markA).toHaveCount(0);
   await page.waitForTimeout(2_500);
@@ -119,8 +118,7 @@ test("Settings › Terminal turns it off: no paths asked, marks and entries gone
 
   // the switch in Settings › Terminal is on by default
   await setTerm(page, { overlapWarn: true });
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-overlap-row")).toContainText("Same-file edit warning");
   await expect(page.getByTestId("term-overlap").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("term-overlap").getByRole("radio", { name: "Off" }).click();

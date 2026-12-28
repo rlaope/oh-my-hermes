@@ -23,8 +23,7 @@ for (const [w, h] of [
   test(`All bots at ${w}: four bots fill whole rows of equal height; one match takes the whole row`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await open(page);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-bots").click();
+    for (const id of ["nav-settings", "settings-nav-bots"]) await page.getByTestId(id).click();
     const grid = page.getByTestId("bots-grid");
     await expect(grid.locator(".bot-card")).toHaveCount(4);
     await expectFullRows(page, "bots-grid");
@@ -73,8 +72,7 @@ for (const [w, h] of [
 
 test("General: every switch ends on one right edge and starts where the 200px switches start; the sidebar row has its own heading", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   const x = async (id: string) => page.getByTestId(id).evaluate((e) => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right) }; });
   const theme = await x("theme-seg");
   const lang = await x("language");
@@ -93,8 +91,7 @@ test("General: every switch ends on one right edge and starts where the 200px sw
 test("light: a selected segment stands out from its track on the Settings pages", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.theme", "light"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   const c = await page.getByTestId("theme-seg").evaluate((seg) => ({ track: getComputedStyle(seg).backgroundColor, on: getComputedStyle(seg.querySelector("button.on")!).backgroundColor }));
   expect(c.track, JSON.stringify(c)).not.toBe(c.on);
   // the track is --raise2 (#e4e7ec), the selected segment white
@@ -110,8 +107,7 @@ test("Computer is a page now: no Soon mark in the nav", async ({ page }) => {
 
 test("Agents: the action comes first in every confirm, as on the other pages; the state column keeps one x", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-builtins").locator(".ag-state").first()).toBeVisible();
   const lefts = await page.getByTestId("agents-builtins").locator(".ag-state").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
   expect(new Set(lefts).size, JSON.stringify(lefts)).toBe(1);
@@ -132,9 +128,7 @@ test("Agents: the action comes first in every confirm, as on the other pages; th
 test("Agents at 900: Add agent's rows stack label, hint and a full-width input, all one shape", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
-  await page.getByTestId("agents-add").click();
+  for (const id of ["nav-settings", "settings-nav-agents", "agents-add"]) await page.getByTestId(id).click();
   const rows = await page.locator("[data-testid=agent-form] .st-row:not(.ag-formfoot)").evaluateAll((els) =>
     els.map((r) => {
       const k = r.querySelector(".st-k")!.getBoundingClientRect();
@@ -150,8 +144,7 @@ test("Agents at 900: Add agent's rows stack label, hint and a full-width input, 
 
 test("Automations › New: the schedule hint sits under its field, the buttons on the fields' column", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-automations").click();
-  await page.getByTestId("auto-new").click();
+  for (const id of ["nav-automations", "auto-new"]) await page.getByTestId(id).click();
   const form = page.getByTestId("auto-form");
   await expect(form).toBeVisible();
   const m = await form.evaluate((f) => {

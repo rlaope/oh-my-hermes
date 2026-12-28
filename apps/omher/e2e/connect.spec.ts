@@ -37,8 +37,7 @@ test("a ready bot shows no block and is asked once", async ({ page }) => {
   await expect.poll(async () => (await calls("bots.ready")).filter((p) => p.bot === "kami").length).toBe(1);
   await expect(page.getByTestId("connect-block")).toHaveCount(0);
   // back and forth between bots: still one ask per bot, no block on either
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("bot-kami").click();
+  for (const id of ["bot-friren", "bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("connect-block")).toHaveCount(0);
   const asked = (await calls("bots.ready")).map((p) => p.bot);
   expect(asked.filter((b) => b === "kami").length).toBe(1);
@@ -134,8 +133,7 @@ test("the OMH model-setup line waits while the bot cannot answer, and shows once
   await expect(page.getByTestId("omh-prompt")).toHaveCount(0);
   await mock("mock.ready", { bot: "kami", ok: true });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("bot-kami").click();
+  for (const id of ["bot-friren", "bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("connect-block")).toHaveCount(0);
   await expect(page.getByTestId("omh-prompt")).toBeVisible();
 });

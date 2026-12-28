@@ -162,8 +162,7 @@ test("Esc closes until the fragment changes; with no match there is no popup and
   // a price or a variable matches no skill: no popup at any point, and the first Enter sends
   await box.fill("");
   await box.pressSequentially("pay $20");
-  await expect(page.getByTestId("skill-picker")).toHaveCount(0);
-  await expect(page.getByTestId("skill-none")).toHaveCount(0);
+  for (const id of ["skill-picker", "skill-none"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect.poll(said).toEqual(["pay $20"]);
   await box.pressSequentially("echo $HOME");
@@ -265,12 +264,10 @@ test.skip("a SESSIONS chat keeps its agent's own / menu and never gets the bot s
 
   await box.fill("/");
   await expect(page.getByTestId("command-picker")).toBeVisible();
-  await expect(page.getByTestId("skill-picker")).toHaveCount(0);
-  await expect(page.getByTestId("skill-hint")).toHaveCount(0);
+  for (const id of ["skill-picker", "skill-hint"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await box.fill("");
   await box.pressSequentially("fix this $pl");
-  await expect(page.getByTestId("skill-picker")).toHaveCount(0);
-  await expect(page.getByTestId("command-picker")).toHaveCount(0);
+  for (const id of ["skill-picker", "command-picker"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("composer-mirror").locator(".cm-tok")).toHaveCount(0);
   expect(await lists()).toBe(0);
 });

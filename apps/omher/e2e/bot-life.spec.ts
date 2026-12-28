@@ -56,8 +56,7 @@ test("speech style: a chip sends one message", async ({ page }) => {
   await botPage(page, "friren");
   await page.getByTestId("bp-style-change").click();
   await expect(page.getByTestId("bp-trait-send")).toBeDisabled();
-  await page.getByTestId("bp-style-casual").click();
-  await page.getByTestId("bp-trait-send").click();
+  for (const id of ["bp-style-casual", "bp-trait-send"]) await page.getByTestId(id).click();
   await expect.poll(sends).toEqual([
     ["friren", "Speak in this style from now on: friendly and casual (informal speech when you write Korean). Update your SOUL.md with your own tools."],
   ]);
@@ -226,9 +225,7 @@ test("Advanced: its own app, three numbered steps with one Restart and who goes 
   await expect(page.getByTestId("pf-connect").locator(".cs-p")).toHaveText(["Slack", "Discord", "Telegram"]);
   await expect(page.getByTestId("pf-connect-state-discord")).toHaveText("its own app connected");
   await expect(page.getByTestId("pf-connect-state-slack")).toHaveText("no app of its own");
-  await page.getByTestId("pf-make-slack").click();
-  await page.getByTestId("pf-make-discord").click();
-  await page.getByTestId("pf-make-telegram").click();
+  for (const id of ["pf-make-slack", "pf-make-discord", "pf-make-telegram"]) await page.getByTestId(id).click();
   expect(await page.evaluate(() => (window as any).__opened)).toEqual([
     "https://api.slack.com/apps?new_app=1",
     "https://discord.com/developers/applications",
@@ -439,8 +436,7 @@ test("an old pending template moves into pending steps and still shows Apply tem
 
 test("All bots has a New bot button that opens New bot", async ({ page }) => {
   await botPage(page, "kami");
-  await page.getByTestId("settings-nav-bots").click();
-  await page.getByTestId("bots-new").click();
+  for (const id of ["settings-nav-bots", "bots-new"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("addbot-new")).toBeVisible();
 });
 
@@ -466,8 +462,7 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByTestId("wr-channel").selectOption("slack:C0000000004");
     await page.getByTestId("wr-preview").waitFor();
     await page.getByTestId("bp-where").screenshot({ path: join(SHOTS, `bot-page-assign-${scheme}.png`), animations: "disabled" });
-    await page.getByTestId("wr-confirm").click();
-    await page.getByTestId("wr-restart-ask").click();
+    for (const id of ["wr-confirm", "wr-restart-ask"]) await page.getByTestId(id).click();
     await page.getByTestId("wr-restart-confirm").waitFor();
     await page.getByTestId("bp-where").screenshot({ path: join(SHOTS, `bot-page-saved-${scheme}.png`), animations: "disabled" });
   });
