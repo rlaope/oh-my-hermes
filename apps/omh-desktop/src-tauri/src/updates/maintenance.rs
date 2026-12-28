@@ -16,6 +16,8 @@ static CHECK: Mutex<()> = Mutex::new(());
 const DESKTOP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHECK_CODE: &str = concat!(
     include_str!("../../../adapter/update_check.py"),
+    "\n",
+    include_str!("../../../adapter/desktop_runtime.py"),
     r#"
 import json, os, sys
 from pathlib import Path
@@ -111,7 +113,8 @@ fn check(install: &Installation, versions: &Value, refresh: bool) -> Result<Valu
     let data = probe(cmd, Duration::from_secs(22))?;
     let record: Value =
         serde_json::from_slice(&data).map_err(|_| "Invalid version check response.")?;
-    let mut result = json!({"currentDesktop":DESKTOP_VERSION, "unavailable":[], "disabled":record["disabled"]==true});
+    let mut result = json!({"currentDesktop":DESKTOP_VERSION, "canUpdateDesktop":installed_here(&install.home),
+        "unavailable":[], "disabled":record["disabled"]==true});
     for name in ["hermes", "omh", "desktop"] {
         result[name] = json!(version(&record[name]));
         if !record[name].is_string()

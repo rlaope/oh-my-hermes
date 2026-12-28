@@ -4,7 +4,27 @@ A standalone Tauri client for a local Hermes Agent installation with OMH. The ap
 identifier is `dev.ohmyhermes.desktop`. It can coexist with omher. It has no dependency on
 omher's build products, terminal emulator, chat history, profiles or process manager.
 
-## Install on macOS
+## Download and install
+
+Choose the [Desktop release](https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest)
+for this computer. Each package has an adjacent SHA256 checksum.
+
+| System | Package | Setup |
+| --- | --- | --- |
+| macOS 12+ | Apple Silicon or Intel ZIP | Extract the ad-hoc signed app to `~/Applications`. The app can open setup in Terminal. |
+| Windows x64 | NSIS installer (.exe) | Install the unsigned package for your account. Use a native Windows Hermes installation. |
+| Linux x64 | Debian package or AppImage | Install the .deb with your package manager or mark the AppImage executable before opening it. |
+
+On Windows and Linux, follow the [OMH installation guide](https://omher.app/#install),
+configure Hermes Agent and run `omh setup` before opening Desktop. Choose
+**Check again** after installing. A separate WSL environment has its own tools
+and profiles. Windows needs a native Hermes executable for in-app runtime
+updates and gateway restarts. Memory files remain readable where protected
+history snapshots are unavailable. Voice dictation and Dock icons use macOS APIs.
+Outside the standard macOS install location, **Downloads** opens the download
+page when a newer app version is available.
+
+### macOS CLI
 
 Run `omh desktop install` with an OMH version that includes the Desktop command.
 The installer selects the official build for the current Mac, verifies its
@@ -77,7 +97,7 @@ For an unavailable gateway, **Browse local history** uses the local read-only in
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
 
-## Gateway on this Mac
+## Gateway on this computer
 
 Open **Gateway** in the top bar or press **⌘⇧G**. It opens on **Bots**.
 Escape clears a bot filter or search first, then returns to the previous
@@ -444,7 +464,10 @@ The test server and scripts are excluded from the packaged app.
 
 The local build has been exercised with OMH 6.0.1, the 7.0.0 source tree and Hermes
 Agent 1.0.8 and 1.1.2. Other gateway versions may offer a different catalog or reject an operation.
-No provider quality, unattended background completion or cross-platform release is implied.
+The **OMH Desktop release** workflow builds all four native targets on pull
+requests. The manual publish step runs on main after all five packages pass
+their checks. Publication includes downloading each file and checking its bytes.
+An installer check does not measure provider quality or background task completion.
 
 The gradient wordmark uses the repository's Oswald font. Model marks come from Lobe Icons.
 The font and icon notices ship under `ui/assets`.

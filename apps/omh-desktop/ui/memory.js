@@ -166,7 +166,8 @@ function reader(file) {
   const heading = file.name === files[0] ? "Long-term notes" : "User profile"
   const title = '<div class="memFileTitle row"><h3>' + heading + '</h3>' +
     '<span class="tag">Read only</span>' +
-    btn("memoryHistory", icon("clock") + "History", "end", "Save a local version and view history") +
+    (file.history_available === false ? "" :
+      btn("memoryHistory", icon("clock") + "History", "end", "Save a local version and view history")) +
     '</div><small class="mono">memories/' + file.name + '</small>'
   if (file.state === "unavailable")
     return title + '<p class="memEmpty" role="alert">Cannot read ' + file.name +

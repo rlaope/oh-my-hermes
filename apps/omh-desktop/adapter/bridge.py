@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import queue
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -474,8 +475,16 @@ def _still_starting(error):
     )
 
 
+def _desktop_client(spawn):
+    if sys.platform == "win32":
+        def background(*args, **kwargs):
+            return subprocess.Popen(*args, creationflags=subprocess.CREATE_NO_WINDOW, **kwargs)
+        return rpc.DesktopClient(spawn, popen=background)
+    return rpc.DesktopClient(spawn)
+
+
 class Bridge:
-    def __init__(self, emit, environment=Environment, client=rpc.DesktopClient):
+    def __init__(self, emit, environment=Environment, client=_desktop_client):
         self.emit, self.environment, self.client = emit, environment, client
         self.monitor = GatewayMonitor(environment)
         self.connection = None

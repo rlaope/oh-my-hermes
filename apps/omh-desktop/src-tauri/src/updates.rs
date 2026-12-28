@@ -83,6 +83,13 @@ fn env_path(name: &str) -> Result<Option<PathBuf>, String> {
 // Match the adapter's packaged launcher and venv layouts. A selected source
 // without a launcher must never cause an update of another checkout.
 fn hermes_exe(source: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    for bin in [source.join(".hermes/bin"), source.join("../bin")] {
+        let exe = bin.join("hermes.exe");
+        if exe.is_file() {
+            return Some(exe);
+        }
+    }
     let launcher = if cfg!(windows) {
         "Scripts/hermes.exe"
     } else {
@@ -104,14 +111,15 @@ struct Installation {
 
 impl Installation {
     fn discover(home: PathBuf) -> Result<Self, String> {
-        let current = env_path("HERMES_HOME")?.unwrap_or_else(|| home.join(".hermes"));
+        let default_root = crate::runtime::hermes_root(&home);
+        let current = env_path("HERMES_HOME")?.unwrap_or_else(|| default_root.clone());
         let root = current
             .parent()
             .filter(|p| p.ends_with("profiles"))
             .and_then(Path::parent)
             .unwrap_or(&current);
         let source = env_path("HERMES_PYTHON_SRC_ROOT")?;
-        let mut bins = vec![home.join(".local/bin")];
+        let mut bins = crate::runtime::bins(&home);
         #[cfg(unix)]
         bins.extend([
             PathBuf::from("/opt/homebrew/bin"),
@@ -123,7 +131,7 @@ impl Installation {
             hermes_exe(dir)
         } else {
             hermes_exe(&root.join("hermes-agent"))
-                .or_else(|| hermes_exe(&home.join(".hermes/hermes-agent")))
+                .or_else(|| hermes_exe(&default_root.join("hermes-agent")))
                 .or_else(|| {
                     let name = if cfg!(windows) {
                         "hermes.exe"
@@ -137,7 +145,14 @@ impl Installation {
         if let Some(dir) = source {
             settings.push(("HERMES_PYTHON_SRC_ROOT", dir));
         }
-        for key in ["OMH_HOME", "HERMES_PYTHON", "TMPDIR"] {
+        for key in [
+            "OMH_HOME",
+            "HERMES_PYTHON",
+            "TMPDIR",
+            "OMH_VENV_DIR",
+            "OMH_BIN_DIR",
+            "XDG_DATA_HOME",
+        ] {
             if let Some(dir) = env_path(key)? {
                 settings.push((key, dir));
             }
@@ -150,6 +165,14 @@ impl Installation {
             bins.push(root.join("System32"));
             settings.push(("SystemRoot", root));
             settings.push(("USERPROFILE", home.clone()));
+            for key in ["LOCALAPPDATA", "APPDATA", "TEMP", "TMP"] {
+                if let Some(dir) = env_path(key)? {
+                    settings.push((key, dir));
+                }
+            }
+            if let Some(base) = env_path("ProgramFiles")? {
+                bins.push(base.join("Git/cmd"));
+            }
         }
         let path =
             env::join_paths(bins).map_err(|_| "Check the installation path and try again.")?;
@@ -164,6 +187,11 @@ impl Installation {
 
     fn command(&self, target: Target) -> Result<Command, String> {
         if target == Target::Desktop && !maintenance::installed_here(&self.home) {
+            if !cfg!(target_os = "macos") {
+                return Err(
+                    "Download the new Desktop build for your platform from omher.app.".into(),
+                );
+            }
             return Err("Desktop can update itself only from ~/Applications/Oh-My-Hermes.app. Use omh desktop install for a new installation.".into());
         }
         let exe = match target {

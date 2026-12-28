@@ -15,6 +15,17 @@ test("missing OMH offers setup only on supported hosts and never on an arbitrary
   assert.doesNotMatch(intro({ ...state, busy: "Opening Terminal" }), /data-action="setup"/)
 })
 
+test("hosts without the Mac installer guide setup and return to the actual profile", () => {
+  const missing = { ...setup, setupAvailable:false, missingRuntime:true }
+  assert.match(intro(missing), /omh setup.*Check again.*Installation guide/)
+  const profile = { ...missing, missingRuntime:false, env:env({configured:true, omh:false, model:"claude-opus-5-6[1m]"}) }
+  assert.match(intro(profile), /Opus 5\.6.*Check again/)
+  assert.doesNotMatch(intro(profile), /\[1m\]|data-action="connect"|on this Mac/)
+  profile.env.profiles[0].omh = true
+  assert.match(intro(profile), /data-action="connect"/)
+  assert.doesNotMatch(intro(profile), /Installation guide/)
+})
+
 test("first run differentiates an absent gateway, profile setup, and missing plugin", () => {
   const pending = { ...setup, env: env({ configured: false }) }
   assert.equal(setupStep({ ...pending, env: { ...pending.env, hermes: false } }).mode, "install")

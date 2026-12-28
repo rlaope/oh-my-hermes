@@ -135,6 +135,15 @@ class TestDesktopMemory(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     client.handle("memory.file", params)
 
+    def test_without_protected_directory_operations_reading_still_works_but_history_stays_off(self):
+        path = Path(self.env["HERMES_HOME"]) / "memories"
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "USER.md").write_text("Preferences", encoding="utf-8")
+        with patch.object(memory.os, "supports_dir_fd", set()):
+            result = memory.memory_request(self.env, "memory.file", {"name": "USER.md"}, {})
+        self.assertEqual(result["text"], "Preferences")
+        self.assertFalse(result["history_available"])
+
     def test_document_states_and_unlinked_bounded_reads(self):
         folder = self.profile / "memories"
         note = folder / "USER.md"

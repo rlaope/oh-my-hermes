@@ -202,20 +202,71 @@ class ReleaseTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for arch in release.ARCHES:
-            archive = self.root / f"Oh-My-Hermes-macos-{arch}.zip"
-            archive.write_bytes(b"unit test artifact " + arch.encode())
-            archive.with_suffix(".zip.sha256").write_text(f"{release.digest(archive)}  {archive.name}\n")
-            (self.root / f"build-{arch}.json").write_text(json.dumps({"version": "0.1.10", "commit_sha": "a" * 40}))
+        for key, name in release.ASSETS.items():
+            archive = self.root / name
+            archive.write_bytes(b"unit test artifact " + key.encode())
+            archive.with_name(name + ".sha256").write_text(f"{release.digest(archive)}  {archive.name}\n")
+            (self.root / f"build-{key}.json").write_text(json.dumps({"version": "0.1.10", "commit_sha": "a" * 40}))
 
-    def test_manifest_verifies_both_payloads_and_identity(self):
+    def test_manifest_verifies_all_payloads_and_retains_mac_keys(self):
         data = release.manifest(self.root)
         self.assertEqual(data["schema_version"], "omh_desktop_release/v1")
-        self.assertEqual(set(data["assets"]), set(release.ARCHES))
+        self.assertEqual({key: item["name"] for key, item in data["assets"].items()}, {
+            "arm64": "Oh-My-Hermes-macos-arm64.zip",
+            "x86_64": "Oh-My-Hermes-macos-x86_64.zip",
+            "windows-x86_64": "Oh-My-Hermes-windows-x86_64.exe",
+            "linux-x86_64": "Oh-My-Hermes-linux-x86_64.AppImage",
+            "linux-x86_64-deb": "Oh-My-Hermes-linux-x86_64.deb",
+        })
         self.assertEqual(json.loads((self.root / "desktop-latest.json").read_text()), data)
         for asset in data["assets"].values():
             self.assertEqual(asset["sha256"], release.digest(self.root / asset["name"]))
             self.assertEqual(asset["url"], release.BASE + asset["name"])
+
+    def test_any_missing_package_or_checksum_blocks_publication(self):
+        for name in release.ASSETS.values():
+            for filename in (name, name + ".sha256"):
+                with self.subTest(filename=filename):
+                    file = self.root / filename
+                    saved = file.read_bytes()
+                    file.unlink()
+                    with self.assertRaisesRegex(ValueError, "Missing release asset"):
+                        release.manifest(self.root)
+                    self.assertFalse((self.root / "desktop-latest.json").exists())
+                    file.write_bytes(saved)
+
+    def test_commit_and_version_must_match_the_workflow_even_if_all_builds_agree(self):
+        with patch.object(release, "app_version", return_value="0.1.10"):
+            release.manifest(self.root, "a" * 40)
+            with self.assertRaisesRegex(ValueError, "workflow"):
+                release.manifest(self.root, "b" * 40)
+        with patch.object(release, "app_version", return_value="0.1.11"):
+            with self.assertRaisesRegex(ValueError, "workflow"):
+                release.manifest(self.root, "a" * 40)
+
+    def test_wrong_native_architecture_and_missing_adapter_are_rejected(self):
+        program = self.root / "omh-desktop.exe"
+        header = b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\x00\x00"
+        program.write_bytes(header + b"\x4c\x01")
+        with self.assertRaisesRegex(ValueError, "x86_64 Windows"):
+            release.check_windows(self.root)
+        program.write_bytes(header + b"\x64\x86")
+        with self.assertRaisesRegex(ValueError, "adapter"):
+            release.check_windows(self.root)
+        program = self.root / "usr/bin/omh-desktop"
+        program.parent.mkdir(parents=True)
+        program.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00")
+        with self.assertRaisesRegex(ValueError, "x86_64 Linux"):
+            release.check_linux(self.root)
+
+    def test_collector_refuses_ambiguous_installers_before_running_one(self):
+        folder = self.root / "nsis"
+        folder.mkdir()
+        for label in ("one", "two"):
+            (folder / f"{label}_{release.app_version()}_x64-setup.exe").touch()
+        with patch.object(release.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "Expected one"):
+            release.collect(self.root, "windows", self.root / "artifacts", "a" * 40)
+        run.assert_not_called()
 
     def test_corrupt_checksum_or_mismatched_build_refuses_manifest(self):
         file = self.root / "Oh-My-Hermes-macos-arm64.zip"

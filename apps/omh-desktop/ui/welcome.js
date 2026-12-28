@@ -1,5 +1,6 @@
 import { brand, btn, esc, icon, mini, spin } from "./art.js"
 import { mark } from "./render.js"
+import { modelLabel } from "./modelLabel.js"
 
 // Native setup offers fixed operations only. An arbitrary bridge error must never
 // look like a missing installation or invite someone to reinstall over it.
@@ -33,9 +34,11 @@ function row(i, name, value, state = "") {
 export function intro(s) {
   const p = s.env?.profiles.find(p => p.name === s.profile)
   const step = setupStep(s)
+  const manual = !s.setupAvailable && (s.missingRuntime || s.env?.hermes === false || (p && (!p.configured || !p.omh)))
   const waiting = s.setupOpened && step?.mode === s.setupOpened
   const title = waiting ? "Finish setup in Terminal" : step?.title || "Open Oh-My-Hermes"
-  const text = waiting ? "When the installer finishes, check this Mac again." :
+  const text = manual ? "Install Hermes Agent and OMH, then run omh setup in a terminal and check again." :
+    waiting ? "When the installer finishes, check this Mac again." :
     step?.text || "Use the profiles and models already set up on this computer."
   const shell = '<div class="intro scroll"><div class="drag" data-tauri-drag-region></div>' + brand()
   if (s.busy) return shell + '<div class="waiting" role="status">' + spin + esc(s.busy) + "</div></div>"
@@ -45,8 +48,8 @@ export function intro(s) {
       row("spark", "Oh-My-Hermes", p?.omh ? "Plugin detected" : "Setup needed", p?.omh ? "green" : "amber") +
       btn("profiles", icon("agents") + 'Profile<span class="end clip">' + esc(s.profile) + "</span>" + mini(), "row") +
       (p?.model ? '<div class="row">' + icon("box") + 'Default model<span class="end row clip">' +
-        mark(p.model, p.provider) + esc(p.model) + "</span></div>" : "") : ""
-  const primary = waiting || (!s.env && !step)
+        mark(p.model, p.provider) + esc(modelLabel(p.model)) + "</span></div>" : "") : ""
+  const primary = manual || waiting || (!s.env && !step)
     ? btn("retry", icon("refresh") + "Check again", "primary")
     : step ? btn("setup", step.action + icon("right"), "primary")
     : btn("connect", "Continue " + icon("right"), "primary")
@@ -55,7 +58,7 @@ export function intro(s) {
   return shell + '<div class="introbox"><h1>' + title + "</h1><p>" + text + "</p>" +
     (status ? '<div class="introcard line">' + status + "</div>" : "") +
     (s.error ? '<p class="error" role="alert">' + esc(s.error) + "</p>" : "") +
-    primary + '<div class="setupLinks">' + retry +
+    primary + '<div class="setupLinks">' + retry + (manual ? btn("installGuide", "Installation guide", "historyLink") : "") +
     (s.env ? btn("offline", "Browse local history", "historyLink") : "") +
     "</div></div></div>"
 }

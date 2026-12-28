@@ -110,7 +110,7 @@ export function rail(g, rows) {
   const meta = bots && !filtered ? "" : `<div class="gw-caption">${bots ? "Results" : "Most recent"}<span>${rows.length}</span>
     ${filtered ? '<button data-gw="clear">Clear</button>' : ""}</div>`
   if (!rows.length) return meta + `<p class="gw-empty">${filtered ? "No matches" : bots ? "No Hermes profiles found" :
-    "No messenger history on this Mac"}</p>`
+    "No messenger history on this computer"}</p>`
   return meta + rows.slice(0, g.limit).map(r => bots ? botRow(g, r) :
     `<div class="gw-thread" data-selected="${r.id === g.thread}">${sourceButton(r)}
       <button data-gw="thread" data-key="${esc(r.id)}" aria-pressed="${r.id === g.thread}">

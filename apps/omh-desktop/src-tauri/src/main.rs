@@ -6,6 +6,7 @@ mod dictation;
 mod links;
 #[cfg(target_os = "macos")]
 mod menu;
+mod runtime;
 mod setup;
 mod updates;
 mod wallpaper;
@@ -62,7 +63,7 @@ fn detach(mut child: Child) {
 }
 
 fn interpreter(home: &Path) -> Result<PathBuf, String> {
-    let mut dirs = vec![home.join(".local/bin")];
+    let mut dirs = runtime::bins(home);
     dirs.extend(
         env::split_paths(&env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
     );
@@ -80,11 +81,6 @@ fn interpreter_from(home: &Path, dirs: &[PathBuf]) -> Result<PathBuf, String> {
             .then_some(python)
             .ok_or_else(|| "OMH_DESKTOP_PYTHON must name an existing absolute path.".into());
     }
-    let bin = if cfg!(windows) {
-        "Scripts/python.exe"
-    } else {
-        "bin/python"
-    };
     let omh = if cfg!(windows) { "omh.exe" } else { "omh" };
     for dir in dirs {
         if let Ok(entry) = fs::canonicalize(dir.join(omh)) {
@@ -119,16 +115,15 @@ fn interpreter_from(home: &Path, dirs: &[PathBuf]) -> Result<PathBuf, String> {
         }
     }
     // The official installer uses venv directly before its first managed update.
-    ["current/venv", "venv"].iter()
-        .map(|dir| home.join(".local/share/omh").join(dir).join(bin))
-        .find(|python| python.is_file()).ok_or_else(||
+    runtime::managed_python(home).ok_or_else(||
         "OMH was not found. Install OMH, or launch with OMH_DESKTOP_PYTHON set to its Python interpreter.".into())
 }
 
 fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     let python = interpreter(&home)?;
-    let mut path = vec![home.join(".local/bin"), home.join(".cargo/bin")];
+    let mut path = runtime::bins(&home);
+    path.push(home.join(".cargo/bin"));
     path.extend(
         env::split_paths(&env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
     );
@@ -149,13 +144,20 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
         return Err("The desktop adapter is missing from this installation.".into());
     }
     let mut cmd = Command::new(python);
+    #[cfg(target_os = "linux")]
+    {
+        runtime::host_env(&mut cmd);
+        if let Some(root) = runtime::appdir() {
+            path.retain(|entry| !entry.starts_with(&root));
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
     let mut child = cmd
-        .args(["-I", "-B", "-u"])
+        .args(["-I", "-B", "-u", "-X", "utf8"])
         .arg(script)
         .env("PATH", env::join_paths(path).map_err(|e| e.to_string())?)
         .current_dir(home)

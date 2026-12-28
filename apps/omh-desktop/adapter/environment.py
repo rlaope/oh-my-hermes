@@ -8,12 +8,13 @@ import os
 import json
 from pathlib import Path
 import re
-import shlex
 import shutil
+import sys
 import tempfile
 
 from attachments import IMAGES
 from chat_media import local_image
+from desktop_runtime import packaged_python as _packaged_python
 from omh.system.hermes_install import installed_hermes_commit, installed_hermes_version, read_bounded_text
 from omh.system.paths import resolve_paths
 from omh.tui.bot_board import board_homes
@@ -30,8 +31,27 @@ def workspace(value: object) -> Path:
     return path.resolve()
 
 
+def _base(env, key, fallback):
+    value = Path(env.get(key) or "")
+    return value if value.is_absolute() else fallback
+
+
+def _default_root(env):
+    home = Path(env["HOME"])
+    if sys.platform == "win32":
+        return _base(env, "LOCALAPPDATA", home / "AppData/Local") / "hermes"
+    return home / ".hermes"
+
+
 def _workspaces(env) -> Path:
-    return Path(env["HOME"]) / "Library/Application Support/dev.ohmyhermes.desktop/Workspaces"
+    home = Path(env["HOME"])
+    if sys.platform == "win32":
+        folder = _base(env, "LOCALAPPDATA", home / "AppData/Local")
+    elif sys.platform == "darwin":
+        folder = home / "Library/Application Support"
+    else:
+        folder = _base(env, "XDG_DATA_HOME", home / ".local/share")
+    return folder / "dev.ohmyhermes.desktop/Workspaces"
 
 
 def project_kind(env, cwd) -> str:
@@ -72,27 +92,6 @@ def project_directory(env, params, *, create=False) -> Path:
     raise ValueError("Choose a project folder or select No project first.")
 
 
-def _packaged_python(source: Path) -> Path | None:
-    # Current Hermes installs can have no venv. Its generated Unix launcher
-    # starts with "exec /absolute/python3 -I -c ...". Read the first token
-    # without evaluating the script or its arguments, even for quoted paths.
-    launcher = source / ".hermes" / "bin" / "hermes"
-    try:
-        if not launcher.is_file():
-            return None
-        with launcher.open("rb") as stream:
-            header = stream.read(8192).decode("utf-8", errors="ignore")
-        line = next(row[5:] for row in header.splitlines() if row.startswith("exec "))
-        lexer = shlex.shlex(line, posix=True)
-        lexer.whitespace_split = True
-        path = Path(next(lexer))
-        if path.is_absolute() and re.fullmatch(r"python(?:3(?:\.\d+)?t?)?", path.name):
-            return path
-    except (OSError, ValueError, StopIteration):
-        pass
-    return None
-
-
 def _install(env, root):
     # Do not run shell wrappers, guess an interpreter from a project or import
     # Hermes in this process. Preserve virtualenv symlinks when passing argv.
@@ -100,13 +99,13 @@ def _install(env, root):
     override = env.get("HERMES_PYTHON_SRC_ROOT")
     if override:
         candidates.append(Path(override).expanduser())
-    candidates.extend((root / "hermes-agent", Path.home() / ".hermes" / "hermes-agent"))
+    candidates.extend((root / "hermes-agent", _default_root(env) / "hermes-agent"))
     cli = shutil.which("hermes", path=env.get("PATH"))
     if cli and Path(cli).is_absolute():
         executable = Path(cli).resolve()
         if executable.parent.name in ("bin", "Scripts"):
             candidates.append(executable.parent.parent.parent)
-    for source in candidates:
+    for source in dict.fromkeys(candidates):
         if not source.is_absolute() or not (source / "tui_gateway").is_dir():
             continue
         options = []
@@ -115,8 +114,8 @@ def _install(env, root):
         packaged = _packaged_python(source)
         if packaged:
             options.append(packaged)
-        for venv in (".venv", "venv"):
-            options.append(source / venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+        for venv in (".venv", "venv", ".hermes"):
+            options.append(source / venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
         for python in options:
             if python.is_absolute() and python.is_file() and os.access(python, os.X_OK):
                 return source.resolve(), python
@@ -165,6 +164,11 @@ class Environment:
     def __init__(self, env=None):
         self.env = dict(os.environ if env is None else env)
         self.env.setdefault("HOME", str(Path.home()))
+        if sys.platform == "win32":
+            self.env["HOME"] = self.env.get("USERPROFILE") or self.env["HOME"]
+        explicit_home = self.env.get("HERMES_HOME")
+        if not explicit_home:
+            self.env["HERMES_HOME"] = str(_default_root(self.env))
         current, homes = board_homes(self.env)
         if not homes:
             raise ValueError("Set HERMES_HOME to your existing Hermes profile.")
@@ -187,7 +191,7 @@ class Environment:
                 "configured": (home / "config.yaml").is_file(),
                 "omh": (home / "plugins" / "omh" / "plugin.yaml").is_file(),
             }
-        if not self.env.get("HERMES_HOME"):
+        if not explicit_home:
             with suppress(OSError, UnicodeError):
                 active = (root / "active_profile").read_text(encoding="utf-8-sig").strip()
                 if active in self.profiles:
@@ -228,6 +232,8 @@ class Environment:
             OMH_HOME=str(resolve_paths(None, home).omh_home), PYTHONDONTWRITEBYTECODE="1",
             HERMES_DISABLE_LAZY_INSTALLS="1",
         )
+        if sys.platform == "win32":
+            env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         result = {"profile": profile, "cwd": "", "model": self.profiles[profile]["model"],
                   "provider": self.profiles[profile]["provider"],
                   "omh": self.profiles[profile]["omh"]}

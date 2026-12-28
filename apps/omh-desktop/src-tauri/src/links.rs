@@ -154,6 +154,11 @@ fn open_external(url: &Url, aside: bool) -> Result<(), &'static str> {
     let mut open = Command::new("/usr/bin/open");
     #[cfg(target_os = "linux")]
     let mut open = Command::new("/usr/bin/xdg-open");
+    #[cfg(target_os = "linux")]
+    {
+        crate::runtime::host_env(&mut open);
+        open.current_dir("/");
+    }
     if aside {
         #[cfg(target_os = "macos")]
         {
@@ -182,7 +187,35 @@ fn open_external(url: &Url, aside: bool) -> Result<(), &'static str> {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn open_external(url: &Url, aside: bool) -> Result<(), &'static str> {
+    if aside {
+        return Err("Opening links in Aside is available on macOS.");
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            verb: *const u16,
+            file: *const u16,
+            params: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let uri: Vec<_> = url.as_str().encode_utf16().chain([0]).collect();
+    let null = std::ptr::null();
+    // SAFETY: parse_link accepted an HTTP(S) URL. This is a live, NUL-terminated
+    // UTF-16 string passed as the sole target to the registered URL handler.
+    let result = unsafe { ShellExecuteW(0, null, uri.as_ptr(), null, null, 1) };
+    if result > 32 {
+        Ok(())
+    } else {
+        Err("Could not open the default browser.")
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn open_external(_url: &Url, _aside: bool) -> Result<(), &'static str> {
     Err("External opening is unavailable here. Choose the in-app preview in Settings.")
 }

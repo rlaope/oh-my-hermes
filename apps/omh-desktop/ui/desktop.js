@@ -1,3 +1,4 @@
+import { paintQueue } from "./paintQueue.js"
 import { createAppearance } from "./appearance.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
 import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
@@ -433,7 +434,7 @@ async function discover() {
     s.env = await rpc("environment")
   } catch (error) {
     s.env = null
-    if (!s.setupAvailable || !String(error?.message).startsWith("OMH was not found.")) throw error
+    if (!String(error?.message).startsWith("OMH was not found.")) throw error
     s.busy = ""
     s.missingRuntime = true
     return render()
@@ -802,13 +803,17 @@ async function probe(force = false) {
     const list = await rpc("session.list")
     if (epoch !== s.epoch) return
     const rows = list.sessions || []
-    const c = s.open.find(c => c.running && rows.some(row => row.id === c.stored && !row.active && !row.running))
+    const byId = new Map(rows.map(row => [row.id, row]))
+    const c = s.open.find(c => {
+      const row = byId.get(c.stored)
+      return c.running && row && !row.active && !row.running
+    })
     if (c) {
       const info = await call(c, "session.info")
       if (epoch === s.epoch && info.running === false && c.running) return recover()
     }
     if (epoch === s.epoch && !s.listing) {
-      syncSessions([...rows, ...s.sessions.filter(r => !rows.some(t => t.id === r.id))])
+      syncSessions([...rows, ...s.sessions.filter(r => !byId.has(r.id))])
       render()
     }
   } catch {
@@ -819,7 +824,17 @@ function prefetchModels(c) {
   if (c.readOnly || c.gap || s.offline || s.restoring || !s.connected) return
   modelCache.load(c, false, () => call(c, "model.options", { refresh: false })).catch(() => {})
 }
-let frame
+const queuePaint = paintQueue(render, c => {
+  if (!valid(c) || s.page || !c.running) return false
+  const block = $(".threadCanvas .answer.streaming .prose")
+  const row = c.messages.at(-1)
+  const scroll = $(".content")
+  if (!block || !row?.streaming || !scroll) return false
+  const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
+  block.innerHTML = markdown(row.text)
+  if (follow) scroll.scrollTop = scroll.scrollHeight
+  return true
+})
 function event(name, p) {
   if (name === "disconnected" || name === "gateway.disconnected") return onDisconnect()
   if (s.restoring && !reconnecting && !loading) return
@@ -868,28 +883,7 @@ function event(name, p) {
       .catch(() => {})
     if (s.drawer && valid(c)) activity(c)
   }
-  if (name === "message.delta" && !frame && $(".threadCanvas .answer.streaming") && !s.page && valid(c)) {
-    frame = setTimeout(() => {
-      frame = null
-      const block = $(".threadCanvas .answer.streaming .prose"),
-        row = c.messages.at(-1)
-      if (!valid(c) || !block || !row?.streaming || !c.running) return render()
-      const scroll = $(".content")
-      const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
-      block.innerHTML = markdown(row.text)
-      if (follow) scroll.scrollTop = scroll.scrollHeight
-    }, 55)
-    return
-  }
-  if (name !== "message.delta" && frame) {
-    clearTimeout(frame)
-    frame = null
-  }
-  if (!frame)
-    frame = setTimeout(() => {
-      frame = null
-      render()
-    }, 70)
+  queuePaint(name === "message.delta" ? c : null)
 }
 
 async function activity(c) {
@@ -1533,6 +1527,10 @@ async function act(element) {
     case "toggleDrafts":
       toggleDrafts(s, localStorage)
       return render()
+    case "desktopDownloads":
+      return openLink("https://omher.app/#desktop", "system")
+    case "installGuide":
+      return openLink("https://omher.app/#install", "system")
     case "update": {
       if (s.page !== "versions") return
       const epoch = s.epoch

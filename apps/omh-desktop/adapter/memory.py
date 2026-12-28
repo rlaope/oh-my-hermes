@@ -373,7 +373,10 @@ def memory_request(env, method, params, info):
     if method == "memory.file":
         if set(params) != {"name"} or params["name"] not in _DOCUMENTS:
             raise ValueError("Choose MEMORY.md or USER.md in this profile.")
-        return _document(Path(env["HERMES_HOME"]), params["name"])
+        document = _document(Path(env["HERMES_HOME"]), params["name"])
+        if not (os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")):
+            document["history_available"] = False
+        return document
     change = {}
     if method == "memory.set":
         key, value = params.get("key"), params.get("value")

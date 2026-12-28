@@ -31,6 +31,18 @@ function setup() {
   return { s, calls, notices, frames, actions, request }
 }
 
+test("non-Mac and non-standard installs get downloads, never a Mac install attempt", () => {
+  for (const limits of [{setupAvailable:false}, {setupAvailable:true,canUpdateDesktop:false}]) {
+    const { s, calls, notices, request } = setup()
+    Object.assign(s, limits, {desktopVersion:"0.1.16",updateAvailable:{desktop:"0.1.17"}})
+    assert.match(versionsPage(s), /data-action="desktopDownloads"/)
+    assert.doesNotMatch(versionsPage(s), /data-action="update:desktop"/)
+    request("desktop")
+    assert.match(notices[0], /Open Downloads/)
+    assert.deepEqual(calls, [])
+  }
+})
+
 test("installed versions and draft opt-in explain local storage and never expose chat content", () => {
   const { s } = setup()
   s.c.draft = "private draft"

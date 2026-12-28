@@ -16,6 +16,7 @@ function owns(s, job) {
 }
 
 export function dictationControls(s) {
+  if (s.setupAvailable === false) return ""
   if (!active) {
     return btn("mic", icon("mic"), "icon mic", "Dictate on this Mac", !available(s))
   }

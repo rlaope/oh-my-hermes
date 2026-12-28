@@ -13,6 +13,7 @@ from unittest.mock import patch, Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
 
 from bridge import Bridge, Connection, Environment
+from environment import _workspaces
 import protocol
 from omh.tui.gateway import Event, GatewayCallError, GatewayTimeout, GatewayUnavailable, ServerRequest
 
@@ -125,7 +126,7 @@ class TestBridge(unittest.TestCase):
             with self.subTest(params=params), self.assertRaises(ValueError):
                 self.call("session.create", **params)
         self.assertFalse(self.peer.calls)
-        self.assertFalse((self.root / "Library").exists())
+        self.assertFalse(_workspaces(self.conn.env).exists())
         selected = self.call("session.create", project="folder", cwd=str(self.root))
         self.assertEqual(self.peer.calls[-1], ("session.create", {"cwd": str(self.root), "cols": 140}))
         self.assertEqual(selected["info"]["project"], "folder")
@@ -135,8 +136,9 @@ class TestBridge(unittest.TestCase):
         for item in (first, second):
             self.assertEqual(item["info"]["project"], "none")
             workspace = Path(item["info"]["cwd"])
-            self.assertTrue(workspace.is_relative_to(self.root / "Library/Application Support"))
-            self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
+            self.assertTrue(workspace.is_relative_to(_workspaces(self.conn.env)))
+            if sys.platform != "win32":
+                self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
             self.assertEqual(list(workspace.iterdir()), [])
         self.assertEqual(self.peer.calls[-1][1]["cwd"], second["info"]["cwd"])
         with self.assertRaises(ValueError):
@@ -150,7 +152,7 @@ class TestBridge(unittest.TestCase):
     def test_scratch_storage_cannot_follow_a_link_to_a_project(self):
         project = self.root / "project"
         project.mkdir()
-        support = self.root / "Library/Application Support"
+        support = _workspaces(self.conn.env).parent.parent
         support.mkdir(parents=True)
         (support / "dev.ohmyhermes.desktop").symlink_to(project, target_is_directory=True)
         with self.assertRaises(ValueError):

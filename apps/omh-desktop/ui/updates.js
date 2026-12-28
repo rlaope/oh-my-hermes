@@ -28,6 +28,7 @@ function updateBlock(s) {
 function versionRow(s, target, title, version, disabled) {
   const step = s.updateSteps?.find(item => item.target === target)
   const newer = availableUpdates(s).find(item => item.target === target)
+  const manual = target === "desktop" && newer && (s.setupAvailable === false || s.canUpdateDesktop === false)
   const status = s.updating === target ? spin + "Updating…" :
     step?.ok === true ? icon("tick", "green") + "Finished" :
     step?.activated ? icon("refresh", "amber") + "Needs repair" :
@@ -36,7 +37,8 @@ function versionRow(s, target, title, version, disabled) {
     '<div class="space"><b>' + title + '</b><div class="versionNumber mono">' +
     esc(version || "Version unavailable") + (newer ? '<span class="newVersion"> → ' + esc(newer.version) + " available</span>" : "") + '</div></div>' +
     '<span class="updateState row" role="status">' + status + '</span>' +
-    (target !== "desktop" || newer ? btn("update:" + target, labels[target], "soft", "", disabled) : '<span class="updateState">' + (s.updateAvailable?.unavailable?.includes("desktop") ? "Check unavailable" : s.updateAvailable && !s.updateAvailable.disabled && !s.updateCheckError ? "Up to date" : "") + "</span>") + "</div>"
+    (manual ? btn("desktopDownloads", "Downloads" + icon("right"), "soft", "Get Desktop for this computer") :
+      target !== "desktop" || newer ? btn("update:" + target, labels[target], "soft", "", disabled) : '<span class="updateState">' + (s.updateAvailable?.unavailable?.includes("desktop") ? "Check unavailable" : s.updateAvailable && !s.updateAvailable.disabled && !s.updateCheckError ? "Up to date" : "") + "</span>") + "</div>"
 }
 
 export function versionsPage(s) {
@@ -69,6 +71,8 @@ export function versionsPage(s) {
 }
 
 export function requestUpdate(s, target, { confirmAction, render, notify, invoke, recover, restartPrompt }) {
+  if (target === "desktop" && (s.setupAvailable === false || s.canUpdateDesktop === false))
+    return notify("Open Downloads to get Desktop for this computer.")
   if (typeof target !== "string" || !Object.hasOwn(labels, target)) return notify("Choose Hermes, OMH, both, or Desktop.")
   const block = updateBlock(s)
   if (block) return notify(block)
@@ -173,6 +177,7 @@ export async function checkUpdates(s, { invoke, render, now = Date.now }, refres
       Object.keys(names).some(key => typeof result[key] !== "string") || !Array.isArray(result.unavailable))
       throw Error("Update check unavailable.")
     s.desktopVersion = typeof result.currentDesktop === "string" ? result.currentDesktop : s.desktopVersion
+    s.canUpdateDesktop = result.canUpdateDesktop
     s.updateAvailable = Object.fromEntries(Object.keys(names).map(key => [key, typeof result[key] === "string" ? result[key] : ""]))
     if (result.disabled === true) s.updateAvailable.disabled = true
     s.updateAvailable.unavailable = Array.isArray(result.unavailable) ? result.unavailable.filter(key => Object.hasOwn(names, key)) : []
@@ -202,7 +207,7 @@ export function updateProgress(s, now = Date.now()) {
   return '<div class="updateProgress" role="status"><div class="row">' +
     (s.updating || s.restoring ? spin : icon(s.updateError ? "shield" : "tick")) +
     '<span class="space">' + esc(phase) + '</span><span class="mono">' + elapsed + '</span></div>' +
-    (s.updating && seconds >= 30 ? '<p>If progress pauses, check for a macOS permission window behind the app.</p>' : "") + "</div>"
+    (s.setupAvailable !== false && s.updating && seconds >= 30 ? '<p>If progress pauses, check for a macOS permission window behind the app.</p>' : "") + "</div>"
 }
 export function restartBlock(s, scope = "app") {
   const block = updateBlock(s)

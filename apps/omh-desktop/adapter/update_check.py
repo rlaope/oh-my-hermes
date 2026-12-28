@@ -9,13 +9,16 @@ import math
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+
+# Rust embeds this same helper after this module in the isolated -c check.
+if __name__ != "__main__":
+    from desktop_runtime import packaged_python
 
 LIMIT = 65536
 TIMEOUT = 3.0
@@ -96,16 +99,9 @@ def _hermes_install(home):
     options = []
     if os.environ.get("HERMES_PYTHON"):
         options.append(Path(os.environ["HERMES_PYTHON"]))
-    launcher = source / ".hermes/bin/hermes"
-    try:
-        with launcher.open("rb") as stream:
-            header = stream.read(8192).decode("utf-8")
-        line = next(line[5:] for line in header.splitlines() if line.startswith("exec "))
-        parsed = shlex.split(line)
-        if parsed and re.fullmatch(r"python(?:3(?:\.\d+)?t?)?", Path(parsed[0]).name):
-            options.append(Path(parsed[0]))
-    except (OSError, UnicodeError, ValueError, StopIteration):
-        pass
+    packaged = packaged_python(source)
+    if packaged:
+        options.append(packaged)
     for directory in (".venv", "venv", ".hermes"):
         options.append(source / directory / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
     for python in options:
@@ -116,7 +112,7 @@ def _hermes_install(home):
 
 def _hermes_channel(home):
     source, python = _hermes_install(home)
-    allowed = ("HOME", "PATH", "SYSTEMROOT", "TMPDIR", "LANG")
+    allowed = ("HOME", "PATH", "SYSTEMROOT", "TMPDIR", "LANG", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP")
     child_env = {key: os.environ[key] for key in allowed if key in os.environ}
     child_env.update(HERMES_HOME=str(home), HERMES_PYTHON_SRC_ROOT=str(source), HERMES_DISABLE_LAZY_INSTALLS="1")
     child = subprocess.run(

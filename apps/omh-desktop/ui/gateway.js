@@ -100,7 +100,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     for (const button of root.querySelectorAll("nav button"))
       button.setAttribute("aria-pressed", String(button.dataset.key === g.tab))
     if (!g.revision) {
-      replace(panel, failures ? blank("Cannot read this machine. Refresh to try again.") : waiting("Reading this Mac"))
+      replace(panel, failures ? blank("Cannot read this machine. Refresh to try again.") : waiting("Reading local profiles"))
       return
     }
     const changed = viewKey !== g.tab
