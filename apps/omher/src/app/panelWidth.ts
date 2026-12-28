@@ -1,6 +1,8 @@
 /** Side panel width the person dragged, per kind of tab: Details reads well narrow, the tool tabs and Plans want
  *  room, so one width for all would undo the others. Nothing saved: the stylesheet's width for that tab. */
 
+import { saveIfAvailable } from "../lib/localPrefs";
+
 export type PanelKind = "details" | "tools" | "runs";
 
 export const PANEL_MIN = 260;
@@ -95,10 +97,6 @@ export function savePanelWidth(kind: PanelKind, w: number | null): Partial<Recor
   const all = readPanelWidths();
   if (w === null) delete all[kind];
   else all[kind] = Math.round(w);
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(KEY, JSON.stringify(all));
-  } catch {
-    /* no storage */
-  }
+  saveIfAvailable(KEY, () => JSON.stringify(all));
   return all;
 }

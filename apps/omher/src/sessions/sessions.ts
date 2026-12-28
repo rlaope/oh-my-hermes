@@ -22,6 +22,7 @@
 // own image input (Claude Code and OmO / pi inline, Codex by the saved path); any other file is named in the
 // message by its saved copy's path. An oh-my-hermes session takes no files: the bridge attaches files to a bot's
 // main chat only.
+import { readPreference, saveLocalJson } from "../lib/localPrefs";
 import { useSyncExternalStore } from "react";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
@@ -297,29 +298,17 @@ interface ChatProc {
 }
 
 const readRecent = () => {
-  try {
-    return parseRecent(typeof localStorage !== "undefined" ? localStorage.getItem(RECENT_KEY) : null);
-  } catch {
-    return [];
-  }
+  return readPreference(RECENT_KEY, parseRecent, () => []);
 };
 
 /** The names the person gave sessions, kept on this computer by the agent's own conversation id. */
 /** Files sent in session chats (saved paths), so their bubbles show them again after a restart. */
 const readSentFiles = (): SentFilesBook => {
-  try {
-    return parseSentFiles(typeof localStorage !== "undefined" ? localStorage.getItem(SENT_FILES_KEY) : null);
-  } catch {
-    return {};
-  }
+  return readPreference(SENT_FILES_KEY, parseSentFiles, () => ({}));
 };
 
 const readTitles = () => {
-  try {
-    return parseTitles(typeof localStorage !== "undefined" ? localStorage.getItem(TITLES_KEY) : null);
-  } catch {
-    return {};
-  }
+  return readPreference(TITLES_KEY, parseTitles, () => ({}));
 };
 const titleKey = (r: SessionRec) => (r.agentSession ? `${r.agent}:${r.agentSession}` : null);
 
@@ -353,11 +342,7 @@ const errText = (e: unknown) =>
   );
 
 const readOpens = () => {
-  try {
-    return parseOpens(typeof localStorage !== "undefined" ? localStorage.getItem(OPEN_KEY) : null);
-  } catch {
-    return {};
-  }
+  return readPreference(OPEN_KEY, parseOpens, () => ({}));
 };
 
 export function createSessions(host: SessionHost, store: () => Store = getStore, accounts: () => AccountGroup[] | null = () => null) {
@@ -495,11 +480,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let titles = readTitles();
   const saveTitles = (next: Record<string, string>) => {
     titles = next;
-    try {
-      localStorage.setItem(TITLES_KEY, JSON.stringify(next));
-    } catch {
-      /* no storage */
-    }
+    saveLocalJson(TITLES_KEY, next);
   };
   /** The agent's conversation id is known now: a name given before it was keeps under it, a saved one comes back. */
   const onAgentSession = (id: string) => {
@@ -976,11 +957,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let sentFiles = readSentFiles();
   const saveSentFiles = (next: SentFilesBook) => {
     sentFiles = next;
-    try {
-      localStorage.setItem(SENT_FILES_KEY, JSON.stringify(next));
-    } catch {
-      /* no storage */
-    }
+    saveLocalJson(SENT_FILES_KEY, next);
   };
   const forgetSentFiles = (id: string) => {
     if (!sentFiles[id]) return;
@@ -1254,11 +1231,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       fgAgent: null,
     };
     const recent = pushRecent(state.recent, { agent, cwd: at, at: startedAt });
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
-    } catch {
-      /* no storage */
-    }
+    saveLocalJson(RECENT_KEY, recent);
     set({ list: [r, ...state.list], recent });
     store().actions.openSession(id);
     return id;
@@ -1483,11 +1456,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const forgetFolder = (cwd: string) => {
     const recent = dropRecent(state.recent, cwd);
     if (recent.length === state.recent.length) return;
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
-    } catch {
-      /* no storage */
-    }
+    saveLocalJson(RECENT_KEY, recent);
     set({ recent });
   };
 
@@ -1558,11 +1527,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const r = rec(id);
     if (!r || r.status !== "draft" || !opensAs(r.agent, state.agents)[way]) return;
     const opens = { ...state.opens, [r.agent]: way };
-    try {
-      localStorage.setItem(OPEN_KEY, JSON.stringify(opens));
-    } catch {
-      /* no storage */
-    }
+    saveLocalJson(OPEN_KEY, opens);
     set({ opens });
   };
 
@@ -1598,11 +1563,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the account it runs as is the one picked for new sessions now (recorded so a restart continues as it)
     const account = accountFor(accounts(), r.agent);
     const recent = pushRecent(state.recent, { agent: r.agent, cwd: r.cwd, at: startedAt });
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
-    } catch {
-      /* no storage */
-    }
+    saveLocalJson(RECENT_KEY, recent);
     set({ recent });
     patchRec(id, {
       startedAt,
@@ -3506,11 +3467,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     const recent = state.recent.filter((x) => x.agent !== agent);
     set({ recent });
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
-    } catch {
-      // storage refused: the recents are only this page's until it loads again
-    }
+    // storage refused: the recents are only this page's until it loads again
+    saveLocalJson(RECENT_KEY, recent);
     await loadAgents();
   };
 

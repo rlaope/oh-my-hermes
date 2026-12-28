@@ -12,6 +12,7 @@
 //   question stays open for the next start.
 // - Decide later (Esc): nothing is restored and nothing removed; the question waits as a Needs-you entry, and at the
 //   next start too (ASK_KEY stays pending, naming the rows it holds), until it is answered.
+import { saveLocalJson } from "../lib/localPrefs";
 import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { getSessions } from "../sessions/sessions";
 import { readTermSettings } from "../sessions/term/settings";
@@ -47,11 +48,8 @@ function set(next: AskView | null): void {
 }
 
 function store(a: RestoreAsk): void {
-  try {
-    localStorage.setItem(ASK_KEY, JSON.stringify(a));
-  } catch {
-    /* no storage: the question is not asked again at the next start */
-  }
+  /* no storage: the question is not asked again at the next start */
+  saveLocalJson(ASK_KEY, a);
 }
 
 /** `f` runs whenever the question changes (resumeBoot.ts saves the snapshot again: an answer drops the held rows). */

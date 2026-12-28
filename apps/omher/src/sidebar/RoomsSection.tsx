@@ -1,3 +1,4 @@
+import { readPreference, saveIfAvailable } from "../lib/localPrefs";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Bot, OpMap } from "../lib/protocol";
@@ -31,19 +32,12 @@ export function takePendingRoomSettings(roomId: string | null | undefined): bool
 }
 
 function readCollapsed(): boolean {
-  try {
-    return typeof localStorage !== "undefined" && localStorage.getItem(COLLAPSED_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readPreference(COLLAPSED_KEY, (raw) => raw === "1", () => false);
 }
 
 function writeCollapsed(v: boolean): void {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(COLLAPSED_KEY, v ? "1" : "0");
-  } catch {
-    // storage unavailable
-  }
+  // storage unavailable
+  saveIfAvailable(COLLAPSED_KEY, () => (v ? "1" : "0"));
 }
 
 function clampRoomsH(h: number): number {
