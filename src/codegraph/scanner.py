@@ -202,10 +202,10 @@ def _scan_python_file(
     try:
         source = path.read_text(encoding="utf-8").removeprefix("\ufeff")
         tree = ast.parse(source, filename=rel_path)
-    except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+        imports = _extract_imports(tree, rel_path=rel_path, current_module=primary_module)
+        file_symbols = _extract_symbols(tree, rel_path=rel_path, module_name=primary_module)
+    except (OSError, RecursionError, SyntaxError, UnicodeDecodeError) as exc:
         return [], [], f"{type(exc).__name__}: {exc}"
-    imports = _extract_imports(tree, rel_path=rel_path, current_module=primary_module)
-    file_symbols = _extract_symbols(tree, rel_path=rel_path, module_name=primary_module)
     return imports, file_symbols, ""
 
 

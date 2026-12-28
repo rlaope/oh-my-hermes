@@ -193,6 +193,20 @@ class CodegraphTests(unittest.TestCase):
         self.assertLessEqual(len(payload["focus_files"]), 12)
         self.assertLessEqual(len(payload["focus_symbols"]), 20)
 
+    def test_deep_expression_warns_and_keeps_other_files(self) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _write(repo / "deep.py", "def total(x):\n    return " + "+".join(["x"] * 600))
+            _write(repo / "good.py", "def ok(): pass\n")
+
+            graph = build_codegraph(repo, use_cache=False)
+
+        files = {record["path"]: record for record in graph["files"]}
+        self.assertEqual(graph["stats"]["parse_error_count"], 1)
+        self.assertIn("RecursionError", files["deep.py"]["parse_error"])
+        self.assertTrue(any("deep.py" in warning for warning in graph["warnings"]))
+        self.assertIn("good.ok", files["good.py"]["defines"])
+
     def test_parse_errors_are_file_warnings_not_command_failures(self) -> None:
         with TemporaryDirectory() as tmp:
             repo = Path(tmp)
