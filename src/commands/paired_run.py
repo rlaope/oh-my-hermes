@@ -32,7 +32,7 @@ from ..coding.paired_run_local_models import (
 from ..installer import OmhError
 from ..quality.paired_run_decision import parse_paired_run_decision
 from ..quality.paired_run_model import ArmRole, PairedRunDecision, PairedRunValidationError
-from .common import _paths, _print_json, add_command, add_flag
+from .common import _paths, _print_json, add_command, add_flag, command_errors
 
 PairedRunRunnerBoundary = Callable[[PairedRunDispatchPlan], PairedRunExecutionReport]
 
@@ -43,7 +43,7 @@ def cmd_coding_paired_run_dispatch(
     runner_boundary: PairedRunRunnerBoundary | None = None,
 ) -> int:
     """Prepare an inert plan, or pass a confirmed plan to an injected local runner."""
-    try:
+    with command_errors(OSError, PairedRunDispatchPlanError, PairedRunValidationError, ValueError):
         decision_document = Path(args.decision).expanduser().read_text(encoding="utf-8")
         decision = parse_paired_run_decision(decision_document)
         config = _dispatch_config(
@@ -52,15 +52,13 @@ def cmd_coding_paired_run_dispatch(
             dry_run=bool(args.dry_run),
         )
         plan = plan_paired_run_dispatch(decision_document, config)
-    except (OSError, PairedRunDispatchPlanError, PairedRunValidationError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if args.dry_run:
         _print_json(_plan_payload(plan, config))
         return 0
     if not args.confirm_dispatch:
         raise OmhError("paired-run dispatch requires --confirm-dispatch; use --dry-run to inspect the inert plan")
     if runner_boundary is None:
-        try:
+        with command_errors(PairedRunLocalRunnerError, PairedRunArmHomeError):
             task_files = parse_task_file_arguments(
                 tuple(getattr(args, "task_file", ()))
             )
@@ -85,12 +83,8 @@ def cmd_coding_paired_run_dispatch(
                     arm_toolsets=str(getattr(args, "arm_toolsets", DEFAULT_ARM_TOOLSETS)),
                 ),
             )
-        except (PairedRunLocalRunnerError, PairedRunArmHomeError) as exc:
-            raise OmhError(str(exc)) from exc
-    try:
+    with command_errors(PairedRunLocalRunnerError):
         report = runner_boundary(plan)
-    except PairedRunLocalRunnerError as exc:
-        raise OmhError(str(exc)) from exc
     _print_json({**_plan_payload(plan, config), "execution": report.metadata()})
     return 0
 

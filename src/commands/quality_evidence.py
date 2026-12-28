@@ -98,7 +98,7 @@ def cmd_quality_evidence_language_diagnostics(args: argparse.Namespace) -> int:
     file. The diagnostics come from a caller that ran the provider, and the
     verdict is derived from them rather than accepted from them.
     """
-    try:
+    with command_errors(OSError, json.JSONDecodeError, TypeError, LanguageDiagnosticEvidenceError, ValueError):
         record = build_language_diagnostic_evidence(
             owner=args.owner,
             provider=args.provider,
@@ -114,8 +114,6 @@ def cmd_quality_evidence_language_diagnostics(args: argparse.Namespace) -> int:
             observed_at=args.observed_at,
             evidence_refs=_json_strings(args.evidence_refs_json, None, "evidence refs"),
         )
-    except (OSError, json.JSONDecodeError, TypeError, LanguageDiagnosticEvidenceError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     support = language_diagnostic_claim_support(record)
     if _wants_json(args):
         _print_json({"record": record, "claim_support": support})
@@ -160,10 +158,8 @@ def cmd_quality_evidence_reply_lint(args: argparse.Namespace) -> int:
     a decision without a question. A finding exits 1 so a QA loop can gate on
     it; the payload's claim boundary says what a clean result does not show.
     """
-    try:
+    with command_errors(OSError, ReplySourceError, ValueError):
         source, pairs = _reply_lint_input(args)
-    except (OSError, ReplySourceError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     records = [build_reply_lint(pair["reply"], user_text=pair["user_text"]) for pair in pairs]
     payload = summarize_reply_lints(records, source=source)
     if not _print_requested_json(args, payload):
@@ -181,10 +177,8 @@ def cmd_quality_evidence_session_usage(args: argparse.Namespace) -> int:
     exits 0: it is an observation, and a wrapper that wants to gate on
     utilization reads ``totals``. A missing or unreadable database is an error.
     """
-    try:
+    with command_errors(OSError, SessionUsageError, ValueError):
         payload = build_session_usage(_paths(args).hermes_home, since=args.since, source=args.source)
-    except (OSError, SessionUsageError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(format_session_usage_summary(payload))
     return 0
@@ -201,11 +195,9 @@ def cmd_quality_evidence_memory(args: argparse.Namespace) -> int:
     could not be read (see ``_memory_evidence_exit_code``). The payload is
     printed either way, so the sources that were read still report.
     """
-    try:
+    with command_errors(MemoryEvidenceError):
         days = MEMORY_EVIDENCE_DEFAULT_DAYS if args.days is None else args.days
         payload = build_memory_evidence(_paths(args), days=days, since=args.since)
-    except MemoryEvidenceError as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(format_memory_evidence_summary(payload))
     return _memory_evidence_exit_code(payload)
@@ -240,15 +232,13 @@ def cmd_quality_evidence_file_activity(args: argparse.Namespace) -> int:
     session; a missing database, an unknown session or a bad argument is an
     error.
     """
-    try:
+    with command_errors(OSError, SessionFileActivityError, ValueError):
         payload = build_session_file_activity(
             _paths(args).hermes_home,
             args.hermes_session,
             workspace=args.workspace,
             max_files=int(args.max_files),
         )
-    except (OSError, SessionFileActivityError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(format_session_file_activity_summary(payload))
     return 0
@@ -269,7 +259,7 @@ def cmd_quality_evidence_agent_debug(args: argparse.Namespace) -> int:
     unreadable source, or an artifact that fails validation is an error.
     Nothing is written; sharing is the separate ``agent-debug-export``.
     """
-    try:
+    with command_errors(OSError, AgentDebugReportError, AgentDebugIncidentError, ValueError):
         report = build_agent_debug_report(
             _paths(args).hermes_home,
             args.hermes_session,
@@ -283,8 +273,6 @@ def cmd_quality_evidence_agent_debug(args: argparse.Namespace) -> int:
             observable=args.observable,
             receipts=[read_receipt(path) for path in args.receipt or ()],
         )
-    except (OSError, AgentDebugReportError, AgentDebugIncidentError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json({**report, "incident": incident})
     else:
@@ -306,7 +294,7 @@ def cmd_quality_evidence_agent_debug_export(args: argparse.Namespace) -> int:
     uploaded, filed, or posted. A refused export exits 2.
     """
     paths = _paths(args)
-    try:
+    with command_errors(OSError, AgentDebugReportError, AgentDebugIncidentError, ValueError):
         payload = json.loads(Path(args.report).read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("the reviewed payload must be a JSON object from agent-debug --json")
@@ -325,8 +313,6 @@ def cmd_quality_evidence_agent_debug_export(args: argparse.Namespace) -> int:
                 args.output, hermes_home=paths.hermes_home, session_record=args.session_record
             )
         )
-    except (OSError, AgentDebugReportError, AgentDebugIncidentError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(
             {

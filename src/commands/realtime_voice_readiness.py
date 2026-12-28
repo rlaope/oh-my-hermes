@@ -12,7 +12,7 @@ from ..workflows.realtime_voice_trial_receipts import (
     answer_realtime_voice_readiness,
     validate_realtime_voice_trial_receipt,
 )
-from .common import _print_json, _wants_json
+from .common import _print_json, _wants_json, command_errors
 
 
 def _render_text(answer: dict[str, object]) -> str:
@@ -39,22 +39,18 @@ def _render_text(answer: dict[str, object]) -> str:
 
 
 def cmd_ops_realtime_voice_readiness(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, json.JSONDecodeError):
         receipt = json.loads(Path(args.input).expanduser().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise OmhError(str(exc)) from exc
     receipt_errors = validate_realtime_voice_trial_receipt(receipt)
     if receipt_errors:
         raise OmhError("; ".join(receipt_errors))
-    try:
+    with command_errors(RealtimeVoiceTrialError):
         answer = answer_realtime_voice_readiness(
             receipt,
             connector_revision=args.connector_revision,
             profile_ref=args.profile,
             now=args.now,
         )
-    except RealtimeVoiceTrialError as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(answer)
     else:

@@ -15,14 +15,12 @@ from ..workflows.session_activity_receipts import (
     read_session_activity_receipts,
     session_activity_evidence,
 )
-from .common import _paths, _print_json, add_command, add_flag
+from .common import _paths, _print_json, add_command, add_flag, command_errors
 
 
 def cmd_runtime_session_receipt_ingest(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, RecursionError):
         payload = json.loads(Path(args.input).expanduser().read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:
-        raise OmhError(str(exc)) from exc
     if args.max_age_seconds is not None and args.max_age_seconds < 0:
         raise OmhError("--max-age-seconds must be zero or greater")
     if args.dry_run:
@@ -44,13 +42,11 @@ def cmd_runtime_session_receipt_ingest(args: argparse.Namespace) -> int:
             redact_skill_names=args.redact_skill_names,
         )
         receipt = result["receipt"] if result["outcome"] in ("recorded", "already_recorded") else None
-    try:
+    with command_errors(SessionActivityReceiptError):
         result["evidence"] = {
             consumer: session_activity_evidence(receipt, consumer) if receipt else None
             for consumer in (args.consumer or [])
         }
-    except SessionActivityReceiptError as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(result)
     return 0
 

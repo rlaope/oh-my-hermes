@@ -31,7 +31,7 @@ from ..workflows.research_receipt_check import (
     ReceiptCheckInputError,
     check_draft_receipts,
 )
-from .common import _command_hermes_session_id, _has_generic_failure_signal, _paths, _print_requested_json
+from .common import _command_hermes_session_id, _has_generic_failure_signal, _paths, _print_requested_json, command_errors
 from .research_screening import add_screening_commands
 
 
@@ -78,7 +78,7 @@ def _session_from_args(args: argparse.Namespace) -> tuple[str, str, bool]:
 def cmd_research_receipts_verify(args: argparse.Namespace) -> int:
     session, source, override = _session_from_args(args)
     paths = _paths(args)
-    try:
+    with command_errors(ReceiptCheckInputError):
         payload = check_draft_receipts(
             omh_home=Path(paths.omh_home),
             hermes_home=Path(paths.hermes_home),
@@ -86,8 +86,6 @@ def cmd_research_receipts_verify(args: argparse.Namespace) -> int:
             citations_path=Path(args.citations).expanduser(),
             draft_path=Path(args.draft).expanduser(),
         )
-    except ReceiptCheckInputError as exc:
-        raise OmhError(str(exc)) from exc
     payload["session_source"] = source
     if override:
         # Read-only, but it lets a draft pass on another session's receipts: say so where a reader looks.
@@ -172,14 +170,12 @@ def cmd_research_eval_litqa2_prepare(args: argparse.Namespace) -> int:
 
 
 def cmd_research_eval_litqa2_grade(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(LitQA2InputError):
         payload = grade_litqa2(
             key_path=Path(args.key).expanduser(),
             answers_dir=Path(args.answers).expanduser(),
             receipt_checks=parse_receipt_check_args(args.receipt_checks),
         )
-    except LitQA2InputError as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(_render_litqa2_grade(payload))
     return _litqa2_grade_exit_code(payload)

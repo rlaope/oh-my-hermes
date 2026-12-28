@@ -190,12 +190,10 @@ def cmd_chat_route_questions_export(args: argparse.Namespace) -> int:
     The payload is large, so stdout carries a summary unless `--json` asks for
     the whole thing; `--output` always writes the full corpus.
     """
-    try:
+    with command_errors(OSError, RoutingQuestionCorpusError, ValueError):
         payload = build_routing_question_corpus(source=args.source, limit=args.limit)
         if args.output:
             atomic_write_json(Path(args.output).expanduser(), payload)
-    except (OSError, RoutingQuestionCorpusError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(format_routing_question_corpus(payload))
     return 0
@@ -217,14 +215,12 @@ def cmd_chat_route_questions_score(args: argparse.Namespace) -> int:
         overrides["fits_dispatch"] = args.fits_dispatch
     if args.fits_clarify is not None:
         overrides["fits_clarify"] = args.fits_clarify
-    try:
+    with command_errors(OSError, json.JSONDecodeError, RoutingQuestionCorpusError, ValueError):
         corpus = read_routing_question_corpus(Path(args.corpus).expanduser())
         records = read_answer_source(Path(args.answers).expanduser()) if args.answers else []
         payload = score_routing_question_answers(corpus, records, thresholds=overrides or None)
         if args.output:
             atomic_write_json(Path(args.output).expanduser(), payload)
-    except (OSError, json.JSONDecodeError, RoutingQuestionCorpusError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(format_routing_question_score(payload))
     return 0
@@ -243,14 +239,12 @@ def cmd_chat_route_questions_report(args: argparse.Namespace) -> int:
     answers = Path(args.answers).expanduser() if args.answers else route_answer_dir(paths.omh_home)
     runs = Path(args.runs).expanduser() if args.runs else paths.runtime_runs_dir
     sessions = Path(args.sessions).expanduser() if args.sessions else paths.runtime_wrapper_sessions_dir
-    try:
+    with command_errors(OSError, RoutingQuestionCorpusError, ValueError):
         payload = build_route_question_shadow_report(
             answers, runs, sessions_dir=sessions, since=args.since, model=args.model or ""
         )
         if args.output:
             atomic_write_json(Path(args.output).expanduser(), payload)
-    except (OSError, RoutingQuestionCorpusError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(format_route_question_shadow_report(payload))
     return 0
@@ -310,7 +304,7 @@ def _requested_executor(args: argparse.Namespace) -> str:
 
 
 def cmd_chat_session_start(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, json.JSONDecodeError, ValueError, WrapperSessionError):
         event_or_message, source_metadata = _chat_input_and_metadata(args)
         invocation_cwd = Path.cwd()
         payload = create_or_resume_wrapper_session(
@@ -326,8 +320,6 @@ def cmd_chat_session_start(args: argparse.Namespace) -> int:
             hermes_session_id=_command_hermes_session_id(),
             _host_project_binding_factory=lambda: bind_cli_project(invocation_cwd),
         )
-    except (OSError, json.JSONDecodeError, ValueError, WrapperSessionError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
 

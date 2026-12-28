@@ -6871,10 +6871,8 @@ def _setup_profile_result(args: argparse.Namespace, paths) -> dict[str, object]:
 def _team_profile_setup_result(args: argparse.Namespace, paths) -> list[dict[str, object]]:
     results: list[dict[str, object]] = []
     for pack_id in args.profile_pack:
-        try:
+        with command_errors(TeamProfileError):
             result = install_team_profile_pack(paths, pack_id, force=args.force, dry_run=args.dry_run)
-        except TeamProfileError as exc:
-            raise OmhError(str(exc)) from exc
         results.append(result)
     if not args.dry_run:
         update_state(paths, {"last_team_profile_install": results})
@@ -6908,10 +6906,8 @@ def cmd_profile_inspect(args: argparse.Namespace) -> int:
 def cmd_profile_bot_templates(args: argparse.Namespace) -> int:
     """`omh profile bot-templates`: the bot template catalog, the read path omher's Add bot gallery uses."""
     if args.id:
-        try:
+        with command_errors(BotTemplateError):
             payload = bot_template_payload(args.id)
-        except BotTemplateError as exc:
-            raise OmhError(str(exc)) from exc
         templates = [payload]
     else:
         payload = bot_templates_payload()

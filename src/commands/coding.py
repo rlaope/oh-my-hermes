@@ -1259,20 +1259,16 @@ def cmd_coding_executor_skills(args: argparse.Namespace) -> int:
 
 
 def cmd_coding_capability_snapshot_prepare(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError):
         _print_json(_build_capability_snapshot(args))
-    except (ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_coding_capability_snapshot_record(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError):
         snapshot = _build_capability_snapshot(args)
         path = _capability_snapshot_path(args)
         persisted = write_executor_capability_snapshot(path, snapshot)
-    except (ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(
         {
             "snapshot": persisted,
@@ -1284,15 +1280,13 @@ def cmd_coding_capability_snapshot_record(args: argparse.Namespace) -> int:
 
 
 def cmd_coding_capability_snapshot_inspect(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ExecutorCapabilitySnapshotError, OSError, ValueError):
         path = _capability_snapshot_read_path(args)
         snapshot = read_executor_capability_snapshot(path)
         if snapshot is None:
             raise ValueError(f"executor capability snapshot not found: {path}")
         if snapshot.get("executor") != args.executor:
             raise ValueError(f"executor capability snapshot executor does not match --executor {args.executor}")
-    except (ExecutorCapabilitySnapshotError, OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(
         {
             "snapshot": snapshot,
@@ -3227,7 +3221,7 @@ def cmd_coding_fanout_dispatch(
                 "--final-review requires --integration-worktree and "
                 "--integration-revision"
             )
-        try:
+        with command_errors(FinalReviewLocalEngineError):
             selected_final_review_engine = HermesFinalReviewEngine(
                 FinalReviewLocalEngineConfig(
                     worktree=integrated_worktree,
@@ -3238,8 +3232,6 @@ def cmd_coding_fanout_dispatch(
                     timeout_seconds=min(float(args.timeout), 900.0),
                 )
             )
-        except FinalReviewLocalEngineError as exc:
-            raise OmhError(str(exc)) from exc
     repo_root = Path(args.repo_root).expanduser().resolve()
     with command_errors(ValueError):
         preflight = fanout_dispatch_preflight(

@@ -792,10 +792,8 @@ def cmd_memory_block_set(args: argparse.Namespace) -> int:
 
 
 def cmd_memory_block_remove(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(MemoryBlockError):
         removed = delete_memory_block(_paths(args).omh_home, args.label, args.tier)
-    except MemoryBlockError as exc:
-        raise OmhError(str(exc)) from exc
     _print_json({"schema_version": "omh_memory_block_remove/v1", "removed": removed, "label": args.label, "tier": args.tier})
     return 0
 
@@ -919,15 +917,13 @@ def _write_safe_output_json(raw_path: str, payload: dict[str, Any]) -> None:
 def cmd_memory_reflect(args: argparse.Namespace) -> int:
     """Run an offline deterministic reflection pass (dry-run by default; --apply persists graph + report)."""
     paths = _paths(args)
-    try:
+    with command_errors(OSError, ValueError, sqlite3.Error):
         payload = run_memory_reflect(
             paths,
             repo_root=project_identity_root(),
             dry_run=not bool(getattr(args, "apply", False)),
             apply_graph=True,
         )
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
 

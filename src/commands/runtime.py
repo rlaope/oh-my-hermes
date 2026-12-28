@@ -529,7 +529,7 @@ def cmd_runtime_progress_bind(args: argparse.Namespace) -> int:
     paths = _paths(args)
     target_type, target_id = _progress_target(args)
     _require_progress_target(paths, target_type, target_id)
-    try:
+    with command_errors(ExecutorProgressError):
         binding = build_progress_binding(
             target_type=target_type,
             target_id=target_id,
@@ -549,8 +549,6 @@ def cmd_runtime_progress_bind(args: argparse.Namespace) -> int:
             evidence_refs=args.evidence_ref or [],
         )
         write_progress_binding(paths, binding)
-    except ExecutorProgressError as exc:
-        raise OmhError(str(exc)) from exc
     _print_json({"binding": binding})
     return 0
 
@@ -564,7 +562,7 @@ def cmd_runtime_progress_observe(args: argparse.Namespace) -> int:
         raise OmhError(f"executor progress binding could not be read: {exc}") from exc
     if not binding:
         raise OmhError(f"executor progress binding not found for {target_type}: {target_id}")
-    try:
+    with command_errors(OSError, ValueError, ExecutorProgressError):
         codex_summary = summarize_codex_jsonl_file(args.codex_log_jsonl, evidence_refs=args.evidence_ref or []) if args.codex_log_jsonl else None
         profile_summary = _profile_progress_summary(args)
         _reject_ignored_progress_inputs(
@@ -590,8 +588,6 @@ def cmd_runtime_progress_observe(args: argparse.Namespace) -> int:
             signal,
             source_language=args.source_language or "",
         )
-    except (OSError, ValueError, ExecutorProgressError) as exc:
-        raise OmhError(str(exc)) from exc
     if not bool(getattr(args, "full", False)) and not payload.get("reported"):
         payload = smaller_payload(payload, compact_suppressed_observation(payload))
     _print_json(payload)
@@ -1114,15 +1110,13 @@ def cmd_runtime_action_readiness(args: argparse.Namespace) -> int:
         "external_effect_receipt": len(from_receipts),
     }
 
-    try:
+    with command_errors(ExternalActionReadinessError):
         answer = answer_external_action_readiness(
             outcome_id=outcome_id,
             action=action,
             surface=surface,
             evidence=evidence,
         )
-    except ExternalActionReadinessError as exc:
-        raise OmhError(str(exc)) from exc
 
     store_errors = [str(error) for error in (*plugin_errors, *mcp_errors)]
     payload: dict[str, object] = {

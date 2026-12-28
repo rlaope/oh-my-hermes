@@ -12,7 +12,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from ..core.errors import OmhError
+from ..core.errors import OmhError as OmhError
 from ..quality.reported_rate import format_reported_rate, reported_rate
 from ..workflows.systematic_review import (
     BATCH_SIZE_DEFAULT,
@@ -23,7 +23,7 @@ from ..workflows.systematic_review import (
     parse_reviewer_models,
     prepare_tasks,
 )
-from .common import _has_generic_failure_signal, _print_requested_json
+from .common import _has_generic_failure_signal, _print_requested_json, command_errors
 
 
 def _screening_merge_exit_code(payload: Any) -> int:
@@ -55,10 +55,8 @@ def _path(value: str) -> Path:
 
 
 def cmd_research_screening_freeze(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ScreeningInputError):
         protocol = freeze_protocol(criteria_path=_path(args.criteria), codes_path=_path(args.codes), out_dir=_path(args.out))
-    except ScreeningInputError as exc:
-        raise OmhError(str(exc)) from exc
     summary = {
         "schema_version": protocol["schema_version"],
         "protocol": str(_path(args.out) / "protocol.json"),
@@ -75,12 +73,10 @@ def cmd_research_screening_freeze(args: argparse.Namespace) -> int:
 
 
 def cmd_research_screening_prepare(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ScreeningInputError):
         manifest = prepare_tasks(
             screening_dir=_path(args.dir), records_path=_path(args.records), seed=args.seed, batch_size=args.batch_size
         )
-    except ScreeningInputError as exc:
-        raise OmhError(str(exc)) from exc
     summary = {
         "schema_version": manifest["schema_version"],
         "manifest": str(_path(args.dir) / "manifest.json"),
@@ -98,7 +94,7 @@ def cmd_research_screening_prepare(args: argparse.Namespace) -> int:
 
 
 def cmd_research_screening_merge(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ScreeningInputError):
         models = parse_reviewer_models(args.reviewer_models) if args.reviewer_models is not None else None
         payload = merge_answers(
             screening_dir=_path(args.dir),
@@ -107,8 +103,6 @@ def cmd_research_screening_merge(args: argparse.Namespace) -> int:
             adjudication=_path(args.adjudication) if args.adjudication else None,
             reviewer_models=models,
         )
-    except ScreeningInputError as exc:
-        raise OmhError(str(exc)) from exc
     if not _print_requested_json(args, payload):
         print(_render_merge_text(payload))
     return _screening_merge_exit_code(payload)
