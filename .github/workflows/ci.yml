@@ -118,6 +118,9 @@ jobs:
           # `git diff --check` with no range compares the working tree to the
           # index -- always empty after checkout, so it would always pass.
           fetch-depth: 0
+          # Keep all base blobs for the PR diff. Other shards need the full
+          # tree and small historical locale sources, but no old media.
+          filter: ${{ (github.event_name != 'pull_request' || matrix.shard != 0) && 'blob:limit=1m' || '' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
@@ -279,6 +282,7 @@ jobs:
         with:
           # Locale review tests authenticate source blobs pinned to earlier commits.
           fetch-depth: 0
+          filter: blob:limit=1m
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
