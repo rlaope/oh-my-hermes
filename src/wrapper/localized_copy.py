@@ -52,6 +52,11 @@ def _normalize_locale(locale: str | None, *, korean: bool | None = None) -> str:
     return "en"
 
 
+def _copies(**translations: tuple[str, str]) -> dict[str, ChatCopy]:
+    """Build one card's locale map from headline and body pairs in declaration order."""
+    return {locale: ChatCopy(headline, body) for locale, (headline, body) in translations.items()}
+
+
 # Every headline and body here is rendered verbatim into a chat card, so each
 # one says what the card holds, what it leaves out, and what the reader can do
 # next. Two shapes are kept out on purpose: a first-person voice, which puts a
@@ -59,452 +64,370 @@ def _normalize_locale(locale: str | None, *, korean: bool | None = None) -> str:
 # which belongs in records and tool calls rather than in a sentence a person
 # reads. `card_copy_voice_violations` below re-derives both from this table.
 _CARD_COPY: dict[str, dict[str, ChatCopy]] = {
-    "img_summary": {
-        "en": ChatCopy(
-            headline="This content can become a shareable image card.",
-            body=(
-                "The shareable image-card brief covers audience, layout, on-image copy, generation prompt, "
-                "negative prompt, and a quick QA checklist. It does not contain a generated image. "
-                "If no image tool is connected, the card asks which tool to use instead of claiming an image exists."
-            ),
+    "img_summary": _copies(
+        en=(
+            "This content can become a shareable image card.",
+            "The shareable image-card brief covers audience, layout, on-image copy, generation prompt, "
+            "negative prompt, and a quick QA checklist. It does not contain a generated image. "
+            "If no image tool is connected, the card asks which tool to use instead of claiming an image exists.",
         ),
-        "ko": ChatCopy(
-            headline="이 내용은 공유용 이미지 카드로 만들 수 있습니다.",
-            body=(
-                "카드 초안은 대상 독자, 레이아웃, 이미지 안 문구, 생성 프롬프트, 네거티브 프롬프트, "
-                "간단한 QA 점검을 담습니다. 생성된 이미지는 담지 않습니다. 연결된 이미지 생성 도구가 없으면 "
-                "이미지가 있다고 말하는 대신 어떤 도구를 쓸지 먼저 묻습니다."
-            ),
+        ko=(
+            "이 내용은 공유용 이미지 카드로 만들 수 있습니다.",
+            "카드 초안은 대상 독자, 레이아웃, 이미지 안 문구, 생성 프롬프트, 네거티브 프롬프트, "
+            "간단한 QA 점검을 담습니다. 생성된 이미지는 담지 않습니다. 연결된 이미지 생성 도구가 없으면 "
+            "이미지가 있다고 말하는 대신 어떤 도구를 쓸지 먼저 묻습니다.",
         ),
-        "ja": ChatCopy(
-            headline="この内容は共有用の画像カードにできます。",
-            body=(
-                "画像カード向けの image-card brief は対象読者、レイアウト、画像内コピー、生成プロンプト、ネガティブプロンプト、"
-                "簡単なQA点検をまとめます。生成済みの画像は含みません。画像ツールが未接続なら、画像があるとは言わず、"
-                "どのツールを使うか先に尋ねます。"
-            ),
+        ja=(
+            "この内容は共有用の画像カードにできます。",
+            "画像カード向けの image-card brief は対象読者、レイアウト、画像内コピー、生成プロンプト、ネガティブプロンプト、"
+            "簡単なQA点検をまとめます。生成済みの画像は含みません。画像ツールが未接続なら、画像があるとは言わず、"
+            "どのツールを使うか先に尋ねます。",
         ),
-        "zh": ChatCopy(
-            headline="这段内容可以做成可分享的图片卡片。",
-            body=(
-                "image-card brief 包含受众、版式、图片内文案、生成提示词、负面提示词和快速 QA 清单。"
-                "其中不含已生成的图片。若未连接图片工具，卡片会先询问要用哪个工具，而不会说图片已经存在。"
-            ),
+        zh=(
+            "这段内容可以做成可分享的图片卡片。",
+            "image-card brief 包含受众、版式、图片内文案、生成提示词、负面提示词和快速 QA 清单。"
+            "其中不含已生成的图片。若未连接图片工具，卡片会先询问要用哪个工具，而不会说图片已经存在。",
         ),
-        "es": ChatCopy(
-            headline="Este contenido puede convertirse en una tarjeta visual compartible.",
-            body=(
-                "El image-card brief cubre audiencia, layout, texto dentro de la imagen, prompt de generación, "
-                "negative prompt y un QA rápido. No contiene una imagen generada. Sin herramienta de imagen conectada, "
-                "la tarjeta pregunta cuál usar en vez de dar la imagen por hecha."
-            ),
+        es=(
+            "Este contenido puede convertirse en una tarjeta visual compartible.",
+            "El image-card brief cubre audiencia, layout, texto dentro de la imagen, prompt de generación, "
+            "negative prompt y un QA rápido. No contiene una imagen generada. Sin herramienta de imagen conectada, "
+            "la tarjeta pregunta cuál usar en vez de dar la imagen por hecha.",
         ),
-        "fr": ChatCopy(
-            headline="Ce contenu peut devenir une carte image partageable.",
-            body=(
-                "L'image-card brief couvre l'audience, la mise en page, le texte dans l'image, le prompt de génération, "
-                "le negative prompt et un QA rapide. Il ne contient pas d'image générée. Sans outil image connecté, "
-                "la carte demande lequel utiliser au lieu de présenter l'image comme existante."
-            ),
+        fr=(
+            "Ce contenu peut devenir une carte image partageable.",
+            "L'image-card brief couvre l'audience, la mise en page, le texte dans l'image, le prompt de génération, "
+            "le negative prompt et un QA rapide. Il ne contient pas d'image générée. Sans outil image connecté, "
+            "la carte demande lequel utiliser au lieu de présenter l'image comme existante.",
         ),
-        "de": ChatCopy(
-            headline="Dieser Inhalt kann eine teilbare Bildkarte werden.",
-            body=(
-                "Das image-card brief umfasst Zielgruppe, Layout, Text im Bild, Generierungs-Prompt, Negative Prompt "
-                "und eine kurze QA-Prüfung. Ein erzeugtes Bild enthält es nicht. Ohne verbundenes Bildtool fragt die "
-                "Karte zuerst nach dem Tool, statt ein Bild als vorhanden auszugeben."
-            ),
+        de=(
+            "Dieser Inhalt kann eine teilbare Bildkarte werden.",
+            "Das image-card brief umfasst Zielgruppe, Layout, Text im Bild, Generierungs-Prompt, Negative Prompt "
+            "und eine kurze QA-Prüfung. Ein erzeugtes Bild enthält es nicht. Ohne verbundenes Bildtool fragt die "
+            "Karte zuerst nach dem Tool, statt ein Bild als vorhanden auszugeben.",
         ),
-    },
-    "paper_learning": {
-        "en": ChatCopy(
-            headline="This paper can be explained at the depth you choose.",
-            body=(
-                "The paper-learning card sets the explanation level, the source or PDF state, section coverage, "
-                "key claims, figures or equations to revisit, and what is still uncovered. It does not show full "
-                "extraction, citation checking, math validation, reproduction, or peer review as done."
-            ),
+    ),
+    "paper_learning": _copies(
+        en=(
+            "This paper can be explained at the depth you choose.",
+            "The paper-learning card sets the explanation level, the source or PDF state, section coverage, "
+            "key claims, figures or equations to revisit, and what is still uncovered. It does not show full "
+            "extraction, citation checking, math validation, reproduction, or peer review as done.",
         ),
-        "ko": ChatCopy(
-            headline="논문을 원하는 난이도로 풀어 설명할 수 있습니다.",
-            body=(
-                "paper-learning 카드는 설명 수준, PDF·출처 상태, 섹션별 커버리지, 핵심 주장, "
-                "다시 봐야 할 그림과 수식, 아직 다루지 못한 범위를 정리합니다. 전문 추출, 인용 검증, "
-                "수학 검증, 재현, 동료 검토가 끝났다는 내용은 담지 않습니다."
-            ),
+        ko=(
+            "논문을 원하는 난이도로 풀어 설명할 수 있습니다.",
+            "paper-learning 카드는 설명 수준, PDF·출처 상태, 섹션별 커버리지, 핵심 주장, "
+            "다시 봐야 할 그림과 수식, 아직 다루지 못한 범위를 정리합니다. 전문 추출, 인용 검증, "
+            "수학 검증, 재현, 동료 검토가 끝났다는 내용은 담지 않습니다.",
         ),
-        "ja": ChatCopy(
-            headline="この論文は希望する深さで解説できます。",
-            body=(
-                "paper-learning card は解説レベル、PDF/出典の状態、章ごとのカバー範囲、主要主張、"
-                "見直す図表や数式、まだ扱えていない範囲をまとめます。全文抽出、引用確認、数式検証、再現、"
-                "査読が済んだことは示しません。"
-            ),
+        ja=(
+            "この論文は希望する深さで解説できます。",
+            "paper-learning card は解説レベル、PDF/出典の状態、章ごとのカバー範囲、主要主張、"
+            "見直す図表や数式、まだ扱えていない範囲をまとめます。全文抽出、引用確認、数式検証、再現、"
+            "査読が済んだことは示しません。",
         ),
-        "zh": ChatCopy(
-            headline="这篇论文可以按需要的深度讲解。",
-            body=(
-                "paper-learning card 给出讲解难度、PDF/来源状态、章节覆盖、核心主张、需要回看的图表或公式，"
-                "以及尚未覆盖的部分。它不表示全文抽取、引用核验、数学验证、复现或同行评审已经完成。"
-            ),
+        zh=(
+            "这篇论文可以按需要的深度讲解。",
+            "paper-learning card 给出讲解难度、PDF/来源状态、章节覆盖、核心主张、需要回看的图表或公式，"
+            "以及尚未覆盖的部分。它不表示全文抽取、引用核验、数学验证、复现或同行评审已经完成。",
         ),
-        "es": ChatCopy(
-            headline="Este paper puede explicarse con la profundidad que elijas.",
-            body=(
-                "La paper-learning card fija el nivel de explicación, el estado del PDF o la fuente, la cobertura por sección, "
-                "los claims clave, las figuras o ecuaciones a revisar y lo que sigue sin cubrir. No da por hechas la extracción "
-                "completa, la verificación de citas, la validación matemática, la reproducción ni la revisión externa."
-            ),
+        es=(
+            "Este paper puede explicarse con la profundidad que elijas.",
+            "La paper-learning card fija el nivel de explicación, el estado del PDF o la fuente, la cobertura por sección, "
+            "los claims clave, las figuras o ecuaciones a revisar y lo que sigue sin cubrir. No da por hechas la extracción "
+            "completa, la verificación de citas, la validación matemática, la reproducción ni la revisión externa.",
         ),
-        "fr": ChatCopy(
-            headline="Ce papier peut être expliqué au niveau que vous choisissez.",
-            body=(
-                "La paper-learning card fixe le niveau d'explication, l'état du PDF ou de la source, la couverture des sections, "
-                "les thèses clés, les figures ou équations à revoir et ce qui reste non couvert. Elle ne présente pas comme faites "
-                "l'extraction complète, la vérification des citations, la validation mathématique, la reproduction ou la revue."
-            ),
+        fr=(
+            "Ce papier peut être expliqué au niveau que vous choisissez.",
+            "La paper-learning card fixe le niveau d'explication, l'état du PDF ou de la source, la couverture des sections, "
+            "les thèses clés, les figures ou équations à revoir et ce qui reste non couvert. Elle ne présente pas comme faites "
+            "l'extraction complète, la vérification des citations, la validation mathématique, la reproduction ou la revue.",
         ),
-        "de": ChatCopy(
-            headline="Dieses Paper lässt sich in der gewünschten Tiefe erklären.",
-            body=(
-                "Die paper-learning card legt Erklärniveau, PDF-/Quellenstatus, Abschnittsabdeckung, Kernthesen, "
-                "zu prüfende Abbildungen oder Formeln und die offenen Stellen fest. Vollständige Extraktion, Zitatprüfung, "
-                "mathematische Validierung, Reproduktion oder Review gelten darin nicht als erledigt."
-            ),
+        de=(
+            "Dieses Paper lässt sich in der gewünschten Tiefe erklären.",
+            "Die paper-learning card legt Erklärniveau, PDF-/Quellenstatus, Abschnittsabdeckung, Kernthesen, "
+            "zu prüfende Abbildungen oder Formeln und die offenen Stellen fest. Vollständige Extraktion, Zitatprüfung, "
+            "mathematische Validierung, Reproduktion oder Review gelten darin nicht als erledigt.",
         ),
-    },
-    "source_finder": {
-        "en": ChatCopy(
-            headline="This can become a source acquisition plan.",
-            body=(
-                "The source-finder plan lists typed candidate categories, search and acquisition status, "
-                "missing provenance, license or access checks, and the best next step. It does not show "
-                "web search, download, clone, extraction, verification, or downstream processing as done."
-            ),
+    ),
+    "source_finder": _copies(
+        en=(
+            "This can become a source acquisition plan.",
+            "The source-finder plan lists typed candidate categories, search and acquisition status, "
+            "missing provenance, license or access checks, and the best next step. It does not show "
+            "web search, download, clone, extraction, verification, or downstream processing as done.",
         ),
-        "ko": ChatCopy(
-            headline="자료 탐색을 출처 확보 계획으로 정리할 수 있습니다.",
-            body=(
-                "source-finder 계획은 논문, 링크, 데이터셋, 저장소, 발표자료 같은 후보 범주와 "
-                "탐색·확보 상태, 출처와 라이선스 확인, 다음에 밟을 단계를 정리합니다. "
-                "실제 웹 검색, 다운로드, 클론, 추출, 검증, 후속 처리가 끝났다는 내용은 담지 않습니다."
-            ),
+        ko=(
+            "자료 탐색을 출처 확보 계획으로 정리할 수 있습니다.",
+            "source-finder 계획은 논문, 링크, 데이터셋, 저장소, 발표자료 같은 후보 범주와 "
+            "탐색·확보 상태, 출처와 라이선스 확인, 다음에 밟을 단계를 정리합니다. "
+            "실제 웹 검색, 다운로드, 클론, 추출, 검증, 후속 처리가 끝났다는 내용은 담지 않습니다.",
         ),
-        "ja": ChatCopy(
-            headline="探すべき資料は取得計画にまとめられます。",
-            body=(
-                "source-finder plan は論文、リンク、データセット、リポジトリ、公開スライドなどの候補カテゴリ、"
-                "検索/取得状態、出典・ライセンス確認、次に進む手順をまとめます。検索、ダウンロード、clone、抽出、"
-                "検証が済んだことは示しません。"
-            ),
+        ja=(
+            "探すべき資料は取得計画にまとめられます。",
+            "source-finder plan は論文、リンク、データセット、リポジトリ、公開スライドなどの候補カテゴリ、"
+            "検索/取得状態、出典・ライセンス確認、次に進む手順をまとめます。検索、ダウンロード、clone、抽出、"
+            "検証が済んだことは示しません。",
         ),
-        "zh": ChatCopy(
-            headline="资料查找可以变成来源获取计划。",
-            body=(
-                "source-finder plan 列出论文、链接、数据集、代码库、公开演示等候选类别，搜索/获取状态，"
-                "来源和许可检查，以及下一步该做什么。它不表示网页搜索、下载、clone、抽取、验证或后续处理已经完成。"
-            ),
+        zh=(
+            "资料查找可以变成来源获取计划。",
+            "source-finder plan 列出论文、链接、数据集、代码库、公开演示等候选类别，搜索/获取状态，"
+            "来源和许可检查，以及下一步该做什么。它不表示网页搜索、下载、clone、抽取、验证或后续处理已经完成。",
         ),
-        "es": ChatCopy(
-            headline="Esto puede convertirse en un plan de búsqueda de fuentes.",
-            body=(
-                "El source-finder plan reúne categorías candidatas como papers, enlaces, datasets, repositorios o presentaciones, "
-                "el estado de búsqueda y adquisición, la procedencia, la licencia o el acceso, y el siguiente paso. No da por hechas "
-                "la búsqueda web, la descarga, el clone, la extracción ni la verificación."
-            ),
+        es=(
+            "Esto puede convertirse en un plan de búsqueda de fuentes.",
+            "El source-finder plan reúne categorías candidatas como papers, enlaces, datasets, repositorios o presentaciones, "
+            "el estado de búsqueda y adquisición, la procedencia, la licencia o el acceso, y el siguiente paso. No da por hechas "
+            "la búsqueda web, la descarga, el clone, la extracción ni la verificación.",
         ),
-        "fr": ChatCopy(
-            headline="Cela peut devenir un plan d'acquisition de sources.",
-            body=(
-                "Le source-finder plan réunit les catégories candidates comme papiers, liens, datasets, dépôts ou présentations, "
-                "l'état de recherche et d'acquisition, la provenance, la licence ou l'accès, et l'étape suivante. Il ne présente pas "
-                "comme faits la recherche web, le téléchargement, le clone, l'extraction ou la vérification."
-            ),
+        fr=(
+            "Cela peut devenir un plan d'acquisition de sources.",
+            "Le source-finder plan réunit les catégories candidates comme papiers, liens, datasets, dépôts ou présentations, "
+            "l'état de recherche et d'acquisition, la provenance, la licence ou l'accès, et l'étape suivante. Il ne présente pas "
+            "comme faits la recherche web, le téléchargement, le clone, l'extraction ou la vérification.",
         ),
-        "de": ChatCopy(
-            headline="Daraus lässt sich ein Quellenbeschaffungsplan machen.",
-            body=(
-                "Der source-finder plan sammelt Kandidaten wie Paper, Links, Datasets, Repositories oder Präsentationen, "
-                "den Such- und Beschaffungsstand, Herkunft, Lizenz/Zugriff und den nächsten Schritt. Websuche, Download, "
-                "Clone, Extraktion und Verifikation gelten darin nicht als erledigt."
-            ),
+        de=(
+            "Daraus lässt sich ein Quellenbeschaffungsplan machen.",
+            "Der source-finder plan sammelt Kandidaten wie Paper, Links, Datasets, Repositories oder Präsentationen, "
+            "den Such- und Beschaffungsstand, Herkunft, Lizenz/Zugriff und den nächsten Schritt. Websuche, Download, "
+            "Clone, Extraktion und Verifikation gelten darin nicht als erledigt.",
         ),
-    },
+    ),
     # The card speaks for the whole `research` engine, not only its
     # current-evidence half: source boundaries and declared depth, cited current
     # evidence, reference-implementation study with pinned refs, and
     # contested-claim gating before anything becomes a dossier, plan, report, or
     # coding brief. The `web_research` key stays as the wire identifier.
-    "web_research": {
-        "en": ChatCopy(
-            headline="Source-backed research can ground this.",
-            body=(
-                "The research stays on the Hermes side: source boundaries, freshness window, and declared depth first, "
-                "then cited current evidence, a study of the most relevant reference implementations with pinned refs when "
-                "the decision needs them, and a cross-check of contested claims before findings become a dossier, plan, "
-                "report, or coding brief. The card does not show sources already fetched or verified."
-            ),
+    "web_research": _copies(
+        en=(
+            "Source-backed research can ground this.",
+            "The research stays on the Hermes side: source boundaries, freshness window, and declared depth first, "
+            "then cited current evidence, a study of the most relevant reference implementations with pinned refs when "
+            "the decision needs them, and a cross-check of contested claims before findings become a dossier, plan, "
+            "report, or coding brief. The card does not show sources already fetched or verified.",
         ),
-        "ko": ChatCopy(
-            headline="출처 기반 리서치로 근거를 만들 수 있습니다.",
-            body=(
-                "리서치는 Hermes 안에서 진행합니다. 조사 범위, 최신성 기준, 선언한 깊이를 먼저 잡고, 인용 가능한 최신 근거를 모으며, "
-                "판단에 필요하면 레퍼런스 구현을 버전 고정으로 깊게 확인하고, 쟁점이 되는 주장은 교차 검증을 거친 뒤 "
-                "dossier, 계획, 리포트, 코딩 의뢰로 넘깁니다. 출처를 이미 모았거나 검증했다는 내용은 담지 않습니다."
-            ),
+        ko=(
+            "출처 기반 리서치로 근거를 만들 수 있습니다.",
+            "리서치는 Hermes 안에서 진행합니다. 조사 범위, 최신성 기준, 선언한 깊이를 먼저 잡고, 인용 가능한 최신 근거를 모으며, "
+            "판단에 필요하면 레퍼런스 구현을 버전 고정으로 깊게 확인하고, 쟁점이 되는 주장은 교차 검증을 거친 뒤 "
+            "dossier, 계획, 리포트, 코딩 의뢰로 넘깁니다. 출처를 이미 모았거나 검증했다는 내용은 담지 않습니다.",
         ),
-        "ja": ChatCopy(
-            headline="出典に基づく research で根拠を固められます。",
-            body=(
-                "research は Hermes 側で進みます。出典範囲、鮮度、宣言された深さを先に定め、引用できる最新の根拠を集め、"
-                "判断に必要なら最も関連する reference implementation を版を固定して読み込み、争点のある主張は交差検証を通してから "
-                "dossier、計画、レポート、コーディング依頼へ渡します。出典を取得・検証済みだとは示しません。"
-            ),
+        ja=(
+            "出典に基づく research で根拠を固められます。",
+            "research は Hermes 側で進みます。出典範囲、鮮度、宣言された深さを先に定め、引用できる最新の根拠を集め、"
+            "判断に必要なら最も関連する reference implementation を版を固定して読み込み、争点のある主張は交差検証を通してから "
+            "dossier、計画、レポート、コーディング依頼へ渡します。出典を取得・検証済みだとは示しません。",
         ),
-        "zh": ChatCopy(
-            headline="有来源支撑的 research 可以为这件事打底。",
-            body=(
-                "research 在 Hermes 侧进行：先定义来源边界、时效窗口和声明的深度，收集可引用的最新证据，"
-                "在判断需要时以锁定版本深入研读最相关的 reference implementation，并在把发现转成 dossier、计划、报告或编码委托 "
-                "之前对有争议的论断做交叉验证。卡片不表示来源已经抓取或核验。"
-            ),
+        zh=(
+            "有来源支撑的 research 可以为这件事打底。",
+            "research 在 Hermes 侧进行：先定义来源边界、时效窗口和声明的深度，收集可引用的最新证据，"
+            "在判断需要时以锁定版本深入研读最相关的 reference implementation，并在把发现转成 dossier、计划、报告或编码委托 "
+            "之前对有争议的论断做交叉验证。卡片不表示来源已经抓取或核验。",
         ),
-        "es": ChatCopy(
-            headline="Una research con fuentes puede fundamentar esto.",
-            body=(
-                "La research se queda dentro de Hermes: primero límites de fuente, ventana de actualidad y profundidad declarada; después "
-                "evidencia actual citada, el estudio de las reference implementations más relevantes con refs fijadas cuando la decisión lo "
-                "exige, y verificación cruzada de las afirmaciones en disputa antes de que los hallazgos pasen a dossier, plan, reporte o "
-                "encargo de código. La tarjeta no da las fuentes por obtenidas ni por verificadas."
-            ),
+        es=(
+            "Una research con fuentes puede fundamentar esto.",
+            "La research se queda dentro de Hermes: primero límites de fuente, ventana de actualidad y profundidad declarada; después "
+            "evidencia actual citada, el estudio de las reference implementations más relevantes con refs fijadas cuando la decisión lo "
+            "exige, y verificación cruzada de las afirmaciones en disputa antes de que los hallazgos pasen a dossier, plan, reporte o "
+            "encargo de código. La tarjeta no da las fuentes por obtenidas ni por verificadas.",
         ),
-        "fr": ChatCopy(
-            headline="Une research sourcée peut étayer cela.",
-            body=(
-                "La research reste côté Hermes: périmètre des sources, fraîcheur et profondeur déclarée d'abord, puis des preuves "
-                "actuelles citées, l'étude des reference implementations les plus pertinentes avec des refs figées quand la décision l'exige, "
-                "et une vérification croisée des affirmations contestées avant que les résultats deviennent dossier, plan, rapport ou "
-                "commande de code. La carte ne donne pas les sources pour récupérées ou vérifiées."
-            ),
+        fr=(
+            "Une research sourcée peut étayer cela.",
+            "La research reste côté Hermes: périmètre des sources, fraîcheur et profondeur déclarée d'abord, puis des preuves "
+            "actuelles citées, l'étude des reference implementations les plus pertinentes avec des refs figées quand la décision l'exige, "
+            "et une vérification croisée des affirmations contestées avant que les résultats deviennent dossier, plan, rapport ou "
+            "commande de code. La carte ne donne pas les sources pour récupérées ou vérifiées.",
         ),
-        "de": ChatCopy(
-            headline="Quellenbasierte research kann das fundieren.",
-            body=(
-                "Die research bleibt auf der Hermes-Seite: zuerst Quellenrahmen, Aktualität und deklarierte Tiefe, dann zitierte aktuelle "
-                "Evidenz, das Studium der relevantesten reference implementations mit fixierten Refs, wenn die Entscheidung es verlangt, und "
-                "Kreuzprüfung strittiger Aussagen, bevor Ergebnisse zu Dossier, Plan, Bericht oder Code-Auftrag werden. "
-                "Bereits abgerufene oder verifizierte Quellen weist die Karte nicht aus."
-            ),
+        de=(
+            "Quellenbasierte research kann das fundieren.",
+            "Die research bleibt auf der Hermes-Seite: zuerst Quellenrahmen, Aktualität und deklarierte Tiefe, dann zitierte aktuelle "
+            "Evidenz, das Studium der relevantesten reference implementations mit fixierten Refs, wenn die Entscheidung es verlangt, und "
+            "Kreuzprüfung strittiger Aussagen, bevor Ergebnisse zu Dossier, Plan, Bericht oder Code-Auftrag werden. "
+            "Bereits abgerufene oder verifizierte Quellen weist die Karte nicht aus.",
         ),
-    },
-    "agent_ops_review": {
-        "en": ChatCopy(
-            headline="Progress, blockers, and throughput need a manager view.",
-            body=(
-                "The review shows quality gates, current gaps, blockers, next actions, and throughput levers. "
-                "It asks for no shell catalog command approval first, and it does not show execution, "
-                "verification, CI, or merge as done."
-            ),
+    ),
+    "agent_ops_review": _copies(
+        en=(
+            "Progress, blockers, and throughput need a manager view.",
+            "The review shows quality gates, current gaps, blockers, next actions, and throughput levers. "
+            "It asks for no shell catalog command approval first, and it does not show execution, "
+            "verification, CI, or merge as done.",
         ),
-        "ko": ChatCopy(
-            headline="지금 상황을 한눈에 볼 수 있게 정리합니다.",
-            body=(
-                "이 카드는 진행 상태, 막힌 지점, 다음 행동, 품질 게이트, 처리량을 관리자 관점으로 보여줍니다. "
-                "`omh list` 같은 shell 명령 승인은 먼저 받지 않습니다. 실행, 검증, CI, 머지가 끝났다는 내용은 담지 않습니다."
-            ),
+        ko=(
+            "지금 상황을 한눈에 볼 수 있게 정리합니다.",
+            "이 카드는 진행 상태, 막힌 지점, 다음 행동, 품질 게이트, 처리량을 관리자 관점으로 보여줍니다. "
+            "`omh list` 같은 shell 명령 승인은 먼저 받지 않습니다. 실행, 검증, CI, 머지가 끝났다는 내용은 담지 않습니다.",
         ),
-        "ja": ChatCopy(
-            headline="現在の状況をひと目で分かる形に整理します。",
-            body=(
-                "このカードは進行状況、ブロッカー、次の action、品質ゲート、throughput を管理者視点で示します。"
-                "shell command の承認を先に求めることはありません。実行、検証、CI、merge が済んだことは示しません。"
-            ),
+        ja=(
+            "現在の状況をひと目で分かる形に整理します。",
+            "このカードは進行状況、ブロッカー、次の action、品質ゲート、throughput を管理者視点で示します。"
+            "shell command の承認を先に求めることはありません。実行、検証、CI、merge が済んだことは示しません。",
         ),
-        "zh": ChatCopy(
-            headline="当前进展可以整理成一张状态视图。",
-            body=(
-                "这张卡片从管理视角展示进展、阻塞点、下一步、质量 gate 和吞吐量。"
-                "它不会先要求批准 shell command，也不表示执行、验证、CI 或 merge 已经完成。"
-            ),
+        zh=(
+            "当前进展可以整理成一张状态视图。",
+            "这张卡片从管理视角展示进展、阻塞点、下一步、质量 gate 和吞吐量。"
+            "它不会先要求批准 shell command，也不表示执行、验证、CI 或 merge 已经完成。",
         ),
-        "es": ChatCopy(
-            headline="El estado actual cabe en una vista clara.",
-            body=(
-                "La tarjeta muestra progreso, bloqueos, siguiente acción, quality gates y throughput desde una vista de operador. "
-                "No exige aprobar antes un shell command, y no da por hechos la ejecución, la verificación, la CI ni el merge."
-            ),
+        es=(
+            "El estado actual cabe en una vista clara.",
+            "La tarjeta muestra progreso, bloqueos, siguiente acción, quality gates y throughput desde una vista de operador. "
+            "No exige aprobar antes un shell command, y no da por hechos la ejecución, la verificación, la CI ni el merge.",
         ),
-        "fr": ChatCopy(
-            headline="L'état actuel tient dans une vue claire.",
-            body=(
-                "La carte montre l'avancement, les blocages, la prochaine action, les quality gates et le throughput côté opérateur. "
-                "Elle n'exige pas de valider d'abord un shell command et ne présente pas comme faits l'exécution, la vérification, la CI ou le merge."
-            ),
+        fr=(
+            "L'état actuel tient dans une vue claire.",
+            "La carte montre l'avancement, les blocages, la prochaine action, les quality gates et le throughput côté opérateur. "
+            "Elle n'exige pas de valider d'abord un shell command et ne présente pas comme faits l'exécution, la vérification, la CI ou le merge.",
         ),
-        "de": ChatCopy(
-            headline="Der aktuelle Stand passt in eine übersichtliche Ansicht.",
-            body=(
-                "Die Karte zeigt Fortschritt, Blocker, nächste Aktion, Quality Gates und Durchsatz aus Operator-Sicht. "
-                "Sie verlangt vorher keine Freigabe für einen shell command und weist Ausführung, Verifikation, CI oder Merge nicht als erledigt aus."
-            ),
+        de=(
+            "Der aktuelle Stand passt in eine übersichtliche Ansicht.",
+            "Die Karte zeigt Fortschritt, Blocker, nächste Aktion, Quality Gates und Durchsatz aus Operator-Sicht. "
+            "Sie verlangt vorher keine Freigabe für einen shell command und weist Ausführung, Verifikation, CI oder Merge nicht als erledigt aus.",
         ),
-    },
-    "workflow_learning_missed_route": {
-        "en": ChatCopy(
-            headline="This missed OMH route can be recorded.",
-            body=(
-                "The request becomes missed-route feedback: a metadata-only trace, a reviewable "
-                "missed-route bundle, and a minimized regression fixture added or requested. Any routing "
-                "or skill change stays behind human review."
-            ),
+    ),
+    "workflow_learning_missed_route": _copies(
+        en=(
+            "This missed OMH route can be recorded.",
+            "The request becomes missed-route feedback: a metadata-only trace, a reviewable "
+            "missed-route bundle, and a minimized regression fixture added or requested. Any routing "
+            "or skill change stays behind human review.",
         ),
-        "ko": ChatCopy(
-            headline="놓친 OMH 라우팅을 학습 후보로 기록할 수 있습니다.",
-            body=(
-                "이 요청은 missed-route 피드백으로 다룹니다. 원문을 그대로 저장하지 않고 "
-                "메타데이터 trace와 리뷰 가능한 bundle을 만들며, 최소 회귀 케이스를 추가하거나 요청합니다. "
-                "라우팅과 스킬 변경은 사람 리뷰를 거친 뒤에만 반영됩니다."
-            ),
+        ko=(
+            "놓친 OMH 라우팅을 학습 후보로 기록할 수 있습니다.",
+            "이 요청은 missed-route 피드백으로 다룹니다. 원문을 그대로 저장하지 않고 "
+            "메타데이터 trace와 리뷰 가능한 bundle을 만들며, 최소 회귀 케이스를 추가하거나 요청합니다. "
+            "라우팅과 스킬 변경은 사람 리뷰를 거친 뒤에만 반영됩니다.",
         ),
-        "ja": ChatCopy(
-            headline="見逃した OMH route は改善候補として記録できます。",
-            body="これは missed-route feedback として扱い、raw promptを保存せずmetadata trace、レビュー可能なbundle、最小回帰ケースを用意します。routingやskill変更は人のレビューの後だけです。",
+        ja=(
+            "見逃した OMH route は改善候補として記録できます。",
+            "これは missed-route feedback として扱い、raw promptを保存せずmetadata trace、レビュー可能なbundle、最小回帰ケースを用意します。routingやskill変更は人のレビューの後だけです。",
         ),
-        "zh": ChatCopy(
-            headline="这次漏掉的 OMH route 可以记录为改进候选。",
-            body="它会作为 missed-route feedback 处理：不保存原始 prompt，只记录 metadata trace、可 review 的 bundle 和最小回归用例。routing 或 skill 改动仍需要人工 review。",
+        zh=(
+            "这次漏掉的 OMH route 可以记录为改进候选。",
+            "它会作为 missed-route feedback 处理：不保存原始 prompt，只记录 metadata trace、可 review 的 bundle 和最小回归用例。routing 或 skill 改动仍需要人工 review。",
         ),
-        "es": ChatCopy(
-            headline="Esta ruta OMH perdida puede registrarse.",
-            body="Se trata como missed-route feedback: metadata trace sin prompt crudo, bundle revisable y caso mínimo de regresión. Cualquier cambio de routing o skill queda detrás de revisión humana.",
+        es=(
+            "Esta ruta OMH perdida puede registrarse.",
+            "Se trata como missed-route feedback: metadata trace sin prompt crudo, bundle revisable y caso mínimo de regresión. Cualquier cambio de routing o skill queda detrás de revisión humana.",
         ),
-        "fr": ChatCopy(
-            headline="Cette route OMH manquée peut être enregistrée.",
-            body="Elle est traitée comme missed-route feedback: metadata trace sans prompt brut, bundle révisable et cas de régression minimal. Tout changement de routing ou skill reste soumis à revue humaine.",
+        fr=(
+            "Cette route OMH manquée peut être enregistrée.",
+            "Elle est traitée comme missed-route feedback: metadata trace sans prompt brut, bundle révisable et cas de régression minimal. Tout changement de routing ou skill reste soumis à revue humaine.",
         ),
-        "de": ChatCopy(
-            headline="Diese verpasste OMH route lässt sich erfassen.",
-            body="Sie wird als missed-route feedback behandelt: metadata trace ohne raw prompt, reviewbares bundle und minimaler Regressionstest. Routing- oder Skill-Änderungen bleiben hinter Human Review.",
+        de=(
+            "Diese verpasste OMH route lässt sich erfassen.",
+            "Sie wird als missed-route feedback behandelt: metadata trace ohne raw prompt, reviewbares bundle und minimaler Regressionstest. Routing- oder Skill-Änderungen bleiben hinter Human Review.",
         ),
-    },
-    "workflow_learning_readiness": {
-        "en": ChatCopy(
-            headline="This run can be checked for learning readiness.",
-            body=(
-                "The attempt becomes learning material without storing raw prompts: a recorded trace, "
-                "deterministic evals, a regression case, a readiness audit, and a redacted review bundle "
-                "when it helps. Any skill or routing improvement still needs human review."
-            ),
+    ),
+    "workflow_learning_readiness": _copies(
+        en=(
+            "This run can be checked for learning readiness.",
+            "The attempt becomes learning material without storing raw prompts: a recorded trace, "
+            "deterministic evals, a regression case, a readiness audit, and a redacted review bundle "
+            "when it helps. Any skill or routing improvement still needs human review.",
         ),
-        "ko": ChatCopy(
-            headline="이 실행이 개선에 쓸 만한지 점검할 수 있습니다.",
-            body=(
-                "실행 기록을 학습 재료로 정리합니다. raw prompt는 저장하지 않고 trace, deterministic eval, "
-                "회귀 케이스, readiness audit, redacted review bundle을 만들며, 스킬이나 라우팅 개선은 여전히 사람 리뷰가 필요합니다."
-            ),
+        ko=(
+            "이 실행이 개선에 쓸 만한지 점검할 수 있습니다.",
+            "실행 기록을 학습 재료로 정리합니다. raw prompt는 저장하지 않고 trace, deterministic eval, "
+            "회귀 케이스, readiness audit, redacted review bundle을 만들며, 스킬이나 라우팅 개선은 여전히 사람 리뷰가 필요합니다.",
         ),
-        "ja": ChatCopy(
-            headline="この実行が改善に使えるか点検できます。",
-            body="raw promptを保存せず、trace、deterministic eval、回帰ケース、readiness audit、redacted review bundleに整理します。skillやrouting改善は人のレビューが必要です。",
+        ja=(
+            "この実行が改善に使えるか点検できます。",
+            "raw promptを保存せず、trace、deterministic eval、回帰ケース、readiness audit、redacted review bundleに整理します。skillやrouting改善は人のレビューが必要です。",
         ),
-        "zh": ChatCopy(
-            headline="这次运行可以检查是否适合改进。",
-            body="在不保存原始 prompt 的前提下整理 trace、deterministic eval、回归用例、readiness audit 和 redacted review bundle。skill 或 routing 改进仍需人工 review。",
+        zh=(
+            "这次运行可以检查是否适合改进。",
+            "在不保存原始 prompt 的前提下整理 trace、deterministic eval、回归用例、readiness audit 和 redacted review bundle。skill 或 routing 改进仍需人工 review。",
         ),
-        "es": ChatCopy(
-            headline="Esta ejecución puede revisarse para aprender de ella.",
-            body="Sin guardar prompts crudos, reúne trace, deterministic eval, caso de regresión, readiness audit y redacted review bundle. Las mejoras de skill o routing requieren revisión humana.",
+        es=(
+            "Esta ejecución puede revisarse para aprender de ella.",
+            "Sin guardar prompts crudos, reúne trace, deterministic eval, caso de regresión, readiness audit y redacted review bundle. Las mejoras de skill o routing requieren revisión humana.",
         ),
-        "fr": ChatCopy(
-            headline="Cette exécution peut être vérifiée pour en tirer des leçons.",
-            body="Sans stocker de prompt brut, elle réunit trace, deterministic eval, cas de régression, readiness audit et redacted review bundle. Toute amélioration de skill ou routing exige une revue humaine.",
+        fr=(
+            "Cette exécution peut être vérifiée pour en tirer des leçons.",
+            "Sans stocker de prompt brut, elle réunit trace, deterministic eval, cas de régression, readiness audit et redacted review bundle. Toute amélioration de skill ou routing exige une revue humaine.",
         ),
-        "de": ChatCopy(
-            headline="Dieser Lauf lässt sich auf Lernbereitschaft prüfen.",
-            body="Ohne raw prompts zu speichern entstehen trace, deterministic eval, Regression Case, readiness audit und redacted review bundle. Skill- oder Routing-Verbesserungen brauchen Human Review.",
+        de=(
+            "Dieser Lauf lässt sich auf Lernbereitschaft prüfen.",
+            "Ohne raw prompts zu speichern entstehen trace, deterministic eval, Regression Case, readiness audit und redacted review bundle. Skill- oder Routing-Verbesserungen brauchen Human Review.",
         ),
-    },
-    "clarify": {
-        "en": ChatCopy(
-            headline="One clarification is needed before this is routed.",
-            body="In one sentence, name the outcome you want, the inputs to use, and when this should stop.",
+    ),
+    "clarify": _copies(
+        en=(
+            "One clarification is needed before this is routed.",
+            "In one sentence, name the outcome you want, the inputs to use, and when this should stop.",
         ),
-        "ko": ChatCopy(
-            headline="라우팅 전에 한 가지 확인이 필요합니다.",
-            body="원하는 결과, 사용할 자료, 멈춰야 할 기준을 한 문장으로 알려주세요.",
+        ko=(
+            "라우팅 전에 한 가지 확인이 필요합니다.",
+            "원하는 결과, 사용할 자료, 멈춰야 할 기준을 한 문장으로 알려주세요.",
         ),
-        "ja": ChatCopy(headline="route の前に一つ確認が必要です。", body="欲しい結果、使う資料、止める条件を一文で教えてください。"),
-        "zh": ChatCopy(headline="route 前还需要确认一点。", body="请用一句话说明想要的结果、要用的材料和停止条件。"),
-        "es": ChatCopy(headline="Falta una aclaración antes de enrutar.", body="Indica en una frase el resultado, los insumos y la condición de parada."),
-        "fr": ChatCopy(headline="Une précision est nécessaire avant la route.", body="Indiquez en une phrase le résultat voulu, les entrées et la condition d'arrêt."),
-        "de": ChatCopy(headline="Vor dem Routing fehlt eine Klärung.", body="Nenne Ergebnis, Eingaben und Stop-Bedingung in einem Satz."),
-    },
-    "file_lookup": {
-        "en": ChatCopy(
-            headline="This looks like a file or text lookup.",
-            body="The answer comes straight from the file or text in the request, and no other OMH step starts. Name the file or path to check when the request does not carry one.",
+        ja=("route の前に一つ確認が必要です。", "欲しい結果、使う資料、止める条件を一文で教えてください。"),
+        zh=("route 前还需要确认一点。", "请用一句话说明想要的结果、要用的材料和停止条件。"),
+        es=("Falta una aclaración antes de enrutar.", "Indica en una frase el resultado, los insumos y la condición de parada."),
+        fr=("Une précision est nécessaire avant la route.", "Indiquez en une phrase le résultat voulu, les entrées et la condition d'arrêt."),
+        de=("Vor dem Routing fehlt eine Klärung.", "Nenne Ergebnis, Eingaben und Stop-Bedingung in einem Satz."),
+    ),
+    "file_lookup": _copies(
+        en=(
+            "This looks like a file or text lookup.",
+            "The answer comes straight from the file or text in the request, and no other OMH step starts. Name the file or path to check when the request does not carry one.",
         ),
-        "ko": ChatCopy(
-            headline="파일이나 텍스트 확인 요청으로 보입니다.",
-            body="요청에 적힌 파일/텍스트 확인으로 바로 답하고, 다른 OMH 단계는 시작하지 않습니다. 확인할 파일이나 경로가 요청에 없으면 먼저 물어보세요.",
+        ko=(
+            "파일이나 텍스트 확인 요청으로 보입니다.",
+            "요청에 적힌 파일/텍스트 확인으로 바로 답하고, 다른 OMH 단계는 시작하지 않습니다. 확인할 파일이나 경로가 요청에 없으면 먼저 물어보세요.",
         ),
-        "ja": ChatCopy(headline="ファイルまたはテキスト確認に見えます。", body="要求にあるファイル/テキストの確認だけで答え、他の OMH の手順は始まりません。対象のファイルやパスが無いときは先に尋ねます。"),
-        "zh": ChatCopy(headline="这看起来是文件或文本查找。", body="直接按请求里的文件或文本作答，不会启动其他 OMH 步骤。请求里没有目标文件或路径时会先询问。"),
-        "es": ChatCopy(headline="Parece una consulta de archivo o texto.", body="La respuesta sale directamente del archivo o el texto indicado, sin iniciar ningún otro paso de OMH. Indica la ruta cuando la solicitud no la trae."),
-        "fr": ChatCopy(headline="Cela ressemble à une vérification de fichier ou texte.", body="La réponse vient directement du fichier ou du texte indiqué, sans démarrer d'autre étape OMH. Donnez le chemin quand la demande ne le contient pas."),
-        "de": ChatCopy(headline="Das wirkt wie eine Datei- oder Textsuche.", body="Die Antwort kommt direkt aus der genannten Datei oder dem Text, ohne einen weiteren OMH-Schritt. Nenne den Pfad, wenn die Anfrage ihn nicht enthält."),
-    },
-    "direct_answer": {
-        "en": ChatCopy(
-            headline="This can be answered directly in the chat.",
-            body="The answer stays in this chat and no OMH step starts. Ask for an OMH skill by name to take a different route.",
+        ja=("ファイルまたはテキスト確認に見えます。", "要求にあるファイル/テキストの確認だけで答え、他の OMH の手順は始まりません。対象のファイルやパスが無いときは先に尋ねます。"),
+        zh=("这看起来是文件或文本查找。", "直接按请求里的文件或文本作答，不会启动其他 OMH 步骤。请求里没有目标文件或路径时会先询问。"),
+        es=("Parece una consulta de archivo o texto.", "La respuesta sale directamente del archivo o el texto indicado, sin iniciar ningún otro paso de OMH. Indica la ruta cuando la solicitud no la trae."),
+        fr=("Cela ressemble à une vérification de fichier ou texte.", "La réponse vient directement du fichier ou du texte indiqué, sans démarrer d'autre étape OMH. Donnez le chemin quand la demande ne le contient pas."),
+        de=("Das wirkt wie eine Datei- oder Textsuche.", "Die Antwort kommt direkt aus der genannten Datei oder dem Text, ohne einen weiteren OMH-Schritt. Nenne den Pfad, wenn die Anfrage ihn nicht enthält."),
+    ),
+    "direct_answer": _copies(
+        en=(
+            "This can be answered directly in the chat.",
+            "The answer stays in this chat and no OMH step starts. Ask for an OMH skill by name to take a different route.",
         ),
-        "ko": ChatCopy(
-            headline="이건 OMH 없이 바로 답하면 됩니다.",
-            body="현재 채팅에서 바로 답하고 OMH 단계는 시작하지 않습니다. 다른 방식이 필요하면 원하는 OMH 기능을 이름으로 요청하세요.",
+        ko=(
+            "이건 OMH 없이 바로 답하면 됩니다.",
+            "현재 채팅에서 바로 답하고 OMH 단계는 시작하지 않습니다. 다른 방식이 필요하면 원하는 OMH 기능을 이름으로 요청하세요.",
         ),
-        "ja": ChatCopy(headline="これは OMH なしで直接答えられます。", body="このチャットで直接答え、OMH の手順は始まりません。別の進め方が必要なら OMH の機能を名前で指定してください。"),
-        "zh": ChatCopy(headline="这个可以直接在聊天里回答。", body="答案留在当前聊天，不会启动 OMH 步骤。需要别的方式时，请按名称指定 OMH 功能。"),
-        "es": ChatCopy(headline="Esto se puede responder directamente en el chat.", body="La respuesta se queda en este chat y no se inicia ningún paso de OMH. Pide una función de OMH por su nombre para tomar otra ruta."),
-        "fr": ChatCopy(headline="Cela peut recevoir une réponse directe dans le chat.", body="La réponse reste dans ce chat et aucune étape OMH ne démarre. Demandez une fonction OMH par son nom pour prendre une autre voie."),
-        "de": ChatCopy(headline="Das lässt sich direkt im Chat beantworten.", body="Die Antwort bleibt in diesem Chat, und kein OMH-Schritt startet. Nenne eine OMH-Funktion beim Namen für einen anderen Weg."),
-    },
-    "generic_clarify": {
-        "en": ChatCopy(
-            headline="The goal needs to be clearer before this is routed.",
-            body="Name the outcome you want in one sentence, and the right next step follows from it.",
+        ja=("これは OMH なしで直接答えられます。", "このチャットで直接答え、OMH の手順は始まりません。別の進め方が必要なら OMH の機能を名前で指定してください。"),
+        zh=("这个可以直接在聊天里回答。", "答案留在当前聊天，不会启动 OMH 步骤。需要别的方式时，请按名称指定 OMH 功能。"),
+        es=("Esto se puede responder directamente en el chat.", "La respuesta se queda en este chat y no se inicia ningún paso de OMH. Pide una función de OMH por su nombre para tomar otra ruta."),
+        fr=("Cela peut recevoir une réponse directe dans le chat.", "La réponse reste dans ce chat et aucune étape OMH ne démarre. Demandez une fonction OMH par son nom pour prendre une autre voie."),
+        de=("Das lässt sich direkt im Chat beantworten.", "Die Antwort bleibt in diesem Chat, und kein OMH-Schritt startet. Nenne eine OMH-Funktion beim Namen für einen anderen Weg."),
+    ),
+    "generic_clarify": _copies(
+        en=(
+            "The goal needs to be clearer before this is routed.",
+            "Name the outcome you want in one sentence, and the right next step follows from it.",
         ),
-        "ko": ChatCopy(
-            headline="라우팅 전에 목표가 조금 더 분명해야 합니다.",
-            body="원하는 결과를 한 문장으로 알려주세요. 그에 맞는 다음 단계가 정해집니다.",
+        ko=(
+            "라우팅 전에 목표가 조금 더 분명해야 합니다.",
+            "원하는 결과를 한 문장으로 알려주세요. 그에 맞는 다음 단계가 정해집니다.",
         ),
-        "ja": ChatCopy(headline="route の前に目標をもう少し明確にする必要があります。", body="望む結果を一文で教えてください。それに合う次の手順が決まります。"),
-        "zh": ChatCopy(headline="route 前目标需要更清楚一点。", body="请用一句话说明想要的结果，合适的下一步据此确定。"),
-        "es": ChatCopy(headline="El objetivo debe quedar más claro antes de enrutar.", body="Indica en una frase el resultado que quieres; el siguiente paso adecuado sale de ahí."),
-        "fr": ChatCopy(headline="L'objectif doit être plus clair avant la route.", body="Dites en une phrase le résultat voulu; l'étape suivante en découle."),
-        "de": ChatCopy(headline="Vor dem Routing muss das Ziel klarer sein.", body="Nenne das gewünschte Ergebnis in einem Satz; der passende nächste Schritt ergibt sich daraus."),
-    },
-    "goal_quality_coaching": {
-        "en": ChatCopy(
-            headline="This goal does not have a finish line yet.",
-            body=(
-                "An open-ended goal like this has no completion test, so an automated completion "
-                "judge can keep going until it hits its turn ceiling (the default is 20 turns) "
-                "without ever confirming it is actually done. Name what \"done\" means -- for "
-                "example \"done when the tests pass\" or \"done when new users can sign up in under "
-                "a minute\" -- and that becomes the success criteria."
-            ),
+        ja=("route の前に目標をもう少し明確にする必要があります。", "望む結果を一文で教えてください。それに合う次の手順が決まります。"),
+        zh=("route 前目标需要更清楚一点。", "请用一句话说明想要的结果，合适的下一步据此确定。"),
+        es=("El objetivo debe quedar más claro antes de enrutar.", "Indica en una frase el resultado que quieres; el siguiente paso adecuado sale de ahí."),
+        fr=("L'objectif doit être plus clair avant la route.", "Dites en une phrase le résultat voulu; l'étape suivante en découle."),
+        de=("Vor dem Routing muss das Ziel klarer sein.", "Nenne das gewünschte Ergebnis in einem Satz; der passende nächste Schritt ergibt sich daraus."),
+    ),
+    "goal_quality_coaching": _copies(
+        en=(
+            "This goal does not have a finish line yet.",
+            "An open-ended goal like this has no completion test, so an automated completion "
+            "judge can keep going until it hits its turn ceiling (the default is 20 turns) "
+            "without ever confirming it is actually done. Name what \"done\" means -- for "
+            "example \"done when the tests pass\" or \"done when new users can sign up in under "
+            "a minute\" -- and that becomes the success criteria.",
         ),
-        "ko": ChatCopy(
-            headline="이 목표에는 아직 끝나는 기준이 없습니다.",
-            body=(
-                "이렇게 열린 목표는 완료를 판단할 기준이 없어서, 완료 여부를 자동으로 판단하는 "
-                "심사가 정해진 턴 수(기본값 20턴)까지 계속 반복될 수 있습니다. "
-                "\"테스트가 통과하면 완료\"처럼 \"완료\"가 무엇을 뜻하는지 알려주시면 "
-                "그것이 성공 기준이 됩니다."
-            ),
+        ko=(
+            "이 목표에는 아직 끝나는 기준이 없습니다.",
+            "이렇게 열린 목표는 완료를 판단할 기준이 없어서, 완료 여부를 자동으로 판단하는 "
+            "심사가 정해진 턴 수(기본값 20턴)까지 계속 반복될 수 있습니다. "
+            "\"테스트가 통과하면 완료\"처럼 \"완료\"가 무엇을 뜻하는지 알려주시면 "
+            "그것이 성공 기준이 됩니다.",
         ),
-    },
+    ),
 }
 
 
