@@ -56,13 +56,11 @@ class ToolSurfaceCoverageTests(unittest.TestCase):
         self.assertEqual(len(builtin_tool_schemas()), len(declared), sorted(declared - collected))
 
     def test_collector_and_name_list_match_the_registered_tools(self) -> None:
-        registered = set(
-            re.findall(
-                r'ctx\.register_tool\(\s*"([a-z_]+)"',
-                _REGISTER.read_text(encoding="utf-8"),
-            )
-        )
-        self.assertEqual(set(BUILTIN_TOOL_NAMES), registered)
+        source = _REGISTER.read_text(encoding="utf-8")
+        registered = re.findall(r'(?:ctx\.register_tool|register_local_tool)\(\s*"([a-z_]+)"', source)
+        # The LSP loop registers (name, schema, handler) rows.
+        registered.extend(re.findall(r'^\s*\("([a-z_]+)",\s*OMH_[A-Z_]+_SCHEMA,', source, re.MULTILINE))
+        self.assertCountEqual(BUILTIN_TOOL_NAMES, registered)
         self.assertEqual(
             [str(schema["name"]) for schema in builtin_tool_schemas()],
             sorted(BUILTIN_TOOL_NAMES),
