@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import cache
 import re
 import unittest
 
@@ -47,6 +48,18 @@ PORTABLE = "omh-spend-gate"
 REFERENCE_PATH = "references/spend-rails.md"
 
 
+@cache
+def _portable(path: str = "") -> str:
+    """Keep only the two spend-gate texts until this module finishes."""
+    unittest.addModuleCleanup(_portable.cache_clear)
+    if not path:
+        return next(template.content for template in agent_skill_templates() if template.name == PORTABLE)
+    return next(
+        template.content for template in agent_skill_reference_templates()
+        if template.skill_name == PORTABLE and template.relative_path == path
+    )
+
+
 def _bodies() -> dict[str, str]:
     """The Hermes body (+ full-contract when progressive) and the portable Agent Skills body."""
     full_contract = next(
@@ -60,18 +73,14 @@ def _bodies() -> dict[str, str]:
     return {
         "hermes": contracts.body(SKILL)
         + ("\n" + full_contract if full_contract else ""),
-        "portable": next(template.content for template in agent_skill_templates() if template.name == PORTABLE),
+        "portable": _portable(),
     }
 
 
 def _references() -> dict[str, str]:
     return {
         "hermes": contracts.reference(SKILL, REFERENCE_PATH),
-        "portable": next(
-            template.content
-            for template in agent_skill_reference_templates()
-            if template.skill_name == PORTABLE and template.relative_path == REFERENCE_PATH
-        ),
+        "portable": _portable(REFERENCE_PATH),
     }
 
 
@@ -80,13 +89,15 @@ def _hinted_workflows(message: str) -> list[str]:
     return [str(item.get("workflow")) for item in hint.get("hints", []) if isinstance(item, dict)]
 
 
-class SpendGateContractTests(unittest.TestCase):
-    """A pre-spend card on any rail, done only on an observed receipt, never spent from an unattended run."""
-
+class _ProjectionTests(unittest.TestCase):
     def assertInBoth(self, clause: str, texts: dict[str, str]) -> None:
         for projection, text in texts.items():
             with self.subTest(projection=projection, clause=clause[:60]):
                 self.assertIn(clause, text)
+
+
+class SpendGateContractTests(_ProjectionTests):
+    """A pre-spend card on any rail, done only on an observed receipt, never spent from an unattended run."""
 
     def test_card_confirmation_receipt_and_ledger_are_named_outputs(self) -> None:
         mine = contracts.definition(SKILL)
@@ -482,7 +493,7 @@ class SpendGateContractTests(unittest.TestCase):
                 self.assertEqual(len([text for text in mine if f"`{other}`" in text]), 1)
 
 
-class SpendGateSiblingTextTests(unittest.TestCase):
+class SpendGateSiblingTextTests(_ProjectionTests):
     """Siblings that meet a spend hand it here, and this skill's prose names siblings by a loadable label."""
 
     def _hermes(self) -> dict[str, str]:
@@ -576,11 +587,6 @@ class SpendGateSiblingTextTests(unittest.TestCase):
         for projection, reference in _references().items():
             with self.subTest(projection=projection):
                 self.assertNotIn("stays `quoted`", reference)
-
-    def assertInBoth(self, clause: str, texts: dict[str, str]) -> None:
-        for projection, text in texts.items():
-            with self.subTest(projection=projection, clause=clause[:60]):
-                self.assertIn(clause, text)
 
 
 class SpendGateRoutingTests(unittest.TestCase):
