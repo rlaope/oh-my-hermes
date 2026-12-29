@@ -312,6 +312,46 @@ check that needs more than 20 seconds rests on the worker's `verify-task`), and 
 file that is untracked or outside the repository counts as it is, without a
 commit. A changed file that git tracks still has to be committed.
 
+#### Recover a missed question (operator setting)
+
+With [`main_session: free`](INSTALLATION.md#a-main-chat-that-stays-free),
+the first person turn registers the `omh-goals` no-agent job. If Hermes
+claims a question and stops before the chat sees it, the next eligible
+30-minute check can return it to Hermes without another person turn.
+This covers goals adopted by this profile's chat. To include **questions
+only** from specific native Hermes `goal_mode` tasks, set a comma-separated
+string of exact `board:task_id` pairs in that profile:
+
+```sh
+hermes config set plugins.entries.omh.settings.native_goal_questions 'default:t_abcd,ops:t_1234'
+```
+
+Replace the examples with existing IDs. Omit the setting (the default) or
+remove a pair to stop that recovery. Neither a wildcard, a `Stays open:`
+line by itself nor a worker message enrolls a task. Persistent Mode cards
+stay separate. Keep the original `wake` or `notify+wake` subscription;
+OMH creates none. It checks only the owning profile's routes (unlabelled
+routes on the default profile), not passive notices, machine endpoints,
+muted subscriptions or subscriptions created after the question. Pausing
+the job pauses recovery.
+
+The card must still be blocked or in triage with a current question.
+A dependency or transient failure is not a question. A `needs_input`
+report, even about a technical problem, still goes to the person. Recovery
+never answers, approves, retries work or adopts a native task. Hermes
+still owns scheduling and delivery; this is not a startup daemon.
+
+The check waits five minutes from the event and gives a half-finished
+chat turn a fresh five minutes from first observation. A chat receipt,
+a negative stop mark or a non-local plain ping suppresses a retry; a lost
+or unreadable `main_session_told.json` does not authorize replay. The job
+reserves **one** retry per chat, board, task and event before asking Hermes
+to rewind the unchanged cursor. A small `goal_question_retry/v1` record in
+`<omh_home>/runtime/goal_questions/` holds the latest event per hashed key
+and, while waiting, the first observation time. It is not proof of delivery.
+A crash after reservation or a lost cursor race can consume the retry.
+Check the board if delivery still fails. A new question gets its own chance.
+
 #### Where to work on a Handover card
 
 Name a Hermes Project by ID or slug to work from outside its folders, even

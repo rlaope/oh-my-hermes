@@ -4,12 +4,14 @@ A card is a goal when a person's chat wrote it with a line `Stays open: ...` (`c
 run ends by parking its card with `kanban_schedule`. `look` is that cron job, a script without a model: it starts the next run or
 says why not. What a goal has to tell leaves through its card's notice, whose cursor says how far that is: `_MUTE` from a run's start
 until `look` opens it, before the event while it is on its way, past it once Hermes has collected it.
+Collection alone is not a receipt: a later look may return a missed question once to its original wake subscription.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,12 +23,13 @@ from typing import Any
 
 from . import card_contract, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths
 from .iso_datetime import strict_fromisoformat
-from .memory_state_files import state_file_lock
+from .memory_state_files import state_file_lock, write_text_atomic
 
 LOOP = "omh-goals"
 RUN_SECONDS = 3600
 _EVERY, _DAY, _WEEK, _RUNS_A_DAY = 1800, 86400, 7 * 86400, 6
 _MUTE = 2 ** 62  # a subscription that has seen every event there will be
+_GRACE = 300  # give a live delivery five minutes before looking for its receipt
 _SAID, _HEARD = "unasked", "answered"  # beside what each chat was told
 _CHAT = ("platform", "chat_id", "thread_id")
 _NEXT = re.compile(r"^Next look: (\S+)\Z", re.MULTILINE)  # OMH's own line, the last; a worker may write one too
@@ -104,8 +107,13 @@ def _cron(**kwargs: Any) -> dict[str, Any]:
 
 def _loop(name: object = None) -> str | None:
     """The id of the schedule that is the loop; with a name or an id, only when it is that one."""
+    job = _loop_job()
+    return job["job_id"] if job and name in (None, job["job_id"], job["name"]) else None
+
+
+def _loop_job() -> dict[str, Any] | None:
     jobs = _cron(action="list", include_disabled=True).get("jobs", [])
-    return next((job["job_id"] for job in jobs if job.get("script") == _FILE and name in (None, job["job_id"], job["name"])), None)
+    return next((job for job in jobs if job.get("script") == _FILE), None)
 
 
 def end_old_watch(script: Path) -> None:
@@ -310,6 +318,11 @@ def look(home: Path) -> str:
         _cron(action="remove", job_id=_loop())
         (home / "scripts" / _FILE).unlink(missing_ok=True)
         return "`main_session: free` is switched off, so the loop removed itself. Open goals stay on the board and wait."
+    job = _loop_job()
+    if job and (job.get("state") == "paused" or job.get("enabled") is False):
+        return "The open goals loop is paused."
+    choices = (card_contract.setting(home, "native_goal_questions") or "").split(",")
+    native = sorted({item.strip() for item in choices if ":" in item})
     now, lines = time.time(), []
     for board in kanban_board_reader.board_slugs(home):
         if (path := kanban_board_reader.kanban_db_path(home, board)) is None or not path.is_file():
@@ -322,15 +335,33 @@ def look(home: Path) -> str:
                 if card and json.loads(made)["home"] == str(home) and card_contract.goal(conn, task, card["body"]):
                     line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
-    return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
+            for choice in native:
+                slug, _, task = choice.partition(":")
+                if slug == board and re.fullmatch(r"t_[0-9a-f]{4,64}", task):
+                    line = main_session._safe(_native_question, conn, home, board, task, failed="failed: could not check this question")
+                    if line:
+                        lines.append(f"- {board}:{task}: {line}")
+    before = main_session._safe(_before, job["job_id"] if job else LOOP)
+    return "\n".join([*(before or ()), *(lines or ["Nothing to do: no goal is open."])])
 
 
-def _before() -> list[str]:
+def _native_question(conn: sqlite3.Connection, home: Path, board: str, task: str) -> str:
+    """The operator opted in to questions, not adoption: no _step, even on a scheduled or failed card."""
+    card = conn.execute("SELECT idempotency_key FROM tasks WHERE id = ? AND goal_mode = 1 AND status IN ('blocked', 'triage') "
+                        "AND NOT EXISTS (SELECT 1 FROM task_events WHERE task_id = tasks.id AND kind = ?)", (task, card_contract.GOAL)).fetchone()
+    if not card or (card[0] or "").startswith("omh-persistent-"):
+        return ""
+    if _recover(conn, home, board, task, None):
+        return "question returned to Hermes for delivery"
+    return ""
+
+
+def _before(job_id: str) -> list[str]:
     """What Hermes' own ledger says of the time before this look, when that was no finished look."""
     from cron import executions
 
     return [f"Before this look Hermes was off or paused: {row['error']}." if row["status"] == "missed" else "The look before this one failed."
-            for row in executions.list_executions(job_id=_loop() or LOOP, limit=2)[1:] if row["status"] != "completed"]
+            for row in executions.list_executions(job_id=job_id, limit=2)[1:] if row["status"] != "completed"]
 
 
 def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, board: str) -> str:
@@ -341,7 +372,7 @@ def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, 
     said, rests = outcome_card.settle(conn, card, home, board, card["status"] in ("todo", "ready") or bool(waits and now >= due))
     if said and not rests:
         card = conn.execute("SELECT * FROM tasks WHERE id = ?", (card["id"],)).fetchone()
-    return said if rests else "; ".join(filter(None, (said, _step(conn, card, now))))
+    return said if rests else "; ".join(filter(None, (said, _step(conn, card, now, (home, board)))))
 
 
 def _stands(conn: sqlite3.Connection, task: str, now: float) -> tuple[sqlite3.Row | None, dict[str, Any], float]:
@@ -358,7 +389,7 @@ def _said(payload: Mapping[str, Any]) -> str:
     return str(payload.get("reason") or payload.get("error") or "")
 
 
-def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
+def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float, look_from: tuple[Path, str] | None = None) -> str:
     from hermes_cli import kanban_db
 
     state, task = card["status"], card["id"]
@@ -380,7 +411,7 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
     asks = event["kind"] in main_session._QUESTIONS
     urgent = asks and not {"stuck", "over"} & payload.keys()  # that OMH gets no number, or has ended it, is news: nobody has to answer it
     number = card_contract.is_outcome(conn, task)  # its question waits in the silent days too, and then until they write
-    news = "" if state == "scheduled" else _tell(conn, task, event["id"], urgent and not (number and _silent()))
+    news = "" if state == "scheduled" else _tell(conn, task, event["id"], urgent and not (number and _silent()), look_from)
     if state == "done" or "over" in payload:
         return f"{'ended' if number else 'reached'}; {news}" if news else ""
     if asks:
@@ -411,16 +442,80 @@ def _due(reason: str) -> float | None:
         return None
 
 
-def _tell(conn: sqlite3.Connection, task: str, event: int, asks: bool) -> str:
-    """Let the notice of `event` out of the card, once; "" when Hermes has collected it. Only news waits for its turn."""
+def _tell(conn: sqlite3.Connection, task: str, event: int, asks: bool, look_from: tuple[Path, str] | None = None) -> str:
+    """Release a notice. Only the cron look may retry a claimed question; only news waits for its turn."""
     from hermes_cli import kanban_db_notify
 
     if not (subs := kanban_db_notify.list_notify_subs(conn, task)):
         return "nobody hears of it: Hermes keeps no chat for this card"
+    again = asks and look_from and _recover(conn, *look_from, task, event)
     if event <= (cursor := subs[0]["last_event_id"]) < _MUTE:
-        return ""
+        return "on its way to the person" if again else ""
     if cursor == _MUTE:
         if not asks and (why := hold_back()):
             return f"not told yet: {why}"
         kanban_db_notify.rewind_notify_cursor(conn, task_id=task, **{key: subs[0][key] for key in _CHAT}, claimed_cursor=_MUTE, old_cursor=event - 1)
     return "on its way to the person"
+
+
+def _recover(conn: sqlite3.Connection, home: Path, board: str, task: str, event: int | None) -> bool:
+    """A claim can outlive its notifier. Retry only a question this chat could still be waiting to hear."""
+    from hermes_cli import kanban_db_notify
+
+    profile = home.name if home.parent.name == "profiles" else "default"
+    with state_file_lock(main_session.told_path()):
+        told = main_session._told()
+        if not told:  # lost or corrupt record: preserve the board's watermark
+            return False
+        kinds = (*main_session._NEWS, "unblocked", "archived", "scheduled", "claimed")
+        last = conn.execute("SELECT e.id, e.kind, e.payload, e.created_at FROM task_events e JOIN tasks t ON t.id = e.task_id "
+                            "WHERE t.id = ? AND t.status IN ('blocked', 'triage') "
+                            f"AND e.kind IN ({','.join('?' * len(kinds))}) ORDER BY e.id DESC LIMIT 1", (task, *kinds)).fetchone()
+        if not last or (event is not None and last["id"] != event) or last["kind"] not in main_session._QUESTIONS or not main_session._text(last):
+            return False
+        payload = json.loads(last["payload"])
+        if {"stuck", "over"} & payload.keys() or payload.get("kind") in ("dependency", "transient"):
+            return False
+        again = False
+        # Re-read the subscription under the lock too: a ping, mute or removal can have arrived while waiting.
+        for sub in kanban_db_notify.list_notify_subs(conn, task):
+            if (not last["id"] <= sub["last_event_id"] < _MUTE or sub["created_at"] > last["created_at"]
+                    or sub.get("delivery_mode") not in ("wake", "notify+wake") or sub["platform"] in main_session._MACHINES
+                    or not sub["chat_id"] or (sub.get("notifier_profile") or "default") != profile):
+                continue
+            key = "|".join((sub["platform"], sub["chat_id"], sub["thread_id"] or "", board, task))
+            if _retry(conn, sub, last, key, told.get(key, 0)):
+                again = True
+        return again
+
+
+def _retry(conn: sqlite3.Connection, sub: dict[str, Any], last: sqlite3.Row, key: str, mark: float) -> bool:
+    """One reservation per chat/card version under the told lock; never write a receipt for the chat."""
+    from hermes_cli import kanban_db_notify
+
+    event, now = last["id"], time.time()
+    ping = 0 if sub["platform"] == "local" else sub["last_ping_event_id"]
+    path = main_session.told_path().parent / "goal_questions" / (hashlib.sha256(key.encode()).hexdigest() + ".json")
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        saved = {"event": 0}
+    if saved["event"] > event or saved["event"] == event and "begun" not in saved:
+        return False
+    record = {"schema": "goal_question_retry/v1", "event": event}
+    if event <= max(abs(mark), ping):
+        # Keep this version quiet after the chat's finite told history rolls over.
+        write_text_atomic(path, json.dumps(record))
+        return False
+    if now < last["created_at"] + _GRACE:
+        return False
+    if mark == event - main_session._BEGUN:
+        # A just-started turn may concern an old question. Give it a fresh window of its own.
+        if saved["event"] != event:
+            write_text_atomic(path, json.dumps({**record, "begun": now}))
+            return False
+        if now < saved["begun"] + _GRACE:
+            return False
+    write_text_atomic(path, json.dumps(record))  # reserve before CAS: a crash cannot create an endless retry
+    return kanban_db_notify.rewind_notify_cursor(conn, task_id=sub["task_id"], **{field: sub[field] for field in _CHAT},
+                                                claimed_cursor=sub["last_event_id"], old_cursor=event - 1)
