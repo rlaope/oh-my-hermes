@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Oh-My-Hermes: omher, OMH Desktop and OMH for Hermes Agent</title>
+<title>Oh-My-Hermes: OMH Desktop, omher and OMH for Hermes Agent</title>
 <meta name="description" content="Download OMH Desktop for macOS, Windows or Linux to resume local Hermes chats and track parallel work. Manage bots with omher or add model chains and skills to Hermes Agent with the Oh-My-Hermes (OMH) plugin.">
 <link rel="canonical" href="https://omher.app/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Oh-My-Hermes">
-<meta property="og:title" content="Oh-My-Hermes: omher, OMH Desktop and OMH for Hermes Agent">
+<meta property="og:title" content="Oh-My-Hermes: OMH Desktop, omher and OMH for Hermes Agent">
 <meta property="og:description" content="Download OMH Desktop for macOS, Windows or Linux to resume local Hermes chats and track parallel work. Manage bots with omher or add model chains and skills to Hermes Agent with the Oh-My-Hermes (OMH) plugin.">
 <meta property="og:url" content="https://omher.app/">
 <meta property="og:image" content="https://omher.app/assets/og/omh-share.png?v=2">
@@ -17,7 +17,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Oh-My-Hermes: apps and skills for Hermes Agent.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Oh-My-Hermes: omher, OMH Desktop and OMH for Hermes Agent">
+<meta name="twitter:title" content="Oh-My-Hermes: OMH Desktop, omher and OMH for Hermes Agent">
 <meta name="twitter:description" content="Download OMH Desktop for macOS, Windows or Linux to resume local Hermes chats and track parallel work. Manage bots with omher or add model chains and skills to Hermes Agent with the Oh-My-Hermes (OMH) plugin.">
 <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png?v=2">
 <meta name="twitter:image:alt" content="Oh-My-Hermes: apps and skills for Hermes Agent.">
@@ -27,7 +27,7 @@
 <link rel="icon" type="image/png" sizes="96x96" href="assets/favicon-96.png">
 <link rel="apple-touch-icon" href="assets/omh-logo-pinklight-180.png">
 <link rel="manifest" href="site.webmanifest">
-<meta name="theme-color" content="#ec8fba">
+<meta name="theme-color" content="#170c1c">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=Oswald:wght@600&display=swap" rel="stylesheet">
@@ -47,7 +47,7 @@
         "omher"
       ],
       "inLanguage": "en",
-      "description": "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.",
+      "description": "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. Use OMH Desktop for local chats and parallel work, or omher to manage multiple bots.",
       "publisher": {
         "@id": "https://omher.app/#author"
       }
@@ -58,7 +58,7 @@
       "name": "Oh My Hermes",
       "alternateName": "OMH",
       "url": "https://omher.app/",
-      "description": "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.",
+      "description": "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. Use OMH Desktop for local chats and parallel work, or omher to manage multiple bots.",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "macOS, Linux, Windows",
       "license": "https://opensource.org/licenses/MIT",
@@ -122,12 +122,12 @@
 </script>
 <!-- locale:owned:seo:begin --><link rel="alternate" hreflang="en" href="https://omher.app/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/"><link rel="alternate" hreflang="x-default" href="https://omher.app/"><meta property="og:locale" content="en_US"><!-- locale:owned:seo:end --><!-- locale:owned:css:begin --><link rel="stylesheet" href="/locales.css"><!-- locale:owned:css:end --><!-- locale:owned:runtime:begin --><script src="/locale-runtime.js"></script><!-- locale:owned:runtime:end --></head>
 <body class="home" id="top">
-<a class="skip" href="#products" data-i18n="nav.skip">Skip to content</a>
+<a class="skip" href="#desktop" data-i18n="nav.skip">Skip to content</a>
 <header class="topbar topbar--glass" id="head">
   <a class="brand" href="#top" aria-label="Oh My Hermes"><img src="assets/omh-logo-pinklight-180.png" alt="" width="36" height="36"></a>
   <div class="prod" role="navigation" data-i18n-attr="aria-label:home.nav.products" aria-label="Products">
-    <a href="#top" data-p="her" aria-current="true">omher</a>
-    <a href="#desktop" data-p="desk">OMH Desktop</a>
+    <a href="#desktop" data-p="desk" aria-current="true">OMH Desktop</a>
+    <a href="#omher" data-p="her">omher</a>
     <a href="#omh" data-p="omh">OMH</a>
     <a href="#mobile" data-p="mob" data-i18n="home.nav.mobile">Mobile</a>
   </div>
@@ -140,39 +140,58 @@
   <details class="dl" id="dl">
     <summary class="b" data-i18n="home.dl">Download</summary>
     <div class="dl__m">
+      <a href="#desktop"><b>OMH Desktop</b><span data-i18n="home.dl.omher">Mac, Windows and Linux</span></a>
       <a href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-dl-main><b>omher</b><span data-i18n="home.dl.omher">Mac, Windows and Linux</span></a>
       <a href="#install"><b>OMH</b><span data-i18n="home.dl.omh">Plugin, one command</span></a>
-      <a href="#desktop"><b>OMH Desktop</b><span data-i18n="home.dl.omher">Mac, Windows and Linux</span></a>
       <a href="#mobile"><b data-i18n="home.pick.mob.t">Mobile app</b><span data-i18n="home.soon">Coming soon</span></a>
     </div>
   </details>
 </header>
 <main>
-<section class="hero" id="omher" aria-labelledby="h1">
-  <video class="film" muted loop playsinline preload="metadata" data-film autoplay poster="assets/omher-faces.webp" aria-hidden="true"><source src="assets/omher-faces.webm" type="video/webm"><source src="assets/omher-faces.mp4" type="video/mp4"></video>
-  <div class="hero__in">
-    <h1 class="word" id="h1">omher</h1>
-    <p class="say" data-i18n="omher.desc">Your Hermes bots and coding agents, in one window.</p>
-    <div class="go" data-dl>
-      <a class="b main" href="/desktop/download/" data-dl-k="mac" data-mac-install data-i18n="home.dl.mac">Download for Mac</a>
-      <a class="b" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-dl-k="win-exe">Windows</a>
-      <a class="b" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-dl-k="linux">Linux</a>
+<section class="desk" id="desktop" aria-labelledby="desk-t">
+  <canvas id="snow" aria-hidden="true"></canvas>
+  <img class="desk__i" src="assets/omh-desktop.svg" alt="" width="150" height="150">
+  <h1 id="desk-t">OMH Desktop</h1>
+  <p class="lead" data-i18n="home.desk.lead">Bring your local Hermes conversations, models and projects into one window.</p>
+  <div class="desk-dl" role="group" data-i18n-attr="aria-label:home.desk.download" aria-label="Download OMH Desktop">
+    <div data-desk-os="mac">
+      <h3 id="desk-mac"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v12M2 17h20v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>macOS</h3>
+      <a aria-labelledby="desk-mac desk-arm" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-macos-arm64.zip"><span id="desk-arm">Apple silicon</span></a>
+      <a aria-labelledby="desk-mac desk-intel" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-macos-x86_64.zip"><span id="desk-intel">Intel</span></a>
     </div>
-    <div class="win" data-app-shot><picture><source media="(max-width: 600px)" srcset="assets/omher-app-mobile.webp" width="1080" height="1200"><img src="assets/omher-app-window.webp" width="2160" height="1320" fetchpriority="high" decoding="async" data-i18n-attr="alt:home.hero.shot" alt="omher with four bots on the left and a chat with one of them, Kami, open beside its plan"></picture></div>
+    <div data-desk-os="win-exe">
+      <h3 id="desk-win"><svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></svg>Windows x64</h3>
+      <a aria-labelledby="desk-win desk-exe" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-windows-x86_64.exe"><span id="desk-exe" data-i18n="home.desk.exe">Installer (.exe)</span></a>
+    </div>
+    <div data-desk-os="linux">
+      <h3 id="desk-linux"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg>Linux x64</h3>
+      <a aria-labelledby="desk-linux desk-deb" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-linux-x86_64.deb"><span id="desk-deb">.deb</span></a>
+      <a aria-labelledby="desk-linux desk-appimage" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-linux-x86_64.AppImage"><span id="desk-appimage">AppImage</span></a>
+    </div>
   </div>
-  <svg class="dune" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70C240 10 420 20 700 62s520 50 740-14V120H0Z" fill="#170c1c"/></svg>
+  <div class="desk-notes">
+    <p><span data-i18n="home.desk.setup">On Windows and Linux, install Hermes Agent and OMH first.</span> <a href="#install" data-i18n="home.desk.setupLink">Set up OMH</a></p>
+    <p><span data-i18n="home.desk.signing">Mac builds use ad hoc signing. The Windows installer is unsigned.</span> <a href="https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest" data-i18n="home.desk.checksums">SHA-256 checksums</a></p>
+  </div>
+  <div class="win deskwin"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><img src="assets/omh-desktop-main.webp" width="2160" height="1350" fetchpriority="high" decoding="async" data-i18n-attr="alt:home.desk.shot1" alt="The first screen of OMH Desktop, with chats grouped by project on the left"></div>
+  <div class="win deskwin deskwin--2"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><img src="assets/omh-desktop-chat.webp" width="2688" height="1680" loading="lazy" data-i18n-attr="alt:home.desk.shot2" alt="OMH Desktop showing an eight-node DAG with each agent’s task, model and reasoning level"></div>
+  <div class="st">
+    <div><h3 data-i18n="home.crew.b.t">Sorted by project</h3><p data-i18n="home.desk.a.b">Pick a folder for each chat and find it there again.</p></div>
+    <div><h3 data-i18n="home.desk.b.t">Nothing gets lost</h3><p data-i18n="home.desk.b.b">See which chats need you, are working or have something new.</p></div>
+    <div><h3 data-i18n="home.desk.c.t">Uses your own setup</h3><p data-i18n="home.desk.c.b">It opens the Hermes and OMH you already have.</p></div>
+  </div>
 </section>
 
 <section class="pick3" id="products" aria-labelledby="pick-t">
-  <div class="top"><h2 id="pick-t" data-i18n="home.pick.title">Which one is for you?</h2><p class="lead" data-i18n="home.pick.lead">omher and OMH Desktop are two different apps for your computer. OMH is the plugin that gives Hermes Agent its skills. A mobile app is on its way.</p></div>
+  <div class="top"><h2 id="pick-t" data-i18n="home.pick.title">Which one is for you?</h2><p class="lead" data-i18n="home.pick.lead">OMH Desktop and omher are two different apps for your computer. OMH is the plugin that gives Hermes Agent its skills. A mobile app is on its way.</p></div>
   <div class="trio">
-      <article class="pn pn--her">
-        <div class="pn__a"><img src="assets/omher-faces.webp" alt="" width="1280" height="720" loading="lazy"></div>
-        <div class="pn__b"><h3>omher</h3><p class="k" data-i18n="home.pick.omher.k">The app for all your agents</p><p data-i18n="home.pick.omher.b">Pick it if you run several Hermes bots, or want them beside Claude Code, Codex and your terminals.</p><a class="b main" href="#top" data-i18n="home.dl">Download</a></div>
-      </article>
       <article class="pn pn--desk">
         <div class="pn__a"><img src="assets/omh-desktop.svg" alt="" width="168" height="168"></div>
         <div class="pn__b"><h3>OMH Desktop</h3><p class="k" data-i18n="home.pick.desk.k">The app for OMH chats</p><p data-i18n="home.pick.desk.b">Resume a Hermes chat, choose a model and follow parallel tasks in a live graph.</p><a class="b main" href="#desktop" data-i18n="home.dl">Download</a></div>
+      </article>
+      <article class="pn pn--her">
+        <div class="pn__a"><img src="assets/omher-faces.webp" alt="" width="1280" height="720" loading="lazy"></div>
+        <div class="pn__b"><h3>omher</h3><p class="k" data-i18n="home.pick.omher.k">The app for all your agents</p><p data-i18n="home.pick.omher.b">Pick it if you run several Hermes bots, or want them beside Claude Code, Codex and your terminals.</p><a class="b main" href="#omher" data-i18n="home.dl">Download</a></div>
       </article>
       <article class="pn pn--omh">
         <div class="pn__a"><svg class="wings" viewBox="-220 -120 440 240" aria-hidden="true"><defs><linearGradient id="wingP" x1="0" y1="0" x2="160" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#fcd9ec"/><stop offset="1" stop-color="#f2a8d6"/></linearGradient>
@@ -188,6 +207,21 @@
         <div class="pn__b"><h3 data-i18n="home.pick.mob.t">Mobile app</h3><p class="k" data-i18n="home.pick.mob.k">Your bots, on your phone</p><p data-i18n="home.pick.mob.b">Pick it if you want to ask a bot something, or answer its question, away from your desk.</p><span class="wait" data-i18n="home.soon">Coming soon</span></div>
       </article>
   </div>
+</section>
+
+<section class="hero" id="omher" aria-labelledby="h1">
+  <video class="film" muted loop playsinline preload="none" data-film poster="assets/omher-faces.webp" aria-hidden="true"><source src="assets/omher-faces.webm" type="video/webm"><source src="assets/omher-faces.mp4" type="video/mp4"></video>
+  <div class="hero__in">
+    <h2 class="word" id="h1">omher</h2>
+    <p class="say" data-i18n="omher.desc">Your Hermes bots and coding agents, in one window.</p>
+    <div class="go" data-dl>
+      <a class="b main" href="/desktop/download/" data-dl-k="mac" data-mac-install data-i18n="home.dl.mac">Download for Mac</a>
+      <a class="b" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-dl-k="win-exe">Windows</a>
+      <a class="b" href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-dl-k="linux">Linux</a>
+    </div>
+    <div class="win" data-app-shot><picture><source media="(max-width: 600px)" srcset="assets/omher-app-mobile.webp" width="1080" height="1200"><img src="assets/omher-app-window.webp" width="2160" height="1320" loading="lazy" decoding="async" data-i18n-attr="alt:home.hero.shot" alt="omher with four bots on the left and a chat with one of them, Kami, open beside its plan"></picture></div>
+  </div>
+  <svg class="dune" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70C240 10 420 20 700 62s520 50 740-14V120H0Z" fill="#170c1c"/></svg>
 </section>
 
 <section class="crew" id="faces" aria-labelledby="crew-t">
@@ -236,40 +270,6 @@
   <a class="more" href="/themes/" data-i18n="home.themes.all">See all eight in full size</a>
 </section>
 
-<section class="desk" id="desktop" aria-labelledby="desk-t">
-  <canvas id="snow" aria-hidden="true"></canvas>
-  <img class="desk__i" src="assets/omh-desktop.svg" alt="" width="150" height="150">
-  <h2 id="desk-t">OMH Desktop</h2>
-  <p class="lead" data-i18n="home.desk.lead">Bring your local Hermes conversations, models and projects into one window.</p>
-  <div class="desk-dl" role="group" data-i18n-attr="aria-label:home.desk.download" aria-label="Download OMH Desktop">
-    <div data-desk-os="mac">
-      <h3 id="desk-mac"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v12M2 17h20v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>macOS</h3>
-      <a aria-labelledby="desk-mac desk-arm" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-macos-arm64.zip"><span id="desk-arm">Apple silicon</span></a>
-      <a aria-labelledby="desk-mac desk-intel" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-macos-x86_64.zip"><span id="desk-intel">Intel</span></a>
-    </div>
-    <div data-desk-os="win-exe">
-      <h3 id="desk-win"><svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></svg>Windows x64</h3>
-      <a aria-labelledby="desk-win desk-exe" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-windows-x86_64.exe"><span id="desk-exe" data-i18n="home.desk.exe">Installer (.exe)</span></a>
-    </div>
-    <div data-desk-os="linux">
-      <h3 id="desk-linux"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg>Linux x64</h3>
-      <a aria-labelledby="desk-linux desk-deb" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-linux-x86_64.deb"><span id="desk-deb">.deb</span></a>
-      <a aria-labelledby="desk-linux desk-appimage" href="https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/Oh-My-Hermes-linux-x86_64.AppImage"><span id="desk-appimage">AppImage</span></a>
-    </div>
-  </div>
-  <div class="desk-notes">
-    <p><span data-i18n="home.desk.setup">On Windows and Linux, install Hermes Agent and OMH first.</span> <a href="#install" data-i18n="home.desk.setupLink">Set up OMH</a></p>
-    <p><span data-i18n="home.desk.signing">Mac builds use ad hoc signing. The Windows installer is unsigned.</span> <a href="https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest" data-i18n="home.desk.checksums">SHA-256 checksums</a></p>
-  </div>
-  <div class="win deskwin"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><img src="assets/omh-desktop-main.webp" width="2160" height="1350" loading="lazy" data-i18n-attr="alt:home.desk.shot1" alt="The first screen of OMH Desktop, with chats grouped by project on the left"></div>
-  <div class="win deskwin deskwin--2"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><img src="assets/omh-desktop-chat.webp" width="2688" height="1680" loading="lazy" data-i18n-attr="alt:home.desk.shot2" alt="OMH Desktop showing an eight-node DAG with each agent’s task, model and reasoning level"></div>
-  <div class="st">
-    <div><h3 data-i18n="home.crew.b.t">Sorted by project</h3><p data-i18n="home.desk.a.b">Pick a folder for each chat and find it there again.</p></div>
-    <div><h3 data-i18n="home.desk.b.t">Nothing gets lost</h3><p data-i18n="home.desk.b.b">See which chats need you, are working or have something new.</p></div>
-    <div><h3 data-i18n="home.desk.c.t">Uses your own setup</h3><p data-i18n="home.desk.c.b">It opens the Hermes and OMH you already have.</p></div>
-  </div>
-</section>
-
 <section class="omh" id="omh" aria-labelledby="omh-t">
   <div class="omh__h">
     <div>
@@ -296,10 +296,10 @@ omh setup</code><button type="button" data-cbtn data-i18n="hero.copy">Copy</butt
 <section class="models" id="lanes" aria-labelledby="lanes-t">
   <div class="top"><h2 id="lanes-t" data-i18n="home.models.title">The right model for each job.</h2><p class="lead" data-i18n="home.models.lead">OMH starts with the first model. If that one refuses, the next takes over. You can change every list.</p></div>
   <ul>
-      <li><div><h3 data-i18n="home.models.think">Hard thinking</h3><p data-i18n="chain.ultrabrain">Deepest reasoning</p></div><ol><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Fable 5.2</li><li><img src="assets/models/openai.svg" alt="" width="28" height="28" loading="lazy">GPT-6.3 Astra</li><li><img src="assets/models/gemini-color.svg" alt="" width="28" height="28" loading="lazy">Gemini 4 Carbon</li></ol></li>
-      <li><div><h3 data-i18n="home.models.screen">Screens and design</h3><p data-i18n="chain.visual-engineering">Frontend and visual</p></div><ol><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Fable 5.2</li><li><img src="assets/models/gemini-color.svg" alt="" width="28" height="28" loading="lazy">Gemini 4 Hydrogen</li><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Opus 5.6</li></ol></li>
-      <li><div><h3 data-i18n="home.models.write">Writing</h3><p data-i18n="chain.writing">Prose and docs</p></div><ol><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Opus 5.6</li><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Sonnet 5.6</li><li><img src="assets/models/kimi-color.svg" alt="" width="28" height="28" loading="lazy">Kimi K3.1 Pro</li></ol></li>
-      <li><div><h3 data-i18n="home.models.quick">Quick jobs</h3><p data-i18n="chain.quick">Short tasks</p></div><ol><li><img src="assets/models/zhipu-color.svg" alt="" width="28" height="28" loading="lazy">GLM 5.3 Flash</li><li><img src="assets/models/gemini-color.svg" alt="" width="28" height="28" loading="lazy">Gemini 3.5 Flash-Lite</li><li><img src="assets/models/openai.svg" alt="" width="28" height="28" loading="lazy">GPT-6 Luna</li></ol></li>
+      <li><div><h3 data-i18n="home.models.think">Hard thinking</h3><p data-i18n="chain.ultrabrain">Deepest reasoning</p></div><ol><li><img src="assets/models/openai.svg" alt="" width="28" height="28" loading="lazy">GPT-6.3 Astra</li><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Fable 5.2</li><li><img src="assets/models/gemini-color.svg" alt="" width="28" height="28" loading="lazy">Gemini 4 Carbon</li></ol></li>
+      <li><div><h3 data-i18n="home.models.screen">Screens and design</h3><p data-i18n="chain.visual-engineering">Frontend and visual</p></div><ol><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Opus 5.6</li><li><img src="assets/models/gemini-color.svg" alt="" width="28" height="28" loading="lazy">Gemini 4 Neon</li><li><img src="assets/models/openai.svg" alt="" width="28" height="28" loading="lazy">GPT-6.3 Astra</li></ol></li>
+      <li><div><h3 data-i18n="home.models.write">Writing</h3><p data-i18n="chain.writing">Prose and docs</p></div><ol><li><img src="assets/models/gemini-color.svg" alt="" width="28" height="28" loading="lazy">Gemini 4 Neon</li><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Opus 5.6</li><li><img src="assets/models/moonshot.svg" alt="" width="28" height="28" loading="lazy">Kimi K3.1 Pro</li></ol></li>
+      <li><div><h3 data-i18n="home.models.quick">Quick jobs</h3><p data-i18n="chain.quick">Short tasks</p></div><ol><li><img src="assets/models/deepseek-color.svg" alt="" width="28" height="28" loading="lazy">DeepSeek V4.1 Flash</li><li><img src="assets/models/claude-color.svg" alt="" width="28" height="28" loading="lazy">Claude Sonnet 5.6</li><li><img src="assets/models/gemini-color.svg" alt="" width="28" height="28" loading="lazy">Gemini Helium</li></ol></li>
   </ul>
   <details class="chains">
           <summary data-i18n="chain.title">Shipped chains, in order</summary>
@@ -314,14 +314,14 @@ omh setup</code><button type="button" data-cbtn data-i18n="hero.copy">Copy</butt
                 </tr>
               </thead>
               <tbody>
-                <tr><th scope="row"><span>ultrabrain</span></th><td data-i18n="chain.ultrabrain">Deepest reasoning</td><td class="chain-order"><code>Claude Fable 5.2</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.3 Astra</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Carbon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code></td><td class="chain-effort"><span class="chain-badge">xhigh</span><span class="chain-badge">xhigh</span><span class="chain-badge">high</span><span class="chain-badge">xhigh</span></td></tr>
+                <tr><th scope="row"><span>ultrabrain</span></th><td data-i18n="chain.ultrabrain">Deepest reasoning</td><td class="chain-order"><code>GPT-6.3 Astra</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Fable 5.2</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Carbon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code></td><td class="chain-effort"><span class="chain-badge">xhigh</span><span class="chain-badge">xhigh</span><span class="chain-badge">high</span><span class="chain-badge">xhigh</span></td></tr>
                 <tr><th scope="row"><span>deep</span></th><td data-i18n="chain.deep">Strong default tier</td><td class="chain-order"><code>Gemini 4 Neon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Carbon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.2 Sol</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">high</span></td></tr>
                 <tr><th scope="row"><span>architect</span></th><td data-i18n="chain.architect">Architecture and system design</td><td class="chain-order"><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.3 Astra</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Carbon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Fable 5.2</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">xhigh</span><span class="chain-badge">xhigh</span><span class="chain-badge">high</span><span class="chain-badge">xhigh</span><span class="chain-badge">xhigh</span></td></tr>
                 <tr><th scope="row"><span>unspecified-high</span></th><td data-i18n="chain.unspecified-high">Default working model</td><td class="chain-order"><code>GPT-6.2 Sol</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Hydrogen</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">medium</span><span class="chain-badge">high</span><span class="chain-badge">medium</span><span class="chain-badge">medium</span></td></tr>
                 <tr><th scope="row"><span>unspecified-low</span></th><td data-i18n="chain.unspecified-low">Cheaper fallback</td><td class="chain-order"><code>GLM 5.3</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 3.5 Flash-Lite</code><span class="chain-arrow" aria-hidden="true">→</span><code>DeepSeek V4.1 Flash</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.2 Sol</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Sonnet 5.6</code></td><td class="chain-effort"><span class="chain-badge">low</span></td></tr>
-                <tr><th scope="row"><span>quick</span></th><td data-i18n="chain.quick">Short tasks</td><td class="chain-order"><code>GLM 5.3 Flash</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 3.5 Flash-Lite</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6 Luna</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Haiku 5.5</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">low</span></td></tr>
-                <tr><th scope="row"><span>writing</span></th><td data-i18n="chain.writing">Prose and docs</td><td class="chain-order"><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Sonnet 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Argon</code></td><td class="chain-effort"><span class="chain-badge">medium</span></td></tr>
-                <tr><th scope="row"><span>visual-engineering</span></th><td data-i18n="chain.visual-engineering">Frontend and visual</td><td class="chain-order"><code>Claude Fable 5.2</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Hydrogen</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">high</span></td></tr>
+                <tr><th scope="row"><span>quick</span></th><td data-i18n="chain.quick">Short tasks</td><td class="chain-order"><code>DeepSeek V4.1 Flash</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Sonnet 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini Helium</code></td><td class="chain-effort"><span class="chain-badge">low</span></td></tr>
+                <tr><th scope="row"><span>writing</span></th><td data-i18n="chain.writing">Prose and docs</td><td class="chain-order"><code>Gemini 4 Neon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">medium</span></td></tr>
+                <tr><th scope="row"><span>visual-engineering</span></th><td data-i18n="chain.visual-engineering">Frontend and visual</td><td class="chain-order"><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Neon</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.3 Astra</code></td><td class="chain-effort"><span class="chain-badge">high</span></td></tr>
                 <tr><th scope="row"><span>artistry</span></th><td data-i18n="chain.artistry">Unconventional work</td><td class="chain-order"><code>Gemini 4 Neon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Fable 5.2</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">high</span></td></tr>
                 <tr><th scope="row"><span>capable</span></th><td data-i18n="chain.capable">Strong general work</td><td class="chain-order"><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Hydrogen</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.2 Sol</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Fable 5.2</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">medium</span></td></tr>
                 <tr><th scope="row"><span>simple-work</span></th><td data-i18n="chain.simple-work">Small everyday tasks</td><td class="chain-order"><code>GPT-6 Luna</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 3.5 Flash-Lite</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Haiku 5.5</code><span class="chain-arrow" aria-hidden="true">→</span><code>DeepSeek V4.1 Flash</code></td><td class="chain-effort"><span class="chain-badge">low</span></td></tr>
@@ -329,7 +329,7 @@ omh setup</code><button type="button" data-cbtn data-i18n="hero.copy">Copy</butt
                 <tr><th scope="row"><span>google-search</span></th><td data-i18n="chain.google-search">Research grounded in Google Search</td><td class="chain-order"><code>Gemini 4 Argon</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.2 Sol</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code></td><td class="chain-effort"><span class="chain-badge">medium</span></td></tr>
                 <tr><th scope="row"><span>x-search</span></th><td data-i18n="chain.x-search">Live search on X</td><td class="chain-order"><code>Grok 4.7</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Hydrogen</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">high</span></td></tr>
                 <tr><th scope="row"><span>review-deep</span></th><td data-i18n="chain.review-deep">A different model tries to break the diff</td><td class="chain-order"><code>GPT-6.2 Sol</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code></td><td class="chain-effort"><span class="chain-badge">xhigh</span></td></tr>
-                <tr><th scope="row"><span>swarm</span></th><td data-i18n="chain.swarm">Many parallel workers on separate slices</td><td class="chain-order"><code>DeepSeek V4.1 Flash</code><span class="chain-arrow" aria-hidden="true">→</span><code>GLM 5.3 Flash</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6 Luna</code></td><td class="chain-effort"><span class="chain-badge">low</span></td></tr>
+                <tr><th scope="row"><span>swarm</span></th><td data-i18n="chain.swarm">Many parallel workers on separate slices</td><td class="chain-order"><code>DeepSeek V4.1 Flash</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6 Luna</code></td><td class="chain-effort"><span class="chain-badge">low</span></td></tr>
                 <tr><th scope="row"><span>forensics</span></th><td data-i18n="chain.forensics">Root-causing a live symptom or a captured trace</td><td class="chain-order"><code>GPT-6.3 Astra</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Kimi K3.1 Pro</code></td><td class="chain-effort"><span class="chain-badge">xhigh</span></td></tr>
                 <tr><th scope="row"><span>synthesize</span></th><td data-i18n="chain.synthesize">Merging many results into one answer</td><td class="chain-order"><code>Claude Opus 5.6</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Carbon</code><span class="chain-arrow" aria-hidden="true">→</span><code>GPT-6.2 Sol</code><span class="chain-arrow" aria-hidden="true">→</span><code>Gemini 4 Argon</code></td><td class="chain-effort"><span class="chain-badge">xhigh</span><span class="chain-badge">high</span><span class="chain-badge">xhigh</span><span class="chain-badge">high</span></td></tr>
                 <tr><th scope="row"><span>review-wide</span></th><td data-i18n="chain.review-wide">Reads the code around the diff in a 1M-token window</td><td class="chain-order"><code>Gemini 4 Neon</code><span class="chain-arrow" aria-hidden="true">→</span><code>Claude Opus 5.6</code></td><td class="chain-effort"><span class="chain-badge">high</span></td></tr>
@@ -532,8 +532,8 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 <footer class="foot">
   <div class="fc">
-    <div><div class="brand"><img src="assets/omh-logo-pinklight-64.png" alt="" width="36" height="36" loading="lazy">Oh My Hermes</div><p data-i18n="footer.definition">Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.</p></div>
-    <div><b data-i18n="home.foot.products">Products</b><a href="#top">omher</a><a href="#omh" data-i18n="home.foot.plugin">OMH plugin</a><a href="#desktop" data-i18n="home.foot.desk">OMH Desktop</a><a href="#mobile" data-i18n="home.foot.mob">Mobile app (soon)</a><a href="/themes/" data-i18n="home.themes.names">Themes</a><a href="/features/" data-i18n="nav.features">Features</a></div>
+    <div><div class="brand"><img src="assets/omh-logo-pinklight-64.png" alt="" width="36" height="36" loading="lazy">Oh My Hermes</div><p data-i18n="footer.definition">Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. Use OMH Desktop for local chats and parallel work, or omher to manage multiple bots.</p></div>
+    <div><b data-i18n="home.foot.products">Products</b><a href="#desktop" data-i18n="home.foot.desk">OMH Desktop</a><a href="#omher">omher</a><a href="#omh" data-i18n="home.foot.plugin">OMH plugin</a><a href="#mobile" data-i18n="home.foot.mob">Mobile app (soon)</a><a href="/themes/" data-i18n="home.themes.names">Themes</a><a href="/features/" data-i18n="nav.features">Features</a></div>
     <div><b data-i18n="home.foot.learn">Learn</b><a href="docs/" data-i18n="nav.docs">Docs</a><a href="guide/" data-i18n="nav.guide">Start Guide</a><a href="docs/skills/" data-i18n="home.foot.skills">Skills</a><a href="docs/model-routing/" data-i18n="footer.routing">Model routing</a><a href="docs/hermes-agent-architecture/" data-i18n="footer.architecture">Architecture</a><a href="faq/" data-i18n="home.foot.faq">FAQ</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md" data-i18n="footer.workflows">Workflow reference</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md" data-i18n="footer.installation">Installation guide</a></div>
     <div><b data-i18n="footer.project">Project</b><a href="https://github.com/rlaope/oh-my-hermes/releases" data-i18n="footer.releases">Releases</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md" data-i18n="footer.changelog">Changelog</a><a href="https://github.com/rlaope/oh-my-hermes/issues" data-i18n="footer.issues">Issues</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md" data-i18n="footer.contributing">Contributing</a></div>
     <div><b data-i18n="home.foot.community">Community</b><a href="https://discord.gg/SuwJxE84j">Discord</a><a href="https://github.com/rlaope/oh-my-hermes">GitHub</a><a href="https://x.com/rlaope">X</a><a href="/blog/">Blog</a></div>

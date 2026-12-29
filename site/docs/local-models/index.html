@@ -248,8 +248,8 @@ omh model-chains preset hybrid-saver \
                 <tr>
                   <th scope="row">Multi-GPU / hosted open-weight</th>
                   <td>Server-scale open-weight fanout</td>
-                  <td><code>omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model glm-5.3-flash</code></td>
-                  <td><code>minimax-m3.1-flash</code> 9/9 (fastest median), <code>glm-5.3-flash</code> 11/12 at 49.7K median tokens.</td>
+                  <td><code>omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model deepseek-v4.1-flash</code></td>
+                  <td><code>minimax-m3.1-flash</code> 9/9 (fastest median), <code>deepseek-v4.1-flash</code> 8/9 baseline.</td>
                 </tr>
               </tbody>
             </table>
@@ -344,7 +344,7 @@ omh model-chains preset hybrid-saver \
                   <th scope="row"><code>glm-5.3-flash</code></th>
                   <td>18B / 320B MoE</td>
                   <td>8/12 (66.7%) baseline &rarr; <strong>11/12 (91.7%)</strong> with calibration (<code>invalid_final_json</code> 3 &rarr; 0, 49.7K median tokens)</td>
-                  <td>Ultra-lean token budget fanout lane</td>
+                  <td>Historical result only. This model has left the default chains.</td>
                 </tr>
                 <tr>
                   <td>Tier 3</td>
