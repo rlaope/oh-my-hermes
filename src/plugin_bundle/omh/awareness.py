@@ -59,62 +59,6 @@ from .degradation import (
     safe_error_type,
 )
 
-_DIAGNOSTIC_STATUS_MARKERS = (
-    "[omh awareness]",
-    "[omh route hint]",
-    "[omh]",
-    "evidence boundary",
-    "not_executed=",
-    "latest_runtime_run",
-    "latest runtime run",
-    "execution_observed",
-    "review_observed",
-    "ci_observed",
-    "merge_observed",
-    "prepared_not_observed",
-)
-_DIAGNOSTIC_STATUS_LINE_MARKERS = (
-    *_DIAGNOSTIC_STATUS_MARKERS,
-    "selected_workflow=",
-    "mentioned_workflows=",
-    "mentioned_runtime_terms=",
-    "not_executed=",
-    "intent_class=",
-    "status=",
-    "workflow=",
-    "hints=",
-)
-_OMH_DIAGNOSTIC_EVALUATION_CUES = (
-    "usage evaluation",
-    "usability evaluation",
-    "usage analysis",
-    "analyze the run",
-    "analyze this run",
-    "router improvement",
-    "router hardening",
-    "route improvement",
-    "evaluate omh",
-    "why omh",
-    "사용성 평가",
-    "사용성평가",
-    "omh 관여",
-    "omh관여",
-    "omh 관여도",
-    "omh관여도",
-    "안쓴이유",
-    "안 쓴 이유",
-    "덜 쓴 이유",
-    "덜쓴 이유",
-    "덜 썼",
-    "덜썼",
-    "부족했던 점",
-    "부족한 점",
-    "라우터 강화",
-    "라우터강화",
-    "라우터 개선",
-    "플랜으로 잡",
-    "반복해서 강화",
-)
 _RELEASE_CLAIM_REVIEW_HINT_PHRASES = (
     "claim",
     "claims",
@@ -249,7 +193,15 @@ except ImportError:  # pragma: no cover - standalone plugin hosts keep the fallb
 # that cannot import `omh` runs them too (`workflow_intent`). Until they moved,
 # such a host answered with a simpler copy here that still matched raw
 # substrings, and the classifier fix in #2440 never reached it.
-from .workflow_intent import META_OR_FEEDBACK_INTENTS, classify_omh_quality_intent, classify_workflow_intent
+from .workflow_intent import (
+    META_OR_FEEDBACK_INTENTS,
+    _DIAGNOSTIC_STATUS_LINE_MARKERS as _DIAGNOSTIC_STATUS_LINE_MARKERS,
+    _DIAGNOSTIC_STATUS_MARKERS,
+    _OMH_DIAGNOSTIC_EVALUATION_CUES,
+    _without_diagnostic_status_lines as _strip_status_lines,
+    classify_omh_quality_intent,
+    classify_workflow_intent,
+)
 
 try:  # Keep route hints aligned with router locale phrase packs when available.
     from ...routing.localization import prepare_routing_text as _prepare_routing_text
@@ -6335,30 +6287,8 @@ def _diagnostic_status_context(text: str) -> bool:
 
 
 def _without_diagnostic_status_lines(text: str) -> str:
-    kept: list[str] = []
-    for line in text.splitlines() or [text]:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("[omh"):
-            stripped = re.sub(r"^\[omh(?:\s+awareness|\s+route\s+hint)?\]\s*", "", stripped).strip()
-            if not stripped:
-                continue
-        if stripped.startswith(("native bridge status context", "evidence boundary", "latest runtime run")):
-            continue
-        if any(unicodedata.normalize("NFKC", marker).casefold() in stripped for marker in _DIAGNOSTIC_STATUS_LINE_MARKERS):
-            fragments = [fragment.strip() for fragment in re.split(r"[;|]", stripped)]
-            user_fragments = [
-                fragment
-                for fragment in fragments
-                if fragment
-                and not any(unicodedata.normalize("NFKC", marker).casefold() in fragment for marker in _DIAGNOSTIC_STATUS_LINE_MARKERS)
-            ]
-            if user_fragments:
-                kept.append(" ".join(user_fragments))
-            continue
-        kept.append(stripped)
-    return "\n".join(kept)
+    # A hint keeps free-form lines after a pasted header, including bullets.
+    return _strip_status_lines(text, drop_block_payload=False)
 
 
 def _matched_text_cues(cues: tuple[str, ...], text: str, compact: str) -> tuple[str, ...]:

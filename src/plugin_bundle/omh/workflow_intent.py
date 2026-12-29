@@ -1102,7 +1102,7 @@ def _diagnostic_omh_evaluation_context(normalized: str, compact: str) -> bool:
     return bool(_matched_cues(_OMH_DIAGNOSTIC_EVALUATION_CUES, user_region, user_compact))
 
 
-def _without_diagnostic_status_lines(normalized: str) -> str:
+def _without_diagnostic_status_lines(normalized: str, *, drop_block_payload: bool = True) -> str:
     kept: list[str] = []
     diagnostic_line_markers = _normalized_cues(_DIAGNOSTIC_STATUS_LINE_MARKERS)
     in_diagnostic_block = False
@@ -1111,7 +1111,7 @@ def _without_diagnostic_status_lines(normalized: str) -> str:
         if not stripped:
             continue
         if stripped.startswith("[omh"):
-            in_diagnostic_block = True
+            in_diagnostic_block = drop_block_payload
             stripped = re.sub(r"^\[omh(?:\s+awareness|\s+route\s+hint)?\]\s*", "", stripped).strip()
             if not stripped:
                 continue
