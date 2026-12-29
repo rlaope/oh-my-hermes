@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import TypeAlias
 
-from .bot_board import BoardSnapshot, BoardView, MessageRow, Profile, _gateway_parts, _served_by, inert_lines
+from .bot_board import BoardSnapshot, BoardView, MessageRow, Profile, SessionRow, _gateway_parts, _served_by, inert_lines
 from .kanban_actions import Ticket
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
@@ -82,10 +83,17 @@ class _Pane:
             self.new_below = True
 
 
+def _session_title(row: SessionRow) -> str:
+    if row.title:
+        return row.title
+    when = time.strftime(" · %m-%d %H:%M", time.localtime(row.last_activity)) if row.last_activity else ""
+    return f"Untitled session{when}"
+
+
 def _inbox_item(entry: InboxEntry) -> _Item:
     state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
     return _Item(entry.id, entry.job_name or entry.job_id, state, glyph, entry.preview,
-                 f"Session: {entry.session_id} · {entry.source}", entry)
+                 f"{entry.source} · session …{entry.session_id[-8:]}", entry)
 
 
 def _artifact_item(entry: ArtifactEntry) -> _Item:
@@ -303,10 +311,10 @@ class PlacesHub(Pager):
         view = snapshot.view
         if view.session:
             session = next((row for row in snapshot.sessions if row.id == view.session), None)
-            rows = (_Item(view.session, (session.title or session.id) if session else view.session,
+            rows = (_Item(view.session, _session_title(session) if session else "Untitled session",
                           "Transcript", "·", meta=f"Profile: {view.profile}", messages=snapshot.messages),)
         elif view.profile:
-            rows = tuple(_Item(row.id, row.title or row.id, row.source, "·",
+            rows = tuple(_Item(row.id, _session_title(row), row.source, "·",
                                meta=f"{row.message_count} messages · {row.model}",
                                next_view=BoardView(view.profile, row.id)) for row in snapshot.sessions)
             if snapshot.unlisted:
