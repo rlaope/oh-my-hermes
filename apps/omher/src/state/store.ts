@@ -3049,6 +3049,12 @@ function seeOpen(state: AppState): AppState {
 export function reduce(state: AppState, a: Action): AppState {
   let next = reduceAction(state, a);
   if (next === state) return state;
+  // Switching bots leaves the old composer unless it stays open as the pinned Lead chat.
+  // Same-bot thread navigation keeps the target in Bot Chat, separate from the thread composer.
+  const leaving = state.selectedBot;
+  if (leaving && leaving !== next.selectedBot && leaving !== leadFocus?.name && next.chats[leaving]?.target) {
+    next = touchChat(next, leaving, c => ({ ...c, target: undefined }));
+  }
   if (state.ui.chatPreview && a.type !== "ui.chatPreview") {
     const left = next.selectedBot !== state.selectedBot || next.ui.thread !== state.ui.thread || next.ui.view !== "chat";
     if (left || !next.ui.panelOpen || a.type === "ui.panelTab" || a.type === "ui.run" || a.type === "ui.restore" || (a.type === "ui.panelMax" && a.tab)) {

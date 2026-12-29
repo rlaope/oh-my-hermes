@@ -65,9 +65,15 @@ for (const first of [true, false]) test(`reply to A across B: select first ${fir
   await expect(held(page, "진행해 주세요")).toBeVisible();
   await expect(page.getByTestId("reply-tag")).toHaveCount(0);
   expect(await calls("chat.steer")).toHaveLength(0);
+  if (first) {
+    await page.getByTestId("bot-friren").click();
+    await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("sent-reply")).toHaveCount(0);
+  }
   await endTurn();
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "진행해 주세요"]);
-  expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
+  expect((await calls("chat.send"))[1].params).toMatchObject({ bot: "kami", message_reply: { id: "101" } });
+  if (first) await page.getByTestId("bot-kami").click();
   await expect(page.getByTestId("sent-reply")).toContainText("저장 화면 개선");
 });
 
@@ -100,6 +106,49 @@ test("a pending Bot Chat reply stays separate from a direct thread handover", as
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Keep it"]);
   expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
   expect(await calls("chat.steer")).toHaveLength(0);
+});
+
+test("switching bot chats discards an unsent reply but keeps the text draft", async ({ page }) => {
+  await running(page);
+  await answer("101", "Only in Kami's chat");
+  await page.getByTestId("message-reply").first().click();
+  const tag = page.getByTestId("reply-tag");
+  const box = page.getByTestId("composer");
+  const text = "Continue with the update";
+  await expect(tag).toContainText("Only in Kami's chat");
+  await box.fill(text);
+
+  await page.getByTestId("bot-friren").click();
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+  await expect(box).toBeEditable();
+  await expect(tag).toHaveCount(0);
+  await say(page, text);
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(2);
+  expect((await calls("chat.send"))[1].params).toEqual({ bot: "friren", text });
+  await expect(page.getByTestId("sent-reply")).toHaveCount(0);
+
+  await page.getByTestId("bot-kami").click();
+  await expect(box).toHaveValue(text);
+  await expect(tag).toHaveCount(0);
+});
+
+test("canceling a reply sends the unchanged draft without the reference", async ({ page }) => {
+  await running(page);
+  await answer("101", "Answer to quote");
+  await endTurn();
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await page.getByTestId("message-reply").first().click();
+  const box = page.getByTestId("composer");
+  const text = "Continue with the update";
+  await box.fill(text);
+  await expect(page.getByTestId("reply-tag")).toContainText("Answer to quote");
+  await page.getByTestId("reply-remove").click();
+  await expect(page.getByTestId("reply-tag")).toHaveCount(0);
+  await expect(box).toHaveValue(text);
+  await box.press("Enter");
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", text]);
+  expect((await calls("chat.send"))[1].params).toEqual({ bot: "kami", text });
+  await expect(page.getByTestId("sent-reply")).toHaveCount(0);
 });
 
 for (const theme of ["dark", "light"]) test(`reply keys, files and preview in ${theme}`, async ({ page }) => {
