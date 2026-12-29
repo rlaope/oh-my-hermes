@@ -42,12 +42,12 @@ def tend(home: Path, now: float) -> list[str]:
         return []  # quiet hours too: an owner's reply to a report may ring the person's phone
     try:
         with state_file_lock(home / f"{stewardship.BY}-cron"):
-            return _look(home)
+            return _look(home, now)
     except TimeoutError:
         return ["- cron repair: another look is running"]
 
 
-def _look(home: Path) -> list[str]:
+def _look(home: Path, now: float) -> list[str]:
     from cron import jobs
     from hermes_cli import kanban_db, kanban_db_connect
 
@@ -74,6 +74,8 @@ def _look(home: Path) -> list[str]:
                 logger.warning("omh: cron repair skipped job %s (%s)", job.get("id"), err)
                 if not stewardship.TRANSIENT.search(str(err)):
                     lines.append(f"- cron repair: job {job.get('id')} failed ({str(err)[:200]})")
+        if not stewardship.on(home):  # stewardship chases every report; without it, repair chases its own
+            lines += stewardship.unheard(conn, home, now, prefix=f"{stewardship.PREFIX}cron:")
     return lines
 
 
@@ -82,7 +84,8 @@ def _job(conn: Any, home: Path, job: dict[str, Any], guarded: bool) -> list[str]
     from hermes_cli import kanban_db
 
     lines: list[str] = []
-    runs = [run for run in executions.list_executions(job_id=job["id"], limit=200) if run["status"] in ("completed", "failed")]
+    runs = [run for run in executions.list_executions(job_id=job["id"], limit=200) if run["status"] in ("completed", "failed")
+            and run.get("error") != "Fire claim was not acquired"]  # refused before it was dispatched
     if not runs:
         return lines
     name, prefix = job.get("name") or job["id"], f"{stewardship.PREFIX}cron:{job['id']}:"

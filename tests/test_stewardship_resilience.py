@@ -232,5 +232,93 @@ class ResilienceTests(base.StewardshipCase):
         self.assertEqual(len(self.filed("omh-steward:goal:")), 1)
 
 
+    # Found in review.
+
+    def test_another_profiles_look_does_not_take_over_a_report(self) -> None:
+        self.stuck_goal()
+        self.look()
+        self.done()
+        side = self.home / "profiles" / "side"
+        side.mkdir(parents=True)
+        with kbc.connect_closing() as conn, mock.patch.object(stewardship, "bot", lambda *_: ("side", "side-bot")):
+            self.assertEqual(stewardship.unheard(conn, side, self.clock.now + 3700), [])
+            self.assertEqual(len(stewardship.unheard(conn, self.home, self.clock.now + 3700)), 1)
+
+    def test_a_compressed_parent_still_hears_about_its_subagent(self) -> None:
+        self.sql("ALTER TABLE sessions ADD COLUMN end_reason TEXT")
+        self.session("parent-old", "local")
+        self.session("parent-new", "local", parent="parent-old")
+        self.sql("UPDATE sessions SET ended_at = ?, end_reason = 'compression' WHERE id = 'parent-old'", self.clock.now)
+        self.assertEqual(stewardship._live(self.home, "parent-old"), "parent-new")
+
+    def test_a_job_paused_after_diagnosis_briefs_nobody(self) -> None:
+        self.ran(False)
+        self.ran(False)
+        self.look()
+        [card] = self.filed("omh-steward:cron:")
+        with kbc.connect_closing() as conn:
+            kb.claim_task(conn, card["id"])
+            kb.complete_task(conn, card["id"], summary="cause found")
+        jobs.pause_job(self.job)
+        self.assertIsNone(stewardship.brief(self.home, "turn-p", f"[kanban] {card['id']} completed"))
+
+    def test_runs_that_never_ran_are_no_failures(self) -> None:
+        from cron import executions
+
+        for error in ("Fire claim was not acquired", "Interrupted by gateway shutdown before terminal completion."):
+            for _ in range(2):
+                self.clock.now += 60
+                run = executions.create_execution(self.job, source="test")
+                executions.finish_execution(run["id"], success=False, error=error)
+            self.look()
+            self.assertEqual(self.filed("omh-steward:cron:"), [], error)
+
+    def test_cron_repair_alone_still_chases_its_reports(self) -> None:
+        config = self.home / "config.yaml"
+        config.write_text(config.read_text(encoding="utf-8").replace("stewardship: on", "stewardship: off"), encoding="utf-8")
+        self.ran(False)
+        self.ran(False)
+        cron_repair.tend(self.home, self.clock.now)
+        [card] = self.filed("omh-steward:cron:")
+        with kbc.connect_closing() as conn:
+            kb.claim_task(conn, card["id"])
+            kb.complete_task(conn, card["id"], summary="cause found")
+        self.assertIn("sent to the main bot", " ".join(cron_repair.tend(self.home, self.clock.now + 3700)))
+
+    def test_an_answer_the_locked_board_refused_is_written_later_and_not_chased(self) -> None:
+        self.stuck_goal()
+        self.look()
+        task = self.done()
+        self.assertIsNotNone(stewardship.brief(self.home, "turn-l", f"[kanban] {task} completed"))
+        with mock.patch.object(kb, "add_comment", side_effect=sqlite3.OperationalError("database is locked")), \
+                self.assertLogs(level=logging.WARNING):
+            stewardship.answered("turn-l", BOT, "Ack: seen.\nDecision: retry.")
+        self.look(3700)
+        self.assertEqual(self.comments(task), ["Ack: seen.\nDecision: retry."])
+
+    def test_an_undelivered_report_wakes_nobody_later(self) -> None:
+        self.stuck_goal()
+        self.look()
+        task = self.done()
+        for _ in range(4):
+            self.look(3700)
+        with kbc.connect_closing() as conn:
+            self.assertEqual(notify.list_notify_subs(conn, task), [])
+
+    def test_an_unreadable_rotated_log_hides_no_current_failure(self) -> None:
+        self.log("Context engine 'omh' not found", 120, 60, 1)
+        rotated = self.home / "logs" / "errors.log.1"
+        rotated.write_text("old\n", encoding="utf-8")
+        real = type(rotated).open
+
+        def refuse(path, *args, **kwargs):
+            if path.name == "errors.log.1":
+                raise PermissionError("denied")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(type(rotated), "open", refuse), self.assertLogs(level=logging.WARNING):
+            self.look()
+        self.assertEqual(len(self.filed("omh-steward:omh:")), 1)
+
 if __name__ == "__main__":
     unittest.main()
