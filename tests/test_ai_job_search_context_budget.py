@@ -745,7 +745,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Only terminal-theme names the themes that come with omher. Restoring its body reproduces 15b4be32...8792.
         # TypeScript coverage updates codegraph-refresh and codebase-uml only.
         # Restoring those bodies reproduces main's 0a213608...5a52.
-        self.assertEqual(_digest(legacy_hashes), '734990cb8199eaa53b32c4b80cbbd40ebe1187e2b25305ca42c22481ffb98a2c')
+        # Only codegraph-refresh and codebase-uml add JavaScript, Rust and Go (previously 734990cb...8a2c).
+        self.assertEqual(_digest(legacy_hashes), 'f91efc234c5312e286aefac356df196fc910ca86cf7c66366a0bb7257e966925')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
