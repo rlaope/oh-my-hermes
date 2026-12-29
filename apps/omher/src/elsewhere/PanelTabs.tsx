@@ -30,6 +30,7 @@ import { diffLangForPath, isFileViewed, isTestPath, pruneStaleViewed, useFocusDi
 import { DiffExtToolbar, DiffFileToc, FileViewedToggle, SplitFilePatch, SyntaxLine } from "./DiffExtControls";
 import "./panel.css";
 import "./diffPr.css";
+import { guardedButton } from "../ui/actionButton";
 
 export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "runs" | "needs" | "her";
 
@@ -830,32 +831,24 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
               </button>
               {confirmation === identity(w) ? (
                 <>
-                  <button
-                    type="button"
-                    className="wt-tap pn-btn-danger"
-                    disabled={wtBusy}
-                    onClick={() => void onConfirmRemove(w)}
-                    data-testid="worktree-remove-confirm"
-                  >
-                    {wtBusy ? t("wt.removing") : t("wt.confirmRemove")}
-                  </button>
+                  {guardedButton(
+                    "wt-tap pn-btn-danger", wtBusy,
+                    () => void onConfirmRemove(w),
+                    "worktree-remove-confirm", wtBusy ? t("wt.removing") : t("wt.confirmRemove"),
+                  )}
                   <button type="button" className="wt-tap" disabled={wtBusy} onClick={() => setConfirmation(null)} data-testid="worktree-remove-cancel">
                     {t("wt.cancel")}
                   </button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  className="wt-tap pn-btn-danger"
-                  disabled={wtBusy}
-                  onClick={() => {
+                guardedButton(
+                  "wt-tap pn-btn-danger", wtBusy,
+                  () => {
                     setWtMsg(null);
                     setConfirmation(identity(w));
-                  }}
-                  data-testid="worktree-remove-btn"
-                >
-                  {t("wt.remove")}
-                </button>
+                  },
+                  "worktree-remove-btn", t("wt.remove"),
+                )
               )}
             </div>
           )}

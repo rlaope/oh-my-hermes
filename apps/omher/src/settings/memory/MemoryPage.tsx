@@ -8,6 +8,7 @@ import { useStore } from "../../state/store";
 import { OmhBookIcon } from "../../ui";
 import { memoryApi, type MemoryApi, type MemorySummary } from "./client";
 import "./memory.css";
+import { guardedButton } from "../../ui/actionButton";
 
 export type ActionNote = { ok: boolean; text: string };
 type BusyKey = "reflect" | "wiki" | "discord" | "slack" | null;
@@ -224,15 +225,11 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
         <div className="st-row">
           {label}
           <div className="st-v">
-            <button
-              type="button"
-              className="st-btn"
-              disabled={busy !== null}
-              onClick={() => void onAction(kind)}
-              data-testid={row.testId}
-            >
-              {busy === kind ? t(row.pending) : t(row.button)}
-            </button>
+            {guardedButton(
+              "st-btn", busy !== null,
+              () => void onAction(kind),
+              row.testId, busy === kind ? t(row.pending) : t(row.button),
+            )}
           </div>
         </div>
         {note && (
@@ -340,15 +337,11 @@ export function MemoryPage({ api = memoryApi, pickFolder, initialSummary = null 
                     {t("mem.discordNotConnected")}
                   </span>
                 ) : null}
-                <button
-                  type="button"
-                  className="st-btn"
-                  disabled={busy !== null || !discordConnected}
-                  onClick={() => void onAction("discord")}
-                  data-testid="memory-discord-sync-btn"
-                >
-                  {busy === "discord" ? t("mem.discordSyncing") : t("mem.discordSyncBtn")}
-                </button>
+                {guardedButton(
+                  "st-btn", busy !== null || !discordConnected,
+                  () => void onAction("discord"),
+                  "memory-discord-sync-btn", busy === "discord" ? t("mem.discordSyncing") : t("mem.discordSyncBtn"),
+                )}
               </span>
             </div>
           </div>

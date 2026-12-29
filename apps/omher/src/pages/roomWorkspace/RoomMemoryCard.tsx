@@ -12,6 +12,7 @@ import {
   type RoomMemoryApi,
 } from "../../settings/memory/client";
 import { errorLine } from "../kit";
+import { guardedButton } from "../../ui/actionButton";
 
 export interface RoomMemoryCardProps {
   /** Lead or host profile whose OMH memory store governs this room. */
@@ -101,24 +102,16 @@ export function RoomMemoryCard({ bot, roomNotes, api = memoryApi, refreshToken =
 
   const candidateActions = (cand: MemoryRuleItem) => (
     <span className="rmm-inline-acts">
-      <button
-        type="button"
-        className="rmm-act ok"
-        disabled={busyId !== null}
-        onClick={() => void changeRule(cand, "approve")}
-        data-testid={`room-mem-approve-${cand.id}`}
-      >
-        {t("rmw.memoryApprove")}
-      </button>
-      <button
-        type="button"
-        className="rmm-act"
-        disabled={busyId !== null}
-        onClick={() => void changeRule(cand, "dismiss")}
-        data-testid={`room-mem-dismiss-${cand.id}`}
-      >
-        {t("rmw.memoryDismiss")}
-      </button>
+      {guardedButton(
+        "rmm-act ok", busyId !== null,
+        () => void changeRule(cand, "approve"),
+        `room-mem-approve-${cand.id}`, t("rmw.memoryApprove"),
+      )}
+      {guardedButton(
+        "rmm-act", busyId !== null,
+        () => void changeRule(cand, "dismiss"),
+        `room-mem-dismiss-${cand.id}`, t("rmw.memoryDismiss"),
+      )}
     </span>
   );
 

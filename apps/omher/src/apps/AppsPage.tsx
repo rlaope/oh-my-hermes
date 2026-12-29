@@ -15,6 +15,7 @@ import { openShellAt } from "../tasks/TasksPage";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { actionsOf, calledOf, inCommand, liveState, markOf, sections, titleOf, type Card } from "./tiers";
 import "../pages/pages.css";
+import { actionButton, guardedButton } from "../ui/actionButton";
 
 type Verb = "install" | "login" | "remove";
 type Data = { bot: string; catalog: boolean; read: boolean; hidden: number; apps: AppRow[]; skills: AppSkill[] };
@@ -252,15 +253,11 @@ export function AppsPage() {
         right={
           <div className="ap-head-r">
             {shownLive && scope && (
-              <button
-                type="button"
-                className="pg-btn"
-                disabled={botReloading}
-                onClick={() => void reloadMcp()}
-                data-testid="apps-mcp-reload"
-              >
-                {botReloading ? t("apps.mcpReloading") : t("apps.mcpReload")}
-              </button>
+              guardedButton(
+                "pg-btn", botReloading,
+                () => void reloadMcp(),
+                "apps-mcp-reload", botReloading ? t("apps.mcpReloading") : t("apps.mcpReload"),
+              )
             )}
             <BotChip
               bots={local}
@@ -515,15 +512,11 @@ export function LiveMcpCard({
             {t("apps.openPlugins")}
           </button>
         )}
-        <button
-          type="button"
-          className="pg-btn"
-          disabled={probeDisabled}
-          onClick={onTest}
-          data-testid={`mcp-test-${server.name}`}
-        >
-          {probing ? t("apps.mcpTesting") : t("apps.mcpTest")}
-        </button>
+        {guardedButton(
+          "pg-btn", probeDisabled,
+          onTest,
+          `mcp-test-${server.name}`, probing ? t("apps.mcpTesting") : t("apps.mcpTest"),
+        )}
       </div>
     </div>
   );
@@ -654,18 +647,15 @@ export function AppCard({
               }}
             >
               <span>{confirmText(confirm)}</span>
-              <button
-                type="button"
-                className={`pg-btn${confirm === "remove" ? " danger-fill" : " pri"}`}
-                onClick={() => {
+              {actionButton(
+                `pg-btn${confirm === "remove" ? " danger-fill" : " pri"}`,
+                () => {
                   const verb = confirm;
                   setConfirm(null);
                   onRun(verb, card.app);
-                }}
-                data-testid={`app-confirm-${confirm}`}
-              >
-                {confirm === "remove" ? t("apps.remove") : t("apps.signinAgain")}
-              </button>
+                },
+                `app-confirm-${confirm}`, confirm === "remove" ? t("apps.remove") : t("apps.signinAgain"),
+              )}
               <button type="button" className="pg-btn" ref={cancelRef} onClick={() => setConfirm(null)}>
                 {t("page.cancel")}
               </button>
@@ -673,15 +663,11 @@ export function AppCard({
           ) : (
             <>
               {onTest && (
-                <button
-                  type="button"
-                  className="pg-btn"
-                  disabled={!!busy || !!probeDisabled}
-                  onClick={onTest}
-                  data-testid={`mcp-test-${name}`}
-                >
-                  {probing ? t("apps.mcpTesting") : t("apps.mcpTest")}
-                </button>
+                guardedButton(
+                  "pg-btn", !!busy || !!probeDisabled,
+                  onTest,
+                  `mcp-test-${name}`, probing ? t("apps.mcpTesting") : t("apps.mcpTest"),
+                )
               )}
               {acts.map((verb) => (
                 <button
