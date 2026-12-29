@@ -70,7 +70,7 @@ jobs:
         with:
           path: bundle-source
           fetch-depth: 0
-          filter: blob:limit=1m
+          filter: blob:none
           ref: ${{ matrix.omh == 'stable' && env.OMH_STABLE_TAG || github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -238,7 +238,7 @@ jobs:
         with:
           path: bundle-source
           fetch-depth: 0
-          filter: blob:limit=1m
+          filter: blob:none
           ref: ${{ matrix.omh == 'stable' && env.OMH_STABLE_TAG || github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
