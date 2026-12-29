@@ -257,7 +257,7 @@ class PlacesHubTests(unittest.TestCase):
         after = draw(hub)
         self.assertEqual(after.count("Weekly digest"), 1)
         self.assertIn("· Muted: Pending suggestion: Weekly digest", after)
-        self.assertLess(after.index("nightly"), after.index("Weekly digest"))
+        self.assertLess(after.index("Unnamed cron job"), after.index("Weekly digest"))
         # Non-card rows cannot arm d/u.
         press(hub, "d")
         self.assertIn("Only an active signal can be dismissed.", draw(hub))
