@@ -298,16 +298,17 @@ class AcceptanceCriterionTwoTests(_WorkspaceCase):
             )
 
 
+def _delegate_retry_fix(**options):
+    return build_coding_delegation_payload(
+        "implement the retry fix in src/client.py and add tests", executor_target="codex", **options,
+    )
+
+
 class AcceptanceCriterionThreeTests(_WorkspaceCase):
     """AC3: the handoff pins the exact manifest revision and digest."""
 
     def test_handoff_pins_revision_and_digest(self) -> None:
-        payload = build_coding_delegation_payload(
-            "implement the retry fix in src/client.py and add tests",
-            executor_target="codex",
-            context_pack=_context_pack(),
-            force_coding_handoff=True,
-        )
+        payload = _delegate_retry_fix(context_pack=_context_pack(), force_coding_handoff=True)
         manifest = payload["executor_handoff"]["input_manifest"]  # type: ignore[index]
         self.assertEqual(manifest["schema_version"], HANDOFF_INPUT_MANIFEST_SCHEMA_VERSION)
         self.assertEqual(manifest["revision"], 1)
@@ -839,12 +840,7 @@ class PackSupersetTests(_WorkspaceCase):
     def test_the_pack_still_validates_unchanged_beside_the_manifest(self) -> None:
         from omh.memory import validate_handoff_context_pack
 
-        payload = build_coding_delegation_payload(
-            "implement the retry fix in src/client.py and add tests",
-            executor_target="codex",
-            context_pack=_context_pack(),
-            force_coding_handoff=True,
-        )
+        payload = _delegate_retry_fix(context_pack=_context_pack(), force_coding_handoff=True)
         handoff = payload["executor_handoff"]
         self.assertEqual(
             validate_handoff_context_pack(handoff["context_pack"], require_conflict_free=True),  # type: ignore[index]
@@ -880,11 +876,7 @@ class PackSupersetTests(_WorkspaceCase):
             self.assertNotIn(home, str(manifest))
 
     def test_no_pack_and_no_selection_means_no_invented_manifest(self) -> None:
-        payload = build_coding_delegation_payload(
-            "implement the retry fix in src/client.py and add tests",
-            executor_target="codex",
-            force_coding_handoff=True,
-        )
+        payload = _delegate_retry_fix(force_coding_handoff=True)
         self.assertNotIn("input_manifest", payload["executor_handoff"])  # type: ignore[operator]
 
 
@@ -912,12 +904,7 @@ class DelegationRecordTests(_WorkspaceCase):
         broken = deepcopy(manifest)
         broken["digest"] = "sha256:" + "0" * 64
         with self.assertRaises(ValueError):
-            build_coding_delegation_payload(
-                "implement the retry fix in src/client.py and add tests",
-                executor_target="codex",
-                input_manifest=broken,
-                force_coding_handoff=True,
-            )
+            _delegate_retry_fix(input_manifest=broken, force_coding_handoff=True)
 
 
 class SelectorContractTests(_WorkspaceCase):

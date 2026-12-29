@@ -132,6 +132,13 @@ def _model_dry_run(*options: str) -> list[str]:
     return ["setup", "--dry-run", "--skip-apply", "--no-menubar", "--model-setup", *options]
 
 
+def _observed_model(source, provider, model_id):
+    return {
+        "source": source, "provider": provider, "model_id": model_id,
+        "variant": "", "timestamp": "", "status": "observed_before",
+    }
+
+
 class ModelSetupFlowTests(unittest.TestCase):
     def test_setup_parser_exposes_explicit_model_activation_flags(self) -> None:
         args = build_parser().parse_args(
@@ -162,14 +169,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
             observations = [
-                {
-                    "source": "codex",
-                    "provider": "openai",
-                    "model_id": "gpt-5.6-sol",
-                    "variant": "",
-                    "timestamp": "",
-                    "status": "observed_before",
-                }
+                _observed_model("codex", "openai", "gpt-5.6-sol")
             ]
             base = cli_homes(root / ".omh", root / ".hermes")
 
@@ -245,14 +245,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
             before = config_path.read_bytes()
-            qwen = {
-                "source": "hermes",
-                "provider": "qwen-oauth",
-                "model_id": "qwen3-coder",
-                "variant": "",
-                "timestamp": "",
-                "status": "observed_before",
-            }
+            qwen = _observed_model("hermes", "qwen-oauth", "qwen3-coder")
 
             with patch.object(
                 setup_commands,
@@ -286,14 +279,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             config_path.parent.mkdir()
             config_path.write_text("{}\n", encoding="utf-8")
             observations = [
-                {
-                    "source": "codex",
-                    "provider": provider,
-                    "model_id": model,
-                    "variant": "",
-                    "timestamp": "",
-                    "status": "observed_before",
-                }
+                _observed_model("codex", provider, model)
                 for provider, model in (
                     ("openrouter", "qwen3-coder"),
                     ("google", "gemini-3.1-pro"),
@@ -334,14 +320,7 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     def test_rich_models_project_every_category_for_hermes_and_maestro(self) -> None:
         observations = [
-            {
-                "source": source,
-                "provider": provider,
-                "model_id": model,
-                "variant": "",
-                "timestamp": "",
-                "status": "observed_before",
-            }
+            _observed_model(source, provider, model)
             for provider, model, source in (
                 ("openai", "gpt-6.2-sol", "codex"),
                 ("openai", "gpt-5.6-terra", "codex"),
@@ -395,14 +374,7 @@ class ModelSetupFlowTests(unittest.TestCase):
 
     def test_pi_family_import_and_qwen_gemini_next_actions_are_explicit(self) -> None:
         observations = [
-            {
-                "source": RUNTIME_CONFIG_SOURCE,
-                "provider": provider,
-                "model_id": model,
-                "variant": "",
-                "timestamp": "",
-                "status": "observed_before",
-            }
+            _observed_model(RUNTIME_CONFIG_SOURCE, provider, model)
             for provider, model in (("qwen", "qwen3-coder"), ("google", "gemini-3.1-pro"))
         ]
         with temporary_root() as home:

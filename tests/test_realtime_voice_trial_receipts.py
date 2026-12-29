@@ -409,14 +409,18 @@ class HoldStateTests(unittest.TestCase):
         self.assertFalse(answer["states"]["voice_turn_observed"])
 
 
+def _half_duplex_fallback(outcome, reason, **options):
+    return voice_fallback(
+        occurred=True, requested_path_outcome=outcome, fallback_path_ref="half-duplex-turn-taking",
+        reason=reason, **options,
+    )
+
+
 class FallbackTests(unittest.TestCase):
     def test_a_fallback_reports_both_paths_without_promoting_the_requested_one(self) -> None:
         receipt = _receipt(
-            fallback=voice_fallback(
-                occurred=True,
-                requested_path_outcome="failed",
-                fallback_path_ref="half-duplex-turn-taking",
-                reason="realtime duplex stream dropped mid-response",
+            fallback=_half_duplex_fallback(
+                "failed", "realtime duplex stream dropped mid-response",
                 relative_to_audible="after_audible",
             )
         )
@@ -434,25 +438,14 @@ class FallbackTests(unittest.TestCase):
     def test_a_fallback_success_cannot_be_recorded_as_requested_path_success(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as promoted:
             _receipt(
-                fallback=voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="succeeded",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason="stream dropped",
-                    relative_to_audible="before_audible",
-                )
+                fallback=_half_duplex_fallback("succeeded", "stream dropped", relative_to_audible="before_audible")
             )
         self.assertIn("never success for the requested voice stack", str(promoted.exception))
 
     def test_a_fallback_must_say_where_it_sat_against_audible_output(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as unplaced:
             _receipt(
-                fallback=voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="failed",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason="stream dropped",
-                )
+                fallback=_half_duplex_fallback("failed", "stream dropped")
             )
         self.assertIn("before or after audio became audible", str(unplaced.exception))
         with self.assertRaises(RealtimeVoiceTrialError):
@@ -568,11 +561,8 @@ class PrivacyTests(unittest.TestCase):
     def test_credentials_and_bodies_are_refused_in_bounded_text(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as secret:
             _receipt(
-                fallback=voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="failed",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason=f"gateway rejected {AWS_ACCESS_KEY_ID}",
+                fallback=_half_duplex_fallback(
+                    "failed", f"gateway rejected {AWS_ACCESS_KEY_ID}",
                     relative_to_audible="before_audible",
                 )
             )
@@ -580,13 +570,7 @@ class PrivacyTests(unittest.TestCase):
         body = {
             **_receipt(),
             "fallback": {
-                **voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="failed",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason="ok",
-                    relative_to_audible="before_audible",
-                ),
+                **_half_duplex_fallback("failed", "ok", relative_to_audible="before_audible"),
                 "reason": "line one\nline two",
             },
         }

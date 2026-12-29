@@ -360,6 +360,12 @@ class OnePromptTests(unittest.TestCase):
         assert_fields(self, verdict, "action_risk", decision="allow", classes=[])
 
 
+def _broad_write_risk(envelope, **options):
+    return classify_action_risk(
+        envelope=envelope, safety_preflight_request=_BROAD_WRITE_REQUEST, owner="codex", run_id="run-800", **options,
+    )
+
+
 class RiskDerivationTests(unittest.TestCase):
     """What the classifier reads, and — precisely — what that does not promise.
 
@@ -470,12 +476,7 @@ class RiskDerivationTests(unittest.TestCase):
 
     def test_every_present_class_names_only_actions_the_envelope_granted(self) -> None:
         envelope = _envelope(grants=("merge", "external_posting"))
-        risk = classify_action_risk(
-            envelope=envelope,
-            safety_preflight_request=_BROAD_WRITE_REQUEST,
-            owner="codex",
-            run_id="run-800",
-        )
+        risk = _broad_write_risk(envelope)
         allowed = set(envelope["allowed_actions"])  # type: ignore[arg-type]
         for entry in risk["classes"]:
             with self.subTest(risk_class=entry["class"]):
@@ -512,12 +513,7 @@ class RiskDerivationTests(unittest.TestCase):
             self.assertIn(name, policy)
 
     def test_the_derivation_vocabulary_matches_what_each_rule_reads(self) -> None:
-        risk = classify_action_risk(
-            envelope=_envelope(grants=("merge", "external_posting")),
-            safety_preflight_request=_BROAD_WRITE_REQUEST,
-            owner="codex",
-            run_id="run-800",
-        )
+        risk = _broad_write_risk(_envelope(grants=("merge", "external_posting")))
         derivations = {entry["class"]: entry["derivation"] for entry in risk["classes"]}
         self.assertEqual(
             derivations,
@@ -600,12 +596,8 @@ class ExplainableVerdictTests(unittest.TestCase):
 
     def test_a_verdict_that_allows_one_class_and_ignores_another_is_rejected(self) -> None:
         """The collapse, as a validator case: one answer may not speak for two questions."""
-        risk = classify_action_risk(
-            envelope=_envelope(grants=("merge", "external_posting")),
-            safety_preflight_request=_BROAD_WRITE_REQUEST,
-            owner="codex",
-            run_id="run-800",
-            approval_receipts=[_receipt()],
+        risk = _broad_write_risk(
+            _envelope(grants=("merge", "external_posting")), approval_receipts=[_receipt()],
             now=_T_PLUS_10M,
         )
         self.assertEqual(risk["decision"], "ask")
@@ -828,12 +820,7 @@ class ApprovalBindingTests(unittest.TestCase):
             if entry["reason_code"] == "withheld_pending_approval"
         }
         self.assertEqual(single_withheld, {"executor_dispatch", "repo_edit"})
-        risk = classify_action_risk(
-            envelope=_envelope(grants=("merge", "external_posting")),
-            safety_preflight_request=_BROAD_WRITE_REQUEST,
-            owner="codex",
-            run_id="run-800",
-        )
+        risk = _broad_write_risk(_envelope(grants=("merge", "external_posting")))
         self.assertTrue({"repo_edit"} <= set(risk["withheld_actions"]))
         self.assertTrue(single_withheld - {"executor_dispatch"} <= set(risk["withheld_actions"]))
 
@@ -873,12 +860,7 @@ class NarrowAnswerTests(unittest.TestCase):
         nothing at all.
         """
         envelope = _envelope(grants=("merge", "external_posting"))
-        risk = classify_action_risk(
-            envelope=envelope,
-            safety_preflight_request=_BROAD_WRITE_REQUEST,
-            owner="codex",
-            run_id="run-800",
-        )
+        risk = _broad_write_risk(envelope)
         route = risk["narrowing_route"]
         self.assertNotEqual(sorted(route["narrowed_actions"]), sorted(envelope["allowed_actions"]))
         for action in ("repo_edit", "merge", "external_posting"):

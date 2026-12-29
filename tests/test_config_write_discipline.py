@@ -134,6 +134,10 @@ class _Home:
         self.config.write_text(BASE_CONFIG, encoding="utf-8", newline="")
 
 
+def _update_home_config(home, transform, **options):
+    return update_config(home.config, transform, omh_home=home.omh, **options)
+
+
 class UpdateConfigDisciplineTests(unittest.TestCase):
     def test_a_route_landing_between_the_read_and_the_write_is_not_erased(self) -> None:
         """The interleave the issue describes, driven from inside the mutation."""
@@ -207,11 +211,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             stale = read_config(home.config)
             write_delegation_route(home.hermes, model="glm-5.3")
 
-            update = update_config(
-                home.config,
-                lambda _text: ConfigChange(True, "stale", stale),
-                omh_home=home.omh,
-            )
+            update = _update_home_config(home, lambda _text: ConfigChange(True, "stale", stale))
 
             self.assertTrue(update.written)
             self.assertNotIn("delegation:", read_config(home.config))
@@ -234,11 +234,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             before = home.config.read_bytes()
             signature = config_file_signature(home.config)
 
-            update = update_config(
-                home.config,
-                lambda text: ConfigChange(False, "nothing to do", text),
-                omh_home=home.omh,
-            )
+            update = _update_home_config(home, lambda text: ConfigChange(False, "nothing to do", text))
 
             self.assertFalse(update.changed)
             self.assertFalse(update.written)
@@ -249,12 +245,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         with temporary_project(_Home) as home:
             before = home.config.read_bytes()
 
-            update = update_config(
-                home.config,
-                lambda text: set_memory_provider(text, "omh"),
-                omh_home=home.omh,
-                dry_run=True,
-            )
+            update = _update_home_config(home, lambda text: set_memory_provider(text, "omh"), dry_run=True)
 
             self.assertTrue(update.changed)
             self.assertFalse(update.written)
@@ -351,13 +342,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
                 return ensure_external_dir(text, "/tmp/omh/skills")
 
             with self.assertRaises(ConfigConcurrentUpdate):
-                update_config(
-                    home.config,
-                    _always_races,
-                    omh_home=home.omh,
-                    attempts=4,
-                    sleep=delays.append,
-                )
+                _update_home_config(home, _always_races, attempts=4, sleep=delays.append)
 
             # One pause between rounds, never after the last.
             self.assertEqual(len(delays), 3)
@@ -453,11 +438,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
 
             with mock.patch.object(config_adapter, "read_config_snapshot", _follows, create=True):
                 with self.assertRaises(ConfigUnwritable):
-                    update_config(
-                        home.config,
-                        lambda text: set_memory_provider(text, "omh"),
-                        omh_home=home.omh,
-                    )
+                    _update_home_config(home, lambda text: set_memory_provider(text, "omh"))
 
             # Refused before the reader ran at all, so no compare happened.
             self.assertEqual(reads, [])
@@ -468,11 +449,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             home.config.chmod(0o000)
             try:
                 with self.assertRaises(ConfigUnwritable):
-                    update_config(
-                        home.config,
-                        lambda text: set_memory_provider(text, "omh"),
-                        omh_home=home.omh,
-                    )
+                    _update_home_config(home, lambda text: set_memory_provider(text, "omh"))
             finally:
                 home.config.chmod(0o600)
 
@@ -516,12 +493,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(10))
                 with self.assertRaises(ConfigConcurrentUpdate) as caught:
-                    update_config(
-                        home.config,
-                        lambda text: set_memory_provider(text, "omh"),
-                        omh_home=home.omh,
-                        attempts=1,
-                    )
+                    _update_home_config(home, lambda text: set_memory_provider(text, "omh"), attempts=1)
             finally:
                 release.set()
                 holder.join(10)
@@ -545,12 +517,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
 
-            update = update_config(
-                home.config,
-                lambda text: set_memory_provider(text, "omh"),
-                omh_home=home.omh,
-                dry_run=True,
-            )
+            update = _update_home_config(home, lambda text: set_memory_provider(text, "omh"), dry_run=True)
 
             self.assertTrue(update.changed)
             self.assertFalse(update.written)
@@ -562,12 +529,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             home = _Home(Path(tmp))
             with route_write_lock(home.omh, timeout_seconds=0.05):
                 started = time.monotonic()
-                preview = update_config(
-                    home.config,
-                    lambda text: set_memory_provider(text, "omh"),
-                    omh_home=home.omh,
-                    dry_run=True,
-                )
+                preview = _update_home_config(home, lambda text: set_memory_provider(text, "omh"), dry_run=True)
                 waited = time.monotonic() - started
 
             self.assertTrue(preview.changed)
@@ -620,10 +582,8 @@ class LineEndingPreservationTests(unittest.TestCase):
                 )
                 home.config.write_bytes(original.encode("utf-8"))
 
-                update = update_config(
-                    home.config,
-                    lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                    omh_home=home.omh,
+                update = _update_home_config(
+                    home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
                 )
 
                 self.assertTrue(update.written)
@@ -648,11 +608,7 @@ class LineEndingPreservationTests(unittest.TestCase):
             home = _Home(Path(tmp))
             home.config.write_bytes(b"model: test-model\r\nmemory:\r\n  limit: 5")
 
-            res = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            res = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertTrue(res.written)
             raw = home.config.read_bytes()
             self.assertFalse(raw.endswith((b"\n", b"\r")))
@@ -661,11 +617,7 @@ class LineEndingPreservationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             home.config.unlink()
-            res = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            res = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertTrue(res.written)
             raw = home.config.read_bytes()
             self.assertNotIn(b"\r", raw)
@@ -674,11 +626,7 @@ class LineEndingPreservationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             home.config.write_bytes(b"")
-            res = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            res = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertTrue(res.written)
             raw = home.config.read_bytes()
             self.assertNotIn(b"\r", raw)
@@ -693,11 +641,8 @@ class LineEndingPreservationTests(unittest.TestCase):
             home.config.write_bytes(original)
 
             # Dry run previews CRLF without touching disk bytes
-            preview = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-                dry_run=True,
+            preview = _update_home_config(
+                home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph), dry_run=True,
             )
             self.assertTrue(preview.changed)
             self.assertFalse(preview.written)
@@ -718,11 +663,7 @@ class LineEndingPreservationTests(unittest.TestCase):
             self.assertEqual(after_first.replace(b"\r\n", b"").count(b"\n"), 0)
 
             # Repeated call is idempotent and leaves bytes identical
-            second = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            second = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertFalse(second.changed)
             self.assertFalse(second.written)
             self.assertEqual(home.config.read_bytes(), after_first)

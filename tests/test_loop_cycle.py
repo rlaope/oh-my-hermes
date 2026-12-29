@@ -167,6 +167,21 @@ def _retry_uncertain(paths: OmhPaths, loop_id: str, queue_id: str, attempt_id: s
     )
 
 
+def _observe_completed_codex(paths, loop_id, queue_id, **options):
+    return observe_codex_loop_queue_item(
+        paths, loop_id, queue_id,
+        codex_log_text='{"role":"assistant","content":"Work completed."}',
+        evidence_refs=["codex-jsonl:1"], **options,
+    )
+
+
+def _dispatch_codex_session(paths, loop_id, queue_id, *, evidence_refs, summary):
+    return dispatch_loop_queue_item(
+        paths, loop_id, queue_id, executor="codex", session_ref="codex-session-1",
+        thread_ref="codex-thread-1", evidence_refs=evidence_refs, summary=summary,
+    )
+
+
 class GoalLoopTests(unittest.TestCase):
     def test_loop_start_card_redacts_goal_and_exposes_start_contract(self) -> None:
         card = build_loop_start_card(
@@ -798,14 +813,8 @@ class GoalLoopTests(unittest.TestCase):
             ticked = tick_loop_runtime(paths, cycle["loop_id"], workflow_pattern="single_step")
             queue_id = ticked["runtime"]["queue"][0]["queue_id"]
 
-            dispatched = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                thread_ref="codex-thread-1",
-                evidence_refs=["wrapper:codex-dispatch:1"],
+            dispatched = _dispatch_codex_session(
+                paths, cycle["loop_id"], queue_id, evidence_refs=["wrapper:codex-dispatch:1"],
                 summary="Codex session opened for this loop tick.",
             )
             observed = observe_codex_loop_queue_item(
@@ -855,24 +864,12 @@ class GoalLoopTests(unittest.TestCase):
             )
             ticked = tick_loop_runtime(paths, cycle["loop_id"])
             queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                thread_ref="codex-thread-1",
-                evidence_refs=["wrapper:dispatch:1"],
+            first = _dispatch_codex_session(
+                paths, cycle["loop_id"], queue_id, evidence_refs=["wrapper:dispatch:1"],
                 summary="Codex dispatch recorded.",
             )
-            replayed = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                thread_ref="codex-thread-1",
-                evidence_refs=["wrapper:dispatch:1"],
+            replayed = _dispatch_codex_session(
+                paths, cycle["loop_id"], queue_id, evidence_refs=["wrapper:dispatch:1"],
                 summary="Codex dispatch recorded.",
             )
 
@@ -890,14 +887,8 @@ class GoalLoopTests(unittest.TestCase):
             )
             ticked = tick_loop_runtime(paths, cycle["loop_id"])
             queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                thread_ref="codex-thread-1",
-                evidence_refs=["wrapper:dispatch:1"],
+            first = _dispatch_codex_session(
+                paths, cycle["loop_id"], queue_id, evidence_refs=["wrapper:dispatch:1"],
                 summary="First dispatch.",
             )
 
@@ -981,21 +972,10 @@ class GoalLoopTests(unittest.TestCase):
             recovered = _retry_uncertain(paths, cycle["loop_id"], queue_id, first_attempt_id)
 
             with self.assertRaisesRegex(ValueError, "dispatch attempt id is required"):
-                observe_codex_loop_queue_item(
-                    paths,
-                    cycle["loop_id"],
-                    queue_id,
-                    codex_log_text='{"role":"assistant","content":"Work completed."}',
-                    evidence_refs=["codex-jsonl:1"],
-                )
+                _observe_completed_codex(paths, cycle["loop_id"], queue_id)
 
-            observed = observe_codex_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                codex_log_text='{"role":"assistant","content":"Work completed."}',
-                evidence_refs=["codex-jsonl:1"],
-                dispatch_attempt_id=first_attempt_id,
+            observed = _observe_completed_codex(
+                paths, cycle["loop_id"], queue_id, dispatch_attempt_id=first_attempt_id,
             )
 
         item = observed["runtime"]["queue"][0]
@@ -1016,13 +996,7 @@ class GoalLoopTests(unittest.TestCase):
                 goal_reframe="Reject persisted state that cannot identify its active dispatch.",
                 success_criteria=["Ambiguous dispatch state fails validation"],
             )
-            observed = observe_codex_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                codex_log_text='{"role":"assistant","content":"Work completed."}',
-                evidence_refs=["codex-jsonl:1"],
-            )
+            observed = _observe_completed_codex(paths, cycle["loop_id"], queue_id)
 
         duplicate = copy.deepcopy(dispatched)
         duplicate_session = duplicate["runtime"]["queue"][0]["executor_session"]
@@ -1079,14 +1053,7 @@ class GoalLoopTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(ValueError, "recorded as delivery_failed"):
-                observe_codex_loop_queue_item(
-                    paths,
-                    cycle["loop_id"],
-                    queue_id,
-                    codex_log_text='{"role":"assistant","content":"Work completed."}',
-                    evidence_refs=["codex-jsonl:1"],
-                    dispatch_attempt_id=first_attempt_id,
-                )
+                _observe_completed_codex(paths, cycle["loop_id"], queue_id, dispatch_attempt_id=first_attempt_id)
 
             stored = read_loop_cycle(paths, cycle["loop_id"])
 
@@ -1116,13 +1083,8 @@ class GoalLoopTests(unittest.TestCase):
                 session_ref="codex-session-2",
                 evidence_refs=["wrapper:dispatch:2"],
             )
-            observed = observe_codex_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                codex_log_text='{"role":"assistant","content":"Work completed."}',
-                evidence_refs=["codex-jsonl:1"],
-                dispatch_attempt_id=first_attempt_id,
+            observed = _observe_completed_codex(
+                paths, cycle["loop_id"], queue_id, dispatch_attempt_id=first_attempt_id,
             )
 
         attempt = observed["runtime"]["queue"][0]["executor_session"]["dispatch_attempts"][0]

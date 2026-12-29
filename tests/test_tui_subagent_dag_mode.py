@@ -37,6 +37,10 @@ def _prepared_summary(fanout_id: str, recorded: dict) -> dict:
     }
 
 
+def _hud_without_runs(paths, **options):
+    return read_omh_hud(paths.omh_home, paths.hermes_home, status={"runs": []}, **options)
+
+
 class TuiSubagentDagModeTests(unittest.TestCase):
     def test_hud_environment_can_enable_an_edge_free_graph(self) -> None:
         contract = _contract(edges=False)
@@ -52,17 +56,9 @@ class TuiSubagentDagModeTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            automatic = read_omh_hud(
-                paths.omh_home,
-                paths.hermes_home,
-                status={"runs": []},
-            )
+            automatic = _hud_without_runs(paths)
             with patch.dict(os.environ, {"OMH_SUBAGENT_GRAPH": "on"}):
-                enabled = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                )
+                enabled = _hud_without_runs(paths)
 
             self.assertEqual(automatic["graph"]["reason"], "no_dependency_edges")
             self.assertEqual(
@@ -86,12 +82,7 @@ class TuiSubagentDagModeTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            payload = read_omh_hud(
-                paths.omh_home,
-                paths.hermes_home,
-                status={"runs": []},
-                graph_preference="on",
-            )
+            payload = _hud_without_runs(paths, graph_preference="on")
 
             assert_fields(self, payload, schema_version="omh_hud/v1", privacy="metadata_only")
             self.assertEqual(payload["graph"]["schema_version"], GRAPH_SCHEMA_VERSION)
@@ -145,12 +136,7 @@ class TuiSubagentDagModeTests(unittest.TestCase):
             )
             paths.omh_home.mkdir(parents=True, exist_ok=True)
             with patch.dict(os.environ, {"OMH_SUBAGENT_GRAPH": "off"}):
-                explicit_off = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                    graph_preference="on",
-                )
+                explicit_off = _hud_without_runs(paths, graph_preference="on")
 
             self.assertEqual(
                 (explicit_off["graph"]["status"], explicit_off["graph"]["reason"]),
@@ -168,11 +154,7 @@ class TuiSubagentDagModeTests(unittest.TestCase):
             provenance["contract_sha256"] = "0" * 64
             provenance_path.write_text(json.dumps(provenance), encoding="utf-8")
 
-            unverified = read_omh_hud(
-                paths.omh_home,
-                paths.hermes_home,
-                status={"runs": []},
-            )
+            unverified = _hud_without_runs(paths)
 
             self.assertEqual(
                 (unverified["graph"]["status"], unverified["graph"]["reason"]),
@@ -196,11 +178,7 @@ class TuiSubagentDagModeTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.runtime_reader.read_hermes_native_subagents",
                     return_value=native,
                 ):
-                native_only = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                )
+                native_only = _hud_without_runs(paths)
             self.assertEqual(native_only["graph"]["reason"], "host_no_native_dag")
 
         with TemporaryDirectory() as tmp:
@@ -211,9 +189,5 @@ class TuiSubagentDagModeTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.runtime_reader.read_hermes_native_subagents",
                     return_value=native,
                 ):
-                mixed = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                )
+                mixed = _hud_without_runs(paths)
             self.assertEqual(mixed["graph"]["reason"], "live_team")

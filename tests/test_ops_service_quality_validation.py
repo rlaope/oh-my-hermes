@@ -35,6 +35,12 @@ def _grafana_provider(**options):
     ))
 
 
+def _prometheus_export(**options):
+    return ExternalMetricProviderInput(
+        provider_id="prometheus-export", provider_kind="prometheus", display_name="Prometheus export", **options,
+    )
+
+
 class OpsServiceQualityValidationTests(unittest.TestCase):
     def test_board_validation_rejects_removed_required_gaps_and_boundaries(self) -> None:
         provider = _grafana_provider(metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),))
@@ -53,12 +59,8 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
     def test_board_validation_enforces_top_level_official_shape(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                metric_window="30m",
-                freshness="exported_at=2026-07-02T09:00:00Z",
+            _prometheus_export(
+                metric_window="30m", freshness="exported_at=2026-07-02T09:00:00Z",
                 source_refs=("prometheus://api/v1/query",),
             )
         )
@@ -154,12 +156,8 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
     def test_board_validation_rejects_malformed_top_level_list_items(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                source_refs=("prometheus://api/v1/query",),
-                metric_window="30m",
+            _prometheus_export(
+                source_refs=("prometheus://api/v1/query",), metric_window="30m",
                 freshness="exported_at=2026-07-02T09:00:00Z",
             )
         )
@@ -176,12 +174,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
     def test_board_validation_rejects_missing_or_non_list_top_level_lists(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                source_refs=("prometheus://api/v1/query",),
-            )
+            _prometheus_export(source_refs=("prometheus://api/v1/query",))
         )
         board = _single_provider_board("Malformed list board", provider, created_at="2026-07-02T10:09:00Z")
 
@@ -204,12 +197,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
 
     def test_provider_validation_rejects_malformed_metric_items(self) -> None:
         provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                metrics=(MetricObservationInput("availability", "99.9", "%", "promql:up"),),
-            )
+            _prometheus_export(metrics=(MetricObservationInput("availability", "99.9", "%", "promql:up"),))
         )
         provider["metrics"] = [{"value": "99.9"}, "not-a-metric"]
 

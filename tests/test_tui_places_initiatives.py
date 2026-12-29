@@ -108,6 +108,18 @@ def _create_state_db(home: Path, *, rows: list[tuple[str, str, str, float, str]]
     return db_path
 
 
+def _release_recovery(commit_sha, recovered_at, connection_epoch):
+    return RecoverySignal(
+        source="cron_execution",
+        job_id="release",
+        commit_sha=commit_sha,
+        recovered_at=recovered_at,
+        profile="default",
+        connection_epoch=connection_epoch,
+        canonical_lineage="lin-1",
+    )
+
+
 class TestPlacesInitiatives(unittest.TestCase):
     def test_deterministic_and_inert_replay(self) -> None:
         signals = SignalsProjection(
@@ -302,15 +314,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         wrong_sha = project_initiatives(
             previous=base,
             recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="cafebabe",
-                    recovered_at=1_750_000_300.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
+                _release_recovery("cafebabe", 1_750_000_300.0, "e1"),
             ),
         )
         self.assertEqual(wrong_sha[0].status, "active")
@@ -319,15 +323,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         missing_sha = project_initiatives(
             previous=base,
             recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="",
-                    recovered_at=1_750_000_300.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
+                _release_recovery("", 1_750_000_300.0, "e1"),
             ),
         )
         self.assertEqual(missing_sha[0].status, "active")
@@ -336,15 +332,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         stale_green = project_initiatives(
             previous=base,
             recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="deadbeef",
-                    recovered_at=1_750_000_199.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
+                _release_recovery("deadbeef", 1_750_000_199.0, "e1"),
             ),
         )
         self.assertEqual(stale_green[0].status, "active")
@@ -353,15 +341,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         wrong_epoch = project_initiatives(
             previous=base,
             recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="deadbeef",
-                    recovered_at=1_750_000_300.0,
-                    profile="default",
-                    connection_epoch="e2",
-                    canonical_lineage="lin-1",
-                ),
+                _release_recovery("deadbeef", 1_750_000_300.0, "e2"),
             ),
         )
         self.assertEqual(wrong_epoch[0].status, "active")
@@ -370,15 +350,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         valid_recovery = project_initiatives(
             previous=base,
             recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="deadbeef",
-                    recovered_at=1_750_000_250.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
+                _release_recovery("deadbeef", 1_750_000_250.0, "e1"),
             ),
         )
         self.assertEqual(valid_recovery[0].status, "resolved")

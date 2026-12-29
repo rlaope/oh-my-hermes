@@ -54,6 +54,13 @@ _CATEGORY_ACTIVE = {
 }
 
 
+def _active_runtime_model(provider, model_id):
+    return {
+        "source": RUNTIME_CONFIG_SOURCE, "provider": provider, "model_id": model_id,
+        "variant": "", "timestamp": "", "status": "confirmed_active",
+    }
+
+
 class HermesRecommendationRoutingTests(unittest.TestCase):
     def test_a_plan_model_on_both_google_routes_follows_the_gemini_route(self) -> None:
         # The plan is first in each plan model's families, so unset it
@@ -530,14 +537,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         inventory = {
             "model_discovery": {
                 "observations": [
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "zai",
-                        "model_id": "glm-5.3-flash",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    }
+                    _active_runtime_model("zai", "glm-5.3-flash")
                 ]
             }
         }
@@ -557,30 +557,9 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         inventory = {
             "model_discovery": {
                 "observations": [
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "xai",
-                        "model_id": "grok-build-0.1",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    },
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "apitopia",
-                        "model_id": "kimi-k3.1-pro",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    },
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "google",
-                        "model_id": "gemini-4-argon",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    },
+                    _active_runtime_model("xai", "grok-build-0.1"),
+                    _active_runtime_model("apitopia", "kimi-k3.1-pro"),
+                    _active_runtime_model("google", "gemini-4-argon"),
                 ]
             }
         }

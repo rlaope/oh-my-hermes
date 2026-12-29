@@ -462,6 +462,10 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                     self.assertEqual(resp["result"]["structuredContent"]["status"], "tool_error")
 
 
+def _ensure_status_server(before):
+    return _ensure_codex_toml_server(before, command="omh", args=["mcp", "serve"], tools=["omh_status"])
+
+
 class McpInstallCliTests(unittest.TestCase):
     def test_mcp_help_lists_install_subcommand(self) -> None:
         parser = build_parser()
@@ -669,12 +673,7 @@ class McpInstallCliTests(unittest.TestCase):
 
         for label, before in cases:
             with self.subTest(case=label):
-                after = _ensure_codex_toml_server(
-                    before,
-                    command="omh",
-                    args=["mcp", "serve"],
-                    tools=["omh_status"],
-                )
+                after = _ensure_status_server(before)
                 parsed = tomllib.loads(after)
                 self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "other"})
                 assert_fields(self, parsed, "mcp_servers", "omh", command="omh", args=["mcp", "serve"])
@@ -690,12 +689,7 @@ class McpInstallCliTests(unittest.TestCase):
             'command = "old-omh"\n'
             'args = ["mcp", "serve"]\n'
         )
-        after = _ensure_codex_toml_server(
-            before,
-            command="omh",
-            args=["mcp", "serve"],
-            tools=["omh_status"],
-        )
+        after = _ensure_status_server(before)
         parsed = tomllib.loads(after)
         self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "omh.extra"})
         self.assertEqual(parsed["mcp_servers"]["omh.extra"]["command"], "extra-omh")
@@ -727,12 +721,7 @@ class McpInstallCliTests(unittest.TestCase):
             '[mcp_servers.other]\n'
             'command = "other"\n'
         )
-        after = _ensure_codex_toml_server(
-            before,
-            command="omh",
-            args=["mcp", "serve"],
-            tools=["omh_status"],
-        )
+        after = _ensure_status_server(before)
         parsed = tomllib.loads(after)
         self.assertEqual(parsed["single_line"], 'keep """ literal')
         self.assertEqual(parsed["developer_instructions"], instructions)
@@ -799,12 +788,7 @@ class McpInstallCliTests(unittest.TestCase):
 
         for label, before, expected_keys in cases:
             with self.subTest(case=label):
-                after = _ensure_codex_toml_server(
-                    before,
-                    command="omh",
-                    args=["mcp", "serve"],
-                    tools=["omh_status"],
-                )
+                after = _ensure_status_server(before)
                 parsed = tomllib.loads(after)
                 self.assertEqual(set(parsed["mcp_servers"].keys()), expected_keys)
                 assert_fields(self, parsed, "mcp_servers", "omh",

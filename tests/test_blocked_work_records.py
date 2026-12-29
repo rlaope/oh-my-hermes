@@ -541,6 +541,13 @@ class ReasonCodesJoinExistingVocabularies(unittest.TestCase):
         self.assertEqual(decision_reason_text("safety_preflight_correction", "no_such_code"), "")
 
 
+def _missing_owner_block():
+    return {
+        "source": "safety_preflight", "outcome": "blocked", "reason_domain": "safety_preflight_correction",
+        "reason_code": "owner_missing", "owner": "hermes", "safety_profile_revision": "rev-1", "request": _request(),
+    }
+
+
 class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
     """#806 AC1: the answer survives the turn that produced it."""
 
@@ -589,15 +596,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
         # the fold collapsed different requests on different turns and then
         # reported the wrong time for the one record it kept.
         with temporary_project(_paths) as paths:
-            kwargs = {
-                "source": "safety_preflight",
-                "outcome": "blocked",
-                "reason_domain": "safety_preflight_correction",
-                "reason_code": "owner_missing",
-                "owner": "hermes",
-                "safety_profile_revision": "rev-1",
-                "request": _request(),
-            }
+            kwargs = _missing_owner_block()
             first = mint_blocked_work_record(paths, now="2026-01-01T00:00:00Z", **kwargs)
             second = mint_blocked_work_record(paths, now="2026-06-01T00:00:00Z", **kwargs)
             self.assertEqual(first["outcome"], "recorded")
@@ -613,15 +612,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
 
     def test_the_repeat_chain_still_validates_as_one_line(self) -> None:
         with temporary_project(_paths) as paths:
-            kwargs = {
-                "source": "safety_preflight",
-                "outcome": "blocked",
-                "reason_domain": "safety_preflight_correction",
-                "reason_code": "owner_missing",
-                "owner": "hermes",
-                "safety_profile_revision": "rev-1",
-                "request": _request(),
-            }
+            kwargs = _missing_owner_block()
             for stamp in ("2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z"):
                 mint_blocked_work_record(paths, now=stamp, **kwargs)
             report = validate_blocked_work_record_store(paths.runtime_blocked_work_records_path)
@@ -630,15 +621,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
 
     def test_the_history_is_scopeable_to_one_run(self) -> None:
         with temporary_project(_paths) as paths:
-            common = {
-                "source": "safety_preflight",
-                "outcome": "blocked",
-                "reason_domain": "safety_preflight_correction",
-                "reason_code": "owner_missing",
-                "owner": "hermes",
-                "safety_profile_revision": "rev-1",
-                "request": _request(),
-            }
+            common = _missing_owner_block()
             record_blocked_work(paths, run_id="run-a", **common)
             record_blocked_work(paths, run_id="run-b", **common)
             self.assertEqual(len(decision_history(paths, run_id="run-a")["entries"]), 1)

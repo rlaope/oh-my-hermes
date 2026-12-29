@@ -46,6 +46,10 @@ DOMAIN_EXPERT_QUESTIONS = tuple(
 )
 
 
+def _discord_interaction(message, paths, **options):
+    return build_chat_interaction_payload(message, source="discord", source_metadata={}, paths=paths, **options)
+
+
 class DomainExpertQuestionGoldenTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_all_catalog_questions_render_with_exact_target_input_and_protected_fields(self) -> None:
@@ -74,18 +78,9 @@ class DomainExpertQuestionGoldenTests(unittest.TestCase):
 
             for message, workflow, required_input, question in cases:
                 with self.subTest(workflow=workflow, question=question):
-                    baseline = build_chat_interaction_payload(
-                        message,
-                        source="discord",
-                        source_metadata={},
-                        paths=paths,
-                    )
-                    applied = build_chat_interaction_payload(
-                        message,
-                        source="discord",
-                        source_metadata={},
-                        paths=paths,
-                        _host_project_binding_factory=lambda: _binding(root),
+                    baseline = _discord_interaction(message, paths)
+                    applied = _discord_interaction(
+                        message, paths, _host_project_binding_factory=lambda: _binding(root),
                     )
                     context = applied["domain_routing_context"]
                     expected_body = question
@@ -157,12 +152,8 @@ class DomainExpertQuestionGoldenTests(unittest.TestCase):
             root = _repository(Path(tmp) / "unsupported-script-project")
             _approve_profile(root, domain_id="arabic", phrase="طلب غامض")
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            payload = build_chat_interaction_payload(
-                "هذا طلب غامض",
-                source="discord",
-                source_metadata={},
-                paths=paths,
-                _host_project_binding_factory=lambda: _binding(root),
+            payload = _discord_interaction(
+                "هذا طلب غامض", paths, _host_project_binding_factory=lambda: _binding(root),
             )
 
         context = payload["domain_routing_context"]
@@ -224,19 +215,8 @@ class DomainExpertQuestionGoldenTests(unittest.TestCase):
         from test_domain_routing_context import _binding
 
         paths = resolve_paths(root / ".omh", root / ".hermes")
-        baseline = build_chat_interaction_payload(
-            message,
-            source="discord",
-            source_metadata={},
-            paths=paths,
-        )
-        actual = build_chat_interaction_payload(
-            message,
-            source="discord",
-            source_metadata={},
-            paths=paths,
-            _host_project_binding_factory=lambda: _binding(root),
-        )
+        baseline = _discord_interaction(message, paths)
+        actual = _discord_interaction(message, paths, _host_project_binding_factory=lambda: _binding(root))
 
         self.assertNotIn("domain_routing_context", actual)
         self.assertEqual(_canonical_bytes(actual), _canonical_bytes(baseline))

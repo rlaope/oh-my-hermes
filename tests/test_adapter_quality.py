@@ -26,15 +26,18 @@ from omh.local_store import FileLockTimeout
 from omh.paths import OmhPaths, resolve_paths
 
 
+def _checkout_observation(observation_id, surface_kind, **options):
+    return build_adapter_quality_observation(
+        observation_id=observation_id, subject_id="checkout", surface_kind=surface_kind,
+        adapter_id="hermes-adapter", source_revision="build-42", **options,
+    )
+
+
 class AdapterQualityTests(unittest.TestCase):
     def test_web_desktop_and_app_observations_are_surface_neutral(self) -> None:
         for surface_kind in ("web", "desktop", "app"):
-            observation = build_adapter_quality_observation(
-                observation_id=f"{surface_kind}-quality",
-                subject_id="checkout",
-                surface_kind=surface_kind,
-                adapter_id="hermes-adapter",
-                source_revision="build-42",
+            observation = _checkout_observation(
+                f"{surface_kind}-quality", surface_kind,
                 checks=[{"check_id": "checkout", "kind": "functional", "status": "pass", "expected_summary": "Checkout opens", "actual_summary": "Checkout opens", "evidence_refs": ["adapter:check-1"]}],
                 layout_checks=[{"check_id": "desktop", "scope": "desktop", "status": "pass", "summary": "No overlap", "evidence_refs": ["adapter:layout-1"]}],
                 metrics=[{"metric_id": "startup", "name": "Startup", "value": 120.0, "unit": "ms", "threshold": 250.0, "comparison": "lte", "status": "pass", "evidence_refs": ["adapter:metric-1"]}],
@@ -44,15 +47,8 @@ class AdapterQualityTests(unittest.TestCase):
 
     def test_delivery_requires_matching_prepared_card_and_stales_on_revision_change(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            observation = build_adapter_quality_observation(
-                observation_id="desktop-quality",
-                subject_id="checkout",
-                surface_kind="desktop",
-                adapter_id="hermes-adapter",
-                source_revision="build-42",
-                checks=[],
-                layout_checks=[],
-                metrics=[],
+            observation = _checkout_observation(
+                "desktop-quality", "desktop", checks=[], layout_checks=[], metrics=[],
             )
             card = build_adapter_quality_delivery_card(observation, renderer_target="slack")
             preparation = prepare_adapter_quality_delivery(paths, session_id="ws-quality", card=card)
@@ -64,16 +60,10 @@ class AdapterQualityTests(unittest.TestCase):
 
     def test_raw_log_and_unbounded_metric_do_not_validate(self) -> None:
         with self.assertRaises(ValueError):
-            build_adapter_quality_observation(
-                observation_id="bad-quality",
-                subject_id="checkout",
-                surface_kind="web",
-                adapter_id="hermes-adapter",
-                source_revision="build-42",
+            _checkout_observation(
+                "bad-quality", "web",
                 debug_signals=[{"signal_id": "log", "kind": "error", "severity": "error", "status": "observed", "summary": "https://host/?token=secret", "evidence_refs": ["adapter:log-1"]}],
-                checks=[],
-                layout_checks=[],
-                metrics=[],
+                checks=[], layout_checks=[], metrics=[],
             )
 
     def test_session_control_fails_closed_until_selected_observation_is_current(self) -> None:
@@ -106,14 +96,8 @@ class AdapterQualityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 record_adapter_quality_delivery(paths, preparation=first, adapter="discord-adapter", delivery_result="failed")
         with self.assertRaises(ValueError):
-            build_adapter_quality_observation(
-                observation_id="bad-metric",
-                subject_id="checkout",
-                surface_kind="web",
-                adapter_id="hermes-adapter",
-                source_revision="build-42",
-                checks=[],
-                layout_checks=[],
+            _checkout_observation(
+                "bad-metric", "web", checks=[], layout_checks=[],
                 metrics=[{"metric_id": "startup", "name": "Startup", "value": 120.0, "unit": "ms", "threshold": 1_000_000_001.0, "comparison": "lte", "status": "pass", "evidence_refs": ["adapter:metric-1"]}],
             )
 
@@ -130,16 +114,7 @@ class AdapterDeliveryReceiptRobustnessTests(unittest.TestCase):
     """
 
     def _prepared(self, paths: OmhPaths, *, renderer_target: str = "slack") -> dict[str, object]:
-        observation = build_adapter_quality_observation(
-            observation_id="web-quality",
-            subject_id="checkout",
-            surface_kind="web",
-            adapter_id="hermes-adapter",
-            source_revision="build-42",
-            checks=[],
-            layout_checks=[],
-            metrics=[],
-        )
+        observation = _checkout_observation("web-quality", "web", checks=[], layout_checks=[], metrics=[])
         card = build_adapter_quality_delivery_card(observation, renderer_target=renderer_target)
         return prepare_adapter_quality_delivery(paths, session_id="ws-quality", card=card)
 

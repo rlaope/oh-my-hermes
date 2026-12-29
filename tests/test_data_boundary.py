@@ -450,6 +450,13 @@ class EnforcementFactsTests(unittest.TestCase):
         self.assertEqual(safety_profile_digest(profile), safety_profile_revision())
 
 
+def _bounded_plan_request(message, *, intent, action):
+    return _safety_preflight_request(
+        message, owner="codex", workflow="plan", message_context_mode="bounded",
+        raw_content_included=False, intent=intent, action=action,
+    )
+
+
 class DelegationLaneBoundaryTests(unittest.TestCase):
     """The boundary the chat delegation lane actually declares."""
 
@@ -479,30 +486,14 @@ class DelegationLaneBoundaryTests(unittest.TestCase):
             ("research", "delegate", ["read"]),
         ):
             with self.subTest(intent=intent, action=action):
-                prepared = _safety_preflight_request(
-                    self.CODING,
-                    owner="codex",
-                    workflow="plan",
-                    message_context_mode="bounded",
-                    raw_content_included=False,
-                    intent=intent,
-                    action=action,
-                )
+                prepared = _bounded_plan_request(self.CODING, intent=intent, action=action)
                 self.assertEqual(prepared["access_intents"], expected)
                 self.assertNotIn("share", prepared["access_intents"])
                 self.assertEqual(set(prepared["data_classes"]) & set(PROHIBITED_DATA_CLASSES), set())
                 self.assertEqual(evaluate_safety_preflight(prepared)["status"], "allow")
 
     def test_a_message_with_no_named_file_declares_no_workspace_source(self) -> None:
-        prepared = _safety_preflight_request(
-            "add a caching layer and unit tests",
-            owner="codex",
-            workflow="plan",
-            message_context_mode="bounded",
-            raw_content_included=False,
-            intent="coding",
-            action="delegate",
-        )
+        prepared = _bounded_plan_request("add a caching layer and unit tests", intent="coding", action="delegate")
         assert_fields(self, prepared, target_paths=[], data_classes=["workspace_metadata"])
 
     def test_ordinary_coding_work_is_still_not_denied(self) -> None:
@@ -550,15 +541,7 @@ class DelegationLaneBoundaryTests(unittest.TestCase):
         # `ultrawork`, whose isolation plan prepares a worktree, so the
         # envelope derives both symbolic targets from the one plan.
         self.assertEqual(envelope["allowed_targets"], ["current_workspace", "isolated_worktree"])
-        prepared = _safety_preflight_request(
-            self.CODING,
-            owner="codex",
-            workflow="plan",
-            message_context_mode="bounded",
-            raw_content_included=False,
-            intent="coding",
-            action="delegate",
-        )
+        prepared = _bounded_plan_request(self.CODING, intent="coding", action="delegate")
         self.assertEqual(prepared["workspace_roots"], [])
         self.assertNotIn("allowed_targets", prepared)
 

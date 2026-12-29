@@ -415,6 +415,12 @@ class SkippedPhasesStayVisibleTest(_TodoHomeTest):
         )
 
 
+def _start_story(home):
+    return advance_todo_item(
+        home, item=1, item_text="Write the story", state="active", source="omh_todo", session_ref=SESSION,
+    )
+
+
 class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
     """The stamp is enforcement, not decoration."""
 
@@ -462,14 +468,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
             _session_story(None),
         )
 
-        advanced = advance_todo_item(
-            self.home,
-            item=1,
-            item_text="Write the story",
-            state="active",
-            source="omh_todo",
-            session_ref=SESSION,
-        )
+        advanced = _start_story(self.home)
 
         self.assertEqual(advanced["template"], CODE_STORY_TEMPLATE)
 
@@ -498,14 +497,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         write_todo(self.home, record)
 
         with self.assertRaises(TodoValidationError) as raised:
-            advance_todo_item(
-                self.home,
-                item=1,
-                item_text="Write the story",
-                state="active",
-                source="omh_todo",
-                session_ref=SESSION,
-            )
+            _start_story(self.home)
 
         message = str(raised.exception)
         assert_contains(self, message, "'spec-story'", "action=set")
@@ -520,14 +512,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         write_todo(self.home, record)
 
         with self.assertRaises(TodoValidationError) as raised:
-            advance_todo_item(
-                self.home,
-                item=1,
-                item_text="Write the story",
-                state="active",
-                source="omh_todo",
-                session_ref=SESSION,
-            )
+            _start_story(self.home)
 
         self.assertIn("action=set", str(raised.exception))
 
@@ -547,14 +532,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         write_todo(self.home, record)
 
         with self.assertRaises(TodoValidationError) as raised:
-            advance_todo_item(
-                self.home,
-                item=1,
-                item_text="Write the story",
-                state="active",
-                source="omh_todo",
-                session_ref=SESSION,
-            )
+            _start_story(self.home)
 
         # A coverage refusal already names its phase and its remedy, so it
         # passes through unrelabelled -- only the unknown-name case is

@@ -146,6 +146,13 @@ def tool(**args: object) -> dict:
     return json.loads(omh_loop_handler(dict(args), session_id=session))
 
 
+def _start_install_tool(**options):
+    return tool(
+        action="start", goal_summary=GOAL, goal_reframe=REFRAME,
+        success_criteria=["install path fixed"], **options,
+    )
+
+
 class _LoopHome(unittest.TestCase):
     """One temporary OMH home shared by a CLI loop and a tool loop."""
 
@@ -189,13 +196,7 @@ class _LoopHome(unittest.TestCase):
             "--criterion", "install path fixed",
             "--loop-id", _CLI_LOOP,
         )
-        started = tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            loop_id=_TOOL_LOOP,
-        )
+        started = _start_install_tool(loop_id=_TOOL_LOOP)
         self.assertEqual(started["status"], "ok", started)
 
 
@@ -366,13 +367,7 @@ class ToolCliParityTests(_LoopHome):
             "--criterion", "install path fixed",
             "--loop-id", _CLI_LOOP,
         )
-        tool_started = tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            loop_id=_TOOL_LOOP,
-        )
+        tool_started = _start_install_tool(loop_id=_TOOL_LOOP)
         self.assert_card_parity(cli_started, tool_started)
         assert_field_checks(self, tool_started, record_revision=1, mutation_applied=TRUTHY)
 
@@ -678,13 +673,7 @@ class FailClosedTests(_LoopHome):
 
     def test_start_needs_no_revision_because_it_has_no_prior_one(self) -> None:
         self.assertEqual(
-            tool(
-                action="start",
-                goal_summary=GOAL,
-                goal_reframe=REFRAME,
-                success_criteria=["install path fixed"],
-                loop_id=_TOOL_LOOP,
-            )["status"],
+            _start_install_tool(loop_id=_TOOL_LOOP)["status"],
             "ok",
         )
 
@@ -828,14 +817,7 @@ class ForeignFieldTests(_LoopHome):
             "--loop-id", _CLI_LOOP,
             "--permission-profile", "full_loop",
         )
-        started = tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            loop_id=_TOOL_LOOP,
-            permission_profile="full_loop",
-        )
+        started = _start_install_tool(loop_id=_TOOL_LOOP, permission_profile="full_loop")
         self.assertEqual(started["status"], "ok")
         before = self.cli("loop", "status", "--loop", _TOOL_LOOP)["loop"]["authority_envelope"]
         self.assertEqual(before["permission_profile"], "full_loop")
@@ -1267,13 +1249,7 @@ class PackageBackendClassificationTests(_LoopHome):
         return backend
 
     def start(self) -> dict:
-        return tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            permission_profile="observe_only",
-        )
+        return _start_install_tool(permission_profile="observe_only")
 
     def test_an_interpreter_with_no_omh_package_reads_absent(self) -> None:
         observed = run_in_no_package_host(_NO_PACKAGE_CALLS, cwd=self.hermes_home)

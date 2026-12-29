@@ -58,6 +58,10 @@ def make_paths(tmp: str) -> OmhPaths:
     return OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
 
 
+def _verify_repo_bundle(bundle, paths, **options):
+    return verify_release_evidence_bundle(bundle, repo_root="/repo", paths=paths, **options)
+
+
 class ReleaseEvidenceIdentityTests(unittest.TestCase):
     def test_verification_source_binding_mirrors_every_verdict(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -123,23 +127,15 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             self.assertEqual(payload["source_identity"]["identity_status"], "available")
 
             bundle = git_bundle(paths)
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(porcelain=" M README.md\n"),
-            )
+            verdict = _verify_repo_bundle(bundle, paths, runner=fake_git_runner(porcelain=" M README.md\n"))
         self.assertEqual(verdict["verification"], "dirty")
         self.assertIn("uncommitted", " ".join(verdict["reasons"]))
 
     def test_same_version_new_commit_is_mismatched_revision(self) -> None:
         with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(commit=OTHER_COMMIT, tree=OTHER_TREE),
+            verdict = _verify_repo_bundle(
+                bundle, paths, runner=fake_git_runner(commit=OTHER_COMMIT, tree=OTHER_TREE),
             )
         self.assertEqual(verdict["verification"], "mismatched_revision")
 
@@ -161,13 +157,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             bundle = git_bundle(paths, artifact=artifact)
             artifact.write_bytes(b"rebuilt-wheel-bytes")
 
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                artifact=artifact,
-                runner=fake_git_runner(),
-            )
+            verdict = _verify_repo_bundle(bundle, paths, artifact=artifact, runner=fake_git_runner())
             self.assertEqual(verdict["verification"], "stale")
 
     def test_committed_gate_definition_change_changes_tree(self) -> None:
@@ -175,23 +165,15 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             bundle = git_bundle(paths)
             # Same commit, different tree: a committed gate-definition change is
             # exactly the case the tree comparison exists for.
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(tree=OTHER_TREE),
-            )
+            verdict = _verify_repo_bundle(bundle, paths, runner=fake_git_runner(tree=OTHER_TREE))
         self.assertEqual(verdict["verification"], "stale")
         self.assertIn("tree", " ".join(verdict["reasons"]))
 
     def test_generated_file_drift_uncommitted_is_dirty(self) -> None:
         with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
-            verdict = verify_release_evidence_bundle(
-                bundle,
-                repo_root="/repo",
-                paths=paths,
-                runner=fake_git_runner(porcelain=" M skills/ultrawork/SKILL.md\n"),
+            verdict = _verify_repo_bundle(
+                bundle, paths, runner=fake_git_runner(porcelain=" M skills/ultrawork/SKILL.md\n"),
             )
         self.assertEqual(verdict["verification"], "dirty")
 
@@ -327,20 +309,14 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             artifact.write_bytes(b"wheel-bytes")
             bundle = git_bundle(paths, artifact=artifact)
 
-            without_artifact = verify_release_evidence_bundle(
-                bundle, repo_root="/repo", paths=paths, runner=fake_git_runner()
-            )
+            without_artifact = _verify_repo_bundle(bundle, paths, runner=fake_git_runner())
             self.assertEqual(without_artifact["verification"], "unverifiable")
 
-            with_artifact = verify_release_evidence_bundle(
-                bundle, repo_root="/repo", paths=paths, artifact=artifact, runner=fake_git_runner()
-            )
+            with_artifact = _verify_repo_bundle(bundle, paths, artifact=artifact, runner=fake_git_runner())
             self.assertEqual(with_artifact["verification"], "matching")
 
             digest = "sha256:" + hashlib.sha256(b"wheel-bytes").hexdigest()
-            with_digest = verify_release_evidence_bundle(
-                bundle, repo_root="/repo", paths=paths, artifact_digest=digest, runner=fake_git_runner()
-            )
+            with_digest = _verify_repo_bundle(bundle, paths, artifact_digest=digest, runner=fake_git_runner())
             self.assertEqual(with_digest["verification"], "matching")
 
     def test_probe_rejects_malformed_git_output_and_bad_digests(self) -> None:

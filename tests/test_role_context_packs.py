@@ -79,18 +79,17 @@ def _handoff_of(payload):
     raise AssertionError(f"payload prepared no coding handoff: {sorted(payload)}")
 
 
+def _discord_refactor(**options):
+    return build_coding_delegation_payload("risky refactor", source="discord", **options)
+
+
 class AcceptedHandoffNamesOnePackHashTests(unittest.TestCase):
     """AC1: every accepted handoff names exactly one immutable pack hash."""
 
     def test_prepared_handoff_names_one_hash_that_matches_its_pack(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Run the full unittest suite before claiming verification")
-            payload = build_coding_delegation_payload(
-                "risky refactor",
-                source="discord",
-                executor_target="codex",
-                memory_recall_pack=_recall_pack(paths),
-            )
+            payload = _discord_refactor(executor_target="codex", memory_recall_pack=_recall_pack(paths))
             _, handoff = _handoff_of(payload)
 
             assert_contains(self, handoff, "role_context_pack_hash", "role_context_pack")
@@ -118,11 +117,7 @@ class AcceptedHandoffNamesOnePackHashTests(unittest.TestCase):
         self.assertIn("must name exactly one role_context_pack_hash before acceptance", errors[0])
 
     def test_every_prepared_coding_handoff_carries_a_pack_even_with_no_guidance(self) -> None:
-        payload = build_coding_delegation_payload(
-            "risky refactor",
-            source="discord",
-            executor_target="claude-code",
-        )
+        payload = _discord_refactor(executor_target="claude-code")
         _, handoff = _handoff_of(payload)
 
         self.assertEqual(validate_accepted_role_context(handoff, "handoff"), [])
@@ -134,12 +129,7 @@ class AcceptedHandoffNamesOnePackHashTests(unittest.TestCase):
 
         with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification means the full unittest suite, not a subset")
-            payload = build_coding_delegation_payload(
-                "risky refactor",
-                source="discord",
-                executor_target="codex",
-                memory_recall_pack=_recall_pack(paths),
-            )
+            payload = _discord_refactor(executor_target="codex", memory_recall_pack=_recall_pack(paths))
             key, handoff = _handoff_of(payload)
             compactor = {
                 "executor_handoff": _compact_executor_handoff,
@@ -435,9 +425,7 @@ class NeutralContractAcrossExecutorProfilesTests(unittest.TestCase):
             _approve(paths, "Every executor runs the full unittest suite for verification")
             handoffs = {}
             for profile in self.profiles:
-                payload = build_coding_delegation_payload(
-                    "risky refactor",
-                    source="discord",
+                payload = _discord_refactor(
                     executor_target=profile,
                     memory_recall_pack=_recall_pack(paths, executor_target=profile),
                 )

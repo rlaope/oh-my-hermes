@@ -83,6 +83,12 @@ def _forbid_call(module, method: str, message: str):
     return patch.object(module, method, side_effect=AssertionError(message))
 
 
+def _discord_refactor(**options):
+    return contract_module.build_chat_interaction_payload(
+        "risky refactor with implementation and review", source="discord", **options,
+    )
+
+
 class EfficiencyContractTests(unittest.TestCase):
     def _assert_cache_reused(self, cache_info) -> None:
         self.assertEqual(cache_info.misses, 1)
@@ -1955,16 +1961,8 @@ class EfficiencyContractTests(unittest.TestCase):
         chat_module._public_chat_route_payload_cached.cache_clear()
         contract_module._build_chat_interaction_payload_cached.cache_clear()
 
-        first = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-            source_metadata={"source_event_id": "evt-1"},
-        )
-        second = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-            source_metadata={"source_event_id": "evt-1"},
-        )
+        first = _discord_refactor(source_metadata={"source_event_id": "evt-1"})
+        second = _discord_refactor(source_metadata={"source_event_id": "evt-1"})
         cache_info = chat_module._public_chat_route_payload_cached.cache_info()
 
         self.assertEqual(first["route"]["selected_skill"], second["route"]["selected_skill"])
@@ -1973,18 +1971,12 @@ class EfficiencyContractTests(unittest.TestCase):
     def test_chat_interaction_cache_is_reused_without_payload_poisoning(self) -> None:
         contract_module._build_chat_interaction_payload_cached.cache_clear()
 
-        first = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-        )
+        first = _discord_refactor()
         first["route"]["selected_skill"] = "mutated"
         first["chat_response"]["state"]["workflow_explanation"]["why_this_workflow"] = "mutated"
         first["chat_response"]["actions"][0]["label"] = "mutated"
 
-        second = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-        )
+        second = _discord_refactor()
         cache_info = contract_module._build_chat_interaction_payload_cached.cache_info()
 
         self.assertNotEqual(second["route"]["selected_skill"], "mutated")
@@ -2028,11 +2020,7 @@ class EfficiencyContractTests(unittest.TestCase):
     def test_chat_interaction_cache_skips_event_metadata_calls(self) -> None:
         contract_module._build_chat_interaction_payload_cached.cache_clear()
 
-        payload = contract_module.build_chat_interaction_payload(
-            "risky refactor with implementation and review",
-            source="discord",
-            source_metadata={"source_event_id": "evt-123", "channel_ref": "chan-1"},
-        )
+        payload = _discord_refactor(source_metadata={"source_event_id": "evt-123", "channel_ref": "chan-1"})
         cache_info = contract_module._build_chat_interaction_payload_cached.cache_info()
 
         self.assertIn("evt-123", payload["thread_key"])
