@@ -67,6 +67,7 @@ class _Item:
     next_view: BoardView | None = None
     messages: tuple[MessageRow, ...] = ()
     detail_error: str = ""
+    ref: str = ""  # what `c` copies when the target does not say
 
 
 @dataclass
@@ -188,13 +189,13 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
         rows.extend(_Item(f"incident:{row.id}", cron_title(names, row.profile, row.job_id,
                           row.last_seen_at or row.first_seen_at, row.error),
                           row.state, "●" if row.state in ("resolved", "closed") else "✗", row.error,
-                          f"{row.failure_type} · {row.job_id}")
+                          f"{row.failure_type} · {row.job_id}", ref=row.job_id)
                     for row in signals.incidents
                     if ("cron_incident", f"incident:{row.job_id}:{row.error_sig}") not in covered)
         rows.extend(_Item(f"execution:{row.execution_id}", cron_title(names, row.profile, row.job_id,
                           row.ended_at or row.started_at, row.error), row.status,
                           _execution_glyph(row.status, row.error, row.delivery_outcome), row.error,
-                          f"{row.delivery_outcome or row.source} · {row.job_id}")
+                          f"{row.delivery_outcome or row.source} · {row.job_id}", ref=row.job_id)
                     for row in signals.executions
                     if ("cron_execution", f"exec:{row.job_id}:{row.execution_id}") not in covered)
         rows.extend(_Item(f"suggestion:{row.id}", row.title, row.status, "!" if row.status == "pending" else "·", row.description, row.source)
@@ -239,6 +240,7 @@ class PlacesHub(Pager):
         on_inbox_detail: Callable[[InboxEntry], None] | None = None,
         prepare_action: Callable[[str, ActionTarget], str | None] | None = None,
         on_confirm: Callable[[str, ActionTarget], None] | None = None,
+                 on_copy: Callable[[str], str] | None = None,
     ) -> None:
         super().__init__("Places", ())
         self.place = place
@@ -248,6 +250,7 @@ class PlacesHub(Pager):
         self.on_inbox_detail = on_inbox_detail
         self.prepare_action = prepare_action
         self.on_confirm = on_confirm
+        self.on_copy = on_copy
         self.bot_view = BoardView()
         self._panes: dict[PlaceName, _Pane] = {name: _Pane() for name in PLACES_ORDER if name != "bots"}
         self._bot_panes: dict[BoardView, _Pane] = {self.bot_view: _Pane()}
@@ -511,6 +514,9 @@ class PlacesHub(Pager):
                         self.on_inbox_detail(row.target)
         elif char == "?":
             self._pane.help = not self._pane.help
+        elif char == "c" and self.on_copy is not None:
+            found = self._copyable()
+            self.say(self.on_copy(found[1]) if found else "This row has nothing to copy.")
         elif char == "r":
             if self.on_refresh is not None:
                 self.on_refresh(self.place)
@@ -686,8 +692,32 @@ class PlacesHub(Pager):
         return (isinstance(target, InboxEntry) and target.can_mark_read and target.unread and not target.running
                 and "mark-read unavailable" not in self._pane.notice)
 
+    def _copyable(self) -> tuple[str, str] | None:
+        """What `c` copies from the selected row, as (label, one inert line). Nothing is opened or run."""
+        row = None if self._pane.loading else self._pane.selected
+        if row is None:
+            return None
+        target = row.target
+        if isinstance(target, ArtifactEntry) and target.reference_path:
+            label, text = "path", target.reference_path
+        elif isinstance(target, InboxEntry):
+            label, text = "id", target.session_id
+        elif isinstance(target, InitiativeCard):
+            label, text = "id", target.session_id or target.job_id
+        elif isinstance(target, Ticket):
+            label, text = "id", target.ref.id
+        else:
+            label, text = "id", row.ref
+        # A newline pasted into a shell runs what precedes it, so the copy is always one clean line.
+        text = sanitize_inline(text)
+        return (label, text) if text else None
+
     def _action_keys(self) -> tuple[str, ...]:
         """The keys that act on the selected row."""
+        found = self._copyable() if self.on_copy is not None else None
+        return (*self._row_actions(), *((f"c copy {found[0]}",) if found else ()))
+
+    def _row_actions(self) -> tuple[str, ...]:
         target = self._pane.selected.target if self._pane.selected is not None and not self._pane.loading else None
         if isinstance(target, InitiativeCard):
             if target.muted:

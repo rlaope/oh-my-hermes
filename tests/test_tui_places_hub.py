@@ -43,6 +43,32 @@ def draw(hub: PlacesHub, cols: int = 80, rows: int = 24, theme=DEFAULT_THEME) ->
 
 
 class PlacesHubTests(unittest.TestCase):
+    def test_c_copies_one_clean_line_from_the_selected_row(self) -> None:
+        copied: list[str] = []
+        path = ArtifactEntry("a", "tool_output", "Report", "tool", None, reference_path="/tmp/re\nport.md")
+        for place, changes, label, want in (
+            ("inbox", {"inbox": inbox(RUN)}, "c copy id", "session"),
+            ("artifacts", {"artifacts": ArtifactsProjection((path,))}, "c copy path", "/tmp/re port.md"),
+        ):
+            with self.subTest(place=place):
+                hub = PlacesHub(place, on_copy=lambda text: copied.append(text) or "Copied")
+                hub.take(snapshot(place, **changes))
+                self.assertIn(label, draw(hub, 120, 40))
+                press(hub, "c")
+                self.assertNotIn("\n", copied[-1])
+                self.assertEqual(copied[-1].split(), want.split())
+                self.assertIn("Copied", draw(hub, 120, 40))
+
+    def test_c_says_so_when_there_is_nothing_to_copy(self) -> None:
+        copied: list[str] = []
+        bare = ArtifactEntry("a", "tool_output", "Report", "tool", None, preview_text="text only")
+        hub = PlacesHub("artifacts", on_copy=lambda text: copied.append(text) or "Copied")
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection((bare,))))
+        self.assertNotIn("c copy", draw(hub, 120, 40))
+        press(hub, "c")
+        self.assertEqual(copied, [])
+        self.assertIn("nothing to copy", draw(hub, 120, 40))
+
     def test_compact_split_tiny_and_exit_first(self) -> None:
         hub = PlacesHub()
         hub.take(snapshot(inbox=inbox(RUN)))

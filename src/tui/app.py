@@ -13211,7 +13211,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
         hub = PlacesHub(selected, on_place=select, on_refresh=lambda _name: reader.refresh(), on_bot_view=bot_view,
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
-                        prepare_action=prepare, on_confirm=confirm)
+                        prepare_action=prepare, on_confirm=confirm,
+                        on_copy=lambda text: self._copy_selection(text).text)
         hub.ticket_board_ok = False
         hub.resize(*self.size)
         self._show_pager(hub)
