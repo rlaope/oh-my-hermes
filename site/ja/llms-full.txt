@@ -130,7 +130,7 @@ OMH は Hermes Agent 用の無料プラグインです。仕事を計画し、�
 curl -fsSL https://omher.app/install | sh
 omh setup
 
-Hermes Agent のための · v7.0.0
+Hermes Agent のための · v7.0.2
 
 ### 計画 · 未実行
 
