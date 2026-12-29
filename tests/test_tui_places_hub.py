@@ -394,3 +394,13 @@ class PlacesHubTests(unittest.TestCase):
         self.assertIn("session …f0d33b50", screen)
         from omh.tui.places_hub import _session_title
         self.assertRegex(_session_title(SessionRow(raw, "", "cli", 1_800_000_000.0, 2)), r"^Untitled session · \d\d-\d\d")
+
+    def test_artifact_rows_are_named_by_file_or_first_line(self) -> None:
+        rows = (ArtifactEntry("a", "tool_output", "terminal output", "s", 1_800_000_000.0, preview_text="\n{\nbuild failed"),
+                ArtifactEntry("b", "tool_output", "write_file output", "s", None, reference_path="/x/reports/audit.md"))
+        hub = PlacesHub("artifacts")
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection(rows, OK)))
+        screen = draw(hub, 80, 24)
+        self.assertIn("build failed · ", screen)
+        self.assertIn("reports/audit.md", screen)
+        self.assertNotIn("terminal output", screen)
