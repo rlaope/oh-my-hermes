@@ -5161,6 +5161,8 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - With `cron_repair: on` beside `main_session: free`, the same schedule also
   watches your scheduled jobs. A job that fails twice in a row becomes one task
   that a worker repairs, with a check that passes only after a run that worked.
+  The repair is quiet. If it stops and needs you, the alert goes where the job
+  delivers, or to your home chats when the job delivers nowhere.
   That run closes the task; another failure wakes it, at most 6 times in 24
   hours. The worker is told to run and send nothing, and its known ways
   to do so are refused; a script it writes itself is not looked into. Paused and removed

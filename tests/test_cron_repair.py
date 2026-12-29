@@ -12,7 +12,7 @@ import test_open_goals as goals
 
 try:
     from cron import executions, jobs
-    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc
+    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as notify
 except ImportError:
     kb = None
 
@@ -82,6 +82,24 @@ class CronRepairTests(goals.GoalCase):
         self.ran(True)
         self.look()
         self.assertEqual(self.cards()[0]["status"], "done")
+
+    def test_a_blocked_repair_speaks_where_the_job_delivers_and_only_then(self) -> None:
+        jobs.update_job(self.job, {"deliver": "telegram:42"})
+        self.ran(False)
+        self.ran(False)
+        self.look()
+        [card] = self.cards()
+        with kbc.connect_closing() as conn:
+            self.assertEqual(notify.list_notify_subs(conn, card["id"]), [], "a repair under way says nothing")
+            self.assertTrue(kb.block_task(conn, card["id"], reason="sign in to Slack", kind="needs_input"))
+        self.assertIn("needs you", self.look())
+        self.assertNotIn("needs you", self.look())
+        with kbc.connect_closing() as conn:
+            [row] = notify.list_notify_subs(conn, card["id"])
+            self.assertEqual((row["platform"], row["chat_id"]), ("telegram", "42"))
+            *_, events = notify.claim_unseen_events_for_sub(
+                conn, task_id=card["id"], platform="telegram", chat_id="42", kinds=("blocked",))
+        self.assertEqual([event.kind for event in events], ["blocked"])
 
     def test_off_paused_and_archived_file_nothing(self) -> None:
         self.ran(False)
