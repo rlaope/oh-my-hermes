@@ -24,7 +24,7 @@ import { phonePage, useServerMode } from "../app/remote";
 import { MoveToProjectButton } from "../spaces/MoveToProjectMenu";
 import { canMoveThread } from "../spaces/spaceModel";
 
-export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
+export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; peek?: boolean }) {
   const s = useStore();
   // on a server (rule 47) a file of this computer is never sent: no +, drop or paste, as in the main chat
   const serverMode = useServerMode().mode === "remote";
@@ -104,7 +104,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         <Composer
           onHandover={handover.send}
           key={key}
-          bot={as}
+          bot={peek ? { ...as, display_name: `@${bot.name} · ${title}` } : as}
           voice={bot}
           running={!!chat?.turn}
           asking={askingIn(s, key)}

@@ -65,6 +65,7 @@ export const isTouchPhone = () =>
  *  Choosing one closes the drawer, as a phone's navigation drawer does. Everything else in it (a chevron that folds
  *  a list, the search, a "…" or "+" menu, a section header) unfolds or edits in place and keeps it open. */
 export const DRAWER_GOES = [
+  "[data-lead-go]", "[data-testid=lead-home]",
   "[data-testid='drawer-close']", // explicit close button at the top right of the mobile drawer
   "button.bot", // a bot's main chat (BotRow)
   "[data-testid='clear-chat-confirm'] [data-testid='thread-confirm-remove']:enabled", // opens the bot's main chat

@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Keep a conversation open while checking other work.** Choose Lead in Appearance to pin a Bot Chat and peek at a thread, Space, board or another bot without losing your draft (#4184).
+- **Send answers to the intended worker.** Ambiguous destinations and unconfirmed approvals stay unsent. Type `/handover` in a local Space thread to pass a plan to the same bot and check its receipt (#4315 and #4319 by @jaehyeokl).
+- **Spot skills, files and links while typing.** The desktop composer highlights syntax without changing what gets sent (#4330 by @vivekmyers).
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

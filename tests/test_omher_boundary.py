@@ -9976,9 +9976,23 @@ class ShapeByAskingLayout(unittest.TestCase):
             "`O_NOFOLLOW | O_NONBLOCK`",
             "`0600`",
             "never touches Hermes' `kanban.db`",
+            "`lead`",
+            "`untrackedSpaces`",
+            "`quietThreadToasts`",
+            "never folder paths",
             "spawns no child processes",
         ):
             self.assertIn(part, rule, part)
+
+    def test_lead_preferences_are_bounded_local_ui_state(self) -> None:
+        for part in ("pub lead: Option<LeadConfig>", "deny_unknown_fields", "320..=640",
+                     "untracked_bots.len() <= 64", "untracked_spaces.len() <= 128"):
+            self.assertIn(part, self.prod)
+        ui = ROOT / "apps" / "omher" / "src" / "lead"
+        for path in (*ui.glob("*.ts"), *ui.glob("*.tsx")):
+            code = path.read_text(encoding="utf-8")
+            for forbidden in ("prompt.submit", "kanban.unblock", "kanban.comment", "respondApproval(", "bridge.request("):
+                self.assertNotIn(forbidden, code, str(path))
 
     def test_layout_rs_enforces_symlink_no_follow_size_and_no_exec(self) -> None:
         self.assertIn("pub const MAX_FILE: u64 = 64 * 1024;", self.prod)

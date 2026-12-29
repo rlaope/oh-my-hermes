@@ -3,7 +3,7 @@ import "./phone.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askingIn, selectAsks, useStore, type MessageItem } from "../state/store";
 import { Header } from "./parts/Header";
-import { Timeline } from "./parts/Timeline";
+import { Timeline, type TimelineUpdates } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
 import { usePersistentChat } from "./parts/PersistentLine";
 import { OmhPromptLine } from "../onboarding/OmhPromptLine";
@@ -27,7 +27,7 @@ import "../sidebar/telemetry.css";
 export const BOTS_GRACE_MS = 1000;
 
 /** The selected bot's one main chat: header, timeline, composer. */
-export function Chat() {
+export function Chat({ botName, role, Updates }: { botName?: string; role?: "lead" | "peek"; Updates?: TimelineUpdates } = {}) {
   const s = useStore();
   // on a server (rule 47) a file of this computer is never sent: no +, drop or paste, one quiet line instead
   const remote = useServerMode().mode === "remote";
@@ -42,11 +42,11 @@ export function Chat() {
     const h = setTimeout(() => setLate(true), BOTS_GRACE_MS);
     return () => clearTimeout(h);
   }, [s.botsRead]);
-  const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
+  const bot = s.bots.find((b) => b.name === (botName ?? s.selectedBot)) ?? null;
   const chat = bot ? s.chats[bot.name] : undefined;
   const asking = !!bot && selectAsks(s).some((a) => a.bot === bot.name);
   const persistent = usePersistentChat(
-    !remote && !s.ui.thread && s.ui.view === "chat" && s.conn === "open" && bot && bot.status !== "offline" && !bot.name.includes(":") ? bot.name : null,
+    !remote && (role === "lead" || (!s.ui.thread && s.ui.view === "chat")) && s.conn === "open" && bot && bot.status !== "offline" && !bot.name.includes(":") ? bot.name : null,
     chat, asking, s.persistent,
   );
   const latest = latestAnswer(chat?.items)?.id;
@@ -102,7 +102,7 @@ export function Chat() {
     );
   }
   // a thread of this bot (sidebar tree): the same parts, fed by the thread's chat
-  if (s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} />;
+  if (role !== "lead" && s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} peek={role === "peek"} />;
   // the bridge is away (it reconnects by itself): the composer says so and waits, like a bot that is offline
   const away = s.conn !== "open";
   const Picker = slots.modelPicker;
@@ -128,6 +128,7 @@ export function Chat() {
       <Header bot={bot} />
       <div className="pane" data-pane={bot.name}>
         <Timeline
+          Updates={Updates}
           bot={bot}
           speak={bot}
           genuiBot={!remote && !bot.host && !phonePage() ? bot.name : undefined}
@@ -160,7 +161,7 @@ export function Chat() {
         )}
         <Composer
           key={bot.name}
-          bot={bot}
+          bot={role ? { ...bot, display_name: `${t(role === "lead" ? "lead.title" : "lead.peek")} (@${bot.name})` } : bot}
           voice={bot}
           voiceFallback={narrow}
           voiceDefaultTidy={narrow}
@@ -173,11 +174,11 @@ export function Chat() {
           plugins
           modelControl={modelControl}
           onBtw={narrow ? openBotSideQuestion : undefined}
-          onSend={(text) => void s.send(text)}
+          onSend={(text) => void s.send(text, undefined, bot.name)}
           onDirectSend={persistent.input}
-          onQueue={(text) => void s.send(text, { queue: true })}
-          onVoiceSend={(text, opts) => s.send(text, opts)}
-          onSendFiles={remote ? undefined : (text, files) => s.sendWithFiles(text, files)}
+          onQueue={(text) => void s.send(text, { queue: true }, bot.name)}
+          onVoiceSend={(text, opts) => s.send(text, opts, bot.name)}
+          onSendFiles={remote ? undefined : (text, files) => s.sendWithFiles(text, files, bot.name)}
           foot={
             remote ? (
               <div className="cmp-held" role="note" data-testid="composer-no-files">
@@ -185,7 +186,7 @@ export function Chat() {
               </div>
             ) : undefined
           }
-          onStop={() => void s.interrupt()}
+          onStop={() => void s.interrupt(bot.name)}
           reply={s.replyTo[bot.name] ?? null}
           onClearReply={() => s.setReplyTo(null, bot.name)}
           messageReply={!phonePage()}

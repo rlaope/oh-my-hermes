@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { LeadContext } from "../lead/useLead";
+import { LeadHome, LeadList } from "../lead/Lead";
+import { useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getRestarts } from "./restart";
 import "./sidebar.css";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
@@ -147,6 +149,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
   const botSec = useRef<HTMLElement>(null);
   const termSec = useRef<HTMLElement>(null);
   const layout = useLayoutConfig();
+  const lead = useContext(LeadContext);
   const focusTerminals = layout.config.view === "focus-terminals";
   const sidebarHidden = layout.config.sidebar.hidden;
   const [saTab, setSaTab] = useState<"spaces" | "bots" | "agents">("spaces");
@@ -259,6 +262,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
           {ssh && <AttachCard seed={{}} onClose={() => setSsh(false)} />}
         </div>
       </div>
+      {lead && <LeadHome lead={lead} />}
       <div className="search">
         <SearchIcon />
         <input
@@ -280,7 +284,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
           </IconButton>
         )}
       </div>
-      {SESSIONS_ENTRY && !focusTerminals && (
+      {SESSIONS_ENTRY && !focusTerminals && !lead && (
         <div className="side-mode" role="tablist" aria-label={t("set.sidebar")} data-testid="sidebar-mode">
           <button
             type="button"
@@ -340,6 +344,13 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       )}
       <TasksBar />
       <GhDashBar />
+      {lead ? <>
+        <LeadList lead={lead} needle={needle} />
+        {s.bots.length > 1 && <RoomsSection needle={needle} column={column} onCollapsedChange={setRoomsCollapsed} />}
+        {SESSIONS_ENTRY && <section className="side-sec lead-sessions">
+          <SessionsHeader /><SessionList needle={needle} query={q.trim()} />
+        </section>}
+      </> : <>
       <NeedsStrip asks={asks} prs={failing} />
       {oneList(
         <>
@@ -449,8 +460,9 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
         </>,
       )}
       {!narrow && (mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} work={work} />}
+      </>}
       <div className="side-foot">
-        {narrow && (mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} work={work} />}
+        {!lead && narrow && (mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} work={work} />}
         {/* little disk space left on the home folder's volume (src/lib/disk.ts); nothing while it is fine */}
         <DiskChip />
         {/* another app keeping a CPU core busy (src/lib/cpu.ts); nothing while none does */}
