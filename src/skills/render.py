@@ -968,7 +968,10 @@ The shared product, routing, compatibility and evidence rules stay in
 def _skill_metadata_block(
     definition: SkillDefinition, target: Literal["hermes", "agent-skills"] = "hermes",
 ) -> str:
-    definition = _target_definition(definition, target)
+    return _metadata_for_projection(_target_definition(definition, target), target)
+
+
+def _metadata_for_projection(definition: SkillDefinition, target: Literal["hermes", "agent-skills"]) -> str:
     role = f"Hermes role: `{definition.hermes_role}`\n" if target == "hermes" else ""
     handoff = (
         f"\n\nHandoff policy:\n\n{loadable_skill_mentions(definition.handoff_policy)}"
@@ -3241,9 +3244,9 @@ def _workflow_full_body(
     target: Literal["hermes", "agent-skills"] = "hermes",
 ) -> str:
     """Render the complete catalog contract for ordinary workflow bodies."""
-    definition = _target_definition(definition, target)
+    projected = _target_definition(definition, target)
     title = WORKFLOW_TITLES.get(name, name.replace("-", " ").title())
-    triggers = _shipped_triggers(definition)
+    triggers = _shipped_triggers(projected)
     primary_harness = declared_primary_harness(name)
     framing = (
         f"This is a Hermes-native `{name}` workflow skill."
@@ -3265,25 +3268,27 @@ def _workflow_full_body(
                     "Loading this skill never grants continuation or starts another controller.",
         }[name]
     awareness = awareness_workflow_context_markdown(name) if target == "hermes" else ""
+    # Both sections must also validate any lines introduced by the first projection.
+    sections = projected if projected is definition else _target_definition(projected, target)
     return f"""# {title}
 
 {framing}
 
-{_quality_rubric_sections(definition, target)}
+{_quality_rubric_sections(sections)}
 
 {awareness}
 
 ## When to Use
 
-{definition.use_when}
+{projected.use_when}
 
     Strong routing signals: {triggers}
 
 ## Catalog Metadata
 
-{_skill_metadata_block(definition, target)}
+{_metadata_for_projection(sections, target)}
 
-{_common_rail_sections(definition, primary_harness, target)}
+{_common_rail_sections(projected, primary_harness, target)}
 """
 
 
@@ -3692,16 +3697,16 @@ def workflow_skill_from_definition(
     return SkillTemplate(name, _frontmatter(name, definition.description, target) + "\n" + body)
 
 
-def agent_skill_templates() -> list[SkillTemplate]:
-    """Render only reviewed portable skills, using installed display identifiers."""
+def _portable_definitions() -> list[SkillDefinition]:
     from .catalog_portable import portable_skill_names
 
     names = frozenset(portable_skill_names())
-    return [
-        agent_skill_template(definition)
-        for definition in builtin_definitions()
-        if omh_skill_display_name(definition.name) in names
-    ]
+    return [d for d in builtin_definitions() if omh_skill_display_name(d.name) in names]
+
+
+def agent_skill_templates() -> list[SkillTemplate]:
+    """Render only reviewed portable skills, using installed display identifiers."""
+    return [agent_skill_template(definition) for definition in _portable_definitions()]
 
 
 def agent_skill_template(definition: SkillDefinition) -> SkillTemplate:
@@ -3723,10 +3728,7 @@ def agent_skill_detail_templates(
     passes that one definition and gets its slice.
     """
     if definitions is None:
-        from .catalog_portable import portable_skill_names
-
-        names = frozenset(portable_skill_names())
-        definitions = [d for d in builtin_definitions() if omh_skill_display_name(d.name) in names]
+        definitions = _portable_definitions()
     result = []
     for definition in definitions:
         content = workflow_skill_from_definition(definition, definition.name, target="agent-skills").content
@@ -3924,6 +3926,13 @@ def workflow_skill(name: str) -> SkillTemplate:
     return workflow_skill_from_definition(_definitions_by_name()[name], name)
 
 
+def _before_runtime_evidence(template: SkillTemplate, section: str, label: str) -> SkillTemplate:
+    marker = "## Runtime Evidence\n"
+    if marker not in template.content:
+        raise ValueError(f"{label} marker is missing")
+    return SkillTemplate(template.name, template.content.replace(marker, section + marker, 1))
+
+
 def jit_learn_skill() -> SkillTemplate:
     """Render the canonical just-in-time learning workflow with its compact protocol."""
     template = workflow_skill("jit-learn")
@@ -3967,10 +3976,7 @@ Close with `## Competing Targets Considered`, `## Filtered Out`, `## Gaps`, and 
 The terminal state is `learning_brief_prepared`: the brief is prepared, not observed learning. Preparation does not prove source consumption, learning, progress, application, effectiveness, or resolution of the original blocker.
 
 """
-    marker = "## Runtime Evidence\n"
-    if marker not in template.content:
-        raise ValueError("jit-learn skill runtime-evidence marker is missing")
-    return SkillTemplate(template.name, template.content.replace(marker, protocol + marker, 1))
+    return _before_runtime_evidence(template, protocol, "jit-learn skill runtime-evidence")
 
 
 LONG_DOCUMENT_LIMITS_REFERENCE_PATH = "references/hermes-pdf-limits.md"
@@ -4003,10 +4009,7 @@ Every command below runs through the `terminal` tool from Hermes' built-in `pdf`
 7. **Scanned ranges.** The `read_file` coverage warning names page ranges that yielded no text. For the few pages the goal needs, run `<PY_DOCS> pdf_page_image.py <file> --pages <n> --out-dir <dir>` and `vision_analyze` one page per call; the script exits 0 either way, so a result with `"rendered": false` means no rasterizer (`pypdfium2` or poppler `pdftoppm`) is installed and nothing was rendered. Hosted OCR is not a knob to turn on: `read_file` uses it by itself when `FIRECRAWL_API_KEY` is set (`file_tools.hosted_ocr: false` turns it off), and its NEEDS OCR notice says whether it was attempted. For bulk OCR of a large range the coverage warning points at marker-pdf, `extract_marker.py` from the same skill, a multi-gigabyte install that needs its own approval. Decline ranges the goal does not need and record the decision: a 300-page scan at one vision call per page is a separate approved job, not a side effect of a summary.
 
 """
-    marker = "## Runtime Evidence\n"
-    if marker not in template.content:
-        raise ValueError("long-document-reading skill runtime-evidence marker is missing")
-    return SkillTemplate(template.name, template.content.replace(marker, protocol + marker, 1))
+    return _before_runtime_evidence(template, protocol, "long-document-reading skill runtime-evidence")
 
 
 def long_document_reference_templates() -> list[SkillReferenceTemplate]:
@@ -5874,10 +5877,7 @@ _STRUCTURAL_SEARCH_SECTION = (
 def structural_search_skill(name: str) -> SkillTemplate:
     """Splice the structural-search pointer section into a catalog-driven body."""
     template = workflow_skill(name)
-    marker = "## Runtime Evidence\n"
-    if marker not in template.content:
-        raise ValueError(f"{name} structural-search marker is missing")
-    return SkillTemplate(template.name, template.content.replace(marker, _STRUCTURAL_SEARCH_SECTION + marker, 1))
+    return _before_runtime_evidence(template, _STRUCTURAL_SEARCH_SECTION, f"{name} structural-search")
 
 
 # Constraint-first decision rule spliced into the loop skill body. Only the
@@ -6576,10 +6576,7 @@ _TDD_DELIVERY_SECTION = (
 def ultrawork_skill() -> SkillTemplate:
     """Splice the tests-first delivery contract into the ultrawork catalog body."""
     template = workflow_skill("ultrawork")
-    marker = "## Runtime Evidence\n"
-    if marker not in template.content:
-        raise ValueError("ultrawork skill tests-first marker is missing")
-    return SkillTemplate(template.name, template.content.replace(marker, _TDD_DELIVERY_SECTION + marker, 1))
+    return _before_runtime_evidence(template, _TDD_DELIVERY_SECTION, "ultrawork skill tests-first")
 
 
 def ultraqa_reference_templates() -> list[SkillReferenceTemplate]:
@@ -8398,10 +8395,7 @@ def context_skill() -> SkillTemplate:
 Load `references/project-terms.md` for source grammar, authority, freshness, and capture boundaries. Load `references/decision-frontier.md` for dependency modeling, question rounds, stop conditions, and planning/handoff separation.
 
 """
-    marker = "## Runtime Evidence\n"
-    if marker not in template.content:
-        raise ValueError("context skill runtime-evidence marker is missing")
-    return SkillTemplate(template.name, template.content.replace(marker, protocol + marker, 1))
+    return _before_runtime_evidence(template, protocol, "context skill runtime-evidence")
 
 
 @_cached_reference_templates
