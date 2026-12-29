@@ -37,24 +37,14 @@ SEED_PAGE_CAP: Final = 10
 
 UNKNOWN_AUDIENCE: Final = "unknown"
 _AUDIENCE_ALIASES: Final = {
-    "personal": "personal",
-    "solo": "personal",
-    "me": "personal",
-    "myself": "personal",
-    "individual": "personal",
-    "개인": "personal",
-    "혼자": "personal",
-    "small group": "small_group",
-    "small_group": "small_group",
-    "small team": "small_group",
-    "소그룹": "small_group",
-    "team": "team",
-    "팀": "team",
-    "org": "organization",
-    "organization": "organization",
-    "company": "organization",
-    "전사": "organization",
-    "조직": "organization",
+    alias: audience
+    for audience, spellings in (
+        ("personal", ("personal", "solo", "me", "myself", "individual", "개인", "혼자")),
+        ("small_group", ("small group", "small_group", "small team", "소그룹")),
+        ("team", ("team", "팀")),
+        ("organization", ("org", "organization", "company", "전사", "조직")),
+    )
+    for alias in spellings
 }
 
 # Knowledge types map to the model that serves them; order is the priority when a

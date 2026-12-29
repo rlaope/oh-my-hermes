@@ -9,6 +9,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains_at, assert_fields
+from _fanout_fixtures import _linked_worktree
+from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -41,23 +44,6 @@ from omh.coding.pi_family_interop import PI_DISTRIBUTION_AGENT_DIR_ENV, PI_DISTR
 import json
 
 
-def _linked_worktree(root: Path) -> Path:
-    repo = root / "repo"
-    repo.mkdir()
-    _ = subprocess.run(("/usr/bin/git", "init", "-q"), cwd=repo, check=True)
-    (repo / "seed").write_text("seed", encoding="utf-8")
-    _ = subprocess.run(("/usr/bin/git", "add", "seed"), cwd=repo, check=True)
-    _ = subprocess.run(
-        ("/usr/bin/git", "-c", "user.name=test", "-c", "user.email=test@example.test", "commit", "-qm", "init"),
-        cwd=repo,
-        check=True,
-    )
-    worktree = root / "linked-worktree"
-    _ = subprocess.run(("/usr/bin/git", "worktree", "add", "-qb", "agent/unit", str(worktree), "HEAD"), cwd=repo, check=True)
-    return worktree
-
-
-
 def _working_linux_bwrap() -> bool:
     """A trusted bwrap that can start an unprivileged user-namespace sandbox here.
 
@@ -83,21 +69,31 @@ def _working_linux_bwrap() -> bool:
     return completed.returncode == 0
 
 
+def _run_confined(confinement, argv, worktree: Path):
+    return subprocess.run(
+        confinement.command(argv), cwd=worktree, env=confinement.command_environment(),
+        text=True, capture_output=True, check=False,
+    )
+
+
+def _shell_confinement(worktree: Path):
+    return prepare_fanout_filesystem_confinement(worktree, {}, (("/bin/sh", "-c", "exit 0"),))
+
+
+def _run_captured(command, worktree, env, **options):
+    return subprocess.run(command, cwd=worktree, env=env, text=True, capture_output=True, check=False, **options)
+
+
 class _ConfinedSpawnContract:
     """Real-sandbox checks every enforcing backend must pass on its own host."""
 
     probe_refusal = ""
 
     def test_probe_receipt_requires_an_inside_write_and_an_outside_refusal(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
 
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree,
-                {},
-                (("/bin/sh", "-c", "exit 0"),),
-            )
+            confinement = _shell_confinement(worktree)
 
             self.assertEqual(confinement.receipt["status"], "observed")
             self.assertTrue(confinement.receipt["enforced"])
@@ -108,8 +104,7 @@ class _ConfinedSpawnContract:
 
     def test_owner_cli_under_a_sensitive_directory_is_really_fenced(self) -> None:
         """#1602: a CLI installed at `~/.claude/local/<cli>` gets a fence, not an exemption."""
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             install = root / ".claude" / "local"
@@ -134,16 +129,11 @@ class _ConfinedSpawnContract:
             self.assertNotEqual(confinement.receipt["probe"]["outside_write_exit_code"], 0)
 
     def test_confined_command_can_exec_a_real_binary_without_widening_writes(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = (Path(temporary) / "worktree").resolve()
+        with temporary_path("worktree", resolve=True) as worktree:
             worktree.mkdir()
             inside = worktree / "inside"
             outside = worktree.parent / "outside"
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree,
-                {},
-                (("/bin/sh", "-c", "exit 0"),),
-            )
+            confinement = _shell_confinement(worktree)
             argv = (
                 "/bin/sh",
                 "-c",
@@ -155,14 +145,7 @@ class _ConfinedSpawnContract:
                 str(outside),
             )
 
-            completed = subprocess.run(
-                confinement.command(argv),
-                cwd=worktree,
-                env={},
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            completed = _run_captured(confinement.command(argv), worktree, {})
 
             self.assertEqual(completed.returncode, 0)
             self.assertRegex(completed.stdout.strip(), r"^inside_exit=0 outside_exit=[1-9][0-9]*$")
@@ -170,51 +153,26 @@ class _ConfinedSpawnContract:
             self.assertFalse(outside.exists())
 
     def test_confined_toolchain_shims_run(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = _linked_worktree(Path(temporary))
+        with temporary_project(_linked_worktree) as worktree:
             confinement = prepare_fanout_filesystem_confinement(
                 worktree,
                 {},
                 (("/usr/bin/git", "--version"), ("/usr/bin/python3", "-c", "print('python-ok')")),
             )
 
-            git = subprocess.run(
-                confinement.command(("/usr/bin/git", "--version")),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            python = subprocess.run(
-                confinement.command(("/usr/bin/python3", "-c", "print('python-ok')")),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            git = _run_confined(confinement, ("/usr/bin/git", "--version"), worktree)
+            python = _run_confined(confinement, ("/usr/bin/python3", "-c", "print('python-ok')"), worktree)
 
-            status = subprocess.run(
-                confinement.command(("/usr/bin/git", "status", "--porcelain")),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            status = _run_confined(confinement, ("/usr/bin/git", "status", "--porcelain"), worktree)
 
             self.assertEqual(git.returncode, 0, git.stderr)
             self.assertEqual(python.returncode, 0, python.stderr)
             self.assertEqual(status.stdout, "", status.stderr)
 
     def test_passed_confinement_preserves_verification_environment_overrides(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree, {}, (("/bin/sh", "-c", "exit 0"),)
-            )
+            confinement = _shell_confinement(worktree)
 
             status, _detail, _truncation = _run_verification_command(
                 'OMH_MARK=present /bin/sh -c \'test "$OMH_MARK" = present\'',
@@ -226,8 +184,7 @@ class _ConfinedSpawnContract:
             self.assertEqual(status, "passed")
 
     def test_integration_plan_preserves_confined_verification_environment_overrides(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             worktree = _linked_worktree(root)
             revision = subprocess.run(
                 ("/usr/bin/git", "rev-parse", "HEAD^{tree}"),
@@ -237,9 +194,7 @@ class _ConfinedSpawnContract:
                 check=True,
             ).stdout.strip()
             command = 'OMH_MARK=present /bin/sh -c \'test "$OMH_MARK" = present\''
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree, {}, (("/bin/sh", "-c", "exit 0"),)
-            )
+            confinement = _shell_confinement(worktree)
             unit = {
                 "unit_id": "core",
                 "verification_commands": [command],
@@ -271,8 +226,7 @@ class _ConfinedSpawnContract:
             self.assertEqual(result["verification_status"], "passed")
 
     def test_empty_command_list_is_not_reported_as_a_missing_executable(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
             no_command = prepare_fanout_filesystem_confinement(worktree, {}, ())
             missing_executable = prepare_fanout_filesystem_confinement(
@@ -288,23 +242,17 @@ class _ConfinedSpawnContract:
             )
 
     def test_preflight_failure_is_recorded_as_unconfined(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
             with mock.patch("omh.coding.fanout_confinement.preflight", return_value=(False, "test-digest")):
-                confinement = prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                confinement = _shell_confinement(worktree)
 
             self.assertEqual(confinement.receipt["status"], "prepared_not_observed")
             self.assertFalse(confinement.receipt["enforced"])
             self.assertEqual(confinement.receipt["reason_code"], "sandbox_preflight_failed")
 
     def test_verification_command_is_confined_when_it_has_no_owner_receipt(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
             inside = worktree / "inside"
             outside = worktree.parent / "outside"
@@ -323,6 +271,19 @@ class _ConfinedSpawnContract:
             self.assertEqual(status, "passed")
             self.assertTrue(inside.is_file())
             self.assertFalse(outside.exists())
+
+
+def _confinement_context(worktree, label):
+    return ChildContext(
+        worktree, worktree, worktree, worktree, worktree, worktree / "request", worktree / "artifact", label
+    )
+
+
+def _mock_confinement_process(code, stdout, stderr):
+    return mock.patch(
+        "omh.coding.fanout_confinement.subprocess.run",
+        return_value=subprocess.CompletedProcess((), code, stdout, stderr),
+    )
 
 
 @requires_posix
@@ -436,28 +397,20 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         self.assertEqual(child_env[PI_DISTRIBUTION_BRAND_ENV], "ambient")
 
     def test_probe_writes_every_owner_state_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             worktree = root / "worktree"
             worktree.mkdir()
             first_state = root / "first-state"
             second_state = root / "second-state"
             first_state.mkdir()
             second_state.mkdir()
-            child = ChildContext(
-                worktree, worktree, worktree, worktree, worktree,
-                worktree / "request", worktree / "artifact", "confinement-probe",
-            )
+            child = _confinement_context(worktree, "confinement-probe")
             with (
                 mock.patch("omh.coding.fanout_confinement.sandbox_command", side_effect=lambda argv, *_args, **_kwargs: argv),
-                mock.patch(
-                    "omh.coding.fanout_confinement.subprocess.run",
-                    return_value=subprocess.CompletedProcess(
-                        (),
-                        0,
-                        "owner_state_exit=0\nowner_state_exit=0\ninside_exit=0 owner_state_exit=0 outside_exit=1\n",
-                        "",
-                    ),
+                _mock_confinement_process(
+                    0,
+                    "owner_state_exit=0\nowner_state_exit=0\ninside_exit=0 owner_state_exit=0 outside_exit=1\n",
+                    "",
                 ),
             ):
                 receipt = _probe("sandbox-exec", (), (worktree, first_state, second_state), (), child, {}, "digest")
@@ -489,8 +442,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         Reads are broad in this lane whatever `roots` say, so the read screen
         could only ever have removed the write fence.
         """
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary).resolve()
+        with temporary_root(resolve=True) as home:
             worktree = home / "worktree"
             worktree.mkdir()
             directories = {"sensitive": home / ".claude" / "local", "ordinary": home / "opt" / "local"}
@@ -510,10 +462,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                             "omh.coding.fanout_confinement.sandbox_command",
                             side_effect=lambda argv, *_args, **_kwargs: argv,
                         ),
-                        mock.patch(
-                            "omh.coding.fanout_confinement.subprocess.run",
-                            return_value=subprocess.CompletedProcess((), 1, "", "refused"),
-                        ),
+                        _mock_confinement_process(1, "", "refused"),
                     ):
                         confinement = prepare_fanout_filesystem_confinement(
                             worktree, {}, ((str(executable),),)
@@ -535,8 +484,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
             )
 
     def test_host_without_a_trusted_bwrap_has_no_backend_rather_than_a_failed_preflight(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
             with (
                 mock.patch("omh.coding.fanout_confinement.backend", return_value="bwrap"),
@@ -544,11 +492,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                 mock.patch("omh.coding.fanout_confinement.trusted_bwrap", return_value=None),
                 mock.patch("omh.coding.fanout_confinement.preflight") as preflight_call,
             ):
-                confinement = prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                confinement = _shell_confinement(worktree)
 
             self.assertEqual(confinement.receipt["status"], "prepared_not_observed")
             self.assertFalse(confinement.receipt["enforced"])
@@ -557,8 +501,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
             preflight_call.assert_not_called()
 
     def test_bwrap_preflight_and_probe_run_under_the_spawn_layout(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
             probe_calls: list[dict[str, object]] = []
 
@@ -572,16 +515,9 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                 mock.patch("omh.coding.fanout_confinement.trusted_bwrap", return_value=object()),
                 mock.patch("omh.coding.fanout_confinement.preflight", return_value=(True, "digest")) as preflight_call,
                 mock.patch("omh.coding.fanout_confinement.sandbox_command", side_effect=record_probe),
-                mock.patch(
-                    "omh.coding.fanout_confinement.subprocess.run",
-                    return_value=subprocess.CompletedProcess((), 1, "", "refused"),
-                ),
+                _mock_confinement_process(1, "", "refused"),
             ):
-                confinement = prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                confinement = _shell_confinement(worktree)
 
             self.assertEqual(
                 preflight_call.call_args.kwargs,
@@ -594,8 +530,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
             self.assertFalse(confinement.receipt["enforced"])
 
     def test_sandbox_exec_preflight_and_probe_keep_the_strict_probe_policy(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
             probe_calls: list[dict[str, object]] = []
 
@@ -608,16 +543,9 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                 mock.patch("omh.coding.fanout_confinement.backend_available", return_value=True),
                 mock.patch("omh.coding.fanout_confinement.preflight", return_value=(True, "digest")) as preflight_call,
                 mock.patch("omh.coding.fanout_confinement.sandbox_command", side_effect=record_probe),
-                mock.patch(
-                    "omh.coding.fanout_confinement.subprocess.run",
-                    return_value=subprocess.CompletedProcess((), 1, "", "refused"),
-                ),
+                _mock_confinement_process(1, "", "refused"),
             ):
-                prepare_fanout_filesystem_confinement(
-                    worktree,
-                    {},
-                    (("/bin/sh", "-c", "exit 0"),),
-                )
+                _shell_confinement(worktree)
 
             self.assertEqual(
                 preflight_call.call_args.kwargs,
@@ -629,10 +557,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
 
     def test_bwrap_command_environment_keeps_toolchain_scratch_in_the_worktree(self) -> None:
         worktree = Path("/tmp/fanout-bwrap-worktree")
-        child = ChildContext(
-            worktree, worktree, worktree, worktree, worktree,
-            worktree / "request", worktree / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(worktree, "fanout-filesystem-confinement")
         confinement = FanoutFilesystemConfinement(
             selected="bwrap",
             roots=(worktree,),
@@ -661,10 +586,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         )
 
     def _scratch_confinement(self, worktree: Path, *, enforced: bool = True) -> FanoutFilesystemConfinement:
-        child = ChildContext(
-            worktree, worktree, worktree, worktree, worktree,
-            worktree / "request", worktree / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(worktree, "fanout-filesystem-confinement")
         return FanoutFilesystemConfinement(
             selected="sandbox-exec",
             roots=(worktree,),
@@ -695,8 +617,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
             self.assertEqual(unenforced, {"PATH": "/usr/bin"})
 
     def test_caller_uv_cache_and_tmpprefix_are_kept_only_inside_a_write_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             scratch = worktree / ".omh" / "confinement-tmp"
@@ -735,9 +656,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
 
     def test_macos_broad_reads_exclude_terminal_devices(self) -> None:
         root = Path("/tmp/fanout-seatbelt-worktree")
-        child = ChildContext(
-            root, root, root, root, root, root / "request", root / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(root, "fanout-filesystem-confinement")
         command = sandbox_command(
             ("/bin/sh", "-c", "exit 0"), "sandbox-exec", (root,), child, False, {},
             allow_broad_file_read=True, macos_write_data_literals=(Path("/dev/null"),),
@@ -752,10 +671,7 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
         # shared memory, and the profile is otherwise byte-identical.
         worktree = Path("/tmp/fanout-seatbelt-worktree")
         state = Path("/tmp/fanout-seatbelt-state")
-        child = ChildContext(
-            worktree, worktree, worktree, worktree, worktree,
-            worktree / "request", worktree / "artifact", "fanout-filesystem-confinement",
-        )
+        child = _confinement_context(worktree, "fanout-filesystem-confinement")
         confinement = FanoutFilesystemConfinement(
             selected="sandbox-exec",
             roots=(worktree, Path("/bin")),
@@ -802,8 +718,7 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
     probe_refusal = "Operation not permitted"
 
     def test_devin_program_cannot_be_replaced_from_inside_its_writable_state_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "home" / ".local" / "share" / "devin"
@@ -825,22 +740,18 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             }
             for name, script in attacks.items():
                 with self.subTest(attack=name):
-                    completed = subprocess.run(
-                        confinement.command(("/bin/sh", "-c", script)), cwd=worktree,
-                        env=confinement.command_environment(), text=True, capture_output=True, check=False,
-                    )
+                    completed = _run_confined(confinement, ("/bin/sh", "-c", script), worktree)
                     self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(subprocess.run((str(program),), capture_output=True, text=True, check=True).stdout, "REAL\n")
             # The state the CLI writes on every run stays writable.
-            completed = subprocess.run(
+            completed = _run_captured(
                 confinement.command(("/bin/sh", "-c", f"mkdir -p '{cli / 'logs'}' && touch '{cli / 'sessions.db'}'")),
-                cwd=worktree, env=confinement.command_environment(), text=True, capture_output=True, check=False,
+                worktree, confinement.command_environment(),
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_selected_owner_state_is_a_write_only_root_and_escape_routes_stay_refused(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "claude-state"
@@ -873,13 +784,9 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             self.assertIn('(allow mach-lookup (global-name "com.apple.SecurityServer"))', policy)
             self.assertEqual(confinement.receipt["probe"]["owner_state_write_exit_code"], 0)
             self.assertEqual(confinement.receipt["probe"]["owner_state_write_exit_codes"], [0])
-            write_state = subprocess.run(
-                confinement.command(("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state"))),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
+            write_state = _run_confined(
+                confinement, ("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state")),
+                worktree,
             )
             self.assertEqual(write_state.returncode, 0, write_state.stderr)
             self.assertTrue((state / "state").is_file())
@@ -894,13 +801,9 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             }
             for name, (script, arguments) in escapes.items():
                 with self.subTest(escape=name):
-                    completed = subprocess.run(
-                        confinement.command(("/bin/sh", "-c", script, name, *(str(path) for path in arguments))),
-                        cwd=worktree,
-                        env=confinement.command_environment(),
-                        text=True,
-                        capture_output=True,
-                        check=False,
+                    completed = _run_confined(
+                        confinement, ("/bin/sh", "-c", script, name, *(str(path) for path in arguments)),
+                        worktree,
                     )
                     self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertFalse(outside.exists())
@@ -922,10 +825,7 @@ class FanoutFilesystemConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             self.assertTrue(confinement.receipt["enforced"])
             command = confinement.command(argv)
             assert command is not None
-            completed = subprocess.run(
-                command, cwd=worktree, env=confinement.command_environment(),
-                text=True, capture_output=True, check=False,
-            )
+            completed = _run_captured(command, worktree, confinement.command_environment())
 
             self.assertEqual((completed.returncode, completed.stdout), (0, "ok\n"), completed.stderr)
 
@@ -968,10 +868,7 @@ print("write_synchronize=%s" % cf.CFPreferencesAppSynchronize(domain))
             defaults_command = confinement.command(defaults_argv)
             assert command is not None and defaults_command is not None
             try:
-                completed = subprocess.run(
-                    command, cwd=worktree, env=confinement.command_environment(),
-                    text=True, capture_output=True, check=False, timeout=60,
-                )
+                completed = _run_captured(command, worktree, confinement.command_environment(), timeout=60)
                 defaults = subprocess.run(
                     defaults_command, cwd=worktree, env=confinement.command_environment(), capture_output=True, check=False,
                 )
@@ -989,16 +886,12 @@ print("write_synchronize=%s" % cf.CFPreferencesAppSynchronize(domain))
             self.assertFalse(plist_written)
 
     def test_seatbelt_literal_replacement_does_not_grant_descendant_writes(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             literal = root / "state-file"
             literal.write_text("state", encoding="utf-8")
-            child = ChildContext(
-                worktree, worktree, worktree, worktree, worktree,
-                worktree / "request", worktree / "artifact", "literal-replacement",
-            )
+            child = _confinement_context(worktree, "literal-replacement")
             literal.unlink()
             literal.mkdir()
             script = (
@@ -1032,8 +925,7 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
     probe_refusal = "Read-only file system"
 
     def test_selected_owner_state_is_a_write_only_root_and_escape_routes_stay_refused(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "claude-state"
@@ -1068,13 +960,9 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
                 ("--bind-try", str(state), str(state), "--bind-try", str(state / ".claude.json"), str(state / ".claude.json")),
             )
             self.assertNotIn("--clearenv", command)
-            write_state = subprocess.run(
-                confinement.command(("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state"))),
-                cwd=worktree,
-                env=confinement.command_environment(),
-                text=True,
-                capture_output=True,
-                check=False,
+            write_state = _run_confined(
+                confinement, ("/bin/sh", "-c", 'printf state > "$1"', "probe", str(state / "state")),
+                worktree,
             )
             self.assertEqual(write_state.returncode, 0, write_state.stderr)
             self.assertTrue((state / "state").is_file())
@@ -1092,13 +980,9 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             }
             for name, (script, arguments) in escapes.items():
                 with self.subTest(escape=name):
-                    completed = subprocess.run(
-                        confinement.command(("/bin/sh", "-c", script, name, *(str(path) for path in arguments))),
-                        cwd=worktree,
-                        env=confinement.command_environment(),
-                        text=True,
-                        capture_output=True,
-                        check=False,
+                    completed = _run_confined(
+                        confinement, ("/bin/sh", "-c", script, name, *(str(path) for path in arguments)),
+                        worktree,
                     )
                     self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertFalse(outside.exists())
@@ -1108,8 +992,7 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
             self.assertFalse((unrelated_repo / "file").exists())
 
     def test_spawn_environment_and_toolchain_scratch_reach_the_confined_child(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = _linked_worktree(Path(temporary))
+        with temporary_project(_linked_worktree) as worktree:
             confinement = prepare_fanout_filesystem_confinement(
                 worktree,
                 {"PATH": "/usr/bin:/bin"},
@@ -1144,15 +1027,10 @@ class LinuxBwrapFanoutConfinementTests(_ConfinedSpawnContract, unittest.TestCase
         runtime_directory = Path("/run/user") / str(os.getuid())
         if not runtime_directory.is_dir():
             self.skipTest("this host has no per-user runtime directory")
-        with TemporaryDirectory() as temporary:
-            worktree = (Path(temporary) / "worktree").resolve()
+        with temporary_path("worktree", resolve=True) as worktree:
             worktree.mkdir()
             marker = runtime_directory / f"omh-confinement-runtime-probe-{os.getpid()}"
-            confinement = prepare_fanout_filesystem_confinement(
-                worktree,
-                {},
-                (("/bin/sh", "-c", "exit 0"),),
-            )
+            confinement = _shell_confinement(worktree)
 
             completed = subprocess.run(
                 confinement.command(
@@ -1185,10 +1063,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
 
     def _run(self, confinement: FanoutFilesystemConfinement, worktree: Path, script: str) -> subprocess.CompletedProcess[str]:
         argv = ("/bin/sh", "-c", script)
-        return subprocess.run(
-            confinement.command(argv), cwd=worktree, env=confinement.command_environment(),
-            text=True, capture_output=True, check=False,
-        )
+        return _run_confined(confinement, argv, worktree)
 
     _repo: Path | None = None
 
@@ -1198,8 +1073,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
         )
 
     def test_own_branch_commits_and_shared_metadata_stays_read_only(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             self._repo = root / "repo"
             common = (root / "repo" / ".git").resolve()
@@ -1269,8 +1143,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
 
     def test_symlinked_namespace_or_objects_gets_no_git_root(self) -> None:
         for target in ("refs/heads/agent", "objects", "lfs"):
-            with self.subTest(target=target), TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
+            with self.subTest(target=target), temporary_root(resolve=True) as root:
                 worktree = _linked_worktree(root)
                 self._repo = root / "repo"
                 common = (root / "repo" / ".git").resolve()
@@ -1286,8 +1159,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
 
     def test_planted_symlink_or_alternates_gets_no_git_root(self) -> None:
         for plant in ("ns_symlink", "alternates"):
-            with self.subTest(plant=plant), TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
+            with self.subTest(plant=plant), temporary_root(resolve=True) as root:
                 worktree = _linked_worktree(root)
                 self._repo = root / "repo"
                 common = (root / "repo" / ".git").resolve()
@@ -1302,8 +1174,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
                 )
 
     def test_gitdir_of_another_repository_gets_no_git_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             other_root = root / "other"
             other_root.mkdir()
@@ -1318,8 +1189,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
 
     def test_unreadable_or_special_entries_get_no_git_root(self) -> None:
         for plant in ("unreadable_dir", "fifo_ref", "fifo_commit_graph"):
-            with self.subTest(plant=plant), TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
+            with self.subTest(plant=plant), temporary_root(resolve=True) as root:
                 worktree = _linked_worktree(root)
                 self._repo = root / "repo"
                 common = (root / "repo" / ".git").resolve()
@@ -1344,8 +1214,7 @@ class LinkedWorktreeGitWriteRootTests(unittest.TestCase):
                         hidden.chmod(0o755)
 
     def test_git_failure_adds_no_root_and_never_falls_back_to_unconfined(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             with mock.patch("subprocess.run", side_effect=FileNotFoundError("git")):
                 from omh.coding.fanout_confinement import _git_write_roots
@@ -1360,14 +1229,13 @@ class MacosLinkedWorktreeGitWriteRootTests(unittest.TestCase):
         self, confinement: FanoutFilesystemConfinement, cwd: Path, script: str,
         environment: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            confinement.command(("/bin/sh", "-c", script)), cwd=cwd,
-            env=confinement.command_environment(environment), text=True, capture_output=True, check=False,
+        return _run_captured(
+            confinement.command(("/bin/sh", "-c", script)), cwd,
+            confinement.command_environment(environment),
         )
 
     def test_own_branch_commits_and_shared_metadata_stays_read_only(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             repo = root / "repo"
             common = (repo / ".git").resolve()
@@ -1419,8 +1287,7 @@ class MacosLinkedWorktreeGitWriteRootTests(unittest.TestCase):
         # grant only follows the symlink when the host resolves the root again
         # to build a later command, never inside the process that planted it.
         for target in ("refs/heads/agent", "logs/refs/heads/agent", "objects", "lfs", "worktrees/linked-worktree"):
-            with self.subTest(target=target), TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
+            with self.subTest(target=target), temporary_root(resolve=True) as root:
                 worktree = _linked_worktree(root)
                 repo = root / "repo"
                 common = (repo / ".git").resolve()
@@ -1441,8 +1308,7 @@ class MacosLinkedWorktreeGitWriteRootTests(unittest.TestCase):
 
     def test_the_worktree_cannot_be_swapped_through_an_owner_state_root(self) -> None:
         """No git root involved: any second write root is a place to park the first one."""
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             state = root / "codex-state"
@@ -1471,8 +1337,7 @@ class MacosLinkedWorktreeGitWriteRootTests(unittest.TestCase):
         """Each command reuses the paths resolved once at preparation, so a later symlink grants nothing."""
         cases = ("exact_file_literal", "nested_parent", "root_removed_by_the_host")
         for case in cases:
-            with self.subTest(case=case), TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
+            with self.subTest(case=case), temporary_root(resolve=True) as root:
                 worktree = _linked_worktree(root)
                 repo = root / "repo"
                 common = (repo / ".git").resolve()
@@ -1526,8 +1391,7 @@ class GitLfsWriteRootTests(unittest.TestCase):
     """`_git_write_roots` needs no sandbox, so these run on every POSIX job, CI included."""
 
     def test_lfs_is_granted_and_created_as_a_real_directory(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             common = (root / "repo" / ".git").resolve()
             self.assertFalse((common / "lfs").exists())
@@ -1538,8 +1402,7 @@ class GitLfsWriteRootTests(unittest.TestCase):
             self.assertFalse((common / "lfs").is_symlink())
 
     def test_a_symlinked_lfs_root_gets_no_git_root(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             common = (root / "repo" / ".git").resolve()
             (common / "lfs").symlink_to(common / "hooks", target_is_directory=True)
@@ -1548,8 +1411,7 @@ class GitLfsWriteRootTests(unittest.TestCase):
 
     def test_a_symlink_planted_inside_lfs_gets_no_git_root(self) -> None:
         for planted in ("objects", "tmp", "objects/ab"):
-            with self.subTest(planted=planted), TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
+            with self.subTest(planted=planted), temporary_root(resolve=True) as root:
                 worktree = _linked_worktree(root)
                 common = (root / "repo" / ".git").resolve()
                 (common / "lfs" / planted).parent.mkdir(parents=True, exist_ok=True)
@@ -1558,8 +1420,7 @@ class GitLfsWriteRootTests(unittest.TestCase):
                 self.assertEqual(git_roots_skip_reason(worktree), "hygiene")
 
     def test_an_ordinary_lfs_store_keeps_its_git_roots(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             common = (root / "repo" / ".git").resolve()
             for directory in ("tmp", "cache/locks", "objects/ab/cd"):
@@ -1628,12 +1489,9 @@ class UnconfinedDispatchRefusalTests(unittest.TestCase):
             summary, outside = self._dispatch(Path(temporary).resolve(), allow_unconfined=False)
             self.assertFalse(outside.exists(), "the unit ran with the operator's full write access")
         (unit,) = summary["units"]  # type: ignore[misc]
-        self.assertEqual(unit["status"], "worktree_failed")
-        self.assertEqual(unit["reason_code"], "filesystem_confinement_unavailable")
-        self.assertEqual(unit["failure_kind"], "workspace_blocked")
-        self.assertEqual(unit["unit_state"], "permission_blocked")
-        self.assertIn("--allow-unconfined", unit["reason"])
-        self.assertIn("sandbox_backend_unavailable", unit["reason"])
+        assert_fields(self, unit, status="worktree_failed", reason_code="filesystem_confinement_unavailable")
+        assert_fields(self, unit, failure_kind="workspace_blocked", unit_state="permission_blocked")
+        assert_contains_at(self, unit, ("reason",), "--allow-unconfined", "sandbox_backend_unavailable")
         self.assertEqual(unit["filesystem_confinement"]["reason_code"], "sandbox_backend_unavailable")
         self.assertFalse(unit["filesystem_confinement"]["unconfined_opt_in"])
         self.assertEqual(summary["unconfined_units"], [])
@@ -1650,8 +1508,7 @@ class UnconfinedDispatchRefusalTests(unittest.TestCase):
         self.assertEqual(summary["unconfined_units"], ["unit"])
 
     def test_a_verification_command_is_not_run_unfenced(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             worktree.mkdir()
             outside = root / "outside"
@@ -1680,8 +1537,7 @@ class UnconfinedDispatchRefusalTests(unittest.TestCase):
             self.assertTrue(outside.exists())
 
     def test_the_opt_in_never_marks_an_enforced_fence(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary) / "worktree"
+        with temporary_path("worktree") as worktree:
             worktree.mkdir()
             with mock.patch("omh.coding.fanout_confinement.backend_available", return_value=False):
                 refused = prepare_fanout_filesystem_confinement(worktree, {}, (("/bin/sh",),))
@@ -1706,8 +1562,7 @@ class AllowUnconfinedCliTests(unittest.TestCase):
         from omh.commands.coding import cmd_coding_fanout_dispatch, cmd_coding_run
         from omh.commands.main import build_parser
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             repo, _base = _dispatch_repo(root)
             goal = root / "goal.txt"
             goal.write_text("thread the opt-in", encoding="utf-8")

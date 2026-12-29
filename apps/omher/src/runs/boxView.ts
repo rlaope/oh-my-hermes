@@ -595,20 +595,24 @@ export function frontiers(nodes: RunNode[], cap = Infinity): Frontiers {
   }
   const last = Math.max(-1, ...layer.values()) + 1;
   for (const id of ids) if (!layer.has(id)) layer.set(id, last);
+  const above = new Map<string, string[]>(ids.map((id) => [id, []]));
+  const under = new Map<string, string[]>(ids.map((id) => [id, []]));
+  for (const e of pairs) {
+    above.get(e.to)!.push(e.from);
+    under.get(e.from)!.push(e.to);
+  }
+  const firstKid = (id: string) => Math.min(...under.get(id)!.map((kid) => layer.get(kid)!));
   // a node nothing leads to stands just above the first node that waits on it, so its lines are short (three
   // independent parts and a closing check are one row over the check)
-  const has = new Set(pairs.map((e) => e.to));
   for (const id of ids) {
-    if (has.has(id)) continue;
-    const kids = pairs.filter((e) => e.from === id).map((e) => layer.get(e.to)!);
-    if (kids.length) layer.set(id, Math.min(...kids) - 1);
+    if (!above.get(id)!.length && under.get(id)!.length) layer.set(id, firstKid(id) - 1);
   }
   // a frontier wider than a row: a node whose first dependent stands more than one frontier below can wait a
   // frontier longer, the one with the most room first
   if (Number.isFinite(cap)) {
-    const firstKid = (id: string) => Math.min(...pairs.filter((e) => e.from === id).map((e) => layer.get(e.to)!));
     for (let l = 0; l <= Math.max(...layer.values(), 0); l++) {
       const row = ids.filter((id) => layer.get(id) === l);
+      if (row.length <= cap) continue;
       const room = (id: string) => firstKid(id) - 1 - l; // Infinity for a node nothing waits on: it stays
       const movable = row.filter((id) => Number.isFinite(room(id)) && room(id) > 0).sort((a, b) => room(b) - room(a) || ids.indexOf(b) - ids.indexOf(a));
       for (let over = row.length - cap; over > 0 && movable.length; over--) layer.set(movable.shift()!, l + 1);
@@ -619,12 +623,6 @@ export function frontiers(nodes: RunNode[], cap = Infinity): Frontiers {
   rows = Array.from(rows, (r) => r ?? []).filter((r) => r.length);
   rows.forEach((row, l) => row.forEach((id) => layer.set(id, l)));
 
-  const above = new Map<string, string[]>(ids.map((id) => [id, []]));
-  const under = new Map<string, string[]>(ids.map((id) => [id, []]));
-  for (const e of pairs) {
-    above.get(e.to)!.push(e.from);
-    under.get(e.from)!.push(e.to);
-  }
   // order: each node by the mean position of its neighbours in the frontiers already ordered (down, up, down);
   // a node with none there keeps its place
   const sweep = (down: boolean) => {
@@ -841,10 +839,12 @@ export function layoutBoxes(run: Run, o: LayoutOpts): BoxLayout {
   /** The layout in which every passing line keeps `clear` px from the other nets' lines, where that can be. */
   const arrange = (clear: number) => {
     // a trial places the boxes and gives every line its place; only the layout that is kept draws its lines
-    const at = (margin: number, gap: number, cols?: number, most = BOX_COMFORT, draw = false) => {
-      if (!draw) [spent, trials] = [spent + cost, trials + 1];
+    const at = (margin: number, gap: number, cols?: number, most = BOX_COMFORT) => {
+      [spent, trials] = [spent + cost, trials + 1];
       const need = longest * BOX_MIN + (longest - 1) * gap + 2 * margin;
-      return { margin, gap, cols, most, lay: layoutAt(run, o, need > W && need <= W * (o.stretch ?? 1) ? need : W, { margin, least: gap, cols, most, clear, draw }) };
+      const width = () => need > W && need <= W * (o.stretch ?? 1) ? need : W;
+      const settings = { margin, least: gap, cols, most, clear };
+      return { margin, gap, width, settings, lay: layoutAt(run, o, width(), settings) };
     };
     let best = at(G.margin, G.gap);
     // lines that pass rows: the boxes stand a lane's width apart, so such a line takes the space between two
@@ -894,7 +894,7 @@ export function layoutBoxes(run: Run, o: LayoutOpts): BoxLayout {
     for (let cols = perRow - 1; best.lay.shared && cols >= fewest && afford(); cols--) tryAt(widest, cols, BOX_MIN);
     // and still: that many of the narrowest boxes, and all the width they leave at the sides for the lines
     if (best.lay.shared && fewest < perRow && afford()) tryAt(Math.max(widest, Math.floor((W - fewest * BOX_MIN - (fewest - 1) * gap) / 2)), fewest, BOX_MIN);
-    return { ...best, draw: () => at(best.margin, best.gap, best.cols, best.most, true).lay };
+    return best;
   };
   // two lanes clear of each other where the run has the room; a run so dense that lines then have to share a
   // place is laid out again with them one lane clear, which holds twice as many, and then nearer still
@@ -904,19 +904,24 @@ export function layoutBoxes(run: Run, o: LayoutOpts): BoxLayout {
     const denser = arrange(clear);
     if (worse(best.lay, denser.lay)) best = denser;
   }
-  return { ...best.draw(), trials };
+  return { ...layoutAt(run, o, best.width(), best.settings, true), trials };
 }
+
+type Trial = Pick<BoxLayout, "shared" | "crowded" | "outer" | "passing" | "rows" | "perRow" | "boxW">;
+type Placement = { margin: number; least: number; cols: number | undefined; most: number; clear: number };
 
 /** Whether layout `a` is more crowded than `b`: two edges on one line first (nobody can tell them apart), then
  *  arrowheads that touch. */
-const worse = (a: BoxLayout, b: BoxLayout) => a.shared > b.shared || (a.shared === b.shared && a.crowded > b.crowded);
+const worse = (a: Trial, b: Trial) => a.shared > b.shared || (a.shared === b.shared && a.crowded > b.crowded);
 
 /** One layout: `margin` px free at each side, the boxes of a row at least `least` px apart, and at most `cols`
  *  boxes to a row when that is given (the boxes are then no wider than `most`, so the room they leave goes to
  *  the passing lines). A passing line keeps `clear` px from the other nets' lines where a place that clear is
- *  free, and `lane` px in any case (`clear` itself, when that is less). With `draw` off it places everything
- *  and counts what is crowded, but draws no line. */
-function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, most, clear, draw }: { margin: number; least: number; cols: number | undefined; most: number; clear: number; draw: boolean }): BoxLayout {
+ *  free, and `lane` px in any case (`clear` itself, when that is less). With `draw` off it places the boxes and
+ *  passing lines and counts what is crowded, but draws no line. */
+function layoutAt(run: Run, o: LayoutOpts, W: number, settings: Placement): Trial;
+function layoutAt(run: Run, o: LayoutOpts, W: number, settings: Placement, draw: true): BoxLayout;
+function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, most, clear }: Placement, draw = false): Trial | BoxLayout {
   const byId = new Map(run.nodes.map((n) => [n.id, n]));
   const measure = o.measure ?? estimate;
   const avail = W - 2 * margin;
@@ -1013,10 +1018,20 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
     (bySet.get(key) ?? bySet.set(key, { parents: [], children: sorted }).get(key)!).parents.push(parent);
   }
   const meanX = (ids: string[]) => ids.reduce((a, id) => a + mid(id), 0) / ids.length;
+  // a net ends at a child when that child is the only one in its last row: everything of the net between the row
+  // above and the child leads into it and nowhere else. The nets that end at one child come into it as one line:
+  // one level stretch over it, one point on its top, one arrowhead. (A net that goes on below, or to a second
+  // child of the row, keeps a point of its own: joined, the others' parents would read as leading there too.)
   const nets = [...bySet.values()]
     .map((n) => ({ ...n, parents: n.parents.sort(order) }))
     .sort((a, b) => order(a.parents[0], b.parents[0]) || meanX(a.children) - meanX(b.children))
-    .map((n, i) => ({ key: `n${i}`, ...n }));
+    .map((n, i) => {
+      const cs = [...n.parents.map((p) => rowOf.get(p)!), ...n.children.map((c) => rowOf.get(c)! - 1)]; // net -> its first and last channel
+      const hi = Math.max(...cs);
+      const last = n.children.filter((k) => rowOf.get(k)! - 1 === hi);
+      const end = last.length === 1 ? last[0] : undefined; // net -> the child it ends at
+      return { key: `n${i}`, ...n, lo: Math.min(...cs), hi, end };
+    });
 
   // ---- pins. A parent's line leaves its bottom middle. A child several nets lead into takes each at its own point,
   // `port` px apart (less only when its top edge is too short for that), left to right in the order of where they
@@ -1030,42 +1045,21 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
   // ---- a net whose ends are more than one row apart runs down a lane beside the rows it passes: `keep` px from
   // their boxes (so never through a space between two boxes under twice that: it goes round), `edge` px from the
   // drawing's side
-  const wPx = W;
   type Room = [lo: number, hi: number, between: boolean]; // a free space beside a row's boxes; `between` two of them, or at an end of the row
-  const free = (rows: number[]): Room[] => {
-    const taken = rows.flatMap((v) => vrows[v].ids.map((id) => [xOf.get(id)!, xOf.get(id)! + boxW] as [number, number])).sort((a, b) => a[0] - b[0]);
+  const beside = vrows.map(({ ids }) => { // per row, the free spaces beside its boxes
+    const starts = ids.map((id) => xOf.get(id)!).sort((a, b) => a - b);
     const spans: Room[] = [];
-    let at = 0;
-    let first = true;
-    for (const [a, b] of [...taken, [wPx, wPx] as [number, number]]) {
-      if (a > at) {
-        const last = a === wPx;
-        const [lo, hi] = [at + (first ? G.edge : G.keep), a - (last ? G.edge : G.keep)];
-        if (hi >= lo) spans.push([lo, hi, !first && !last]);
-      }
-      at = Math.max(at, b);
-      first = false;
+    for (let i = 0; i <= starts.length; i++) {
+      const right = starts[i] ?? W;
+      const lo = i ? starts[i - 1] + boxW + G.keep : G.edge;
+      const hi = right - (right === W ? G.edge : G.keep);
+      if (hi >= lo) spans.push([lo, hi, i > 0 && right !== W]);
     }
-    return spans;
-  };
-  const reach = new Map<string, [number, number]>(); // net -> its first and last channel
-  for (const n of nets) {
-    const cs = [...n.parents.map((p) => rowOf.get(p)!), ...n.children.map((c) => rowOf.get(c)! - 1)];
-    reach.set(n.key, [Math.min(...cs), Math.max(...cs)]);
-  }
-  // a net ends at a child when that child is the only one in its last row: everything of the net between the row
-  // above and the child leads into it and nowhere else. The nets that end at one child come into it as one line:
-  // one level stretch over it, one point on its top, one arrowhead. (A net that goes on below, or to a second
-  // child of the row, keeps a point of its own: joined, the others' parents would read as leading there too.)
-  const endOf = new Map<string, string>(); // net -> the child it ends at
-  for (const n of nets) {
-    const last = n.children.filter((k) => rowOf.get(k)! - 1 === reach.get(n.key)![1]);
-    if (last.length === 1) endOf.set(n.key, last[0]);
-  }
+    return { spans, left: Math.min(...starts), right: Math.max(...starts) + boxW };
+  });
   /** The name under which net n's line runs in channel c: its own, or the one it shares with the nets it joins there. */
-  const lineOf = (n: (typeof nets)[number], c: number) => (endOf.has(n.key) && rowOf.get(endOf.get(n.key)!)! - 1 === c ? `>${endOf.get(n.key)}` : n.key);
+  const lineOf = (n: (typeof nets)[number], c: number) => (n.end !== undefined && n.hi === c ? `>${n.end}` : n.key);
   const extent = (xs: number[]) => (xs.length ? Math.max(...xs) - Math.min(...xs) : 0);
-  const beside = vrows.map((_, r) => free([r])); // per row, the free spaces beside its boxes
   const pitch = Math.min(G.lane, clear); // the least two passing lines stand apart in this layout
   /** One pass: every line into a child gets its point on the child's top, then every line that passes rows its
    *  place beside each. `arrive` says, per net and child, where the net's line comes down to the child (from a
@@ -1078,9 +1072,9 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
     for (const [child, ns] of into) {
       const from = (n: (typeof nets)[number]) => arrive?.get(`${n.key}\n${child}`) ?? meanX(n.parents);
       // the nets that end at this child share a point; every other net has its own
-      const ending = ns.filter((n) => endOf.get(n.key) === child);
+      const ending = ns.filter((n) => n.end === child);
       const lead = (g: typeof nets) => g.reduce((a, n) => a + from(n), 0) / g.length;
-      const sorted = [...(ending.length ? [ending] : []), ...ns.filter((n) => endOf.get(n.key) !== child).map((n) => [n])].sort((a, b) => lead(a) - lead(b) || a[0].key.localeCompare(b[0].key));
+      const sorted = [...(ending.length ? [ending] : []), ...ns.filter((n) => n.end !== child).map((n) => [n])].sort((a, b) => lead(a) - lead(b) || a[0].key.localeCompare(b[0].key));
       const k = sorted.length;
       const [left, right] = [snap(xOf.get(child)! + G.portInset), snap(xOf.get(child)! + boxW - G.portInset - 1)];
       const step = Math.min(G.port, Math.floor((right - left) / Math.max(1, k - 1)));
@@ -1138,35 +1132,41 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       sorted.forEach((g, i) => g.forEach((n) => port.set(`${n.key}\n${child}`, xs[i])));
     }
 
-    /** A net's pins in channel c: its parents' lines down from row c, and its points on the children of row c + 1. */
-    const pinsOf = (n: (typeof nets)[number], c: number) => [...n.parents.filter((p) => rowOf.get(p) === c).map((p) => snap(mid(p))), ...n.children.filter((k) => rowOf.get(k)! - 1 === c).map((k) => port.get(`${n.key}\n${k}`)!)];
-    // channel -> every net's pins in it, under the name its line runs by there: the nets that end at one child
-    // are one line over it, and the lane of one of them may come down right over the point they share
-    const pinned = new Map<number, { x: number; net: string }[]>();
-    for (const n of nets) for (const c of new Set([...n.parents.map((p) => rowOf.get(p)!), ...n.children.map((k) => rowOf.get(k)! - 1)])) for (const x of pinsOf(n, c)) (pinned.get(c) ?? pinned.set(c, []).get(c)!).push({ x, net: lineOf(n, c) });
-    // per row, in order of x: the lines a place beside that row has to keep clear of. The pins of the channel above
-    // it and of the one below, and the lines that pass it or a row next to it (they reach into the same channels)
-    const lined: { x: number; net: string }[][] = vrows.map(() => []);
-    const line = (r: number, at: { x: number; net: string }) => {
+    // A clearance check spans at most two adjacent bins. Keep each pin or lane in its own bin
+    // beside every row it touches, and check the exact distance and net identity on lookup.
+    type Pin = { x: number; net: string };
+    const binWidth = 2 * clear;
+    const lined: Pin[][][] = vrows.map(() => []);
+    const line = (r: number, at: Pin) => {
       const row = lined[r];
       if (!row) return;
-      let [from, to] = [0, row.length];
-      while (from < to) {
-        const mid = (from + to) >> 1;
-        if (row[mid].x < at.x) from = mid + 1;
-        else to = mid;
-      }
-      row.splice(from, 0, at);
+      const bin = Math.floor(at.x / binWidth);
+      (row[bin] ??= []).push(at);
     };
-    for (const [c, pins] of pinned) for (const pin of pins) for (const r of [c, c + 1]) line(r, pin);
+    /** A net's pins in channel c: its parents' lines down from row c, and its points on the children of row c + 1. */
+    // channel -> every net's pins in it, under the name its line runs by there: the nets that end at one child
+    // are one line over it, and the lane of one of them may come down right over the point they share
+    const ranges = nets.map((n) => {
+      const reaches = new Map<number, [number, number]>(); // channel -> how far the net's pins there reach
+      const pin = (c: number, x: number) => {
+        const at = { x, net: lineOf(n, c) };
+        line(c, at);
+        line(c + 1, at);
+        const span = reaches.get(c);
+        reaches.set(c, span ? [Math.min(span[0], x), Math.max(span[1], x)] : [x, x]);
+      };
+      for (const p of n.parents) pin(rowOf.get(p)!, snap(mid(p)));
+      for (const k of n.children) pin(rowOf.get(k)! - 1, port.get(`${n.key}\n${k}`)!);
+      return { n, reaches };
+    });
     const lanes = new Map<string, Map<number, number>>(); // net -> per row it passes, the x of its line beside that row's boxes
     let outer = 0; // the times such a line passes a row round its end
-    for (const n of nets) {
-      const [lo, hi] = reach.get(n.key)!;
+    for (const { n, reaches } of ranges) {
+      const { lo, hi } = n;
       if (lo === hi) continue;
       // the lane joins the net's level stretches, one in each channel it has pins in: the shorter those are, the
       // better. Their length is least for a lane between the pins; among those places, the one nearest the middle pin
-      const spans = [...new Set([...n.parents.map((p) => rowOf.get(p)!), ...n.children.map((c) => rowOf.get(c)! - 1)])].map((c) => pinsOf(n, c)).map((xs) => [Math.min(...xs), Math.max(...xs)]);
+      const spans = [...reaches.values()];
       const wire = (x: number) => spans.reduce((sum, [a, b]) => sum + Math.max(b, x) - Math.min(a, x), 0);
       const xs = [...n.parents.map(mid), ...n.children.map((c) => port.get(`${n.key}\n${c}`)!)].sort((a, b) => a - b);
       const middle = xs[Math.floor((xs.length - 1) / 2)];
@@ -1175,19 +1175,15 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       // or the rows next to it (their lines reach into the same channels), or a pin in the channel above or below.
       // A place twice that far from every such line is better still
       const rows = Array.from({ length: hi - lo }, (_, i) => lo + 1 + i);
-      const rooms = rows.map((r) => beside[r]);
+      const rooms = rows.map((r) => beside[r].spans);
       const own = lineOf(n, hi); // the name it shares with the nets it joins over its last child
       /** Whether a place at `x` beside the i-th of these rows is within `apart` of another net's line there. */
       const busy = (x: number, i: number, apart = pitch) => {
-        const taken = lined[rows[i]];
-        let [from, to] = [0, taken.length]; // the first of them right of x - apart
-        while (from < to) {
-          const mid = (from + to) >> 1;
-          if (taken[mid].x <= x - apart) from = mid + 1;
-          else to = mid;
-        }
-        for (; from < taken.length && taken[from].x < x + apart; from++) if (taken[from].net !== n.key && taken[from].net !== own) return true;
-        return false;
+        const row = lined[rows[i]];
+        const lo = x - apart, hi = x + apart;
+        const first = Math.floor(lo / binWidth), last = Math.floor(hi / binWidth);
+        const occupied = (p: Pin) => p.x > lo && p.x < hi && p.net !== n.key && p.net !== own;
+        return row[first]?.some(occupied) || (last !== first && !!row[last]?.some(occupied));
       };
       // per row and free space, the places nearest `to` that are not taken: the line stands as near its own ends as
       // it can while keeping `ease` from the boxes, and in the middle of a narrow space between two boxes; on a half
@@ -1202,16 +1198,13 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
         for (const apart of clear > pitch ? [clear, pitch] : [pitch]) {
           if (!busy(near, i, apart)) return [near];
           const sides: number[] = [];
-          for (let x = near + pitch; x <= b + 0.5; x += pitch)
-            if (!busy(x, i, apart)) {
+          for (const step of [pitch, -pitch]) {
+            for (let x = near + step; x >= a - 0.5 && x <= b + 0.5; x += step) {
+              if (busy(x, i, apart)) continue;
               sides.push(x);
               break;
             }
-          for (let x = near - pitch; x >= a - 0.5; x -= pitch)
-            if (!busy(x, i, apart)) {
-              sides.push(x);
-              break;
-            }
+          }
           if (sides.length) return sides;
         }
         return [];
@@ -1219,10 +1212,15 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       let options = rows.map((_, i) => rooms[i].flatMap((room) => places(i, room, ideal)));
       // a place a neighbouring row offers is offered here too where this row is free there: the line then runs
       // straight on from one row to the next (twice, so a straight run can pass three rows)
-      for (let round = 0; round < 2; round++)
+      for (let distance = 1; distance <= 2 && distance < rows.length; distance++)
         options = options.map((own, i) => {
-          const more = [...(options[i - 1] ?? []), ...(options[i + 1] ?? [])].filter((x) => !own.includes(x) && rooms[i].some(([a, b]) => x >= a - 0.5 && x <= b + 0.5) && !busy(x, i));
-          return [...own, ...new Set(more)];
+          const offered = own.slice();
+          for (const row of [options[i - 1], options[i + 1]]) {
+            if (!row) continue;
+            for (const x of row)
+              if (!offered.includes(x) && rooms[i].some(([a, b]) => x >= a - 0.5 && x <= b + 0.5) && !busy(x, i)) offered.push(x);
+          }
+          return offered;
         });
       // a row with no free place: the line shares one (the nearest it could have had), and the layout is crowded
       const full = options.some((o) => !o.length);
@@ -1233,37 +1231,34 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       }
       // the places that make the net's level stretches shortest, row by row: in the channel under row r the stretch
       // reaches over the net's pins there, the line that came down past row r and the line that goes on past row r + 1
-      const reaches = new Map(Array.from({ length: hi - lo + 1 }, (_, i) => [lo + i, pinsOf(n, lo + i)] as const).map(([c, pins]) => [c, pins.length ? ([Math.min(...pins), Math.max(...pins)] as const) : null])); // channel -> how far the net's pins there reach
-      const stretch = (c: number, above?: number, below?: number) => {
-        const at = reaches.get(c);
-        const xs = [...(at ?? []), ...(above === undefined ? [] : [above]), ...(below === undefined ? [] : [below])];
+      const stretch = (c: number, above: number, below = above) => {
+        const span = reaches.get(c);
+        const step = Math.abs(above - below);
+        const width = span ? Math.max(span[1], above, below) - Math.min(span[0], above, below) : step;
         // a step aside between two rows costs a turn's worth; one too short to turn twice in (a kink) four
-        return extent(xs) + (above !== undefined && below !== undefined && above !== below ? (Math.abs(above - below) < 2 * G.r ? 4 * G.r : G.r) : 0);
+        return width + (above === below ? 0 : step < 2 * G.r ? 4 * G.r : G.r);
       };
-      let costs = options[0].map((x) => stretch(lo, undefined, x) + Math.abs(x - ideal) / 1000);
+      let costs = options[0].map((x) => stretch(lo, x) + Math.abs(x - ideal) / 1000);
       const from: number[][] = [];
       for (let i = 1; i < rows.length; i++) {
-        const next: number[] = [];
         from[i] = [];
-        options[i].forEach((x, j) => {
+        costs = options[i].map((x) => {
           const each = options[i - 1].map((prev, q) => costs[q] + stretch(rows[i] - 1, prev, x));
           const at = each.indexOf(Math.min(...each));
-          next[j] = each[at] + Math.abs(x - ideal) / 1000;
-          from[i][j] = at;
+          from[i].push(at);
+          return each[at] + Math.abs(x - ideal) / 1000;
         });
-        costs = next;
       }
-      const last = options[rows.length - 1].map((x, j) => costs[j] + stretch(hi, x, undefined));
+      const last = options[rows.length - 1].map((x, j) => costs[j] + stretch(hi, x));
       const chosen = new Map<number, number>();
       for (let i = rows.length - 1, j = last.indexOf(Math.min(...last)); i >= 0; j = from[i]?.[j] ?? 0, i--) chosen.set(rows[i], options[i][j]);
       lanes.set(n.key, chosen);
       for (const [r, x] of chosen) {
         for (const q of [r - 1, r, r + 1]) line(q, { x, net: n.key });
-        const xs = vrows[r].ids.map((id) => xOf.get(id)!);
-        if (x < Math.min(...xs) || x > Math.max(...xs) + boxW) outer++;
+        if (x < beside[r].left || x > beside[r].right) outer++;
       }
     }
-    return { port, pinsOf, lanes, crowded, shared, tight, outer };
+    return { port, lanes, crowded, shared, tight, outer };
   };
   /** Where each net's line comes down to each child in a pass (the mean of where its last level stretch at the
    *  child starts: its parents right above, and its lane), and how many children's points do not stand in the
@@ -1274,13 +1269,16 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
     for (const [child, ns] of into) {
       if (ns.length < 2) continue;
       const c = rowOf.get(child)! - 1;
-      const comes = (n: (typeof nets)[number]) => {
-        const xs = [...n.parents.filter((q) => rowOf.get(q) === c).map((q) => snap(mid(q))), ...(pass.lanes.get(n.key)?.has(c) ? [pass.lanes.get(n.key)!.get(c)!] : [])];
-        return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : meanX(n.parents);
-      };
-      for (const n of ns) arrive.set(`${n.key}\n${child}`, comes(n));
-      const arriving = [...ns].sort((a, b) => comes(a) - comes(b) || a.key.localeCompare(b.key)).map((n) => pass.port.get(`${n.key}\n${child}`)!);
-      if (arriving.some((x, i) => i && x < arriving[i - 1])) crossed++;
+      const arriving = ns.map((n) => {
+        const key = `${n.key}\n${child}`;
+        const xs = n.parents.filter((q) => rowOf.get(q) === c).map((q) => snap(mid(q)));
+        const lane = pass.lanes.get(n.key)?.get(c);
+        if (lane !== undefined) xs.push(lane);
+        const from = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : meanX(n.parents);
+        arrive.set(key, from);
+        return { from, net: n.key, x: pass.port.get(key)! };
+      }).sort((a, b) => a.from - b.from || a.net.localeCompare(b.net));
+      if (arriving.some((p, i) => i && p.x < arriving[i - 1].x)) crossed++;
     }
     return { arrive, crossed };
   };
@@ -1296,6 +1294,9 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
     [plan, seen] = [next, then];
   }
   const { port, lanes, crowded, shared, tight, outer } = plan;
+  // Track order and final coordinates cannot affect the choice between trials.
+  if (!draw) return { perRow, boxW, rows: vrows.length, passing: lanes.size, outer, crowded, shared };
+
   // ---- a line that comes down a lane within a port's width of its point on the child gets the point under the
   // lane: straight in, with no turn. A line that leaves for a lane so near its parent's middle that it would
   // turn twice within two radii (a kink) leaves the parent over the lane. Both stay on the box's edge, clear of
@@ -1330,60 +1331,49 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
       for (const m of group) port.set(`${m.key}\n${k}`, at);
     }
   }
-  /** A net's pins in channel c: its parents' lines down from row c, and its points on the children of row c + 1. */
-  const pinsOf = (n: (typeof nets)[number], c: number) => [...n.parents.filter((q) => rowOf.get(q) === c).map(exitOf), ...n.children.filter((k) => rowOf.get(k)! - 1 === c).map((k) => port.get(`${n.key}\n${k}`)!)];
-  /** Where net n's line stands in channel c besides its pins: where it came down past row c, and where it goes on
-   *  past row c + 1. */
-  const through = (n: (typeof nets)[number], c: number) => {
-    const [lo, hi] = reach.get(n.key)!;
-    const own = lanes.get(n.key);
-    return { down: own && c > lo && c <= hi ? [own.get(c)!] : [], up: own && c >= lo && c < hi ? [own.get(c + 1)!] : [] };
-  };
-
   // ---- tracks: the level stretches of one channel that would overlap each take their own height
   const track = new Map<string, number>(); // `${net}\n${channel}` -> track
   const tracks: number[] = vrows.map(() => 0);
   for (let c = 0; c < vrows.length - 1; c++) {
     const lines = new Map<string, typeof nets>(); // the nets that run as one line here, by that line's name
     for (const n of nets) (lines.get(lineOf(n, c)) ?? lines.set(lineOf(n, c), []).get(lineOf(n, c))!).push(n);
-    const items = [...lines]
-      .map(([key, ns]) => {
-        const pins = ns.flatMap((n) => pinsOf(n, c));
-        const pass = ns.map((n) => through(n, c));
-        const xs = [...pins, ...pass.flatMap((p) => [...p.down, ...p.up])];
+    const marks = [...lines.values()]
+      .flatMap((ns) => {
+        // A net's pins in channel c: its parents' lines down from row c, and its points on the children of row c + 1.
+        const down = ns.flatMap((n) => n.parents.filter((q) => rowOf.get(q) === c).map(exitOf));
+        const up = ns.flatMap((n) => n.children.filter((k) => rowOf.get(k)! - 1 === c).map((k) => port.get(`${n.key}\n${k}`)!));
+        const pinned = down.length + up.length;
+        // Where net n's line stands in channel c besides its pins: where it came down past row c, and where it goes on
+        // past row c + 1.
+        for (const n of ns) {
+          const own = lanes.get(n.key);
+          if (own?.has(c)) down.push(own.get(c)!);
+          if (own?.has(c + 1)) up.push(own.get(c + 1)!);
+        }
+        const xs = [...down, ...up];
         // a line that passes straight through, with no pin of its net here, has no level stretch in this channel
-        if (!xs.length || (!pins.length && extent(xs) < 0.5)) return null;
-        return {
-          key,
-          ns,
-          lo: Math.min(...xs),
-          hi: Math.max(...xs),
-          down: [...ns.flatMap((n) => n.parents.filter((q) => rowOf.get(q) === c).map(exitOf)), ...pass.flatMap((p) => p.down)],
-          up: [...ns.flatMap((n) => n.children.filter((k) => rowOf.get(k)! - 1 === c).map((k) => port.get(`${n.key}\n${k}`)!)), ...pass.flatMap((p) => p.up)],
-        };
+        if (!pinned && extent(xs) < 0.5) return [];
+        return [{ ns, lo: Math.min(...xs), hi: Math.max(...xs), down, up, tr: 0 }];
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null)
       .sort((a, b) => a.lo - b.lo || a.hi - b.hi);
     const ends: number[] = [];
-    const on = new Map<string, number>();
-    for (const it of items) {
+    for (const it of marks) {
       // two stretches at one height keep more than a turn apart, or their rounded ends would read as one line
       let tr = ends.findIndex((e) => e < it.lo - 2 * G.r);
       if (tr < 0) tr = ends.length;
       ends[tr] = it.hi;
-      on.set(it.key, tr);
+      it.tr = tr;
     }
     // which track stands above which: the order in which the fewest lines pass over another net's stretch. A line
     // from above (a parent's, or a lane coming down) passes the stretches over its own; a line going below (into a
     // child, or a lane going on) passes the ones under it.
-    const marks = items.map((it) => ({ ...it, tr: on.get(it.key)! }));
     const crossings = (place: number[]) => {
       let count = 0;
       for (const a of marks)
         for (const b of marks) {
           if (a === b || place[a.tr] === place[b.tr]) continue;
           const xs = place[b.tr] < place[a.tr] ? a.down : a.up;
-          count += xs.filter((x) => b.lo < x && x < b.hi).length;
+          for (const x of xs) if (b.lo < x && x < b.hi) count++;
         }
       return count;
     };
@@ -1438,7 +1428,7 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
   const heads: EdgeHead[] = [];
   const headOf = new Map<string, EdgeHead>(); // child and line -> the head the line's nets end in
   const drawn = new Set<string>();
-  for (const net of draw ? nets : []) {
+  for (const net of nets) {
     const own = lanes.get(net.key);
     for (const c of net.children) {
       const cc = rowOf.get(c)! - 1;
@@ -1478,7 +1468,7 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mos
     rows: vrows.length,
     passing: lanes.size,
     outer,
-    w: wPx,
+    w: W,
     h: y,
     boxes,
     at,

@@ -229,18 +229,12 @@ def project_stock_row(
     truncated: bool = False,
 ) -> ProjectedRow | None:
     """Project a local ``messages`` row into a visible ``ProjectedRow``, or ``None``."""
-    if not (bool(active) or bool(compacted)):
-        return None
-    if role not in ("user", "assistant"):
+    if not (bool(active) or bool(compacted)) or role not in ("user", "assistant"):
         return None
     kind = display_kind.strip() if isinstance(display_kind, str) else ""
-    if kind.lower() == "hidden":
+    if kind.lower() == "hidden" or is_model_only(display_metadata):
         return None
-    if is_model_only(display_metadata):
-        return None
-    if compressed_summary:
-        return None
-    if not isinstance(content, str):
+    if compressed_summary or not isinstance(content, str):
         return None
 
     if content.startswith(_CONTENT_JSON_PREFIX):
@@ -272,9 +266,7 @@ def project_stock_row(
             kind = "skill_invocation"
             variants = (invocation,)
 
-    if not raw_text.strip():
-        return None
-    if role == "assistant" and is_interrupt_sentinel(raw_text):
+    if not raw_text.strip() or (role == "assistant" and is_interrupt_sentinel(raw_text)):
         return None
 
     return ProjectedRow(

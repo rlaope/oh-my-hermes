@@ -3,7 +3,7 @@
 // a terminal without the keyboard, or long after the last key, is refused with a note; Settings › Terminal › Programs
 // may copy turns it off for terminals already open. The bottom panel's terminals do the same.
 import { expect, test, type Page } from "@playwright/test";
-import { clipWrites, feed, mock, newTerminal, openApp, settle, typed } from "./term-find-helpers";
+import { clipWrites, feed, mock, newTerminal, openApp, settle, typed, mockResetHook } from "./term-find-helpers";
 
 /** The person presses a key in the open terminal (Shift alone: nothing reaches the program). */
 const keyIn = async (page: Page, sel = '[data-testid="terminal"] .xterm-helper-textarea') => {
@@ -18,9 +18,7 @@ const setOsc52 = (page: Page, on: boolean) =>
     m.writeTermSettings({ osc52: v });
   }, on);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a program's OSC 52 copy reaches the clipboard, a query gets no answer, and the setting turns it off", async ({ page }) => {
   await openApp(page);
@@ -95,8 +93,7 @@ test("a program in the bottom panel copies the same way", async ({ page }) => {
 
 test("the Terminal page has Programs may copy under Clipboard, on by default; Off is kept", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-osc52-row")).toContainText("Programs may copy");
   const sw = page.getByTestId("term-osc52");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

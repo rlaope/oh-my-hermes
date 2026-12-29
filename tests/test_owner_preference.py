@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+from _assertions import assert_attributes, assert_fields
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.paths import resolve_paths
 from omh.routing.owner_preference import (
@@ -57,8 +56,7 @@ class OwnerPreferenceLearningTests(unittest.TestCase):
         # The streak is kept as inert history; it never selects the owner.
         fourth = owner_preference_decision(state, route_family=ROUTE_FAMILY)
         self.assertEqual(fourth.action, "ask_explicit_owner")
-        self.assertEqual(fourth.reason_code, "explicit_choice_required")
-        self.assertEqual(fourth.selected_owner, "")
+        assert_attributes(self, fourth, reason_code="explicit_choice_required", selected_owner="")
         self.assertEqual(fourth.route_family, ROUTE_FAMILY)
         self.assertEqual(fourth.evidence_count, 3)
         self.assertFalse(fourth.override_available)
@@ -77,8 +75,7 @@ class OwnerPreferenceLearningTests(unittest.TestCase):
 
         other = owner_preference_decision(state, route_family="prompt-only-handoff")
 
-        self.assertEqual(other.action, "ask_explicit_owner")
-        self.assertEqual(other.evidence_count, 0)
+        assert_attributes(self, other, action="ask_explicit_owner", evidence_count=0)
 
     def test_different_accepted_explicit_owner_resets_streak_to_one(self) -> None:
         state = empty_owner_preference_state()
@@ -88,8 +85,7 @@ class OwnerPreferenceLearningTests(unittest.TestCase):
         state = _record(state, "claude-code", 3)
         route = state["routes"][ROUTE_FAMILY]
 
-        self.assertEqual(route["selected_owner"], "claude-code")
-        self.assertEqual(route["consecutive_accepted_explicit_choices"], 1)
+        assert_fields(self, route, selected_owner="claude-code", consecutive_accepted_explicit_choices=1)
         self.assertEqual(route["first_choice_at"], TIMES[3])
         self.assertEqual(route["learned_at"], "")
         self.assertEqual(route["reset_at"], TIMES[3])
@@ -142,8 +138,7 @@ class OwnerPreferenceLearningTests(unittest.TestCase):
                 decision = owner_preference_decision(state, route_family=ROUTE_FAMILY, **flags)
                 self.assertEqual(decision.action, "ask_explicit_owner")
                 self.assertEqual(decision.reason_code, reason_code)
-                self.assertEqual(decision.selected_owner, "")
-                self.assertEqual(decision.evidence_count, 3)
+                assert_attributes(self, decision, selected_owner="", evidence_count=3)
 
     def test_manual_reset_is_visible_and_reversible(self) -> None:
         state = empty_owner_preference_state()
@@ -159,8 +154,7 @@ class OwnerPreferenceLearningTests(unittest.TestCase):
         route = state["routes"][ROUTE_FAMILY]
 
         self.assertEqual(route["selected_owner"], "")
-        self.assertEqual(route["consecutive_accepted_explicit_choices"], 0)
-        self.assertEqual(route["reset_reason"], "operator_reset")
+        assert_fields(self, route, consecutive_accepted_explicit_choices=0, reset_reason="operator_reset")
         self.assertEqual(route["reset_at"], TIMES[3])
         self.assertEqual(owner_preference_decision(state, route_family=ROUTE_FAMILY).action, "ask_explicit_owner")
 

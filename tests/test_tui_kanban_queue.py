@@ -27,6 +27,7 @@ from omh.tui.kanban_ticket import (
 )
 from omh.tui.kanban_view import KanbanView
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
+from _assertions import assert_attributes, assert_contains, assert_excludes
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 
 
@@ -92,16 +93,12 @@ class QueueForHermesFlowTests(unittest.TestCase):
             )
             self.assertEqual(len(calls), 0)
             self.assertTrue(preview.ok)
-            self.assertEqual(preview.outcome, "dry_run")
-            self.assertEqual(preview.would_status, "ready")
-            self.assertEqual(preview.effective_assignee, "")
+            assert_attributes(self, preview, outcome="dry_run", would_status="ready", effective_assignee="")
             self.assertEqual(preview.owner_source, "hermes_default")
             self.assertFalse(preview.would_dispatch)
             self.assertIsNone(preview.dispatch_enabled)
             self.assertTrue(preview.policy_digest.startswith("omh:"))
-            self.assertEqual(preview.draft_title, "Ship feature")
-            self.assertEqual(preview.draft_body, "details")
-            self.assertEqual(preview.draft_priority, 2)
+            assert_attributes(self, preview, draft_title="Ship feature", draft_body="details", draft_priority=2)
             self.assertIn("Hermes profile config default", preview.dispatch_eligibility_note)
             self.assertIn("does not launch a worker", preview.dispatch_eligibility_note)
             self.assertNotIn("Eligible for gateway dispatch", preview.dispatch_eligibility_note)
@@ -111,19 +108,15 @@ class QueueForHermesFlowTests(unittest.TestCase):
             )
             self.assertTrue(res.ok)
             self.assertEqual(res.outcome, "applied")
-            self.assertEqual(res.task_id, "t_1111aaaa")
-            self.assertEqual(res.status, "ready")
-            self.assertEqual(res.assignee, "default")
+            assert_attributes(self, res, task_id="t_1111aaaa", status="ready", assignee="default")
             self.assertTrue(res.db_committed)
             self.assertIn("no worker launched by OMH", res.message)
             self.assertNotIn("eligible for gateway dispatch", res.message)
 
         self.assertEqual(len(calls), 1)
         live_cmd = calls[0]
-        self.assertNotIn("--dry-run", live_cmd)
-        self.assertNotIn("--admission", live_cmd)
-        self.assertIn("--idempotency-key", live_cmd)
-        self.assertIn("req-123", live_cmd)
+        assert_excludes(self, live_cmd, "--dry-run", "--admission")
+        assert_contains(self, live_cmd, "--idempotency-key", "req-123")
         self.assertEqual(live_cmd[-2:], ("--", "Ship feature"))
 
     def test_discrepancy_reporting_and_draft_drift_rejection(self) -> None:
@@ -140,8 +133,7 @@ class QueueForHermesFlowTests(unittest.TestCase):
             )
         run_mock.assert_not_called()
         self.assertFalse(drifted.ok)
-        self.assertEqual(drifted.outcome, "conflict")
-        self.assertEqual(drifted.conflict_code, "draft_drift")
+        assert_attributes(self, drifted, outcome="conflict", conflict_code="draft_drift")
 
         # Actual create status/owner discrepancies are reported in message.
         with patch.object(
@@ -158,8 +150,7 @@ class QueueForHermesFlowTests(unittest.TestCase):
                 "demo", "Ship feature", body="details", priority=2, assignee="worker1", preview=preview
             )
         self.assertTrue(res.ok)
-        self.assertEqual(res.status, "todo")
-        self.assertEqual(res.assignee, "other")
+        assert_attributes(self, res, status="todo", assignee="other")
         self.assertIn("expected status ready, got todo", res.message)
         self.assertIn("expected owner worker1, got other", res.message)
 
@@ -170,8 +161,7 @@ class QueueForHermesFlowTests(unittest.TestCase):
         )
         fenced_prev = fenced_mutator.preview_queue_for_hermes("demo", "Blocked")
         self.assertFalse(fenced_prev.ok)
-        self.assertEqual(fenced_prev.outcome, "unsupported")
-        self.assertEqual(fenced_prev.conflict_code, "fenced_worker")
+        assert_attributes(self, fenced_prev, outcome="unsupported", conflict_code="fenced_worker")
 
         # Unsupported host (no queue-admission capability)
         with patch.object(
@@ -189,8 +179,7 @@ class QueueForHermesFlowTests(unittest.TestCase):
         # Missing parent fails closed locally
         missing_parent = self.mutator.preview_queue_for_hermes("demo", "Child", parents=("t_9999ffff",))
         self.assertFalse(missing_parent.ok)
-        self.assertEqual(missing_parent.outcome, "conflict")
-        self.assertEqual(missing_parent.conflict_code, "missing_parent")
+        assert_attributes(self, missing_parent, outcome="conflict", conflict_code="missing_parent")
 
         # Malformed or incomplete stock CLI payload on apply -> outcome="unknown", db_committed=None
         preview = self.mutator.preview_queue_for_hermes("demo", "Payload test", idempotency_key="k-bad")
@@ -355,8 +344,7 @@ class LiveStockQueueTests(unittest.TestCase):
             preview = mutator.preview_queue_for_hermes("demo", "Stock queued task", priority=1)
             self.assertTrue(preview.ok, preview.summary)
             self.assertEqual(preview.outcome, "dry_run")
-            self.assertEqual(preview.would_status, "ready")
-            self.assertEqual(preview.owner_source, "hermes_default")
+            assert_attributes(self, preview, would_status="ready", owner_source="hermes_default")
             self.assertTrue(preview.policy_digest.startswith("omh:"))
 
             res = mutator.queue_for_hermes("demo", "Stock queued task", priority=1, preview=preview)

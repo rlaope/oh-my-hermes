@@ -23,7 +23,7 @@ from _delegation_state import PARENT, homes
 from test_dag_open_run_nudge import stored
 from test_dag_tool import node
 from test_tui_app import FakePoller, ScriptedTerminal
-from test_tui_gateway_recovery import HERMES_STOPPED, sent, streaming, wait_out
+from test_tui_gateway_recovery import HERMES_STOPPED, sent, streaming, wait_out, assert_after_wait
 from test_tui_modes import SID, RecordingClient, answer, make_app, notices, type_text
 from omh.plugin_bundle.omh.dag_open_run_nudge import RESUMABLE_REASONS, waiting_run
 from omh.tui.app import (
@@ -112,21 +112,18 @@ class LaunchResumeTests(Home):
         record_turn_end(self.home, STORED, TURN_DONE, 1.0)  # a run's parent turn ends while the run waits
         app, client, now = launched(self.home, run=("ready_idle", "feat", ["a", "b", "c"]))
         self.assertIn(resuming("DAG run feat has 3 ready nodes"), notices(app))
-        wait_out(app, now)
-        self.assertEqual(sent(client), ["continue"])
+        assert_after_wait(self, app, client, now, ["continue"])
 
     def test_a_session_no_tui_recorded_goes_on_for_its_open_run(self) -> None:
         app, client, now = launched(self.home, run=("lost", "feat", ["a"]))
         self.assertIn(resuming("DAG run feat has 1 node a restart ended"), notices(app))
-        wait_out(app, now)
-        self.assertEqual(sent(client), ["continue"])
+        assert_after_wait(self, app, client, now, ["continue"])
 
     def test_the_persons_stop_is_never_resumed_even_with_an_open_run(self) -> None:
         record_turn_end(self.home, STORED, TURN_STOPPED, 1.0)
         app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
         self.assertFalse([line for line in notices(app) if line.startswith("Resuming")])
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_nothing_left_is_never_resumed(self) -> None:
         for end in (TURN_DONE, TURN_OPEN, None):
@@ -136,31 +133,27 @@ class LaunchResumeTests(Home):
                     record_turn_end(home, STORED, end, 1.0)
                 app, client, now = launched(home)
                 self.assertIsNone(app.auto_continue)
-                wait_out(app, now)
-                self.assertEqual(sent(client), [])
+                assert_after_wait(self, app, client, now, [])
 
     def test_a_turn_running_is_never_resumed(self) -> None:
         # Its own turn still going, or another client's: either way the session is busy and the TUI attaches only.
         record_turn_end(self.home, STORED, TURN_INTERRUPTED, 1.0)
         app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]), running=True)
         self.assertIsNone(app.auto_continue)
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_a_turn_hermes_resubmits_itself_is_not_resumed_twice(self) -> None:
         record_turn_end(self.home, STORED, TURN_INTERRUPTED, 1.0)
         app, client, now = launched(self.home, auto_continue={"scheduled": True})
         self.assertIsNone(app.auto_continue)
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_esc_in_the_wait_cancels_it(self) -> None:
         record_turn_end(self.home, STORED, TURN_INTERRUPTED, 1.0)
         app, client, now = launched(self.home)
         app._on_input(Key(ESCAPE))
         self.assertEqual(notices(app)[-1], AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_ESCAPED))
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_an_open_question_holds_it_without_a_row(self) -> None:
         record_turn_end(self.home, STORED, TURN_INTERRUPTED, 1.0)
@@ -169,8 +162,7 @@ class LaunchResumeTests(Home):
         self.assertIsNotNone(app.slot)  # Hermes asks the person something: that is theirs to answer first
         self.assertIsNone(app.auto_continue)
         self.assertFalse([line for line in notices(app) if line.startswith("Resuming")])
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_past_the_limit_it_is_not_resumed(self) -> None:
         record_turn_end(self.home, STORED, TURN_INTERRUPTED, 1.0)
@@ -184,8 +176,7 @@ class LaunchResumeTests(Home):
         record_turn_end(self.home, STORED, TURN_INTERRUPTED, 1.0)
         app, client, now = launched(self.home)
         type_text(app, "wait")
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
         self.assertEqual(app.composer.text, "wait")
 
 
@@ -207,21 +198,18 @@ class SwitchResumeTests(Home):
         record_turn_end(self.home, STORED, TURN_INTERRUPTED, 1.0)
         app, client, now = self.switched()
         self.assertIn(resuming(RESUME_WHY_INTERRUPTED), notices(app))
-        wait_out(app, now)
-        self.assertEqual(sent(client), ["continue"])
+        assert_after_wait(self, app, client, now, ["continue"])
         self.assertEqual(client.named("prompt.submit")[0]["session_id"], "live-3")
 
     def test_a_switch_to_a_session_with_an_open_run_goes_on(self) -> None:
         app, client, now = self.switched(run=("parked_due", "feat", ["a"]))
         self.assertIn(resuming("DAG run feat has 1 parked node due"), notices(app))
-        wait_out(app, now)
-        self.assertEqual(sent(client), ["continue"])
+        assert_after_wait(self, app, client, now, ["continue"])
 
     def test_a_switch_to_a_session_the_person_stopped_does_not(self) -> None:
         record_turn_end(self.home, STORED, TURN_STOPPED, 1.0)
         app, client, now = self.switched(run=("ready_idle", "feat", ["a"]))
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
 
 class TurnEndRecordTests(Home):
@@ -355,8 +343,7 @@ class RealRunRecordTests(unittest.TestCase):
             app = App(ScriptedTerminal(24, 80), client, environ, poller=FakePoller(), clock=lambda: now[0])  # type: ignore[arg-type]
             app.startup()
             self.assertIn(resuming("DAG run feat has 3 ready nodes"), notices(app))
-            wait_out(app, now)
-            self.assertEqual(sent(client), ["continue"])
+            assert_after_wait(self, app, client, now, ["continue"])
 
     def test_a_run_that_needs_repair_is_left_to_the_person(self) -> None:
         moment = time.time()

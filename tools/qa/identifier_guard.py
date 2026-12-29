@@ -21,7 +21,6 @@ denylist, git failure, unreadable file). A guard that cannot look must not pass.
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_right
 import hashlib
 from pathlib import Path
 import re
@@ -91,14 +90,20 @@ def shingle_hashes(words: list[str], start: int) -> Iterator[str]:
 def scan_text(text: str, hashes: set[str]) -> list[tuple[int, str]]:
     """Return sorted unique (line, hash) hits; a shingle sits on its first word's line."""
     lowered = text.lower()
-    newlines = [i for i, ch in enumerate(lowered) if ch == "\n"]
-    matches = list(WORD.finditer(lowered))
-    words = [m.group() for m in matches]
+    words = WORD.findall(lowered)
+    # Only locate words that matched. Both iterators visit the same word
+    # order, including when multiple findings start at the same offset.
+    offsets = enumerate(WORD.finditer(lowered))
     hits: set[tuple[int, str]] = set()
-    for index, match in enumerate(matches):
+    located, line, position = -1, 1, 0
+    for index in range(len(words)):
         for value in shingle_hashes(words, index):
             if value in hashes:
-                hits.add((bisect_right(newlines, match.start()) + 1, value))
+                if index != located:
+                    start = next(m.start() for i, m in offsets if i == index)
+                    line += lowered.count("\n", position, start)
+                    located, position = index, start
+                hits.add((line, value))
     return sorted(hits)
 
 

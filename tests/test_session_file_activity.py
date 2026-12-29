@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.quality.session_file_activity import (
     OMISSION_REASONS,
@@ -289,8 +290,7 @@ class SessionFileActivityTests(unittest.TestCase):
         payload = build_session_file_activity(self.home, SESSION)
 
         self.assertEqual(payload["files"], [])
-        self.assertEqual(payload["calls"]["total"], 0)
-        self.assertEqual(payload["calls"]["results_without_call"], 0)
+        assert_fields(self, payload, "calls", total=0, results_without_call=0)
         self.assertEqual(payload["omitted_paths"]["count"], 0)
 
     def test_paths_outside_the_workspace_are_counted_and_never_shown(self) -> None:
@@ -370,8 +370,7 @@ class SessionFileActivityTests(unittest.TestCase):
             _activity(payload),
             {"inner/app.py": [("read", "succeeded", 1)], "src/never-created.py": [("read", "succeeded", 1)]},
         )
-        self.assertEqual(payload["omitted_paths"]["by_reason"]["symlink_escape"], 2)
-        self.assertEqual(payload["omitted_paths"]["by_reason"]["outside_workspace"], 0)
+        assert_fields(self, payload, "omitted_paths", "by_reason", symlink_escape=2, outside_workspace=0)
         rendered = json.dumps(payload) + format_session_file_activity_summary(payload)
         for leaked in ("linked-dir", "linked-file", "nested", "notes.md", "secret.txt", "elsewhere"):
             self.assertNotIn(leaked, rendered)
@@ -391,8 +390,7 @@ class SessionFileActivityTests(unittest.TestCase):
 
         self.assertEqual(_activity(rooted), {"x.py": [("read", "unknown", 1)]})
         self.assertEqual(rooted["omitted_paths"]["by_reason"]["relative_without_cwd"], 1)
-        self.assertEqual(unrooted["workspace"], {"basis": "unknown", "established": False})
-        self.assertEqual(unrooted["files"], [])
+        assert_fields(self, unrooted, workspace={"basis": "unknown", "established": False}, files=[])
         self.assertEqual(unrooted["omitted_paths"]["by_reason"]["workspace_unknown"], 1)
         self.assertEqual(overridden["workspace"], {"basis": "argument", "established": True})
         self.assertEqual(_activity(overridden), {"x.py": [("read", "unknown", 1)]})
@@ -452,8 +450,7 @@ class SessionFileActivityTests(unittest.TestCase):
 
         self.assertEqual(_activity(payload), {"a.py": [("write", "succeeded", 1), ("update", "failed", 1)]})
         self.assertEqual(payload["files"][0]["last_at"], "1970-01-01T00:01:00Z")
-        self.assertEqual(payload["calls"]["total"], 2)
-        self.assertEqual(payload["calls"]["results_without_call"], 1)
+        assert_fields(self, payload, "calls", total=2, results_without_call=1)
 
     def test_out_of_order_rows_keep_their_outcomes_and_times(self) -> None:
         self.store.session(SESSION, cwd=str(self.root), repo_root=str(self.root))
@@ -509,8 +506,7 @@ class SessionFileActivityCliTests(unittest.TestCase):
 
         self.assertEqual((text_status, flag_status, env_status), (0, 0, 0), (text_stderr, flag_stderr, env_stderr))
         self.assertIn(f"OMH session file activity: session {SESSION}", text_stdout)
-        self.assertIn("  src/app.py: read succeeded x1", text_stdout)
-        self.assertIn("Boundary", text_stdout)
+        assert_contains(self, text_stdout, "  src/app.py: read succeeded x1", "Boundary")
         self.assertFalse(text_stdout.lstrip().startswith("{"))
         payload = json.loads(flag_stdout)
         self.assertEqual(payload["schema_version"], SESSION_FILE_ACTIVITY_SCHEMA_VERSION)

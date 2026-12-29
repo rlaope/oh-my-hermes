@@ -1,6 +1,6 @@
 // Global UI zoom (75%..125%, saved in localStorage). Works alongside Shape by Asking's optional `zoom` field in
 // `~/.omher/layout.json` so users can scale the whole desktop via Settings, Cmd/Ctrl+(=/-/0), or by asking an agent.
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { getLayoutSnapshot, writeLayout } from "../layout/layoutConfig";
 
 export const ZOOM_MIN = 0.75;
@@ -85,14 +85,7 @@ export function resetUserZoom(): number {
 }
 
 export function useUiZoom(): number {
-  return useSyncExternalStore(
-    (fn) => {
-      subs.add(fn);
-      return () => subs.delete(fn);
-    },
-    () => currentZoom,
-    () => currentZoom,
-  );
+  return useListenerSnapshot(subs, () => currentZoom);
 }
 
 /** Apply CSS zoom to `document.documentElement` (no-op at 100% so default rendering stays untouched). */

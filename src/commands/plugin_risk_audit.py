@@ -3,23 +3,19 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ..installer import OmhError
 from ..workflows.plugin_hook_contract import observe_host_version
 from ..workflows.plugin_risk_audit import audit_plugin_risk
-from .common import _print_json
+from .common import _json_ok, _print_json as _print_json, command_errors
 
 
 def cmd_ops_plugin_risk_audit(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         host_version = observe_host_version(
             declared_version=args.hermes_version,
             install_dir=Path(args.hermes_install) if args.hermes_install else None,
         )
         payload = audit_plugin_risk(Path(args.path), host_version=host_version)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def add_ops_plugin_risk_audit_command(ops_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -53,15 +49,11 @@ def add_ops_plugin_risk_audit_command(ops_sub: argparse._SubParsersAction[argpar
     )
     audit.add_argument("--path", required=True, help="Explicit local plugin root directory to audit.")
     host = audit.add_mutually_exclusive_group()
-    host.add_argument(
-        "--hermes-version",
-        help="Hermes version (x.y.z) the plugin would be enabled on, stated explicitly by the operator.",
-    )
-    host.add_argument(
-        "--hermes-install",
-        help=(
-            "Local Hermes installation directory -- the one containing `hermes_cli/` -- whose declared "
-            "`__version__` to read. Read as a file; nothing is imported, executed or discovered."
-        ),
-    )
+    for option, description in (
+        ("--hermes-version", "Hermes version (x.y.z) the plugin would be enabled on, stated explicitly by the operator."),
+        ("--hermes-install",
+         "Local Hermes installation directory -- the one containing `hermes_cli/` -- whose declared "
+         "`__version__` to read. Read as a file; nothing is imported, executed or discovered."),
+    ):
+        host.add_argument(option, help=description)
     audit.set_defaults(func=cmd_ops_plugin_risk_audit)

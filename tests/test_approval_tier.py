@@ -30,9 +30,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.core.errors import OmhError  # noqa: E402
 from omh.install.installer import _collect_removal, install_skill_pack, uninstall_profile_plugin  # noqa: E402

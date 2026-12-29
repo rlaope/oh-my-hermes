@@ -22,9 +22,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call  # noqa: E402
 from omh.plugin_bundle.omh.hooks.nudge_budget import reset_nudge_budget  # noqa: E402

@@ -16,7 +16,7 @@ import { termAsks } from "../sessions/termAsks";
 import { agentStateOf } from "../sessions/agentState";
 import { getStore, selectAsks } from "../state/store";
 import { keepLine, moveLine, restartRisks, riskLine, riskName, type Risk } from "./restartRisk";
-import { isTopDialog } from "../lib/topDialog";
+import { isTopDialog, trapDialogTab } from "../lib/topDialog";
 
 /** How often the dialog measures again what a restart would break: what runs changes while it waits for an answer. */
 export const RISK_EVERY_MS = 2_000;
@@ -81,20 +81,8 @@ export function UpdateConfirm({ version, onCancel, onConfirm }: { version: strin
         cancel.current();
         return;
       }
-      if (e.key !== "Tab" || !box.current) return;
-      const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      if (!els.length) return;
-      const first = els[0];
-      const last = els[els.length - 1];
-      const at = document.activeElement;
-      const inside = !!at && box.current.contains(at);
-      if (e.shiftKey && (at === first || !inside)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (at === last || !inside)) {
-        e.preventDefault();
-        first.focus();
-      }
+      if (e.key !== "Tab") return;
+      trapDialogTab(e, box, FOCUSABLE);
     };
     document.addEventListener("focusin", onFocus);
     // capture: ahead of the app's own Esc (stop the running answer) and any popover under the veil

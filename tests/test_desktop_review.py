@@ -8,7 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from test_desktop_half import JSX_SHIM, NODE, PLUGIN_JS, SDK_SHIM, _rewrite_specifiers
+from test_desktop_half import NODE, _write_desktop_plugin
 
 # Just enough of React's state/effect lifecycle to drive the return row through
 # visibility changes and navigation, including effect cleanup and remount.
@@ -74,16 +74,7 @@ class DesktopReviewTests(unittest.TestCase):
     def _drive(self, script: str) -> None:
         with TemporaryDirectory() as temp:
             path = Path(temp)
-            urls = {}
-            for specifier, filename, source in [
-                ("@hermes/plugin-sdk", "sdk.mjs", SDK_SHIM),
-                ("react", "react.mjs", _HOOKS),
-                ("react/jsx-runtime", "jsx.mjs", JSX_SHIM),
-            ]:
-                (path / filename).write_text(source, encoding="utf-8")
-                urls[specifier] = (path / filename).as_uri()
-            source = _rewrite_specifiers(PLUGIN_JS.read_text(encoding="utf-8"), urls)
-            (path / "plugin.mjs").write_text(source, encoding="utf-8")
+            _write_desktop_plugin(path, react=_HOOKS)
             (path / "review.mjs").write_text(_SETUP + script, encoding="utf-8")
             result = subprocess.run(
                 [str(NODE), "review.mjs"], cwd=temp, capture_output=True, text=True,

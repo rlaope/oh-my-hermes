@@ -64,19 +64,16 @@
   cursor: default;
 }
 
-.pane {
+.pane,
+.thread {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 .thread {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
   padding: 18px 0 20px;
-  display: flex;
-  flex-direction: column;
   gap: 18px;
   mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
 }
@@ -1012,18 +1009,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fb-sep {
+.fb-sep,
+.fb-reason,
+.fb-chev {
   flex: none;
   color: var(--quiet);
 }
 .fb-reason {
-  flex: none;
-  color: var(--quiet);
   white-space: nowrap;
 }
 .fb-chev {
-  flex: none;
-  color: var(--quiet);
   transition: transform 160ms ease;
 }
 .line.sys.sys-fb.open .fb-chev {

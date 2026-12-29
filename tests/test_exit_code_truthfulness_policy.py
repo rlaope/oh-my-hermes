@@ -25,9 +25,7 @@ import unittest
 from pathlib import Path
 from typing import Any, Callable
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMMANDS_ROOT = REPO_ROOT / "src" / "commands"

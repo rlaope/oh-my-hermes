@@ -33,12 +33,11 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
+from _test_temp_root import temporary_project, temporary_root
+import _load_local_omh  # noqa: F401
 from omh.catalogs.playbooks import inspect_playbook, list_playbooks  # noqa: E402
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.runtime.artifacts import validate_runtime  # noqa: E402
@@ -179,15 +178,12 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
     """#825 AC1. One question, one checkpoint, and no way to have two."""
 
     def test_a_blocked_run_names_exactly_one_open_gate_and_its_checkpoint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             gate = open_decision_gate(paths, now=_OPENED, **_QUESTION)
 
             view = blocked_decision_gate(paths, run_id=_RUN, now=_SOON)
 
-            self.assertTrue(view["ok"])
-            self.assertTrue(view["blocked"])
-            self.assertEqual(view["open_gate_count"], 1)
+            assert_field_checks(self, view, ok=TRUTHY, blocked=TRUTHY, open_gate_count=1)
             self.assertEqual(view["gate"]["gate_id"], gate["gate_id"])
             self.assertEqual(view["checkpoint_ref"], "checkpoint-0004")
             self.assertEqual(view["blocked_transition"], "executor_dispatch_observed")
@@ -205,29 +201,22 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
                 self.assertEqual(choice["consequence"], CHOICE_CONSEQUENCES[choice["choice"]])
 
     def test_a_run_with_no_open_gate_is_not_blocked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             view = blocked_decision_gate(paths, run_id=_RUN, now=_SOON)
 
-            self.assertTrue(view["ok"])
-            self.assertFalse(view["blocked"])
-            self.assertEqual(view["open_gate_count"], 0)
-            self.assertEqual(view["gate"], {})
-            self.assertEqual(view["checkpoint_ref"], "")
+            assert_field_checks(self, view, ok=TRUTHY, blocked=FALSY)
+            assert_fields(self, view, open_gate_count=0, gate={}, checkpoint_ref="")
 
     def test_answering_the_gate_leaves_the_run_unblocked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
 
             view = blocked_decision_gate(paths, run_id=_RUN, now=_SOON)
 
-            self.assertFalse(view["blocked"])
-            self.assertEqual(view["open_gate_count"], 0)
+            assert_field_checks(self, view, blocked=FALSY, open_gate_count=0)
 
     def test_a_second_open_gate_for_the_same_subject_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             open_decision_gate(paths, now=_OPENED, **_QUESTION)
 
             with self.assertRaises(DecisionGateError) as raised:
@@ -248,8 +237,7 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
         # One block reported three times is one question, not three. Without
         # this a surface that retries would fill the store with duplicates and
         # then trip its own one-open-gate rule.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             first = open_decision_gate(paths, now=_OPENED, **_QUESTION)
             again = open_decision_gate(paths, now=_SOON, **_QUESTION)
 
@@ -259,8 +247,7 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
     def test_another_subject_may_have_its_own_open_gate(self) -> None:
         # The rule is one gate per *subject*, not one per run. Two subjects
         # blocked at once is a normal state and must not be refused.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             open_decision_gate(paths, now=_OPENED, **_QUESTION)
             open_decision_gate(paths, now=_OPENED, **{**_QUESTION, "subject_ref": "src/auth/rotate.py"})
 
@@ -268,15 +255,13 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
 
             self.assertEqual(view["open_gate_count"], 2)
             # Two subjects is legal; naming one of them as *the* question is not.
-            self.assertFalse(view["ok"])
-            self.assertEqual(view["gate"], {})
+            assert_field_checks(self, view, ok=FALSY, gate={})
 
     def test_a_store_already_holding_two_open_gates_for_one_subject_is_a_fault(self) -> None:
         # `open_decision_gate` refuses to write the second one, so reaching this
         # state means the store was hand-edited or written by an older build.
         # The rule has to survive the file, not only the writer.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             append_decision_gate(paths, _gate())
             append_decision_gate(
                 paths,
@@ -286,8 +271,7 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
             report = validate_decision_gate_store(paths.runtime_decision_gates_path)
 
             self.assertFalse(report["ok"])
-            self.assertEqual(report["open_gate_count"], 2)
-            self.assertEqual(report["contested_subject_count"], 1)
+            assert_fields(self, report, open_gate_count=2, contested_subject_count=1)
             self.assertTrue(any("open gates" in error for error in report["errors"]), report["errors"])
             self.assertFalse(validate_runtime(paths)["ok"])
 
@@ -315,16 +299,14 @@ class AResumeRecordsWhoChoseWhatWhenAndUnderWhichRevisions(unittest.TestCase):
     """#825 AC2. An answer that is missing any of the four is not an answer."""
 
     def test_an_answer_records_the_actor_the_choice_the_time_and_both_revisions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             gate, answer = _opened_and_answered(paths)
 
             self.assertEqual(answer["state"], "answered")
             self.assertEqual(answer["actor"], _APPROVER)
             self.assertEqual(answer["answered_choice"], "approve")
             self.assertEqual(answer["decided_at"], _DECIDED)
-            self.assertEqual(answer["safety_profile_revision"], "safety-rev-7")
-            self.assertEqual(answer["context_revision"], "context-rev-3")
+            assert_fields(self, answer, safety_profile_revision="safety-rev-7", context_revision="context-rev-3")
             # The question as it was asked is still on record beside its answer.
             self.assertEqual(answer["supersedes_gate_ref"], gate["record_id"])
             self.assertEqual(gate["state"], "open")
@@ -365,8 +347,7 @@ class AResumeRecordsWhoChoseWhatWhenAndUnderWhichRevisions(unittest.TestCase):
         self.assertTrue(validate_decision_gate({**_answered(), "answered_choice": "defer"}))
 
     def test_an_answered_gate_is_never_answered_twice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             gate, _ = _opened_and_answered(paths)
 
             with self.assertRaises(DecisionGateError) as raised:
@@ -378,8 +359,7 @@ class AResumeRecordsWhoChoseWhatWhenAndUnderWhichRevisions(unittest.TestCase):
             self.assertEqual(len(read_decision_gates(paths)), 2)
 
     def test_answering_a_question_nobody_asked_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with self.assertRaises(DecisionGateError) as raised:
                 answer_decision_gate(
                     paths, gate_id_value="gate-000000000000dead", actor=_APPROVER, choice="approve", now=_DECIDED
@@ -403,8 +383,7 @@ class APendingDecisionReleasesNothing(unittest.TestCase):
     """#825 AC3, first of three. A question is not an answer."""
 
     def test_an_open_gate_does_not_release_the_transition_it_blocks(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             open_decision_gate(paths, now=_OPENED, **_QUESTION)
 
             verdict = resume_satisfies_gate(paths, now=_SOON, **_RESUME)
@@ -412,13 +391,10 @@ class APendingDecisionReleasesNothing(unittest.TestCase):
             self.assertFalse(verdict["released"])
             self.assertEqual(verdict["reason_code"], REFUSAL_PENDING)
             self.assertEqual(verdict["reason"], GATE_REFUSAL_REASONS[REFUSAL_PENDING])
-            self.assertEqual(verdict["state"], "open")
-            self.assertEqual(verdict["answered_choice"], "")
-            self.assertEqual(verdict["actor"], "")
+            assert_fields(self, verdict, state="open", answered_choice="", actor="")
 
     def test_a_declined_gate_does_not_release_the_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths, choice="decline")
 
             verdict = resume_satisfies_gate(paths, now=_SOON, **_RESUME)
@@ -430,8 +406,7 @@ class APendingDecisionReleasesNothing(unittest.TestCase):
     def test_a_superseded_answer_does_not_release_the_transition(self) -> None:
         # A later record for the same question is the current one. An answer the
         # operator replaced must not still be binding.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
             reopened = open_decision_gate(paths, now=_SOON, **_QUESTION)
             self.assertEqual(reopened["state"], "open")
@@ -478,8 +453,7 @@ class AnExpiredDecisionReleasesNothing(unittest.TestCase):
     """#825 AC3, second of three. Consent has a clock, and it is not on disk."""
 
     def test_an_answer_outside_the_window_does_not_release_the_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
 
             fresh = resume_satisfies_gate(paths, now=_SOON, **_RESUME)
@@ -518,8 +492,7 @@ class AMismatchedDecisionReleasesNothing(unittest.TestCase):
         return resume_satisfies_gate(paths, now=_SOON, **{**_RESUME, **overrides})
 
     def test_a_wrong_subject_does_not_release_the_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
 
             self.assertTrue(self._verdict(paths)["released"])
@@ -534,8 +507,7 @@ class AMismatchedDecisionReleasesNothing(unittest.TestCase):
                     self.assertEqual(verdict["reason_code"], REFUSAL_SCOPE)
 
     def test_a_wrong_revision_does_not_release_the_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
 
             for override in (
@@ -549,8 +521,7 @@ class AMismatchedDecisionReleasesNothing(unittest.TestCase):
                     self.assertEqual(verdict["reason_code"], REFUSAL_REVISION)
 
     def test_a_wrong_scope_of_run_or_position_does_not_release_the_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
 
             self.assertEqual(self._verdict(paths, run_id=_OTHER_RUN)["reason_code"], REFUSAL_RUN)
@@ -564,8 +535,7 @@ class AMismatchedDecisionReleasesNothing(unittest.TestCase):
             )
 
     def test_nothing_on_record_at_all_is_reported_as_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             verdict = resume_satisfies_gate(paths, now=_SOON, **_RESUME)
             self.assertFalse(verdict["released"])
             self.assertEqual(verdict["reason_code"], REFUSAL_ABSENT)
@@ -634,8 +604,7 @@ class TheGateAndItsAnswerSurviveARestart(unittest.TestCase):
     """#825's whole point: the pause and the resume outlive the process."""
 
     def test_the_question_survives_being_re_read_from_disk(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             written = open_decision_gate(_paths(root), now=_OPENED, **_QUESTION)
 
             # A fresh `OmhPaths` and a fresh read: nothing in memory carries over.
@@ -649,8 +618,7 @@ class TheGateAndItsAnswerSurviveARestart(unittest.TestCase):
             self.assertEqual(view["gate"]["question"], QUESTION_TEXT["confirm_destructive_action"])
 
     def test_the_answer_survives_and_still_releases_the_same_transition(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             gate, answer = _opened_and_answered(_paths(root))
 
             reread = read_decision_gates(_paths(root))
@@ -660,12 +628,10 @@ class TheGateAndItsAnswerSurviveARestart(unittest.TestCase):
             self.assertEqual(reread[1]["actor"], _APPROVER)
             self.assertEqual(reread[1]["answered_choice"], "approve")
             self.assertEqual(reread[1]["decided_at"], _DECIDED)
-            self.assertTrue(verdict["released"])
-            self.assertEqual(verdict["reason_code"], "")
+            assert_field_checks(self, verdict, released=TRUTHY, reason_code="")
 
     def test_a_restart_between_the_question_and_the_answer_loses_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             gate = open_decision_gate(_paths(root), now=_OPENED, **_QUESTION)
 
             # Everything below runs against a store read from scratch, which is
@@ -679,8 +645,7 @@ class TheGateAndItsAnswerSurviveARestart(unittest.TestCase):
             self.assertTrue(resume_satisfies_gate(_paths(root), now=_SOON, **_RESUME)["released"])
 
     def test_the_store_is_append_only_across_calls(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _opened_and_answered(_paths(root))
             lines = _paths(root).runtime_decision_gates_path.read_bytes().splitlines()
 
@@ -714,8 +679,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
         self.assertEqual(DECISION_GATE_RECORD_KEYS, DECISION_GATE_KEYS)
 
     def test_the_store_lives_beside_its_siblings_and_not_inside_a_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             self.assertEqual(
                 paths.runtime_decision_gates_path.parent,
                 paths.runtime_approval_receipts_path.parent,
@@ -724,8 +688,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
             self.assertEqual(paths.runtime_decision_gates_path.name, "decision_gates.jsonl")
 
     def test_the_store_report_reaches_omh_runtime_validate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             store = paths.runtime_decision_gates_path
             store.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(store, json.dumps({"schema_version": "nonsense"}) + "\n")
@@ -737,8 +700,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
             self.assertFalse(report["ok"])
 
     def test_an_absent_store_is_not_a_fault(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             store = paths.runtime_decision_gates_path
             self.assertFalse(store.exists())
 
@@ -746,27 +708,22 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
             scoped = validate_decision_gate_store(store, run_id=_RUN)
 
             self.assertTrue(report["ok"], report["errors"])
-            self.assertEqual(report["gate_count"], 0)
-            self.assertEqual(report["open_gate_count"], 0)
+            assert_fields(self, report, gate_count=0, open_gate_count=0)
             self.assertTrue(scoped["ok"], scoped["errors"])
             self.assertTrue(validate_runtime(paths)["ok"])
 
     def test_a_well_formed_store_validates_clean(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
 
             report = validate_decision_gate_store(paths.runtime_decision_gates_path)
 
             self.assertTrue(report["ok"], report["errors"])
-            self.assertEqual(report["gate_count"], 2)
-            self.assertEqual(report["open_gate_count"], 0)
-            self.assertEqual(report["contested_subject_count"], 0)
+            assert_fields(self, report, gate_count=2, open_gate_count=0, contested_subject_count=0)
             self.assertTrue(validate_runtime(paths)["ok"])
 
     def test_a_corrupt_line_faults_the_store_and_not_a_clean_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             store = paths.runtime_decision_gates_path
             store.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(store, "{ not json\n")
@@ -895,8 +852,7 @@ class TheRecordCarriesMetadataAndNeverContent(unittest.TestCase):
         self.assertTrue(validate_decision_gate({**record, "claim_boundary": "it ran"}))
         self.assertTrue(validate_decision_gate({**record, "privacy": "full"}))
         # And every surface that renders a verdict repeats it.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _opened_and_answered(paths)
             self.assertEqual(
                 resume_satisfies_gate(paths, now=_SOON, **_RESUME)["claim_boundary"], CLAIM_BOUNDARY
@@ -942,17 +898,12 @@ class TheRecordCarriesMetadataAndNeverContent(unittest.TestCase):
     def test_a_hand_edited_store_renders_as_nothing_rather_than_as_itself(self) -> None:
         record = _answered()
         rendered = compact_decision_gate(record, now=_SOON)
-        self.assertEqual(rendered["state"], "answered")
-        self.assertEqual(rendered["answered_choice"], "approve")
-        self.assertTrue(rendered["releases_transition"])
-        self.assertEqual(rendered["age_seconds"], 60)
-        self.assertFalse(rendered["expired"])
+        assert_fields(self, rendered, state="answered", answered_choice="approve")
+        assert_field_checks(self, rendered, releases_transition=TRUTHY, age_seconds=60, expired=FALSY)
         # A value outside its vocabulary is not a new state, it is a value with
         # no meaning, so it renders empty.
         broken = compact_decision_gate({**record, "risk_class": "catastrophic", "state": "maybe"}, now=_SOON)
-        self.assertEqual(broken["risk_class"], "")
-        self.assertEqual(broken["risk"], "")
-        self.assertEqual(broken["state"], "")
+        assert_fields(self, broken, risk_class="", risk="", state="")
         # A string where the list belongs would otherwise render one row per
         # character.
         self.assertEqual(compact_decision_gate({**record, "choices": "approve"})["choices"], [])
@@ -968,8 +919,7 @@ class TheRecordCarriesMetadataAndNeverContent(unittest.TestCase):
                 self.assertIn(key, rendered)
 
     def test_a_second_record_for_one_question_never_forks_the_chain(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             gate, answer = _opened_and_answered(paths)
             forked = {
                 **_gate(opened_at=_SOON),
@@ -1002,8 +952,7 @@ class OpenGatesAreSelectedTheSameWayEverywhere(unittest.TestCase):
         self.assertEqual(open_gates_in([gate, answer]), [])
 
     def test_the_view_and_the_store_report_agree_about_how_many_are_open(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             append_decision_gate(paths, _gate())
             append_decision_gate(paths, _gate(subject_ref="src/auth/rotate.py"))
             records = read_decision_gates(paths)
@@ -1020,8 +969,7 @@ class OpenGatesAreSelectedTheSameWayEverywhere(unittest.TestCase):
             self.assertFalse(view["ok"])
 
     def test_another_runs_gate_is_invisible_to_this_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             open_decision_gate(paths, now=_OPENED, **{**_QUESTION, "run_id": _OTHER_RUN})
 
             self.assertFalse(blocked_decision_gate(paths, run_id=_RUN, now=_SOON)["blocked"])

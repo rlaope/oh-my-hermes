@@ -66,9 +66,10 @@ def support_records(manifest):
             support_owner(relative)
         except ValueError as exc:
             raise OmhError(str(exc)) from exc
-        if relative.casefold() in seen or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        folded = relative.casefold()
+        if folded in seen or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise OmhError("invalid/colliding native support ownership digest")
-        seen.add(relative.casefold())
+        seen.add(folded)
     return dict(records)
 
 
@@ -76,15 +77,24 @@ def support_path(skills_dir: Path, relative: str):
     skills_dir = skills_dir.absolute()
     try:
         owner = support_owner(relative)
-        prefix = omh_skill_install_path(owner) + "/"
+        directory = omh_skill_install_path(owner)
         # The install root is the skills dir: it and its own parent may not be
         # links either (the per-skill checker starts below them).
         for path in (skills_dir.parent, skills_dir):
             if path.is_symlink():
                 raise ValueError(f"support refuses symlink component: {path}")
-        return checked_support_path(skills_dir / omh_skill_install_path(owner), relative.removeprefix(prefix))
+        return checked_support_path(skills_dir / directory, relative.removeprefix(directory + "/"))
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
+
+
+def _support_digest(target: Path, digest_cache: dict[Path, str] | None) -> str:
+    observed = digest_cache.get(target) if digest_cache is not None else None
+    if observed is None:
+        observed = sha256_file(target)
+        if digest_cache is not None:
+            digest_cache[target] = observed
+    return observed
 
 
 def preflight_support(skills_dir, templates, manifest, *, overwrite=False, digest_cache=None):
@@ -96,11 +106,7 @@ def preflight_support(skills_dir, templates, manifest, *, overwrite=False, diges
         template = current.get(relative)
         if template is None or not target.exists():
             continue
-        observed = digest_cache.get(target) if digest_cache is not None else None
-        if observed is None:
-            observed = sha256_file(target)
-            if digest_cache is not None:
-                digest_cache[target] = observed
+        observed = _support_digest(target, digest_cache)
         desired = sha256_text(template.content)
         if relative not in previous and observed != desired:
             raise OmhError(f"unowned support collision preserved: {relative}")
@@ -115,13 +121,7 @@ def write_support(skills_dir, current, manifest, *, rendered_names, digest_cache
     for relative, template in current.items():
         target = support_path(skills_dir, relative)
         desired = sha256_text(template.content)
-        observed = None
-        if target.is_file():
-            observed = digest_cache.get(target) if digest_cache is not None else None
-            if observed is None:
-                observed = sha256_file(target)
-                if digest_cache is not None:
-                    digest_cache[target] = observed
+        observed = _support_digest(target, digest_cache) if target.is_file() else None
         if observed != desired:
             atomic_write_text(target, template.content)
             if digest_cache is not None:

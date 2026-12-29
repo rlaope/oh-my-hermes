@@ -16,6 +16,7 @@ agent's context window, not a human reader's chat bubble.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at, assert_fields
 import unittest
 
 from omh.wrapper.contract import messenger_rendering_contract
@@ -92,10 +93,8 @@ class DensityPolicyTests(unittest.TestCase):
         for profile in ("limited_markdown", "rich_markdown"):
             with self.subTest(profile=profile):
                 density_policy = _contract(render_profile=profile)["density_policy"]
-                self.assertEqual(density_policy["max_heading_levels"], 2)
-                self.assertEqual(density_policy["max_bullets"], 12)
-                self.assertIn("nested_bullets", density_policy["avoid"])
-                self.assertIn("bold_inside_bullets", density_policy["avoid"])
+                assert_fields(self, density_policy, max_heading_levels=2, max_bullets=12)
+                assert_contains_at(self, density_policy, ("avoid",), "nested_bullets", "bold_inside_bullets")
                 self.assertIn("tables_on_limited_profiles", density_policy["avoid"])
 
 
@@ -298,8 +297,7 @@ class SlackDialectBodyTests(unittest.TestCase):
 
     def test_transforms_record_the_dialect_and_strip(self) -> None:
         transforms = self._slack_contract()["transforms_applied"]
-        self.assertIn("slack_dialect_markdown", transforms)
-        self.assertIn("fence_language_tags_stripped", transforms)
+        assert_contains(self, transforms, "slack_dialect_markdown", "fence_language_tags_stripped")
 
     def test_non_slack_sources_do_not_get_the_dialect(self) -> None:
         contract = _contract(source="discord", body=self._BODY)

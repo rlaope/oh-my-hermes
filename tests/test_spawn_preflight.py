@@ -10,13 +10,12 @@ the boundary it protects.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_field_checks
+from _test_temp_root import temporary_path
+import _load_local_omh  # noqa: F401
 
 from omh.coding.spawn_preflight import (  # noqa: E402
     CHECK_CREDENTIAL_FILE_PRESENCE,
@@ -34,14 +33,12 @@ from omh.coding.spawn_preflight import (  # noqa: E402
 
 class ExecutablePresenceTests(unittest.TestCase):
     def test_absolute_path_that_exists_and_is_executable_passes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            script = Path(tmp) / "tool"
+        with temporary_path("tool") as script:
             script.write_text("#!/bin/sh\n", encoding="utf-8")
             script.chmod(0o755)
             result = check_executable_present(str(script))
         self.assertEqual(result["check"], CHECK_EXECUTABLE_PRESENCE)
-        self.assertTrue(result["passed"])
-        self.assertEqual(result["remedy"], "")
+        assert_field_checks(self, result, passed=TRUTHY, remedy="")
 
     def test_absolute_path_that_does_not_exist_fails_with_remedy(self) -> None:
         result = check_executable_present("/no/such/path/tool-xyz")
@@ -52,8 +49,7 @@ class ExecutablePresenceTests(unittest.TestCase):
     def test_absolute_path_that_is_not_executable_fails_with_remedy(self) -> None:
         if os.name == "nt":
             self.skipTest("execute-bit check is POSIX-only")
-        with TemporaryDirectory() as tmp:
-            script = Path(tmp) / "tool"
+        with temporary_path("tool") as script:
             script.write_text("not executable\n", encoding="utf-8")
             script.chmod(0o644)
             result = check_executable_present(str(script))
@@ -89,16 +85,14 @@ class WorkingDirectoryTests(unittest.TestCase):
         self.assertTrue(result["passed"])
 
     def test_missing_directory_fails_with_remedy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            missing = Path(tmp) / "does-not-exist"
+        with temporary_path("does-not-exist") as missing:
             result = check_working_directory(missing)
         self.assertFalse(result["passed"])
         self.assertIn("does not exist", result["detail"])
         self.assertTrue(result["remedy"])
 
     def test_path_that_is_a_file_not_a_directory_fails(self) -> None:
-        with TemporaryDirectory() as tmp:
-            file_path = Path(tmp) / "not-a-dir"
+        with temporary_path("not-a-dir") as file_path:
             file_path.write_text("x", encoding="utf-8")
             result = check_working_directory(file_path)
         self.assertFalse(result["passed"])
@@ -140,16 +134,14 @@ class CredentialFilePresenceTests(unittest.TestCase):
         self.assertTrue(result["passed"])
 
     def test_existing_file_passes_without_reading_content(self) -> None:
-        with TemporaryDirectory() as tmp:
-            credential = Path(tmp) / "service-account.json"
+        with temporary_path("service-account.json") as credential:
             credential.write_text("{ this is not valid json ", encoding="utf-8")
             result = check_credential_file_present(credential)
         self.assertTrue(result["passed"])
         self.assertNotIn("this is not valid json", str(result))
 
     def test_missing_file_fails_with_remedy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            missing = Path(tmp) / "service-account.json"
+        with temporary_path("service-account.json") as missing:
             result = check_credential_file_present(missing)
         self.assertFalse(result["passed"])
         self.assertIn("does not exist", result["detail"])
@@ -162,20 +154,16 @@ class RunSpawnPreflightTests(unittest.TestCase):
             [check_working_directory(None), check_credential_file_present(None)]
         )
         self.assertEqual(verdict["schema_version"], SPAWN_PREFLIGHT_SCHEMA_VERSION)
-        self.assertEqual(verdict["status"], "ready")
-        self.assertTrue(verdict["ready"])
-        self.assertEqual(verdict["failed_checks"], [])
+        assert_field_checks(self, verdict, status="ready", ready=TRUTHY, failed_checks=[])
         self.assertEqual(len(verdict["checks"]), 2)
         self.assertTrue(verdict["claim_boundary"])
 
     def test_one_failing_check_yields_blocked_verdict_naming_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            missing = Path(tmp) / "gone"
+        with temporary_path("gone") as missing:
             verdict = run_spawn_preflight(
                 [check_working_directory(None), check_working_directory(missing)]
             )
-        self.assertEqual(verdict["status"], "blocked")
-        self.assertFalse(verdict["ready"])
+        assert_field_checks(self, verdict, status="blocked", ready=FALSY)
         self.assertEqual(len(verdict["checks"]), 2)
         self.assertEqual(len(verdict["failed_checks"]), 1)
         self.assertEqual(verdict["failed_checks"][0]["check"], CHECK_WORKING_DIRECTORY)
@@ -183,8 +171,7 @@ class RunSpawnPreflightTests(unittest.TestCase):
 
     def test_empty_checks_yields_ready_verdict(self) -> None:
         verdict = run_spawn_preflight([])
-        self.assertTrue(verdict["ready"])
-        self.assertEqual(verdict["checks"], [])
+        assert_field_checks(self, verdict, ready=TRUTHY, checks=[])
 
 
 if __name__ == "__main__":

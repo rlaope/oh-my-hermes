@@ -3,26 +3,15 @@
 // Controls: the tab row's button, a double click on the tab row, ⌘⇧G, Esc; closing the panel restores too. No
 // dialog, no second header. Set OMHER_SHOTS=<dir> to also write the panelmax-*.png shots.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { motionDone } from "./motion";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "m1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "m1", op, ...params }));
-  });
-  ws.close();
-}
 
 async function mod(page: Page) {
   return (await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control";
@@ -46,8 +35,7 @@ const settled = (page: Page) =>
   );
 
 async function openPanel(page: Page, tab: "details" | "runs" | "terminal" = "runs") {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
   await dockPanel(page);
@@ -68,9 +56,7 @@ async function expectMaxed(page: Page) {
     .toEqual([true, true, 0]);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Plans: the tab row's button maximises the panel in place; the sidebar stays; restore returns the exact width and the draft", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -85,8 +71,7 @@ test("Plans: the tab row's button maximises the panel in place; the sidebar stay
   await expectMaxed(page);
   // one header: the panel's own tab row; no dialog over the chat, no resizer
   await expect(page.locator("[role=dialog]")).toHaveCount(0);
-  await expect(page.getByTestId("runs-full")).toHaveCount(0);
-  await expect(page.getByTestId("panel-resizer")).toHaveCount(0);
+  for (const id of ["runs-full", "panel-resizer"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(btn).toHaveAttribute("title", "Restore");
   await expect(btn).toHaveAttribute("aria-pressed", "true");
   // the chat is still mounted, hidden and inert
@@ -154,8 +139,7 @@ test("a dragged width comes back exactly after maximise and restore, for Details
 });
 
 test("⌘⇧G toggles (opening Plans when the panel is closed), Esc restores, double-click on the tab row toggles, closing restores", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-open\b/);
   const m = await mod(page);
   await page.keyboard.press(`${m}+Shift+G`);

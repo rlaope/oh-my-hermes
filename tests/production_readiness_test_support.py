@@ -108,12 +108,20 @@ def build_readiness_matrix(
     task_id: str = TASK_ID,
     revision: str = REVISION,
     trusted_context: ReadinessTrustContext | None = TRUST_CONTEXT,
+    rows: list[dict[str, object]] | tuple[dict[str, object], ...],
+    scope: str = "release-1119",
+    created_at: str = CREATED,
+    evidence_fresh_after: str = FRESH_AFTER,
     **kwargs: object,
 ) -> dict[str, object]:
     return _build_readiness_matrix(
         task_id=task_id,
         revision=revision,
         trusted_context=trusted_context,
+        scope=scope,
+        rows=rows,
+        created_at=created_at,
+        evidence_fresh_after=evidence_fresh_after,
         **kwargs,
     )
 

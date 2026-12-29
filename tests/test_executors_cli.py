@@ -16,11 +16,11 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from _local_package import load_local_package
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
+from _fixture_files import write_json_fixture
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, run_cli  # noqa: E402
 from _test_temp_root import make_test_tempdir  # noqa: E402
 
 ABSENT_PROGRAM = "omh-absent-harness-xyz"
@@ -86,22 +86,19 @@ class ExecutorsCliTests(unittest.TestCase):
 
     def write_units(self, owner: str) -> Path:
         path = self.work / "units.json"
-        path.write_text(json.dumps([_unit(owner)]), encoding="utf-8")
+        write_json_fixture(path, [_unit(owner)])
         return path
 
     def test_add_devin_then_list_shows_it_unvalidated(self) -> None:
         status, added = self.cli("executors", "add", "devin")
         self.assertEqual(status, 0)
-        self.assertEqual(added["id"], "devin")
-        self.assertFalse(added["validated"])
+        assert_field_checks(self, added, id="devin", validated=FALSY)
 
         status, listing = self.cli("executors", "list", "--json")
         self.assertEqual(status, 0)
         enabled = {entry["id"]: entry for entry in listing["enabled"]}
         self.assertIn("devin", enabled)
-        self.assertFalse(enabled["devin"]["validated"])
-        self.assertEqual(enabled["devin"]["preset"], "devin")
-        self.assertFalse(enabled["devin"]["remote_pr"])
+        assert_field_checks(self, enabled, "devin", validated=FALSY, preset="devin", remote_pr=FALSY)
         self.assertIn("claude-code", listing["builtin"])
         self.assertFalse(listing["probed"])
         self.assertNotIn("devin", {entry["id"] for entry in listing["available_presets"]})
@@ -160,8 +157,7 @@ class ExecutorsCliTests(unittest.TestCase):
     def test_fanout_docs_record_agy_macos_fence_pty_boundary(self) -> None:
         doc = (Path(__file__).resolve().parents[1] / "docs" / "FANOUT.md").read_text(encoding="utf-8")
         self.assertIn("google-antigravity/antigravity-cli/issues/2679", doc)
-        self.assertIn("cannot run shell commands", doc)
-        self.assertIn("/dev/ttys*", doc)
+        assert_contains(self, doc, "cannot run shell commands", "/dev/ttys*")
 
     def test_custom_agy_is_reserved_and_never_overwritten(self) -> None:
         original = 'schema_version = 1\n[executors.agy]\nargv = ["agy", "-p", "{prompt}"]\n'
@@ -215,9 +211,7 @@ class ExecutorsCliTests(unittest.TestCase):
         status, checked = self.cli("executors", "check", "absent")
         self.assertNotEqual(status, 0)
         self.assertFalse(checked["ok"])
-        self.assertEqual(checked["checked"][0]["id"], "absent")
-        self.assertEqual(checked["checked"][0]["reason"], "not_installed")
-        self.assertEqual(checked["checked"][0]["status"], "missing")
+        assert_fields(self, checked, "checked", 0, id="absent", reason="not_installed", status="missing")
 
     def test_check_unknown_id_is_refused(self) -> None:
         status, _payload = self.cli("executors", "check", "nobody")
@@ -247,8 +241,7 @@ class ExecutorsCliTests(unittest.TestCase):
         )
         status, contract = self.cli("executor-readiness", "--executor", "my-agent", "--dry-run")
         self.assertEqual(status, 0)
-        self.assertEqual(contract["profile"], "my-agent")
-        self.assertTrue(contract["user_executor"])
+        assert_field_checks(self, contract, profile="my-agent", user_executor=TRUTHY)
 
     def test_explicit_hermes_home_selects_the_same_registry_on_all_surfaces(self) -> None:
         from omh.coding.fanout_dispatch import _dispatch_executor_entries
@@ -276,10 +269,9 @@ class ExecutorsCliTests(unittest.TestCase):
                     self.assertIn("my-agent", _dispatch_executor_entries(paths, [_unit("my-agent")]))
 
     def test_allow_remote_pr_is_refused_until_the_lane_exists(self) -> None:
-        status, _stdout, stderr = run_cli(
+        stderr = assert_cli_error(self, run_cli(
             ["--omh-home", str(self.home), "coding", "run", "--owner", "codex", "--goal", "noop", "--allow-remote-pr"]
-        )
-        self.assertNotEqual(status, 0)
+        ))
         self.assertIn("remote_pr lane not available", stderr)
 
     def test_project_scope_never_reads_a_checkout_registry(self) -> None:
@@ -359,28 +351,23 @@ class ExecutorsCliTests(unittest.TestCase):
         fanout_id = "fanout-0123456789ab"
         directory = self.home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True)
-        (directory / "fanout_contract.json").write_text(
-            json.dumps(
+        write_json_fixture(directory / "fanout_contract.json", {
+            "fanout_id": fanout_id,
+            "units": [
                 {
-                    "fanout_id": fanout_id,
-                    "units": [
-                        {
-                            "unit_id": "alpha",
-                            "run_ref": f"{fanout_id}-alpha",
-                            "owner": "my-agent",
-                            "handoff": {
-                                "user_executor": {
-                                    "id": "my-agent",
-                                    "definition_sha256": "a" * 64,
-                                }
-                            },
+                    "unit_id": "alpha",
+                    "run_ref": f"{fanout_id}-alpha",
+                    "owner": "my-agent",
+                    "handoff": {
+                        "user_executor": {
+                            "id": "my-agent",
+                            "definition_sha256": "a" * 64,
                         }
-                    ],
-                    "merge_plan": {"merge_order": ["alpha"]},
+                    },
                 }
-            ),
-            encoding="utf-8",
-        )
+            ],
+            "merge_plan": {"merge_order": ["alpha"]},
+        })
 
         status, brief = self.cli("fanout", "brief", fanout_id, "--json")
 

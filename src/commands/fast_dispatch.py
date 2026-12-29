@@ -136,151 +136,107 @@ def _command_module(module: str):
         return loaded
     if module == "achievements":
         from . import achievements as loaded
-        return loaded
-    if module == "adapter_quality":
+    elif module == "adapter_quality":
         from . import adapter_quality as loaded
-        return loaded
-    if module == "auto_resume":
+    elif module == "auto_resume":
         from . import auto_resume as loaded
-        return loaded
-    if module == "cache":
+    elif module == "cache":
         from . import cache as loaded
-        return loaded
-    if module == "capabilities":
+    elif module == "capabilities":
         from . import capabilities as loaded
-        return loaded
-    if module == "chat":
+    elif module == "chat":
         from . import chat as loaded
-        return loaded
-    if module == "codegraph":
+    elif module == "codegraph":
         from . import codegraph as loaded
-        return loaded
-    if module == "coding":
+    elif module == "coding":
         from . import coding as loaded
-        return loaded
-    if module == "conformance":
+    elif module == "conformance":
         from . import conformance as loaded
-        return loaded
-    if module == "context":
+    elif module == "context":
         from . import context as loaded
-        return loaded
-    if module == "cross_harness_benchmark":
+    elif module == "cross_harness_benchmark":
         from . import cross_harness_benchmark as loaded
-        return loaded
-    if module == "demo":
+    elif module == "demo":
         from . import demo as loaded
-        return loaded
-    if module == "design":
+    elif module == "design":
         from . import design as loaded
-        return loaded
-    if module == "docs":
+    elif module == "docs":
         from . import docs as loaded
-        return loaded
-    if module == "ecosystem":
+    elif module == "ecosystem":
         from . import ecosystem as loaded
-        return loaded
-    if module == "goal":
+    elif module == "goal":
         from . import goal as loaded
-        return loaded
-    if module == "handoff_risk_scan":
+    elif module == "handoff_risk_scan":
         from . import handoff_risk_scan as loaded
-        return loaded
-    if module == "hermes":
+    elif module == "hermes":
         from . import hermes as loaded
-        return loaded
-    if module == "hud":
+    elif module == "hud":
         from . import hud as loaded
-        return loaded
-    if module == "learning":
+    elif module == "learning":
         from . import learning as loaded
-        return loaded
-    if module == "local_setup":
+    elif module == "local_setup":
         from . import local_setup as loaded
-        return loaded
-    if module == "loop":
+    elif module == "loop":
         from . import loop as loaded
-        return loaded
-    if module == "materials":
+    elif module == "materials":
         from . import materials as loaded
-        return loaded
-    if module == "mcp":
+    elif module == "mcp":
         from . import mcp as loaded
-        return loaded
-    if module == "memory":
+    elif module == "memory":
         from . import memory as loaded
-        return loaded
-    if module == "menubar":
+    elif module == "menubar":
         from . import menubar as loaded
-        return loaded
-    if module == "mobile":
+    elif module == "mobile":
         from . import mobile as loaded
-        return loaded
-    if module == "model_chains":
+    elif module == "model_chains":
         from . import model_chains as loaded
-        return loaded
-    if module == "ops":
+    elif module == "ops":
         from . import ops as loaded
-        return loaded
-    if module == "paper":
+    elif module == "paper":
         from . import paper as loaded
-        return loaded
-    if module == "playbook":
+    elif module == "playbook":
         from . import playbook as loaded
-        return loaded
-    if module == "plugin":
+    elif module == "plugin":
         from . import plugin as loaded
-        return loaded
-    if module == "quality_evidence":
+    elif module == "quality_evidence":
         from . import quality_evidence as loaded
-        return loaded
-    if module == "quickstart":
+    elif module == "quickstart":
         from . import quickstart as loaded
-        return loaded
-    if module == "release":
+    elif module == "release":
         from . import release as loaded
-        return loaded
-    if module == "research":
+    elif module == "research":
         from . import research as loaded
-        return loaded
-    if module == "runtime":
+    elif module == "runtime":
         from . import runtime as loaded
-        return loaded
-    if module == "skill_eval":
+    elif module == "skill_eval":
         from . import skill_eval as loaded
-        return loaded
-    if module == "setup":
+    elif module == "setup":
         from . import setup as loaded
-        return loaded
-    if module == "state":
+    elif module == "state":
         from . import state as loaded
-        return loaded
-    if module == "theme":
+    elif module == "theme":
         from . import theme as loaded
-        return loaded
-    if module == "update_check":
+    elif module == "update_check":
         from . import update_check as loaded
-        return loaded
-    if module == "use_cases":
+    elif module == "use_cases":
         from . import use_cases as loaded
-        return loaded
-    if module == "visual":
+    elif module == "visual":
         from . import visual as loaded
-        return loaded
-    if module == "watches":
+    elif module == "watches":
         from . import watches as loaded
-        return loaded
-    if module == "web_qa":
+    elif module == "web_qa":
         from . import web_qa as loaded
-        return loaded
-    if module == "worktree":
+    elif module == "worktree":
         from . import worktree as loaded
-        return loaded
-    raise LookupError(f"no command module {module!r}")
+    else:
+        raise LookupError(f"no command module {module!r}")
+    return loaded
 
 
-_GLOBAL_VALUE_OPTIONS = frozenset({"--omh-home", "--hermes-home", "--scope"})
-_GLOBAL_FLAG_OPTIONS = frozenset({"--pretty"})
+_GLOBAL_VALUE_OPTIONS = _TOP_LEVEL_VALUE_OPTIONS
+_GLOBAL_FLAG_OPTIONS = _TOP_LEVEL_BOOL_OPTIONS
 _HOISTABLE_GLOBAL_OPTIONS = _GLOBAL_VALUE_OPTIONS | _GLOBAL_FLAG_OPTIONS
+_GLOBAL_PREFIXES = tuple(_HOISTABLE_GLOBAL_OPTIONS)
 _NEGATIVE_NUMBER_RE = re.compile(r"^-\d+$|^-\d*\.\d+$")
 _INVALID_CHOICE_RE = re.compile(r"^(.*?)invalid choice: '([^']*)' \(choose from (.+)\)$")
 _UNRECOGNIZED_ARGS_RE = re.compile(r"^unrecognized arguments: (.+)$")
@@ -288,9 +244,9 @@ _REQUIRED_ARGS_RE = re.compile(r"^the following arguments are required: (.+)$")
 
 
 def _looks_like_option(token: str) -> bool:
-    if not token.startswith("-") or token == "-":
+    if len(token) < 2 or token[0] != "-":
         return False
-    return _NEGATIVE_NUMBER_RE.match(token) is None
+    return token[1] == "-" or _NEGATIVE_NUMBER_RE.match(token) is None
 
 
 def action_for_option(parser: argparse.ArgumentParser, token: str) -> tuple[argparse.Action | None, bool]:
@@ -307,14 +263,13 @@ def action_for_option(parser: argparse.ArgumentParser, token: str) -> tuple[argp
             if len(matches) == 1:
                 return matches[0], bool(sep)
         return None, False
-    for action in parser._actions:
-        if token in action.option_strings:
-            return action, False
+    options = parser._option_string_actions
+    if token in options:
+        return options[token], False
     if len(token) > 2:
-        short_opt = token[:2]
-        for action in parser._actions:
-            if short_opt in action.option_strings and action.nargs != 0:
-                return action, True
+        action = options.get(token[:2])
+        if action is not None and action.nargs != 0:
+            return action, True
     return None, False
 
 
@@ -323,29 +278,22 @@ def consumed_value_count(action: argparse.Action, has_inline: bool, argv: list[s
     if has_inline or action.nargs == 0:
         return 0
     if action.nargs is None or action.nargs == 1 or action.nargs == "?":
-        if idx + 1 < len(argv) and argv[idx + 1] != "--" and not _looks_like_option(argv[idx + 1]):
+        start = idx + 1
+        if start < len(argv) and argv[start] != "--" and not _looks_like_option(argv[start]):
             return 1
         return 0
     if isinstance(action.nargs, int) and action.nargs > 1:
-        consumed = 0
-        while (
-            consumed < action.nargs
-            and idx + 1 + consumed < len(argv)
-            and argv[idx + 1 + consumed] != "--"
-            and not _looks_like_option(argv[idx + 1 + consumed])
-        ):
-            consumed += 1
-        return consumed
-    if action.nargs in ("+", "*"):
-        consumed = 0
-        while (
-            idx + 1 + consumed < len(argv)
-            and argv[idx + 1 + consumed] != "--"
-            and not _looks_like_option(argv[idx + 1 + consumed])
-        ):
-            consumed += 1
-        return consumed
-    return 0
+        stop = idx + 1 + action.nargs
+        if stop > len(argv):
+            stop = len(argv)
+    elif action.nargs in ("+", "*"):
+        stop = len(argv)
+    else:
+        return 0
+    end = idx + 1
+    while end < stop and argv[end] != "--" and not _looks_like_option(argv[end]):
+        end += 1
+    return end - idx - 1
 
 
 def _minimum_option_values(action: argparse.Action) -> int:
@@ -375,13 +323,10 @@ def _resolve_parser_chain(
             break
         if _looks_like_option(token):
             action, has_inline = action_for_option(current, token)
-            if action is None and current is not parser:
-                root_action, root_inline = action_for_option(parser, token)
-                if root_action is not None and token.split("=", 1)[0] in _HOISTABLE_GLOBAL_OPTIONS:
-                    action, has_inline = root_action, root_inline
+            if action is None and current is not parser and token.partition("=")[0] in _HOISTABLE_GLOBAL_OPTIONS:
+                action, has_inline = action_for_option(parser, token)
             if action is not None:
-                idx += 1 + consumed_value_count(action, has_inline, argv, idx)
-                continue
+                idx += consumed_value_count(action, has_inline, argv, idx)
             idx += 1
             continue
         sub_action = next((a for a in current._actions if isinstance(a, argparse._SubParsersAction)), None)
@@ -415,27 +360,14 @@ class OmhArgumentParser(argparse.ArgumentParser):
         return None
 
     def _option_strings(self) -> list[str]:
-        options: list[str] = []
-        for action in self._actions:
-            if action.help is argparse.SUPPRESS:
-                continue
-            for opt in action.option_strings:
-                if opt not in options:
-                    options.append(opt)
-        return options
+        return [name for name, action in self._option_string_actions.items() if action.help is not argparse.SUPPRESS]
 
     def _choice_values(self) -> list[str]:
         sub_action = self._subparser_action()
         if sub_action is not None:
-            return list(sub_action.choices.keys())
-        values: list[str] = []
-        for action in self._actions:
-            if action.choices:
-                for item in action.choices:
-                    text = str(item)
-                    if text not in values:
-                        values.append(text)
-        return values
+            return list(sub_action.choices)
+        values = {str(item): None for action in self._actions if action.choices for item in action.choices}
+        return list(values)
 
     def error(self, message: str) -> NoReturn:
         choice_match = _INVALID_CHOICE_RE.match(message)
@@ -500,18 +432,20 @@ def hoist_unambiguous_global_options(raw_argv: list[str], parser: argparse.Argum
     prefix abbreviations, and never hoists an option declared by any subparser
     in the matched command chain (such as subcommand-owned `--scope`).
     """
-    if not raw_argv:
+    # Most invocations have no global options to move. Keep argparse in
+    # charge without walking the command tree or scanning local options.
+    for token in raw_argv:
+        if token == "--":
+            return raw_argv
+        if token.startswith(_GLOBAL_PREFIXES):
+            break
+    else:
         return raw_argv
     chain, subcommand_idx = _resolve_parser_chain(parser, raw_argv)
     if subcommand_idx is None:
         return raw_argv
 
-    owned: set[str] = set()
-    for subparser in chain[1:]:
-        for action in subparser._actions:
-            owned.update(action.option_strings)
-
-    root_prefix = list(raw_argv[:subcommand_idx])
+    owned = {name for subparser in chain[1:] for name in subparser._option_string_actions}
     hoisted: list[str] = []
     remaining: list[str] = []
 
@@ -524,7 +458,8 @@ def hoist_unambiguous_global_options(raw_argv: list[str], parser: argparse.Argum
             remaining.extend(raw_argv[idx:])
             break
 
-        if chain_pos + 1 < len(chain) and not _looks_like_option(token):
+        is_option = _looks_like_option(token)
+        if chain_pos + 1 < len(chain) and not is_option:
             sub_action = next((a for a in current._actions if isinstance(a, argparse._SubParsersAction)), None)
             if sub_action is not None and sub_action.choices.get(token) is chain[chain_pos + 1]:
                 chain_pos += 1
@@ -533,7 +468,7 @@ def hoist_unambiguous_global_options(raw_argv: list[str], parser: argparse.Argum
                 idx += 1
                 continue
 
-        if _looks_like_option(token):
+        if is_option:
             sub_opt_action, sub_inline = action_for_option(current, token)
             if sub_opt_action is not None:
                 consumed = consumed_value_count(sub_opt_action, sub_inline, raw_argv, idx)
@@ -552,31 +487,21 @@ def hoist_unambiguous_global_options(raw_argv: list[str], parser: argparse.Argum
                 idx += 1 + consumed
                 continue
 
-            opt_name = token.partition("=")[0] if token.startswith("--") else token
-            if opt_name in _GLOBAL_FLAG_OPTIONS and opt_name not in owned and token == opt_name:
-                hoisted.append(token)
-                idx += 1
-                continue
-            if opt_name in _GLOBAL_VALUE_OPTIONS and opt_name not in owned:
-                if token.startswith("--") and "=" in token:
+            name, inline, _ = token.partition("=")
+            if name not in owned:
+                if (name in _GLOBAL_FLAG_OPTIONS and not inline) or (name in _GLOBAL_VALUE_OPTIONS and inline):
                     hoisted.append(token)
                     idx += 1
                     continue
-                if (
-                    token == opt_name
-                    and idx + 1 < len(raw_argv)
-                    and raw_argv[idx + 1] != "--"
-                    and not _looks_like_option(raw_argv[idx + 1])
-                ):
-                    hoisted.append(token)
-                    hoisted.append(raw_argv[idx + 1])
+                if name in _GLOBAL_VALUE_OPTIONS and idx + 1 < len(raw_argv) and not _looks_like_option(raw_argv[idx + 1]):
+                    hoisted.extend(raw_argv[idx : idx + 2])
                     idx += 2
                     continue
 
         remaining.append(token)
         idx += 1
 
-    return [*root_prefix, *hoisted, *remaining] if hoisted else raw_argv
+    return [*raw_argv[:subcommand_idx], *hoisted, *remaining] if hoisted else raw_argv
 
 
 def build_fast_parser(registrar) -> argparse.ArgumentParser:

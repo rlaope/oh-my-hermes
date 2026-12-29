@@ -38,8 +38,9 @@ def _plan(root: Path, out: Path, changed: list[str] | None, quarantine: tuple[st
     timings.write_text(json.dumps({"version": 1, "durations": {}}), encoding="utf-8")
     entries = [{"match": m, "owner": "@rlaope", "reason": "fixture", "added": "2026-11-25"} for m in quarantine]
     (root / "quarantine.json").write_text(json.dumps({"version": 1, "entries": entries}), encoding="utf-8")
-    args = [sys.executable, str(PLAN_PY), "--shards", "2", "--durations", str(timings),
-            "--quarantine", str(root / "quarantine.json"), "--out", str(out), "--start-dir", str(root)]
+    args = [sys.executable, "-S", str(PLAN_PY), "--shards", "2", "--durations", str(timings),
+            "--quarantine", str(root / "quarantine.json"), "--out", str(out), "--start-dir", str(root),
+            "--workers", "4", "--additional-plan", "6", "90", str(root / "windows.json")]
     if changed is not None:
         (root / "changed.txt").write_text("\n".join(changed) + "\n", encoding="utf-8")
         args += ["--changed-paths", str(root / "changed.txt")]
@@ -91,7 +92,11 @@ class ScopedPlanTests(unittest.TestCase):
             result = _plan(root, root / "plan.json", ["apps/omher/src/App.tsx"])
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("scope=omher", result.stdout)
-            self.assertEqual(_modules(root / "plan.json"), {"test_app", "test_notes", "test_walk"})
+            for plan in (root / "plan.json", root / "windows.json"):
+                self.assertEqual(_modules(plan), {"test_app", "test_notes", "test_walk"})
+            windows = json.loads((root / "windows.json").read_text(encoding="utf-8"))
+            self.assertEqual(windows["shard_count"], 6)
+            self.assertEqual(windows["shards"]["0"], [])  # 90 seconds of serial gates
 
     def test_any_other_change_and_no_change_file_plan_everything(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,6 +109,7 @@ class ScopedPlanTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn("scope=full", result.stdout)
                     self.assertEqual(_modules(root / "plan.json"), everything)
+                    self.assertEqual(_modules(root / "windows.json"), everything)
 
     def test_quarantine_outside_the_slice_is_dropped_but_a_stale_entry_still_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -113,6 +119,8 @@ class ScopedPlanTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             payload = json.loads((root / "plan.json").read_text(encoding="utf-8"))
             self.assertEqual(payload["quarantine"], ["test_app.TestApp.test_one"])
+            windows = json.loads((root / "windows.json").read_text(encoding="utf-8"))
+            self.assertEqual(windows["quarantine"], payload["quarantine"])
             stale = _plan(root, root / "plan.json", ["apps/omher/a.ts"], quarantine=("test_gone",))
             self.assertNotEqual(stale.returncode, 0)
             self.assertIn("stale quarantine entry", stale.stderr)

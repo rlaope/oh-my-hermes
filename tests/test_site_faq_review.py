@@ -1,6 +1,7 @@
 """The offline FAQ workflow reports counts, never issue text or private identifiers."""
 from __future__ import annotations
 
+from _assertions import assert_fields
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 import io
@@ -20,8 +21,7 @@ class FaqReviewTests(unittest.TestCase):
                   {"number": 7654322, "title": "resume", "kind": "pr"},
                   {"number": 7654323, "title": "other question"}]
         result = review.candidates(sample, ["plugin_hooks", "plugin_hooks"])
-        self.assertEqual(result["issues_reviewed"], 3)
-        self.assertEqual(result["unmatched"], 1)
+        assert_fields(self, result, issues_reviewed=3, unmatched=1)
         self.assertEqual(result["candidates"], [
             {"faq": "resume-work", "distinct_issues": 2, "reviewed_rules": []},
             {"faq": "setup-check", "distinct_issues": 0, "reviewed_rules": ["plugin_hooks"]},
@@ -74,10 +74,8 @@ class FaqReviewTests(unittest.TestCase):
 
     def test_matched_windows_skip_deployment_day_and_keep_unknowns(self):
         data = review.template(date(2026, 12, 18))
-        self.assertEqual(data["before"]["start"], "2026-11-20")
-        self.assertEqual(data["before"]["end"], "2026-12-17")
-        self.assertEqual(data["after"]["start"], "2026-12-19")
-        self.assertEqual(data["after"]["end"], "2027-01-15")
+        assert_fields(self, data, "before", start="2026-11-20", end="2026-12-17")
+        assert_fields(self, data, "after", start="2026-12-19", end="2027-01-15")
         data["before"]["ko"]["google_search_clicks"] = 5
         data["after"]["ko"]["google_search_clicks"] = 0
         data["after"]["ko"]["bing_ai_citations"] = 0

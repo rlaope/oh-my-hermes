@@ -7,13 +7,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_fields
 from _cli_harness import run_cli  # noqa: E402
 
-from omh.coding.fanout import build_fanout_contract  # noqa: E402
+from _subagent_graph_fixture import graph_contract as _contract  # noqa: E402
 from omh.coding.fanout_artifacts import (  # noqa: E402
     fanout_dispatch_summary_path,
     write_fanout_contract,
@@ -23,35 +22,23 @@ from omh.plugin_bundle.omh.subagent_graph import GRAPH_SCHEMA_VERSION  # noqa: E
 from omh.system.paths import OmhPaths  # noqa: E402
 
 
-def _contract(*, edges: bool = True, unit_count: int = 3) -> dict[str, object]:
-    units: list[dict[str, object]] = []
-    for index in range(unit_count):
-        unit_id = ("api", "ui", "integrate")[index] if unit_count == 3 else f"unit-{index}"
-        depends_on: list[str] = []
-        if edges and index == unit_count - 1:
-            depends_on = [str(unit["unit_id"]) for unit in units]
-        units.append(
+def _prepared_summary(fanout_id: str, recorded: dict) -> dict:
+    return {
+        "schema_version": "fanout_dispatch_summary/v1",
+        "fanout_id": fanout_id,
+        "units": [
             {
-                "unit_id": unit_id,
-                "file_scope": [f"src/{unit_id}/"],
-                "depends_on": depends_on,
+                "unit_id": str(unit["unit_id"]),
+                "status": "prepared_not_observed",
             }
-        )
-    spawn_plan = (
-        {
-            "why_parallel": "independent producer units can run concurrently",
-            "why_not_single_unit": "one owner would serialize unrelated scopes",
-            "independence": "every producer owns a disjoint directory",
-            "expected_evidence_shape": "per-unit result plus integration verification",
-        }
-        if unit_count > 4
-        else None
-    )
-    return build_fanout_contract(
-        "API and UI then integrate",
-        units,
-        spawn_plan=spawn_plan,
-    )
+            for unit in recorded["units"]
+            if isinstance(unit, dict)
+        ],
+    }
+
+
+def _hud_without_runs(paths, **options):
+    return read_omh_hud(paths.omh_home, paths.hermes_home, status={"runs": []}, **options)
 
 
 class TuiSubagentDagModeTests(unittest.TestCase):
@@ -64,33 +51,14 @@ class TuiSubagentDagModeTests(unittest.TestCase):
             recorded = write_fanout_contract(paths, contract)
             fanout_dispatch_summary_path(paths, fanout_id).write_text(
                 json.dumps(
-                    {
-                        "schema_version": "fanout_dispatch_summary/v1",
-                        "fanout_id": fanout_id,
-                        "units": [
-                            {
-                                "unit_id": str(unit["unit_id"]),
-                                "status": "prepared_not_observed",
-                            }
-                            for unit in recorded["units"]
-                            if isinstance(unit, dict)
-                        ],
-                    }
+                    _prepared_summary(fanout_id, recorded)
                 ),
                 encoding="utf-8",
             )
 
-            automatic = read_omh_hud(
-                paths.omh_home,
-                paths.hermes_home,
-                status={"runs": []},
-            )
+            automatic = _hud_without_runs(paths)
             with patch.dict(os.environ, {"OMH_SUBAGENT_GRAPH": "on"}):
-                enabled = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                )
+                enabled = _hud_without_runs(paths)
 
             self.assertEqual(automatic["graph"]["reason"], "no_dependency_edges")
             self.assertEqual(
@@ -108,38 +76,19 @@ class TuiSubagentDagModeTests(unittest.TestCase):
             summary_path = fanout_dispatch_summary_path(paths, fanout_id)
             summary_path.write_text(
                 json.dumps(
-                    {
-                        "schema_version": "fanout_dispatch_summary/v1",
-                        "fanout_id": fanout_id,
-                        "units": [
-                            {
-                                "unit_id": str(unit["unit_id"]),
-                                "status": "prepared_not_observed",
-                            }
-                            for unit in recorded["units"]
-                            if isinstance(unit, dict)
-                        ],
-                    },
+                    _prepared_summary(fanout_id, recorded),
                     sort_keys=True,
                 ),
                 encoding="utf-8",
             )
 
-            payload = read_omh_hud(
-                paths.omh_home,
-                paths.hermes_home,
-                status={"runs": []},
-                graph_preference="on",
-            )
+            payload = _hud_without_runs(paths, graph_preference="on")
 
-            self.assertEqual(payload["schema_version"], "omh_hud/v1")
-            self.assertEqual(payload["privacy"], "metadata_only")
+            assert_fields(self, payload, schema_version="omh_hud/v1", privacy="metadata_only")
             self.assertEqual(payload["graph"]["schema_version"], GRAPH_SCHEMA_VERSION)
-            self.assertEqual(payload["graph"]["status"], "active")
-            self.assertEqual(payload["graph"]["reason"], "explicit_preference")
+            assert_fields(self, payload, "graph", status="active", reason="explicit_preference")
             self.assertEqual(len(payload["graph"]["nodes"]), 8)
-            self.assertEqual(payload["graph"]["hidden_nodes"], 2)
-            self.assertEqual(payload["graph"]["edge_count"], 9)
+            assert_fields(self, payload, "graph", hidden_nodes=2, edge_count=9)
             self.assertLess(len(json.dumps(payload, sort_keys=True).encode("utf-8")), 65_536)
 
             status, stdout, stderr = run_cli(
@@ -187,12 +136,7 @@ class TuiSubagentDagModeTests(unittest.TestCase):
             )
             paths.omh_home.mkdir(parents=True, exist_ok=True)
             with patch.dict(os.environ, {"OMH_SUBAGENT_GRAPH": "off"}):
-                explicit_off = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                    graph_preference="on",
-                )
+                explicit_off = _hud_without_runs(paths, graph_preference="on")
 
             self.assertEqual(
                 (explicit_off["graph"]["status"], explicit_off["graph"]["reason"]),
@@ -210,11 +154,7 @@ class TuiSubagentDagModeTests(unittest.TestCase):
             provenance["contract_sha256"] = "0" * 64
             provenance_path.write_text(json.dumps(provenance), encoding="utf-8")
 
-            unverified = read_omh_hud(
-                paths.omh_home,
-                paths.hermes_home,
-                status={"runs": []},
-            )
+            unverified = _hud_without_runs(paths)
 
             self.assertEqual(
                 (unverified["graph"]["status"], unverified["graph"]["reason"]),
@@ -238,11 +178,7 @@ class TuiSubagentDagModeTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.runtime_reader.read_hermes_native_subagents",
                     return_value=native,
                 ):
-                native_only = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                )
+                native_only = _hud_without_runs(paths)
             self.assertEqual(native_only["graph"]["reason"], "host_no_native_dag")
 
         with TemporaryDirectory() as tmp:
@@ -253,9 +189,5 @@ class TuiSubagentDagModeTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.runtime_reader.read_hermes_native_subagents",
                     return_value=native,
                 ):
-                mixed = read_omh_hud(
-                    paths.omh_home,
-                    paths.hermes_home,
-                    status={"runs": []},
-                )
+                mixed = _hud_without_runs(paths)
             self.assertEqual(mixed["graph"]["reason"], "live_team")

@@ -20,10 +20,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_project, temporary_root
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 
 from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import LANGUAGE_CODES, tr  # noqa: E402
@@ -76,7 +76,7 @@ def _write_record(paths: OmhPaths, providers: dict[str, str], *, excluded: list[
         document["excluded_providers"] = excluded
     path = provider_entitlements_path(paths.omh_home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(document), encoding="utf-8")
+    write_json_fixture(path, document)
 
 
 def _write_invalid_record(paths: OmhPaths) -> None:
@@ -88,15 +88,10 @@ def _write_invalid_record(paths: OmhPaths) -> None:
 def _write_routes(paths: OmhPaths, models: dict[str, tuple[str, str]]) -> None:
     path = model_provider_routes_path(paths.omh_home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "schema_version": MODEL_PROVIDER_ROUTES_SCHEMA_VERSION,
-                "models": {alias: {"provider": provider, "model": model} for alias, (provider, model) in models.items()},
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_json_fixture(path, {
+        "schema_version": MODEL_PROVIDER_ROUTES_SCHEMA_VERSION,
+        "models": {alias: {"provider": provider, "model": model} for alias, (provider, model) in models.items()},
+    })
 
 
 def _doctor_check(paths: OmhPaths):
@@ -186,11 +181,9 @@ class UnknownRouteReportTests(unittest.TestCase):
             split_unknown_routes([{"alias": "x", "route": "x", "provider": "p"}])
 
     def test_the_stored_chains_have_one_producer(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
-            status, _stdout, stderr = run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+        with temporary_project(_paths) as paths:
+            base = cli_homes(paths.omh_home, paths.hermes_home)
+            assert_cli_ok(self, run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False))
             overrides, _status = load_mixture_chain_overrides(paths.omh_home)
             chains = chains_with_overrides(overrides)
             self.assertEqual(chains["quick"], (("zai/glm-5.3", "low"),))
@@ -202,8 +195,7 @@ class UnknownRouteReportTests(unittest.TestCase):
 
 class DoctorProviderCheckTests(unittest.TestCase):
     def test_counted_providers_and_exclusions_are_named_with_their_sources(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n  zai:\n    base_url: y\n")
             (paths.hermes_home / ".env").write_text("ANTHROPIC_API_KEY=sk-secret-value\n", encoding="utf-8")
             _write_record(paths, {"og": "gateway"}, excluded=["zai"])
@@ -230,8 +222,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             self.assertNotIn("excluded by the record", check.message)
 
     def test_an_invalid_record_warns_about_what_it_silently_drops(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  zai:\n    base_url: y\n")
             _write_invalid_record(paths)
 
@@ -250,8 +241,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             self.assertIn("omh doctor", check.next_action)
 
     def test_a_route_to_an_unknown_provider_is_named_as_a_demotion(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_routes(
                 paths,
@@ -286,13 +276,11 @@ class DoctorProviderCheckTests(unittest.TestCase):
         lookup; a warning that said `zai/glm-5.3 -> work-relay` would send
         the repair after a key the routes document does not contain.
         """
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_routes(paths, {"glm-5.3": ("work-relay", "zai/glm-5.3")})
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
-            status, _stdout, stderr = run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            base = cli_homes(paths.omh_home, paths.hermes_home)
+            assert_cli_ok(self, run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False))
 
             _checks, check = _doctor_check(paths)
 
@@ -310,8 +298,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             self.assertNotIn("zai/glm-5.3 -> work-relay", out.getvalue())
 
     def test_many_unknown_routes_are_capped_and_the_segments_stay_readable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_invalid_record(paths)
             _write_routes(
@@ -341,16 +328,14 @@ class DoctorProviderCheckTests(unittest.TestCase):
             self.assertIn(" … and 3 more (no chain names these", show_line)
 
     def test_a_route_to_an_unknown_provider_is_no_finding_when_nothing_is_held(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_routes(paths, {"glm-5.3": ("work-relay", "zai/glm-5.3")})
             _checks, check = _doctor_check(paths)
             self.assertEqual(check.severity, "ok")
             self.assertNotIn("neither recorded nor linked", check.message)
 
     def test_an_invalid_routes_document_warns_that_every_alias_dispatches_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             path = model_provider_routes_path(paths.omh_home)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{", encoding="utf-8")
@@ -360,18 +345,14 @@ class DoctorProviderCheckTests(unittest.TestCase):
             self.assertIn(f"{path} is ignored (invalid: unreadable JSON): every alias dispatches unchanged", check.message)
 
     def test_the_two_model_checks_form_the_model_routing_group_and_no_other(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "model:\n  default: anthropic/claude-opus-4.6\n  provider: auto\n")
             _write_invalid_record(paths)
             checks = run_doctor(paths)
             summary = setup_cmd._doctor_operator_summary(checks)
             groups = {group["name"]: group for group in summary["groups"]}
             # hermes_model_routing, provider_entitlements and prompt_cache_route.
-            self.assertEqual(groups["model_routing"]["total"], 3)
-            self.assertEqual(groups["model_routing"]["passing"], 3)
-            self.assertEqual(groups["model_routing"]["status"], "warning")
-            self.assertEqual(groups["model_routing"]["failed"], [])
+            assert_fields(self, groups, "model_routing", total=3, passing=3, status="warning", failed=[])
             # The two checks belong to this group and to no other: a summary
             # built from them alone leaves every other group empty.
             members = [check for check in checks if check.name in {"hermes_model_routing", "provider_entitlements"}]
@@ -382,12 +363,11 @@ class DoctorProviderCheckTests(unittest.TestCase):
             self.assertTrue(tr(code, "doctor_group_model_routing").strip())
 
     def test_the_cli_prints_the_group_and_the_warning_with_its_fix(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_routes(paths, {"glm-5.3": ("work-relay", "zai/glm-5.3")})
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, _stdout, stderr = run_cli(base + ["setup", "--yes"], output_json=False)
             self.assertEqual(status, 0, stderr)
@@ -420,11 +400,10 @@ class ModelChainsShowTests(unittest.TestCase):
                 paths = _paths(Path(tmp))
                 _write_config(paths, "model:\n  provider: openai-codex\nproviders:\n  lab:\n    base_url: http://127.0.0.1:8080/v1\n")
                 _write_routes(paths, {"qwen3:8b": (provider, "qwen3:8b")})
-                code, _, stderr = run_cli([
-                    "--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home),
+                assert_cli_ok(self, run_cli([
+                    *cli_homes(paths.omh_home, paths.hermes_home),
                     "model-chains", "preset", "hybrid-saver", "--local-model", "qwen3:8b", "--cloud-model", "gpt-6.2-sol",
-                ])
-                self.assertEqual(code, 0, stderr)
+                ]))
                 state = _state(paths.omh_home, paths.hermes_home)
                 self.assertEqual(state["unserved_routes"], [])
                 route = json.loads(omh_delegate_route_handler({
@@ -436,8 +415,7 @@ class ModelChainsShowTests(unittest.TestCase):
                 self.assertTrue(_state(paths.omh_home, paths.hermes_home)["unserved_routes"])
 
     def test_state_carries_the_routes_status_and_the_unknown_provider_routes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_routes(
                 paths,
@@ -450,8 +428,7 @@ class ModelChainsShowTests(unittest.TestCase):
 
             state = _state(paths.omh_home, paths.hermes_home)
 
-            self.assertEqual(state["schema_version"], "model_chain_state/v1")
-            self.assertEqual(state["routes_status"], "applied")
+            assert_fields(self, state, schema_version="model_chain_state/v1", routes_status="applied")
             self.assertEqual(state["routes_path"], str(model_provider_routes_path(paths.omh_home)))
             self.assertEqual(
                 state["unserved_routes"],
@@ -472,26 +449,21 @@ class ModelChainsShowTests(unittest.TestCase):
                 text,
             )
             # An applied routes document is not restated; the findings are.
-            self.assertNotIn("Provider routes:", text)
-            self.assertNotIn("providers.json is ignored", text)
+            assert_excludes(self, text, "Provider routes:", "providers.json is ignored")
 
     def test_an_override_chain_alias_counts_as_chain_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_routes(paths, {"my-private-model": ("work-relay", "private/model")})
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
-            status, _stdout, stderr = run_cli(base + ["model-chains", "set", "quick", "my-private-model:low"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            base = cli_homes(paths.omh_home, paths.hermes_home)
+            assert_cli_ok(self, run_cli(base + ["model-chains", "set", "quick", "my-private-model:low"], output_json=False))
             state = _state(paths.omh_home, paths.hermes_home)
             self.assertEqual(state["unserved_routes"], [_chain_row("my-private-model", "work-relay")])
 
     def test_an_absent_routes_document_prints_nothing_and_an_invalid_one_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             state = _state(paths.omh_home, paths.hermes_home)
-            self.assertEqual(state["routes_status"], "absent")
-            self.assertEqual(state["unserved_routes"], [])
+            assert_fields(self, state, routes_status="absent", unserved_routes=[])
             out = io.StringIO()
             with redirect_stdout(out):
                 _print_state(state)
@@ -512,8 +484,7 @@ class ModelChainsShowTests(unittest.TestCase):
             )
 
     def test_an_invalid_record_says_what_it_drops(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  zai:\n    base_url: y\n")
             _write_invalid_record(paths)
             state = _state(paths.omh_home, paths.hermes_home)
@@ -526,10 +497,9 @@ class ModelChainsShowTests(unittest.TestCase):
             self.assertIn("Linked Hermes providers: zai (config)", out.getvalue())
 
     def test_show_json_stays_additive(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_routes(paths, {"glm-5.3": ("work-relay", "zai/glm-5.3")})
-            base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
             status, stdout, stderr = run_cli(base + ["model-chains", "show", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
@@ -543,23 +513,18 @@ class ModelChainsShowTests(unittest.TestCase):
 
 class SetupSummaryProviderTests(unittest.TestCase):
     def _base(self, paths: OmhPaths) -> list[str]:
-        return ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
+        return cli_homes(paths.omh_home, paths.hermes_home)
 
     def test_a_yes_run_prints_the_counted_providers_and_json_carries_them(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             (paths.hermes_home / ".env").write_text("ZAI_API_KEY=sk-secret-value\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--yes"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--yes"], output_json=False))
             self.assertIn("Model providers: og (config), zai (env).", stdout)
             self.assertNotIn("sk-secret-value", stdout)
 
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--json"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--json"], output_json=False))
             payload = json.loads(stdout)
             summary = payload["operator_summary"]
             self.assertEqual(summary["schema_version"], "setup_operator_summary/v1")
@@ -576,36 +541,29 @@ class SetupSummaryProviderTests(unittest.TestCase):
             self.assertNotIn("sk-secret-value", stdout)
 
     def test_one_provider_reads_in_the_singular(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--yes"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--yes"], output_json=False))
             self.assertIn("Model provider: og (config).", stdout)
             self.assertNotIn("og (config) count;", stdout)
 
     def test_nothing_linked_is_said_plainly(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--no-interactive"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+        with temporary_project(_paths) as paths:
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--no-interactive"], output_json=False))
             self.assertIn("Model providers: none linked yet. Use `hermes auth` to connect an account.", stdout)
 
     def test_an_invalid_record_is_named_with_what_still_counts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_invalid_record(paths)
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--yes"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--yes"], output_json=False))
             self.assertIn("is ignored (invalid: unreadable JSON); its recorded kinds are dropped and any providers it excluded count again", stdout)
             self.assertIn("Counting: og (config).", stdout)
             status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--json"], output_json=False)
             self.assertEqual(json.loads(stdout)["operator_summary"]["providers"]["document_status"], "invalid: unreadable JSON")
 
     def test_a_dry_run_reads_the_same_providers_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--dry-run", "--json"], output_json=False)
             self.assertEqual(status, 0, stderr)

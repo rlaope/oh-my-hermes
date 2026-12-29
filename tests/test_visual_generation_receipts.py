@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_field_checks, assert_fields
 import json
 import unittest
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.paths import OmhPaths
 from omh.visual_summary import (
@@ -98,6 +97,16 @@ def _receipt(card, **overrides):
     return build_visual_generation_receipt(**fields)
 
 
+def _card_observation(card, kind, path, summary):
+    return build_visual_observation(
+        card_id=card["card_id"], observation_type=kind, path_or_uri=path, evidence_summary=summary
+    )
+
+
+def _assert_receipt_error(case, detail, receipt):
+    return case.assertIn(detail, " ".join(validate_visual_generation_receipt(receipt)))
+
+
 class VisualGenerationReceiptContractTests(unittest.TestCase):
     def test_card_publishes_the_digest_a_receipt_binds(self) -> None:
         card = _card()
@@ -140,9 +149,9 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
         tampered = deepcopy(receipt)
         tampered["observed_route"]["quality"] = "high"
         self.assertEqual(observed_route_field(tampered, "quality"), UNKNOWN)
-        self.assertIn(
-            "observed_route quality must be unknown unless it is named in attested_route_fields",
-            " ".join(validate_visual_generation_receipt(tampered)),
+        _assert_receipt_error(
+            self, "observed_route quality must be unknown unless it is named in attested_route_fields",
+            tampered,
         )
 
     def test_attesting_nothing_is_not_an_attestation(self) -> None:
@@ -159,8 +168,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
         )
         evidence = route_evidence(receipt)
         self.assertEqual(evidence["schema_version"], VISUAL_GENERATION_ROUTE_EVIDENCE_SCHEMA_VERSION)
-        self.assertEqual(evidence["mismatched_route_fields"], ["model"])
-        self.assertEqual(evidence["unknown_route_fields"], ["quality"])
+        assert_fields(self, evidence, mismatched_route_fields=["model"], unknown_route_fields=["quality"])
         self.assertEqual(evidence["warnings"], ["route_mismatch:model", "unknown_observed_route:quality"])
         self.assertEqual(evidence["requested_route"]["model"], "gpt-image-1")
         self.assertEqual(evidence["observed_route"]["model"], "gpt-image-1-mini")
@@ -171,8 +179,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
         card = _card()
         receipt = _receipt(card)
         evidence = route_evidence(receipt)
-        self.assertEqual(evidence["attested_route_fields"], [])
-        self.assertEqual(evidence["mismatched_route_fields"], [])
+        assert_fields(self, evidence, attested_route_fields=[], mismatched_route_fields=[])
         self.assertEqual(
             evidence["warnings"],
             [
@@ -248,9 +255,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
             with self.subTest(field=field):
                 foreign = deepcopy(receipt)
                 foreign[field] = value
-                self.assertIn(
-                    "effect_id must be", " ".join(validate_visual_generation_receipt(foreign))
-                )
+                _assert_receipt_error(self, "effect_id must be", foreign)
         # Two accepted actions that number their attempts the same way are two
         # attempts, not one superseding the other.
         other_action = _receipt(card, action_id="act-2")
@@ -274,8 +279,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
             artifact={},
         )
         self.assertEqual(failed["failure_stage"], "authorization")
-        self.assertEqual(failed["artifact"]["content_sha256"], "")
-        self.assertIsNone(failed["artifact"]["byte_size"])
+        assert_field_checks(self, failed, "artifact", content_sha256="", byte_size=IS_NONE)
         with self.assertRaisesRegex(VisualGenerationReceiptError, "must name the stage it stopped at"):
             _receipt(card, outcome="failed", attempt_id="att-x", artifact={})
         with self.assertRaisesRegex(VisualGenerationReceiptError, "succeeded must carry failure_stage none"):
@@ -400,16 +404,10 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
         self.assertEqual(redacted["summary"], "[redacted]")
         raw = _receipt(card, attempt_id="att-raw")
         raw["prompt"] = "a raw prompt"
-        self.assertIn(
-            "must not carry raw or hidden keys: ['prompt']",
-            " ".join(validate_visual_generation_receipt(raw)),
-        )
+        _assert_receipt_error(self, "must not carry raw or hidden keys: ['prompt']", raw)
         unsupported = _receipt(card, attempt_id="att-extra")
         unsupported["observed_model_from_config"] = "gpt-image-1"
-        self.assertIn(
-            "has unsupported keys: ['observed_model_from_config']",
-            " ".join(validate_visual_generation_receipt(unsupported)),
-        )
+        _assert_receipt_error(self, "has unsupported keys: ['observed_model_from_config']", unsupported)
 
     def test_usage_is_producer_attributed_and_absence_is_never_zero(self) -> None:
         card = _card()
@@ -428,10 +426,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
                 self.assertEqual(usage_reading(receipt, name), {"value": None, "measurement": "unavailable"})
         stored_unavailable = deepcopy(receipt)
         stored_unavailable["usage"]["image_units"] = {"value": None, "measurement": "unavailable"}
-        self.assertIn(
-            "must be omitted rather than stored as unavailable",
-            " ".join(validate_visual_generation_receipt(stored_unavailable)),
-        )
+        _assert_receipt_error(self, "must be omitted rather than stored as unavailable", stored_unavailable)
         oversized = deepcopy(receipt)
         oversized["usage"]["image_units"] = {"value": 10**12, "measurement": "measured"}
         self.assertIn("value must be from 0 to", " ".join(validate_visual_generation_receipt(oversized)))
@@ -515,8 +510,7 @@ class VisualGenerationReceiptStoreTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{not json}\n", encoding="utf-8")
             report = validate_visual_generation_receipt_store(path)
-            self.assertFalse(report["ok"])
-            self.assertTrue(report["errors"])
+            assert_field_checks(self, report, ok=FALSY, errors=TRUTHY)
 
     def test_store_reports_duplicate_receipt_ids_and_forked_chains(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -536,8 +530,7 @@ class VisualGenerationReceiptStoreTests(unittest.TestCase):
             report = validate_visual_generation_receipt_store(path)
             self.assertFalse(report["ok"])
             joined = " ".join(report["errors"])
-            self.assertIn("receipt_id is not unique", joined)
-            self.assertIn("forks the chain", joined)
+            assert_contains(self, joined, "receipt_id is not unique", "forks the chain")
 
     def test_one_provider_response_credited_to_two_attempts_is_reported(self) -> None:
         card = _card()
@@ -558,20 +551,14 @@ class VisualGenerationReceiptStoreTests(unittest.TestCase):
 
 class VisualObservationBindingTests(unittest.TestCase):
     def _observation(self, card):
-        return build_visual_observation(
-            card_id=card["card_id"],
-            observation_type="generated-image",
-            path_or_uri="/tmp/omh-card.png",
-            evidence_summary="wrapper reported a PNG",
-        )
+        return _card_observation(card, "generated-image", "/tmp/omh-card.png", "wrapper reported a PNG")
 
     def test_unbound_observation_says_it_cannot_name_a_route(self) -> None:
         card = _card()
         observation = self._observation(card)
         self.assertEqual(observation["generation_receipt"], {})
         self.assertIn("generation_route_attested", observation["does_not_prove"])
-        self.assertEqual(observation["artifact"]["content_sha256"], "")
-        self.assertIsNone(observation["artifact"]["byte_size"])
+        assert_field_checks(self, observation, "artifact", content_sha256="", byte_size=IS_NONE)
         self.assertEqual(validate_visual_observation(observation), [])
 
     def test_binding_a_succeeded_receipt_carries_attempt_and_digest_but_not_route(self) -> None:
@@ -607,12 +594,7 @@ class VisualObservationBindingTests(unittest.TestCase):
 
     def test_a_receipt_cannot_bind_an_image_it_is_not_about(self) -> None:
         card = _card()
-        jpeg = build_visual_observation(
-            card_id=card["card_id"],
-            observation_type="generated-image",
-            path_or_uri="/tmp/other-image.jpeg",
-            evidence_summary="a different file was reported",
-        )
+        jpeg = _card_observation(card, "generated-image", "/tmp/other-image.jpeg", "a different file was reported")
         with self.assertRaisesRegex(VisualGenerationReceiptError, "a receipt binds the image it is about"):
             bind_visual_generation_receipt(jpeg, _receipt(card))
         already_digested = deepcopy(self._observation(card))
@@ -637,12 +619,7 @@ class VisualObservationBindingTests(unittest.TestCase):
 
     def test_a_receipt_binds_generated_image_evidence_only(self) -> None:
         card = _card()
-        qa_observation = build_visual_observation(
-            card_id=card["card_id"],
-            observation_type="visual-qa",
-            path_or_uri="/tmp/omh-card.png",
-            evidence_summary="reviewer read the card",
-        )
+        qa_observation = _card_observation(card, "visual-qa", "/tmp/omh-card.png", "reviewer read the card")
         with self.assertRaisesRegex(VisualGenerationReceiptError, "generated_image_observed observation only"):
             bind_visual_generation_receipt(qa_observation, _receipt(card))
 

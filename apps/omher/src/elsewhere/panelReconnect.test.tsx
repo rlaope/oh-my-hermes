@@ -1,6 +1,7 @@
 // Reconnect recovery for panel tabs (issue #4224): Terminal, Worktrees, Diff (Desktop & Extended), and Plans.
 // Runs the real components against a real createStore(fakeBridge) with a minimal React hook harness so
 // connection/connectionId transitions, useEffect cleanups, and Refresh buttons execute without a browser.
+import { testBot } from "../state/__fixtures__/bridge";
 import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -177,16 +178,7 @@ function makeFixture(botName = "kami") {
   const calls: { op: string; params: Record<string, unknown> }[] = [];
   let online = true;
   let custom: ((op: string, params: Record<string, unknown>) => unknown) | null = null;
-  const bot: Bot = {
-    name: botName,
-    display_name: botName,
-    is_default: true,
-    model: "m",
-    provider: "p",
-    description: "",
-    status: "online",
-    running: false,
-  };
+  const bot: Bot = testBot({ name: botName, display_name: botName, is_default: true });
   const bridge: BridgeLike = {
     connect: async () => {
       statusCb?.("open");

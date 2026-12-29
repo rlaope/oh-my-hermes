@@ -1,5 +1,6 @@
 """A delayed continuation has to earn each new handout under current limits."""
 
+from _assertions import FALSY, assert_contains_at, assert_excludes_at, assert_field_checks, assert_fields
 import unittest
 from unittest.mock import patch
 
@@ -27,12 +28,10 @@ class ContinuationLimitsTests(unittest.TestCase):
                 self.assertTrue(view["continuation"]["available"])
                 self.assertEqual(view["verdict"], "verify_failed")
                 self.assertFalse(view.get("calls"))
-                self.assertIn("omh_dag action=extend run=feat", view["say"])
-                self.assertIn("this turn", view["say"])
-                self.assertIn("independent", view["say"])
-                self.assertIn("If none", view["say"])
-                self.assertNotIn("do not repair again", view["say"])
-                self.assertNotIn("cancel the run", view["say"])
+                assert_contains_at(self, view, ("say",),
+                    "omh_dag action=extend run=feat", "this turn", "independent", "If none",
+                )
+                assert_excludes_at(self, view, ("say",), "do not repair again", "cancel the run")
             self.assertEqual(record_of(home), original)
 
     def test_new_failure_targets_only_repairable_work_and_stops_at_the_spend_hold(self):
@@ -40,16 +39,13 @@ class ContinuationLimitsTests(unittest.TestCase):
             _exhaust_verifier(home)
             call(action="extend", run="feat", nodes=independent_nodes())
             failed = call(action="settle", run="feat", settles=[{"node": "notes", "outcome": "failed"}])
-            self.assertEqual(failed["state"], "needs_repair")
-            self.assertEqual(failed["open"], ["verify", "notes"])
+            assert_fields(self, failed, state="needs_repair", open=["verify", "notes"])
             self.assertIn("omh_dag action=repair run=feat node=notes", failed["say"])
-            self.assertNotIn("node=verify", failed["say"])
-            self.assertNotIn("cancel the run", failed["say"])
+            assert_excludes_at(self, failed, ("say",), "node=verify", "cancel the run")
             _write_settings(home, dag_max_spend_usd=0)
             held = call(action="status", run="feat")
             self.assertEqual(held["next_refused"]["reason"], "spend_limit_reached")
-            self.assertNotIn("action=repair", held["say"])
-            self.assertNotIn("action=extend", held["say"])
+            assert_excludes_at(self, held, ("say",), "action=repair", "action=extend")
 
     def test_empty_budget_or_full_graph_does_not_offer_a_new_repair(self):
         with homes():
@@ -102,10 +98,8 @@ class ContinuationLimitsTests(unittest.TestCase):
             nodes = [{k: item[k] for k in fields if k in item} for item in record["nodes"][:2]]
             reused = call(action="define", run="feat", nodes=nodes, criteria=record["criteria"], goal=record["goal"])
             self.assertTrue(reused["reused"])
-            self.assertFalse(reused["continuation"]["available"])
-            self.assertEqual(reused["continuation"]["reason"], "spend_limit_reached")
-            self.assertIn("already defined", reused["say"])
-            self.assertIn("spend_limit_reached", reused["say"])
+            assert_field_checks(self, reused, "continuation", available=FALSY, reason="spend_limit_reached")
+            assert_contains_at(self, reused, ("say",), "already defined", "spend_limit_reached")
             self.assertNotIn("action=extend", reused["say"])
             self.assertEqual(record_of(home), record)
 

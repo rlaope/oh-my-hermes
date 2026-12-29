@@ -13,3 +13,11 @@ export async function dockPanel(page: Page): Promise<void> {
     await expect(panel).toHaveAttribute("data-mode", "sidebar");
   }
 }
+
+/** Unfolds the list when it sits folded into the selected plan's header ("All 7 plans ▾"). */
+export async function showRunList(page: Page) {
+  const t = page.getByTestId("run-list-toggle");
+  await expect(t).toBeVisible();
+  if ((await t.getAttribute("aria-expanded")) === "false") await t.click();
+  await expect(page.getByTestId("run-list")).toBeVisible();
+}

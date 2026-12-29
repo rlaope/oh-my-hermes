@@ -14,7 +14,7 @@ import unittest
 from test_tui_agent_mouse import row_of, settled
 from test_tui_agent_view import agent_app, agent_event, relay
 from test_tui_respawn import crash, crashing
-from test_tui_modes import SID, answer, call_id, drawn, type_text
+from test_tui_modes import SID, answer, call_id, drawn, submit_text, type_text
 from test_tui_subagents import FIRST, FRAMES, SECOND
 from omh.tui import subagent_session as view_state
 from omh.tui.agent_view import AGENT_LIST_HINTS
@@ -258,8 +258,7 @@ class LiveEventTests(unittest.TestCase):
 class ComposerTests(unittest.TestCase):
     def test_enter_while_it_runs_steers_that_subagent(self) -> None:
         app, client, _now = viewing()
-        type_text(app, "also say hi")
-        app._on_input(Key(ENTER))
+        submit_text(app, "also say hi")
         self.assertEqual(client.calls[-1], ("subagent.steer", {"session_id": SID, "subagent_id": FIRST,
                                                               "text": "also say hi"}))
         answer(app, client, {"status": "queued"})
@@ -269,8 +268,7 @@ class ComposerTests(unittest.TestCase):
 
     def test_after_the_end_on_stdio_a_message_continues_it_on_the_watch_sid(self) -> None:
         app, client, _now = viewing(result=lazy_answer([BRIEF, REPLY], running=False))
-        type_text(app, "and now say bye")
-        app._on_input(Key(ENTER))
+        submit_text(app, "and now say bye")
         self.assertEqual(client.calls[-1], ("prompt.submit", {"session_id": WATCH, "text": "and now say bye"}))
         self.assertFalse(client.named("subagent.steer"))
         assert app.viewing is not None
@@ -278,8 +276,7 @@ class ComposerTests(unittest.TestCase):
 
     def test_a_continue_refused_as_still_running_gives_the_text_back(self) -> None:
         app, client, _now = viewing(result=lazy_answer([BRIEF], running=False))
-        type_text(app, "go on")
-        app._on_input(Key(ENTER))
+        submit_text(app, "go on")
         answer(app, client, error={"code": 4009, "message": "session busy"})
         self.assertEqual(app.composer.text, "go on")
         self.assertIsNone(app.exit_code)
@@ -299,8 +296,7 @@ class ComposerTests(unittest.TestCase):
             with self.subTest(typed=typed):
                 app, client, _now = viewing()
                 sent = len(client.calls)
-                type_text(app, typed)
-                app._on_input(Key(ENTER))
+                submit_text(app, typed)
                 self.assertEqual(len(client.calls), sent)
                 self.assertEqual(app.composer.text, typed)
                 assert app.viewing is not None

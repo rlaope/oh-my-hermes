@@ -1,4 +1,5 @@
 // Bridge reconnect recovery and Stop error visibility in the store (issue #4224).
+import { testBot } from "./__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import type { BridgeStatus } from "../lib/bridge";
 import type { Bot, BridgeEvent } from "../lib/protocol";
@@ -8,16 +9,7 @@ import { createStore, type BridgeLike, type StoreOptions } from "./store";
 const T0 = 1_800_000_000_000;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-const botRow = (name: string, is_default = false): Bot => ({
-  name,
-  display_name: name,
-  is_default,
-  model: "m",
-  provider: "p",
-  description: "",
-  status: "online",
-  running: false,
-});
+const botRow = (name: string, is_default = false): Bot => testBot({ name, display_name: name, is_default });
 
 function fixture(opts: {
   bots?: Bot[];

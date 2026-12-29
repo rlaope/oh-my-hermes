@@ -12,9 +12,7 @@ from __future__ import annotations
 import importlib
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executors import EXTERNAL_CLI_PROFILES
 from omh.coding.maestro.facade import _EXTERNAL_PROFILES

@@ -51,9 +51,7 @@ def resolve_attached_domain_context(
 ) -> dict[str, object] | None:
     """Resolve advisory context only after the ordinary route is eligible."""
     eligibility = classify_domain_context_eligibility(route_payload, message)
-    if not eligibility.eligible:
-        return None
-    if len(message) > MAX_DOMAIN_CONTEXT_INPUT_CODE_POINTS:
+    if not eligibility.eligible or len(message) > MAX_DOMAIN_CONTEXT_INPUT_CODE_POINTS:
         return None
 
     binding = (

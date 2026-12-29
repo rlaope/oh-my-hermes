@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from production_readiness_test_support import (
-    CREATED,
-    FRESH_AFTER,
     TRUST_CONTEXT,
     TRUST_KEY,
     FrozenInstanceError,
@@ -30,9 +28,7 @@ class ReadinessMatrixTestsMixin:
     def test_typed_parse_result_is_the_only_accepted_artifact_authority(self) -> None:
             parse = getattr(readiness_workflow, "parse_readiness_matrix", None)
             self.assertTrue(callable(parse))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=complete_rows(), created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=complete_rows())
             root_copy_calls = 0
             original_copy = readiness_json._copy_plain_dict
 
@@ -76,9 +72,7 @@ class ReadinessMatrixTestsMixin:
     def test_concurrent_builtin_container_mutation_fails_closed_without_retry(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             trigger = threading.Event()
             mutated = threading.Event()
             original_consume = readiness_json._consume_json_bytes
@@ -128,9 +122,7 @@ class ReadinessMatrixTestsMixin:
             self.assertGreaterEqual(consume_calls, 2)
             self.assertGreaterEqual(root_copy_calls, 2)
 
-            list_matrix = build_readiness_matrix(
-                scope="release-1119", rows=complete_rows(), created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            list_matrix = build_readiness_matrix(rows=complete_rows())
             rows_list = list_matrix["rows"]
             list_trigger = threading.Event()
             list_mutated = threading.Event()
@@ -183,9 +175,7 @@ class ReadinessMatrixTestsMixin:
             self.assertFalse(hasattr(context, "material"))
 
     def test_stale_public_matrix_id_is_rejected(self) -> None:
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=complete_rows(), created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=complete_rows())
             matrix["task_id"] = "task-forged"
             self.assertIn(
                 "matrix_id must match canonical scope, task, revision, and created_at identity",
@@ -195,9 +185,7 @@ class ReadinessMatrixTestsMixin:
     def test_absent_wrong_or_untrusted_context_cannot_advance_external_evidence(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            valid = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            valid = build_readiness_matrix(rows=rows)
             contexts = (
                 None,
                 ReadinessTrustContext("operator-readiness", b"wrong-readiness-key-material-1119"),
@@ -208,31 +196,21 @@ class ReadinessMatrixTestsMixin:
                 with self.subTest(context=context):
                     errors = validate_readiness_matrix(valid, trusted_context=context)
                     self.assertIn("external readiness authenticity", "; ".join(errors))
-                    rebuilt = build_readiness_matrix(
-                        scope="release-1119",
-                        rows=rows,
-                        created_at=CREATED,
-                        evidence_fresh_after=FRESH_AFTER,
-                        trusted_context=context,
-                    )
+                    rebuilt = build_readiness_matrix(rows=rows, trusted_context=context)
                     self.assertEqual(rebuilt["verdict"], "HOLD")
                     self.assertEqual(rebuilt["rows"][2]["evidence_state"], "missing")
 
     def test_valid_authentication_persists_no_secret(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             rendered = json.dumps(matrix, sort_keys=True)
             self.assertEqual(matrix["verdict"], "GO")
             self.assertEqual(validate_readiness_matrix(matrix, trusted_context=TRUST_CONTEXT), [])
             self.assertNotIn(TRUST_KEY.decode(), rendered)
 
     def test_validator_rejects_each_invalid_top_level_state(self) -> None:
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=complete_rows(), created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=complete_rows())
             mutations = {
                 "schema": ("schema_version", "wrong/v1", "schema_version must be readiness_matrix/v1"),
                 "scope": ("scope", "", "scope is required"),

@@ -6,9 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands import setup, theme_picker
 from omh.tui.bot_board import BoardSnapshot, BoardView, BotBoard, SessionRow

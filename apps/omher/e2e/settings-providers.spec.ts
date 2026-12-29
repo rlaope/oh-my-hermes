@@ -1,34 +1,18 @@
 // Settings › Providers with long catalogs (Nous Portal 58, OpenRouter 60): compact rows, one open provider,
 // vendor-grouped models, a filter for long lists, and no horizontal overflow at the 900px minimum width.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 async function openProviders(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-providers").click();
+  for (const id of ["nav-settings", "settings-nav-providers"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("provider-row-nous")).toBeVisible();
 }
 
@@ -36,17 +20,14 @@ test.beforeEach(async () => {
   await mock("mock.reset");
   await mock("mock.providers", { fixture: "long" });
 });
-test.afterAll(async () => {
-  await mock("mock.reset");
-});
+test.afterAll(mockResetHook(mock));
 
 test("compact rows: mark, name, slug, in use, count; only the provider in use is open, current model first", async ({ page }) => {
   await openProviders(page);
   const nous = page.getByTestId("provider-row-nous");
   await expect(nous).toContainText("Nous Portal");
   await expect(nous.locator(".pv-slug")).toHaveText("nous");
-  await expect(nous).toContainText("in use");
-  await expect(nous).toContainText("58 models");
+  for (const text of ["in use", "58 models"]) await expect(nous).toContainText(text);
   await expect(nous.locator('[data-mark="nous"]')).toHaveCount(1);
   await expect(page.getByTestId("provider-row-openrouter").locator('[data-mark="openrouter"]')).toHaveCount(1);
   await expect(page.getByTestId("provider-row-openrouter")).toContainText("60 models");
@@ -164,8 +145,7 @@ test("Add key: the menu and a row's action ask the host for exactly that provide
 
 test("Add key without the desktop app shows the command to run", async ({ page }) => {
   await openProviders(page);
-  await page.getByTestId("providers-add-key").click();
-  await page.getByTestId("providers-key-nous").click();
+  for (const id of ["providers-add-key", "providers-key-nous"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("providers-key-note")).toHaveText("Run hermes -p kami auth add nous --type api-key in a terminal.");
 });
 

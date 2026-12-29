@@ -15,6 +15,7 @@ import unicodedata
 import unittest
 from unittest import mock
 
+from _tui_clocks import FrameClock as Clock
 import _vt_screen
 from _vt_screen import VTScreen
 from omh.skin_pack import (
@@ -96,14 +97,6 @@ ROLES = {  # each bitmap's letters, as its comment in `wallpaper` names them
     "CLOUD": "wbc", "BREAKER": "wtbd",
     "MOON": "abc", "SPARKLE": "sw", "BLOSSOM": "pqc", "PETAL": "pq", "FLAME": "roy", "SUN": "oyw", "JELLYFISH": "ebwt",
 }
-
-
-class Clock:
-    def __init__(self, at: float) -> None:
-        self.at = at
-
-    def __call__(self) -> float:
-        return self.at
 
 
 def everywhere(look: str, cols: int, rows: int, seconds: float, light: bool) -> tuple[Cell, ...]:

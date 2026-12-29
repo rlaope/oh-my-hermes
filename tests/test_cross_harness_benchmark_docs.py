@@ -85,6 +85,12 @@ def _single_result_outcome_map(
     }
 
 
+def _assert_single_outcome(case, report, target, outcome, reason):
+    return case.assertEqual(
+        _outcome_map(report), _single_result_outcome_map(target, (outcome, (reason,), True))
+    )
+
+
 class CrossHarnessBenchmarkDocumentationExamplesTests(unittest.TestCase):
     def test_passing_example_maps_every_fixture_to_observed_pass(self) -> None:
         report, score, _ = _evaluate("example-passing-submission.json")
@@ -132,10 +138,7 @@ class CrossHarnessBenchmarkDocumentationExamplesTests(unittest.TestCase):
         assert isinstance(actual_machine, dict)
 
         self.assertEqual(actual_machine, {"parent_exit": 0})
-        self.assertEqual(
-            _outcome_map(report),
-            _single_result_outcome_map(target, ("fail", ("child_failed",), True)),
-        )
+        _assert_single_outcome(self, report, target, "fail", "child_failed")
         self.assertEqual(
             (score.total, score.level, score.contract_certified), (0, 0, False)
         )
@@ -148,13 +151,7 @@ class CrossHarnessBenchmarkDocumentationExamplesTests(unittest.TestCase):
         report, score, _ = _evaluate("example-unsupported-submission.json")
         target = "model-explicit-selection"
 
-        self.assertEqual(
-            _outcome_map(report),
-            _single_result_outcome_map(
-                target,
-                ("unsupported", ("adapter_unavailable",), True),
-            ),
-        )
+        _assert_single_outcome(self, report, target, "unsupported", "adapter_unavailable")
         self.assertEqual(
             (score.total, score.level, score.contract_certified), (0, 0, False)
         )
@@ -166,13 +163,7 @@ class CrossHarnessBenchmarkDocumentationExamplesTests(unittest.TestCase):
         report, score, _ = _evaluate("example-partial-submission.json")
         target = "model-explicit-selection"
 
-        self.assertEqual(
-            _outcome_map(report),
-            _single_result_outcome_map(
-                target,
-                ("partial", ("insufficient_evidence_class",), True),
-            ),
-        )
+        _assert_single_outcome(self, report, target, "partial", "insufficient_evidence_class")
         self.assertEqual(
             (score.total, score.level, score.contract_certified), (0, 0, False)
         )

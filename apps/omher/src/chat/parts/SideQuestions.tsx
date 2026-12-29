@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { t } from "../../i18n";
 import { CloseIcon } from "../../ui";
 import "./wave5.css";
+import { actionButton } from "../../ui/actionButton";
 
 export interface SideQuestionItem {
   id: number;
@@ -120,14 +121,11 @@ export function SideQuestions({
           <span className="btw-q" title={active.question || t("btw.title")}>
             {active.question || t("btw.title")}
           </span>
-          <button
-            type="button"
-            className="btw-act"
-            onClick={() => onToggleCollapse(active.id)}
-            data-testid="side-question-toggle"
-          >
-            {t(active.collapsed ? "btw.expand" : "btw.collapse")}
-          </button>
+          {actionButton(
+            "btw-act",
+            () => onToggleCollapse(active.id),
+            "side-question-toggle", t(active.collapsed ? "btw.expand" : "btw.collapse"),
+          )}
           <button
             type="button"
             className="btw-close"
@@ -146,22 +144,16 @@ export function SideQuestions({
               {active.answer}
             </div>
             <div className="btw-actions">
-              <button
-                type="button"
-                className="btw-btn"
-                onClick={() => void copyAnswer(active)}
-                data-testid="side-question-copy"
-              >
-                {t(copiedId === active.id ? "btw.copied" : "btw.copy")}
-              </button>
-              <button
-                type="button"
-                className="btw-btn"
-                onClick={() => quoteInDraft(active)}
-                data-testid="side-question-add-draft"
-              >
-                {t(quotedId === active.id ? "btw.addedToDraft" : "btw.addToDraft")}
-              </button>
+              {actionButton(
+                "btw-btn",
+                () => void copyAnswer(active),
+                "side-question-copy", t(copiedId === active.id ? "btw.copied" : "btw.copy"),
+              )}
+              {actionButton(
+                "btw-btn",
+                () => quoteInDraft(active),
+                "side-question-add-draft", t(quotedId === active.id ? "btw.addedToDraft" : "btw.addToDraft"),
+              )}
             </div>
             <form className="btw-form" onSubmit={submitFollowUp} data-testid="side-question-form">
               <input

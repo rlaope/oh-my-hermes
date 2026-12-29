@@ -4,7 +4,7 @@
 // Shots first (OMHER_SHOTS=<dir>): term-{open-dark,open-light,tabs}.png.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || process.env.OMHER_SHOTS_DIR || "";
 const PROJECT = "/home/you/code/web-app";
@@ -32,9 +32,7 @@ async function openAt(page: Page, theme: "dark" | "light" = "dark") {
   await expect.poll(() => focusInTerminal(page)).toBe(true);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("shots", () => {
   test.skip(!SHOTS, "OMHER_SHOTS unset");

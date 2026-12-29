@@ -2,39 +2,21 @@
 // a terminal command's `# comment` is its title with the command one click away, a failed step says why in one line
 // and whether the turn went on, and a parallel batch's steps keep their own times. `/steps` is a long working turn.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 async function send(page: Page, text: string) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
+  await openKami(page);
+  await sendComposer(page, text);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a finished turn folds runs of one tool, names commands by their comment, and says what failed", async ({ page }) => {
   await send(page, "/steps make the capture script");
@@ -56,8 +38,7 @@ test("a finished turn folds runs of one tool, names commands by their comment, a
   await expect(groups.nth(1).locator(".k")).toHaveText("Read files");
   // no shell line on a closed row
   const det = act.getByTestId("activity-details");
-  await expect(det).not.toContainText("W=/Users/me");
-  await expect(det).not.toContainText("ffmpeg -version");
+  for (const text of ["W=/Users/me", "ffmpeg -version"]) await expect(det).not.toContainText(text);
 
   // the failed command: its comment as the title, its reason's first line under it, and that the turn went on
   const failed = act.locator("[data-testid=activity-step][data-ok=false]");
@@ -68,8 +49,7 @@ test("a finished turn folds runs of one tool, names commands by their comment, a
   await expect(act.getByTestId("activity-step-error-chip")).toHaveCount(0);
   // a known tool reads in words, not its raw name
   await expect(det.locator("[data-testid=activity-step] .k", { hasText: "Analyzed image" })).toHaveCount(1);
-  await expect(det).not.toContainText("vision_analyze");
-  await expect(det).not.toContainText("vision analyze");
+  for (const text of ["vision_analyze", "vision analyze"]) await expect(det).not.toContainText(text);
 
   // a group opens to its steps, each with its command
   await groups.nth(0).click();
@@ -147,8 +127,7 @@ test("Korean: the summary counts failures and times read in seconds", async ({ p
 });
 
 test("a labelled step keeps keyboard focus when it becomes a group, with only bounded, masked previews", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events: events.map((e) => ({ ...e, bot: "kami" })) });
   await emit(
     { event: "turn.start" },
@@ -182,8 +161,7 @@ test("a labelled step keeps keyboard focus when it becomes a group, with only bo
 });
 
 test("the live trail is bounded, stable on expansion and still under reduced motion", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const events: Record<string, unknown>[] = [{ event: "turn.start" }];
   for (const [i, name] of ["web_search", "read_file", "read_file", "patch"].entries()) {
     events.push({ event: "tool.start", tool_id: String(i), name, detail: "private-argument" },

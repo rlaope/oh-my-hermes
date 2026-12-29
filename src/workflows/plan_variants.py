@@ -132,28 +132,25 @@ PLAN_VARIANT_HANDOFF_KEYS = (
 PLAN_VARIANT_HANDOFF_CANDIDATE_KEYS = ("kind", "ref", "digest")
 
 
+_DIMENSION_ALIASES = {
+    alias: dimension
+    for dimension, spellings in (
+        ("assumption", ("assumption", "assumptions", "clarified assumption")),
+        ("scope", ("scope", "goal", "non goal")),
+        ("coding_owner", ("coding owner", "owner", "executor")),
+        ("policy", ("policy", "constraint")),
+        ("acceptance_criteria", ("acceptance criteria", "acceptance")),
+        ("verification", ("verification", "verification plan")),
+        ("other", ("other",)),
+    )
+    for alias in spellings
+}
+
+
 def normalize_plan_variant_dimension(dimension: str | None) -> str:
     """Map a delta dimension onto the closed vocabulary, defaulting to `other`."""
     normalized = _key(dimension or "")
-    aliases = {
-        "assumption": "assumption",
-        "assumptions": "assumption",
-        "clarified assumption": "assumption",
-        "scope": "scope",
-        "goal": "scope",
-        "non goal": "scope",
-        "coding owner": "coding_owner",
-        "owner": "coding_owner",
-        "executor": "coding_owner",
-        "policy": "policy",
-        "constraint": "policy",
-        "acceptance criteria": "acceptance_criteria",
-        "acceptance": "acceptance_criteria",
-        "verification": "verification",
-        "verification plan": "verification",
-        "other": "other",
-    }
-    return aliases.get(normalized, "other")
+    return _DIMENSION_ALIASES.get(normalized, "other")
 
 
 def normalize_plan_variant_ref_kind(kind: str | None) -> str:

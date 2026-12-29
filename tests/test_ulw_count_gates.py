@@ -24,9 +24,7 @@ import re
 from pathlib import Path
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import ulw_inventory_payload
 
 _ENGLISH_NUMBER_WORDS = {

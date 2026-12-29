@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.context_safety import (
     MAX_RUN_HISTORY_EVENTS,
     RUN_CONTEXT_BUDGET_BYTES,
@@ -25,10 +24,8 @@ class ContextSafetyTests(unittest.TestCase):
         )
 
         rendered = json.dumps(policy)
-        self.assertEqual(policy["schema_version"], "coding_progress_reporting_policy/v1")
-        self.assertEqual(policy["mode"], "event_triggered")
-        self.assertTrue(policy["timed_polling_rejected"])
-        self.assertTrue(policy["metadata_only"])
+        assert_fields(self, policy, schema_version="coding_progress_reporting_policy/v1", mode="event_triggered")
+        assert_each_field(self.assertTrue, policy, "timed_polling_rejected", "metadata_only")
         self.assertFalse(policy["raw_content_included"])
         self.assertTrue(policy["language_policy"]["korean_friendly"])
         self.assertTrue(policy["language_policy"]["mirror_chat_language"])
@@ -93,9 +90,7 @@ class ContextSafetyTests(unittest.TestCase):
 
         rendered = json.dumps(event)
         self.assertEqual(event["schema_version"], "omh_progress_event/v1")
-        self.assertEqual(event["event_type"], "root_cause_identified")
-        self.assertEqual(event["status"], "observed")
-        self.assertEqual(event["severity"], "warning")
+        assert_fields(self, event, event_type="root_cause_identified", status="observed", severity="warning")
         self.assertLessEqual(len(event["summary"]), 220)
         self.assertLessEqual(len(event["file_refs"]), 8)
         self.assertLessEqual(max(len(ref) for ref in event["file_refs"]), 160)

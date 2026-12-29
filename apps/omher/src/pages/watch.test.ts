@@ -35,6 +35,30 @@ const job = (watch: WatchInfo | null, over: Partial<Automation> = {}): Automatio
     origin: null, created_at: null, last_error: null, repeat: { times: null, completed: 1 }, watch, ...over,
   }) as Automation;
 
+const proofJob = (monitor_script: string, executions: CronProofJob["executions"]): CronProofJob => ({
+  id: "w1",
+  name: "og-outage",
+  enabled: true,
+  schedule: "every 5m",
+  deliver: "bot-chat:kami",
+  monitor_script,
+  health_state: "healthy_quiet",
+  execution_state: "ok",
+  delivery_state: "delivered",
+  last_status: "ok",
+  last_run_at: "",
+  next_run_at: "",
+  failure_streak: 0,
+  last_error: "",
+  last_delivery_error: "",
+  paused_at: "",
+  paused_reason: "",
+  retry_pending: null,
+  monitor_signal: null,
+  executions,
+  incidents: [],
+});
+
 afterEach(() => setLang("en"));
 
 describe("channel watch rows", () => {
@@ -107,29 +131,7 @@ describe("10-source watch templates, 4-state health, and proof helpers", () => {
   });
 
   it("maps 4-state consumer health from job, watch, and proof state", () => {
-    const baseProof: CronProofJob = {
-      id: "w1",
-      name: "og-outage",
-      enabled: true,
-      schedule: "every 5m",
-      deliver: "bot-chat:kami",
-      monitor_script: "channel_watch_og-outage.py",
-      health_state: "healthy_quiet",
-      execution_state: "ok",
-      delivery_state: "delivered",
-      last_status: "ok",
-      last_run_at: "",
-      next_run_at: "",
-      failure_streak: 0,
-      last_error: "",
-      last_delivery_error: "",
-      paused_at: "",
-      paused_reason: "",
-      retry_pending: null,
-      monitor_signal: null,
-      executions: [],
-      incidents: [],
-    };
+    const baseProof: CronProofJob = proofJob("channel_watch_og-outage.py", []);
     expect(consumerHealthOf(job(W), baseProof)).toBe("healthy_quiet");
     expect(consumerHealthOf(job(W), { ...baseProof, health_state: "retrying_transient" })).toBe("retrying_transient");
     expect(consumerHealthOf(job(W), { ...baseProof, health_state: "needs_action" })).toBe("needs_action");
@@ -151,9 +153,7 @@ describe("10-source watch templates, 4-state health, and proof helpers", () => {
         reason: { code, channel: "org/repo" },
         ...extra,
       });
-    expect(r("token_rejected")).toContain("token");
-    expect(r("bad_token")).toContain("token");
-    expect(r("no_token")).toContain("token");
+    for (const code of ["token_rejected", "bad_token", "no_token"]) expect(r(code)).toContain("token");
     expect(r("sign_in_expired")).toContain("Sign-in expired");
     expect(r("not_signed_in")).toContain("signed in");
     expect(r("forbidden")).toContain("Access was denied");
@@ -198,32 +198,10 @@ describe("10-source watch templates, 4-state health, and proof helpers", () => {
             deliveries_present: true,
             deliveries_queue: { pending: 0, delivering: 0, failed: 0, unknown: 0 },
             jobs: [
-              {
-                id: "w1",
-                name: "og-outage",
-                enabled: true,
-                schedule: "every 5m",
-                deliver: "bot-chat:kami",
-                monitor_script: "",
-                health_state: "healthy_quiet",
-                execution_state: "ok",
-                delivery_state: "delivered",
-                last_status: "ok",
-                last_run_at: "",
-                next_run_at: "",
-                failure_streak: 0,
-                last_error: "",
-                last_delivery_error: "",
-                paused_at: "",
-                paused_reason: "",
-                retry_pending: null,
-                monitor_signal: null,
-                executions: [
-                  { id: "e1", status: "ok", started_at: "2026-01-01T00:00:00Z" },
-                  { id: "e2", status: "error", started_at: "2026-01-01T00:10:00Z" },
-                ],
-                incidents: [],
-              },
+              proofJob("", [
+                { id: "e1", status: "ok", started_at: "2026-01-01T00:00:00Z" },
+                { id: "e2", status: "error", started_at: "2026-01-01T00:10:00Z" },
+              ]),
             ],
           },
         ],

@@ -24,7 +24,7 @@ from ..profiles.pack import (
     setup_profile_pack_export_report,
     write_setup_profile_pack,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, add_command, add_flag, add_group
 from .quickstart import _color, _use_color
 
 
@@ -69,27 +69,25 @@ def cmd_setup_profile_apply(args: argparse.Namespace) -> int:
 
 
 def add_setup_profile_commands(sub: argparse._SubParsersAction) -> None:
-    setup_profile = sub.add_parser(
-        "setup-profile",
+    setup_profile_sub = add_group(
+        sub, "setup-profile",
         help="Export this machine's configured OMH profile, or apply an exported one.",
     )
-    setup_profile_sub = setup_profile.add_subparsers(dest="setup_profile_command", required=True)
 
-    export = setup_profile_sub.add_parser(
-        "export",
-        help="Serialize the configured profile, capability policy, MCP recipe, and model aliases.",
+    export = add_command(
+        setup_profile_sub, "export", cmd_setup_profile_export,
+        "Serialize the configured profile, capability policy, MCP recipe, and model aliases.",
     )
     export.add_argument(
         "--output",
         default=None,
         help="Write the pack to this local file. Without it, --json carries the pack under `pack` for piping.",
     )
-    export.add_argument("--json", action="store_true", help="Print the full machine-readable export report.")
-    export.set_defaults(func=cmd_setup_profile_export)
+    add_flag(export, "--json", "Print the full machine-readable export report.")
 
-    apply_parser = setup_profile_sub.add_parser(
-        "apply",
-        help="Apply an exported profile pack to this install; dry-run by default, --apply writes.",
+    apply_parser = add_command(
+        setup_profile_sub, "apply", cmd_setup_profile_apply,
+        "Apply an exported profile pack to this install; dry-run by default, --apply writes.",
     )
     apply_parser.add_argument(
         "--from",
@@ -97,19 +95,14 @@ def add_setup_profile_commands(sub: argparse._SubParsersAction) -> None:
         required=True,
         help="Local profile pack file to apply. OMH never fetches one; copy it here yourself.",
     )
-    apply_parser.add_argument("--apply", action="store_true", help="Write the planned profile (default is dry-run).")
-    apply_parser.add_argument(
-        "--with-mcp",
-        action="store_true",
-        help="Also write the pack's MCP host config entry. Without it the recipe is reported, not written.",
-    )
+    add_flag(apply_parser, "--apply", "Write the planned profile (default is dry-run).")
+    add_flag(apply_parser, "--with-mcp", "Also write the pack's MCP host config entry. Without it the recipe is reported, not written.")
     apply_parser.add_argument(
         "--mcp-config-path",
         default=None,
         help="Explicit host config path for --with-mcp instead of the host's default location.",
     )
-    apply_parser.add_argument("--json", action="store_true", help="Print the full machine-readable apply report.")
-    apply_parser.set_defaults(func=cmd_setup_profile_apply)
+    add_flag(apply_parser, "--json", "Print the full machine-readable apply report.")
 
 
 def _render_value(value: object) -> str:

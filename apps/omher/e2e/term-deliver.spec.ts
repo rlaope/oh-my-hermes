@@ -4,7 +4,7 @@
 // pasted alone, Enter goes as its own write once the paste shows in the box).
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 // the recordings without the terminal queries Claude Code sends at start and its focus reporting: the mock pty echoes
 // what the terminal answers back onto the screen, where the real program reads it instead
@@ -48,9 +48,7 @@ async function claudeRow(page: Page): Promise<{ id: string; pty: number; link: s
   return { id, pty, link };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a prompt allowed while Claude Code's permission dialog is on screen types nothing into the dialog", async ({ page }) => {
   await openApp(page);

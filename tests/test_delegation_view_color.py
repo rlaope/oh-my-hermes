@@ -18,9 +18,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 from _delegation_graphs import dag_export_repair_run, dag_export_run, nested, owner_mock, parallel  # noqa: E402

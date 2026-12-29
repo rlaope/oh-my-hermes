@@ -13,6 +13,7 @@ BreadcrumbList blocks. These tests pin:
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import importlib.util
 import json
 from pathlib import Path
@@ -78,9 +79,7 @@ class SiteGeoTests(unittest.TestCase):
             with self.subTest(meta=key):
                 content = re.search(rf'<meta {re.escape(key)} content="([^"]+)"', geo).group(1)
                 self.assertNotIn("⚚", content)
-                self.assertIn("Oh-My-Hermes (OMH)", content)
-                self.assertIn("Hermes Agent", content)
-                self.assertIn("omher", content)
+                assert_contains(self, content, "Oh-My-Hermes (OMH)", "Hermes Agent", "omher")
         self.assertIn('data-i18n="footer.definition"', geo)
         translations = (SITE / "i18n.js").read_text(encoding="utf-8")
         block = translations.split('"footer.definition": {', 1)[1].split("}", 1)[0]
@@ -195,8 +194,7 @@ class SiteGeoTests(unittest.TestCase):
             self.assertTrue(llms.startswith("# Oh My Hermes (OMH) and omher\n\n> Oh My Hermes (OMH) is "))
             # The list names pages without the "| Oh-My-Hermes" ending of their titles.
             self.assertNotRegex(llms, r"[|·]\s*Oh.My.Hermes\s*\]")
-            self.assertIn("plugin for Hermes Agent", llms)
-            self.assertIn("omher is the desktop app", llms)
+            assert_contains(self, llms, "plugin for Hermes Agent", "omher is the desktop app")
             self.assertIn("`irm https://omher.app/install.ps1 | iex`, then `omh setup`", llms)
             self.assertIn("curl -fsSL https://omher.app/install | sh", llms)
             self.assertIn("curl -fsSL https://omher.app/omher | sh", llms)
@@ -254,9 +252,7 @@ class SiteGeoTests(unittest.TestCase):
             '<button>Copy noise</button><script>Script noise</script></section></main><footer>Site footer</footer>'
         )
         text = page.text()
-        self.assertIn('Desktop app', text)
-        self.assertIn('omher is a desktop app for Hermes Agent.', text)
-        self.assertIn('still readable.', text)
+        assert_contains(self, text, 'Desktop app', 'omher is a desktop app for Hermes Agent.', 'still readable.')
         for noise in ('Site navigation', 'Hidden decoration', 'Copy noise', 'Script noise', 'Site footer'):
             self.assertNotIn(noise, text)
 
@@ -306,8 +302,7 @@ class SiteGeoTests(unittest.TestCase):
 
     def test_pages_workflow_runs_both_steps_in_order(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
-        self.assertIn('- "tools/render_site_geo.py"', workflow)
-        self.assertIn("fetch-depth: 0", workflow)
+        assert_contains(self, workflow, '- "tools/render_site_geo.py"', "fetch-depth: 0")
         write = workflow.index("render_site_geo.py --write")
         copy = workflow.index("cp -R site/. _site/")
         build = workflow.index("render_site_geo.py --build _site")

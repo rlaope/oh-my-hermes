@@ -11,7 +11,7 @@ import stat
 import sys
 from typing import Callable
 
-from omh.installer import OmhError
+from omh.installer import OmhError as OmhError
 from omh.system.local_store import unique_json_object as _unique_object
 from omh.workflows.browser_workflow_learning_store import resolved_browser_workflow_trace_reference
 from omh.workflows.web_qa_comparison import compare_web_qa_observations
@@ -29,7 +29,7 @@ from omh.workflows.web_qa_observation_store import (
     read_web_qa_observation,
 )
 
-from .common import _print_json
+from .common import _json_ok, _print_json as _print_json, add_group, command_errors
 
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -40,20 +40,17 @@ MAX_CLI_JSON_BYTES = 262_144
 
 
 def cmd_web_qa_observation_plan(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, WebQaObservationStoreError):
         result = prepare_web_qa_observation(
             _read_json_input(args.plan_json),
             args.project_root,
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    except (OSError, ValueError, WebQaObservationStoreError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_observation_import(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, WebQaObservationStoreError):
         result = import_web_qa_observation(
             args.project_root,
             _read_json_input(args.plan_json),
@@ -61,23 +58,17 @@ def cmd_web_qa_observation_import(args: argparse.Namespace) -> int:
             _capture_arguments(args.capture),
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    except (OSError, ValueError, WebQaObservationStoreError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_observation_show(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, WebQaObservationStoreError):
         result = read_web_qa_observation(args.project_root, _valid_run_id(args.run_id), trusted_trace_resolver=_trace_resolver(args.project_root))
-    except (OSError, ValueError, WebQaObservationStoreError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_observation_compare(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, WebQaObservationStoreError):
         deployment_resolver = _deployment_resolver(args.deployment_observation_json)
         result = compare_web_qa_observations(
             observation_envelope(
@@ -93,51 +84,38 @@ def cmd_web_qa_observation_compare(args: argparse.Namespace) -> int:
             trusted_deployment_resolver=deployment_resolver,
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    except (OSError, ValueError, WebQaObservationStoreError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_motion_import(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, MotionCaptureImportError):
         result = import_motion_capture(args.project_root, _read_json_input(args.plan_json), _read_json_input(args.receipt_json))
-    except (OSError, ValueError, MotionCaptureImportError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_motion_show(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, MotionCaptureImportError):
         result = read_motion_capture(args.project_root, _valid_run_id(args.run_id), _valid_capture_id(args.capture_id))
-    except (OSError, ValueError, MotionCaptureImportError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_motion_gate(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError, MotionCaptureImportError):
         result = motion_capture_gate(
             args.project_root,
             _valid_run_id(args.run_id),
             [_valid_cell_id(value) for value in args.motion_cell],
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    except (OSError, ValueError, MotionCaptureImportError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def add_web_qa_observation_commands(parent_subparsers) -> None:
     """Add ``observation plan/import/show/compare`` below an existing web-QA parser."""
-    observation = parent_subparsers.add_parser(
-        "observation",
+    sub = add_group(
+        parent_subparsers, "observation", dest="web_qa_observation_command",
         help="Prepare, import, inspect, and compare managed host-owned web-QA observations.",
     )
-    sub = observation.add_subparsers(dest="web_qa_observation_command", required=True)
 
     plan = sub.add_parser("plan", help="Normalize a plan and report whether its run identity is already completed.")
     _project_root(plan)
@@ -163,11 +141,10 @@ def add_web_qa_observation_commands(parent_subparsers) -> None:
     compare.add_argument("--deployment-observation-json", metavar="PATH", default="", help="Explicit host-observed closed deployment record for a canary candidate; never a success flag.")
     compare.set_defaults(func=cmd_web_qa_observation_compare)
 
-    motion = sub.add_parser(
-        "motion",
+    motion_sub = add_group(
+        sub, "motion", dest="web_qa_motion_command",
         help="Agent/operator: import and gate metadata-only motion_interaction_capture/v1 records for one planned cell.",
     )
-    motion_sub = motion.add_subparsers(dest="web_qa_motion_command", required=True)
     motion_import = motion_sub.add_parser("import", help="Admit one host motion-capture receipt against a plan cell and the checkout revision; stores no media.")
     _project_root(motion_import)
     motion_import.add_argument("--plan-json", required=True, metavar="PATH")

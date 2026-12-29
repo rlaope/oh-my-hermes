@@ -7,9 +7,7 @@ from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.config_adapter import (
     anchor_external_dir_entry,
     clear_memory_provider,

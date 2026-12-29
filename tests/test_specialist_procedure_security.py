@@ -3,9 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import builtin_definitions
 from omh.skills.catalog_types import SkillDefinition
 from omh.skills.procedure_validation import procedure_violation_ids
@@ -57,13 +56,9 @@ class SpecialistProcedureSecurityTests(unittest.TestCase):
                     direct,
                     ["procedure_steps_required", "procedure_checks_required"],
                 )
-                self.assertIn(
+                assert_contains(self, public,
                     "skill finance-analysis procedure_steps_required",
-                    public,
-                )
-                self.assertIn(
                     "skill finance-analysis procedure_checks_required",
-                    public,
                 )
 
     def test_supported_empty_procedure_sequences_remain_the_only_opt_out(self) -> None:
@@ -101,13 +96,9 @@ class SpecialistProcedureSecurityTests(unittest.TestCase):
                         "procedure_missing_required_input_question",
                     ],
                 )
-                self.assertIn(
+                assert_contains(self, public,
                     "skill finance-analysis expert_questions must be a list",
-                    public,
-                )
-                self.assertIn(
                     "skill finance-analysis procedure_invalid_expert_questions",
-                    public,
                 )
 
     def test_malformed_expert_question_members_return_stable_ids(self) -> None:
@@ -160,13 +151,9 @@ class SpecialistProcedureSecurityTests(unittest.TestCase):
                         "procedure_unknown_required_input_question",
                     ],
                 )
-                self.assertIn(
+                assert_contains(self, public,
                     "skill finance-analysis required_inputs must be a non-empty list",
-                    public,
-                )
-                self.assertIn(
                     "skill finance-analysis procedure_invalid_required_inputs",
-                    public,
                 )
 
     def test_malformed_required_input_members_return_stable_ids(self) -> None:

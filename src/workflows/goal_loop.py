@@ -24,6 +24,7 @@ from ..coding.executors import canonical_executor_profile
 from ..local_store import ensure_dir, read_runtime_record, utc_now
 from ..system.record_revision import DuplicateMutationReplay, guarded_record_update, revision_field_errors
 from ..loopability import LOOPABILITY_ASSESSMENT_SCHEMA, assess_loopability, validate_loopability_assessment
+from .loopability import _safe_summary
 from ..paths import OmhPaths
 from ..system.security_posture import resolve_security_posture, strict_override
 from .goal_ledger import STORAGE_ID_RE, _mutation_digest, _new_item_id, _stamp, _storage_id
@@ -142,7 +143,7 @@ WAIT_REASONS = {
     "budget_exhausted",
 }
 PERMISSION_PROFILES = ("observe_only", "handoff_only", "execute_with_gates", "full_loop", "custom")
-LOOP_ACTIONS = (
+_GATED_ACTIONS = (
     "research",
     "planning",
     "ultragoal_creation",
@@ -155,9 +156,8 @@ LOOP_ACTIONS = (
     "ci_fix_loop",
     "release_note_work",
     "external_posting_prep",
-    "external_posting",
-    "merge",
 )
+LOOP_ACTIONS = (*_GATED_ACTIONS, "external_posting", "merge")
 LOOP_CONTROL_ACTIONS = (
     "request_permission",
     "wait_for_external_observation",
@@ -512,35 +512,8 @@ LOOP_CORE_SKILLS = tuple(
 _PROFILE_ALLOWED_ACTIONS: dict[str, set[str]] = {
     "observe_only": {"research", "planning"},
     "handoff_only": {"research", "planning", "ultragoal_creation", "executor_handoff", "external_posting_prep"},
-    "execute_with_gates": {
-        "research",
-        "planning",
-        "ultragoal_creation",
-        "executor_handoff",
-        "executor_dispatch",
-        "repo_edit",
-        "pr_creation",
-        "pr_revision",
-        "review_fix_loop",
-        "ci_fix_loop",
-        "release_note_work",
-        "external_posting_prep",
-    },
-    "full_loop": {
-        "research",
-        "planning",
-        "ultragoal_creation",
-        "executor_handoff",
-        "executor_dispatch",
-        "repo_edit",
-        "pr_creation",
-        "pr_revision",
-        "review_fix_loop",
-        "ci_fix_loop",
-        "release_note_work",
-        "external_posting_prep",
-        "merge",
-    },
+    "execute_with_gates": set(_GATED_ACTIONS),
+    "full_loop": {*_GATED_ACTIONS, "merge"},
     "custom": set(),
 }
 
@@ -1006,16 +979,9 @@ def record_loop_feedback(
         cycle["updated_at"] = utc_now()
         return cycle
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="record_loop_feedback",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "record_loop_feedback", artifacts, internal_gap, external_wait, context_exhausted, budget_exhausted
-        ),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "record_loop_feedback", expected_revision, mutation_id,
+        artifacts, internal_gap, external_wait, context_exhausted, budget_exhausted,
     )
 
 
@@ -1070,16 +1036,9 @@ def update_loop_permission(
         cycle["updated_at"] = utc_now()
         return cycle
 
-    updated = _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="update_loop_permission",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "update_loop_permission", sorted(requested_allow), sorted(requested_forbid), requested_executors
-        ),
+    updated = _apply_cycle_mutation(
+        paths, loop_id, mutate, "update_loop_permission", expected_revision, mutation_id,
+        sorted(requested_allow), sorted(requested_forbid), requested_executors,
     )
     if arm["goal_id"]:
         arm_slop_cleanup_obligation(paths, arm["goal_id"], mutation_id=_slop_cleanup_arm_mutation_id(loop_id))
@@ -1467,25 +1426,17 @@ def tick_loop_runtime(
         cycle["updated_at"] = utc_now()
         return cycle
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="tick_loop_runtime",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "tick_loop_runtime",
-            trigger,
-            cadence,
-            worktree_base,
-            worktree_branch,
-            subagent_role,
-            connector,
-            connector_action,
-            workflow_pattern,
-            note,
-        ),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "tick_loop_runtime", expected_revision, mutation_id,
+        trigger,
+        cadence,
+        worktree_base,
+        worktree_branch,
+        subagent_role,
+        connector,
+        connector_action,
+        workflow_pattern,
+        note,
     )
 
 
@@ -2041,15 +1992,21 @@ def record_loop_goal_driver_observation(
         cycle["updated_at"] = utc_now()
         return cycle
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="record_loop_goal_driver_observation",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest("record_loop_goal_driver_observation", submitted),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "record_loop_goal_driver_observation", expected_revision, mutation_id,
+        submitted,
     )
+
+
+def _finish_queue_dispatch(
+    cycle: dict[str, Any], runtime: dict[str, Any], item: dict[str, Any],
+) -> dict[str, Any]:
+    runtime["last_queue_id"] = str(item["queue_id"])
+    runtime["last_queue_status"] = str(item["status"])
+    cycle["runtime"] = runtime
+    cycle["next_action"] = "observe_runtime_queue"
+    cycle["updated_at"] = utc_now()
+    return cycle
 
 
 def dispatch_loop_queue_item(
@@ -2097,23 +2054,11 @@ def dispatch_loop_queue_item(
             "dispatch_attempts": [attempt] if attempt else [],
             "capability": capability,
         }
-        runtime["last_queue_id"] = str(item["queue_id"])
-        runtime["last_queue_status"] = str(item["status"])
-        cycle["runtime"] = runtime
-        cycle["next_action"] = "observe_runtime_queue"
-        cycle["updated_at"] = utc_now()
-        return cycle
+        return _finish_queue_dispatch(cycle, runtime, item)
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="dispatch_loop_queue_item",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "dispatch_loop_queue_item", queue_id, executor, session_ref, thread_ref, refs, summary
-        ),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "dispatch_loop_queue_item", expected_revision, mutation_id,
+        queue_id, executor, session_ref, thread_ref, refs, summary,
     )
 
 
@@ -2184,34 +2129,70 @@ def recover_loop_queue_item_dispatch(
             "dispatch_attempts": [*attempts, next_attempt],
             "capability": capability,
         }
-        runtime["last_queue_id"] = str(item["queue_id"])
-        runtime["last_queue_status"] = str(item["status"])
-        cycle["runtime"] = runtime
-        cycle["next_action"] = "observe_runtime_queue"
-        cycle["updated_at"] = utc_now()
-        return cycle
+        return _finish_queue_dispatch(cycle, runtime, item)
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="recover_loop_queue_item_dispatch",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "recover_loop_queue_item_dispatch",
-            queue_id,
-            attempt_id,
-            prior_outcome,
-            outcome_refs,
-            outcome_summary,
-            executor,
-            session_ref,
-            thread_ref,
-            dispatch_refs,
-            summary,
-        ),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "recover_loop_queue_item_dispatch", expected_revision, mutation_id,
+        queue_id,
+        attempt_id,
+        prior_outcome,
+        outcome_refs,
+        outcome_summary,
+        executor,
+        session_ref,
+        thread_ref,
+        dispatch_refs,
+        summary,
     )
+
+
+def _finish_queue_observation(
+    cycle: dict[str, Any],
+    runtime: dict[str, Any],
+    item: dict[str, Any],
+    *,
+    cause: str,
+    evidence_refs: list[str],
+    observed_at: str,
+) -> dict[str, Any]:
+    """Advance an observed item only if its phase gate is still current."""
+    runtime["last_queue_id"] = str(item["queue_id"])
+    runtime["last_queue_status"] = "observed"
+    cycle["runtime"] = runtime
+    phase_gate = str(item.get("phase_gate", ""))
+    if phase_gate and _queue_phase_is_current(cycle, item):
+        transition_loop_phase(
+            cycle,
+            to_phase=str(item.get("target_phase", item.get("phase", ""))),
+            phase_gate=phase_gate,
+            transition_kind="observed_progress",
+            cause=cause,
+            source_ref=str(item["queue_id"]),
+            evidence_refs=evidence_refs,
+            observed_at=observed_at,
+        )
+        item["phase_transition_status"] = "observed"
+    elif phase_gate:
+        item["phase_transition_status"] = "superseded"
+    else:
+        set_loop_phase(
+            cycle,
+            to_phase="feedback",
+            transition_kind="legacy_queue_observation",
+            cause=cause,
+            source_ref=str(item["queue_id"]),
+            evidence_refs=evidence_refs,
+            observed_at=observed_at,
+        )
+    if item.get("phase_transition_status") != "superseded":
+        cycle["wait_reason"] = "none"
+        cycle["next_action"] = (
+            "record_feedback"
+            if cycle["phase"] == "feedback"
+            else "continue_loop"
+        )
+    cycle["updated_at"] = utc_now()
+    return cycle
 
 
 def observe_codex_loop_queue_item(
@@ -2269,54 +2250,13 @@ def observe_codex_loop_queue_item(
         item["observed_at"] = observed_at
         item["observed_evidence_refs"] = _safe_list([*_string_list(item.get("observed_evidence_refs", [])), *all_refs], limit=320)
         item["observation_summary"] = executor_session["summary"] or "Codex progress observed for this loop queue item."
-        runtime["last_queue_id"] = str(item["queue_id"])
-        runtime["last_queue_status"] = "observed"
-        cycle["runtime"] = runtime
-        phase_gate = str(item.get("phase_gate", ""))
-        if phase_gate and _queue_phase_is_current(cycle, item):
-            transition_loop_phase(
-                cycle,
-                to_phase=str(item.get("target_phase", item.get("phase", ""))),
-                phase_gate=phase_gate,
-                transition_kind="observed_progress",
-                cause="codex_queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=all_refs,
-                observed_at=observed_at,
-            )
-            item["phase_transition_status"] = "observed"
-        elif phase_gate:
-            item["phase_transition_status"] = "superseded"
-        else:
-            set_loop_phase(
-                cycle,
-                to_phase="feedback",
-                transition_kind="legacy_queue_observation",
-                cause="codex_queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=all_refs,
-                observed_at=observed_at,
-            )
-        if item.get("phase_transition_status") != "superseded":
-            cycle["wait_reason"] = "none"
-            cycle["next_action"] = (
-                "record_feedback"
-                if cycle["phase"] == "feedback"
-                else "continue_loop"
-            )
-        cycle["updated_at"] = utc_now()
-        return cycle
+        return _finish_queue_observation(
+            cycle, runtime, item, cause="codex_queue_observation", evidence_refs=all_refs, observed_at=observed_at,
+        )
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="observe_codex_loop_queue_item",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "observe_codex_loop_queue_item", queue_id, all_refs, summary, dispatch_attempt_id
-        ),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "observe_codex_loop_queue_item", expected_revision, mutation_id,
+        queue_id, all_refs, summary, dispatch_attempt_id,
     )
 
 
@@ -2415,54 +2355,13 @@ def observe_loop_queue_item(
             subagent_evidence_refs=subagent_refs,
             connector_evidence_refs=connector_refs,
         )
-        runtime["last_queue_id"] = str(item["queue_id"])
-        runtime["last_queue_status"] = "observed"
-        cycle["runtime"] = runtime
-        phase_gate = str(item.get("phase_gate", ""))
-        if phase_gate and _queue_phase_is_current(cycle, item):
-            transition_loop_phase(
-                cycle,
-                to_phase=str(item.get("target_phase", item.get("phase", ""))),
-                phase_gate=phase_gate,
-                transition_kind="observed_progress",
-                cause="queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=aggregate_refs,
-                observed_at=observed_at,
-            )
-            item["phase_transition_status"] = "observed"
-        elif phase_gate:
-            item["phase_transition_status"] = "superseded"
-        else:
-            set_loop_phase(
-                cycle,
-                to_phase="feedback",
-                transition_kind="legacy_queue_observation",
-                cause="queue_observation",
-                source_ref=str(item["queue_id"]),
-                evidence_refs=aggregate_refs,
-                observed_at=observed_at,
-            )
-        if item.get("phase_transition_status") != "superseded":
-            cycle["wait_reason"] = "none"
-            cycle["next_action"] = (
-                "record_feedback"
-                if cycle["phase"] == "feedback"
-                else "continue_loop"
-            )
-        cycle["updated_at"] = utc_now()
-        return cycle
+        return _finish_queue_observation(
+            cycle, runtime, item, cause="queue_observation", evidence_refs=aggregate_refs, observed_at=observed_at,
+        )
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="observe_loop_queue_item",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "observe_loop_queue_item", queue_id, aggregate_refs, summary, dispatch_attempt_id
-        ),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "observe_loop_queue_item", expected_revision, mutation_id,
+        queue_id, aggregate_refs, summary, dispatch_attempt_id,
     )
 
 
@@ -2504,14 +2403,9 @@ def block_loop_queue_item(
         cycle["updated_at"] = utc_now()
         return cycle
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="block_loop_queue_item",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest("block_loop_queue_item", queue_id, blocker),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "block_loop_queue_item", expected_revision, mutation_id,
+        queue_id, blocker,
     )
 
 
@@ -2685,6 +2579,23 @@ def _raise_loop_validation_errors(cycle: dict[str, Any]) -> None:
         raise ValueError("; ".join(validation["errors"]))
 
 
+def _apply_cycle_mutation(
+    paths: OmhPaths,
+    loop_id: str,
+    mutate,
+    operation: str,
+    expected_revision: int | None,
+    mutation_id: str | None,
+    *content: object,
+) -> dict[str, Any]:
+    """Bind replay identity and content to the same operation before locking."""
+    return _guarded_cycle_update(
+        paths, loop_id, mutate, operation=operation,
+        expected_revision=expected_revision, mutation_id=mutation_id,
+        mutation_digest=_mutation_digest(operation, *content),
+    )
+
+
 def _guarded_cycle_update(
     paths: OmhPaths,
     loop_id: str,
@@ -2740,13 +2651,6 @@ def _loop_dir(paths: OmhPaths, loop_id: str) -> Path:
 def _slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return (slug or "loop")[:48].strip("-") or "loop"
-
-
-def _safe_summary(value: str, *, limit: int = 240) -> str:
-    summary = re.sub(r"\s+", " ", str(value)).strip()
-    if len(summary) <= limit:
-        return summary
-    return summary[: limit - 1].rstrip() + "..."
 
 
 def _safe_list(values: Iterable[str], *, limit: int = 240) -> list[str]:
@@ -3190,72 +3094,47 @@ def _non_negative_count(value: object) -> int:
 
 def _next_runtime_plan(cycle: dict[str, Any], envelope: dict[str, Any]) -> dict[str, str]:
     wait_reason = str(cycle.get("wait_reason", "none"))
+    phase = "waiting"
+    phase_gate = ""
     if wait_reason == "permission_required":
-        return {
-            "planned_action": "request_permission",
-            "phase": "waiting",
-            "phase_gate": "",
-            "status": "blocked_by_permission",
-            "next_action": "request_permission",
-            "reason": "The loop has no allowed action yet.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
-    if wait_reason == "waiting_external_observation":
-        return {
-            "planned_action": "wait_for_external_observation",
-            "phase": "waiting",
-            "phase_gate": "",
-            "status": "blocked_by_wait",
-            "next_action": "record_external_wait",
-            "reason": "The loop is waiting for external evidence and should not auto-continue.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
-    if wait_reason in {"context_exhausted", "budget_exhausted"}:
-        return {
-            "planned_action": "checkpoint_resume",
-            "phase": "waiting",
-            "phase_gate": "",
-            "status": "blocked_by_wait",
-            "next_action": "record_checkpoint",
-            "reason": "The loop needs a checkpoint before more context or budget is available.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
-
-    planned_action, phase, phase_gate = _phase_runtime_action(str(cycle.get("phase", "interview")))
-    allowed = set(_string_set(envelope.get("allowed_actions", [])))
-    if planned_action not in allowed:
-        return {
-            "planned_action": planned_action,
-            "phase": str(cycle.get("phase", "interview")),
-            "phase_gate": "",
-            "status": "blocked_by_permission",
-            "next_action": "request_permission",
-            "reason": f"`{planned_action}` is outside the current authority envelope.",
-            "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
-            "cost_policy_ref": LOOP_COST_POLICY_REF,
-            "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
-        }
+        planned_action = "request_permission"
+        status = "blocked_by_permission"
+        next_action = "request_permission"
+        reason = "The loop has no allowed action yet."
+    elif wait_reason == "waiting_external_observation":
+        planned_action = "wait_for_external_observation"
+        status = "blocked_by_wait"
+        next_action = "record_external_wait"
+        reason = "The loop is waiting for external evidence and should not auto-continue."
+    elif wait_reason in {"context_exhausted", "budget_exhausted"}:
+        planned_action = "checkpoint_resume"
+        status = "blocked_by_wait"
+        next_action = "record_checkpoint"
+        reason = "The loop needs a checkpoint before more context or budget is available."
+    else:
+        planned_action, phase, phase_gate = phase_target(str(cycle.get("phase", "interview")))
+        allowed = _string_set(envelope.get("allowed_actions", []))
+        if planned_action not in allowed:
+            phase = str(cycle.get("phase", "interview"))
+            phase_gate = ""
+            status = "blocked_by_permission"
+            next_action = "request_permission"
+            reason = f"`{planned_action}` is outside the current authority envelope."
+        else:
+            status = "prepared_not_observed"
+            next_action = "observe_runtime_queue"
+            reason = "Prepared the next loop step for a wrapper, scheduler, or executor to observe."
     return {
         "planned_action": planned_action,
         "phase": phase,
         "phase_gate": phase_gate,
-        "status": "prepared_not_observed",
-        "next_action": "observe_runtime_queue",
-        "reason": "Prepared the next loop step for a wrapper, scheduler, or executor to observe.",
+        "status": status,
+        "next_action": next_action,
+        "reason": reason,
         "context_policy_ref": LOOP_CONTEXT_POLICY_REF,
         "cost_policy_ref": LOOP_COST_POLICY_REF,
         "subagent_result_contract_schema": LOOP_SUBAGENT_RESULT_CONTRACT_SCHEMA,
     }
-
-
-def _phase_runtime_action(phase: str) -> tuple[str, str, str]:
-    return phase_target(phase)
 
 
 def _runtime_queue_item(
@@ -4129,16 +4008,9 @@ def declare_sticky_rule(
         cycle["updated_at"] = utc_now()
         return cycle
 
-    return _guarded_cycle_update(
-        paths,
-        loop_id,
-        mutate,
-        operation="declare_sticky_rule",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "declare_sticky_rule", safe_rule_id, safe_text, repeat_mode, repeat_gap, effective_max_repeats
-        ),
+    return _apply_cycle_mutation(
+        paths, loop_id, mutate, "declare_sticky_rule", expected_revision, mutation_id,
+        safe_rule_id, safe_text, repeat_mode, repeat_gap, effective_max_repeats,
     )
 
 
@@ -4343,6 +4215,7 @@ def _permission_profile_option(profile: str) -> dict[str, Any]:
 
 
 def _queue_item_summary(item: dict[str, Any]) -> dict[str, Any]:
+    session = _dict_value(item, "executor_session")
     return {
         "queue_id": str(item.get("queue_id", "")),
         "created_at": str(item.get("created_at", "")),
@@ -4356,11 +4229,11 @@ def _queue_item_summary(item: dict[str, Any]) -> dict[str, Any]:
         "reason": str(item.get("reason", "")),
         "observed": bool(item.get("observed", False)),
         "observed_evidence_refs": _string_list(item.get("observed_evidence_refs", [])),
-        "active_dispatch_attempt_id": str(_dict_value(item, "executor_session").get("active_attempt_id", "")),
+        "active_dispatch_attempt_id": str(session.get("active_attempt_id", "")),
         "dispatch_attempt_count": len(
-            [entry for entry in _dict_value(item, "executor_session").get("dispatch_attempts", []) if isinstance(entry, dict)]
+            [entry for entry in session.get("dispatch_attempts", []) if isinstance(entry, dict)]
         ),
-        "unresolved_dispatch_attempt_ids": _unresolved_dispatch_attempt_ids(_dict_value(item, "executor_session")),
+        "unresolved_dispatch_attempt_ids": _unresolved_dispatch_attempt_ids(session),
         "blocker_reason": str(item.get("blocker_reason", "")),
         "worktree_strategy": str(_dict_value(item, "worktree_plan").get("strategy", "")),
         "subagent_strategy": str(_dict_value(item, "subagent_plan").get("strategy", "")),

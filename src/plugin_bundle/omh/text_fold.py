@@ -208,12 +208,17 @@ def _routing_tokens_cached(value: str, stopwords: frozenset[str]) -> frozenset[s
 
 def contains_cue_phrase(message: str, phrases: tuple[str, ...]) -> bool:
     """Some phrase occurs in `message`, lower-cased and accent-folded, or with every non-alphanumeric removed."""
-    text = _cue_text(message)
+    return _contains_folded_cue(_cue_text(message), phrases)
+
+
+def _contains_folded_cue(text: str, cues: tuple[str, ...]) -> bool:
+    """`contains_cue_phrase`'s match: the cue in the text, or with every space and mark taken out of both."""
     compact = _compact_cue_text(text)
-    return any(
-        _cue_text(phrase) in text or _compact_cue_text(_cue_text(phrase)) in compact
-        for phrase in phrases
-    )
+    for cue in cues:
+        phrase = _cue_text(cue)
+        if phrase in text or _compact_cue_text(phrase) in compact:
+            return True
+    return False
 
 
 @message_cache(maxsize=4096)

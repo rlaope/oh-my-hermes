@@ -56,9 +56,15 @@ in a pinned function. A fixed site must leave the list, so it only shrinks.
 from __future__ import annotations
 
 import ast
+from functools import cache
 import json
 import unittest
 from pathlib import Path
+
+if __package__:
+    from ._policy_ast import parse_source, policy_nodes
+else:
+    from _policy_ast import parse_source, policy_nodes
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "src"
@@ -88,14 +94,14 @@ LESSON = (
 class _FileNames:
     """Names resolved once per file: json modules, load aliases, decoders, tuple constants."""
 
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, nodes: list[ast.AST]) -> None:
         self.json_modules: set[str] = set()
         self.loaders: set[str] = set()
         self.decoders: set[str] = set()
         self.decoder_methods: set[str] = set()
         self.tuples: dict[str, ast.expr] = {}
         self.value_errors: set[str] = {"ValueError"}
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name == "json":
@@ -104,7 +110,7 @@ class _FileNames:
                 for alias in node.names:
                     if alias.name in _LOAD_NAMES:
                         self.loaders.add(alias.asname or alias.name)
-        for node in ast.walk(tree):
+        for node in nodes:
             for target, value in _bindings(node):
                 if isinstance(value, ast.Name) and value.id in self.json_modules:
                     self.json_modules.add(target)
@@ -115,7 +121,7 @@ class _FileNames:
                 elif (isinstance(value, ast.Attribute) and value.attr in _DECODER_METHODS
                       and self._is_decoder_ctor(value.value)):
                     self.decoder_methods.add(target)
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.ClassDef) and any(
                     isinstance(base, ast.Name) and base.id in self.value_errors for base in node.bases):
                 self.value_errors.add(node.name)
@@ -248,15 +254,19 @@ def _guard_names(call: ast.Call, parent: dict[ast.AST, ast.AST], names: _FileNam
     return handled
 
 
-def unguarded_json_reads(source: str) -> list[tuple[int, str, str]]:
-    """(line, enclosing function, missing exceptions) for every incomplete JSON read guard."""
-    tree = ast.parse(source)
-    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    names = _FileNames(tree)
+def _json_reads(source: str) -> tuple[int, list[tuple[int, str, str]]]:
+    """Count and check the same calls, retaining the tree only while scanning this file."""
+    tree = parse_source(source)
+    nodes = list(policy_nodes(tree))
+    # Imports, assignments, classes and named functions are statements.
+    # Lambda defaults can bind loader aliases too.
+    names = _FileNames(tree, [node for node in nodes if isinstance(node, (ast.stmt, ast.Lambda))])
+    reads = [node for node in nodes if isinstance(node, ast.Call) and names.is_json_read(node)]
+    if not reads:
+        return 0, []
+    parent = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
     found = []
-    for call in ast.walk(tree):
-        if not (isinstance(call, ast.Call) and names.is_json_read(call)):
-            continue
+    for call in reads:
         handled = _guard_names(call, parent, names)
         if not handled & _PARSE_SHAPED:
             continue
@@ -271,17 +281,17 @@ def unguarded_json_reads(source: str) -> list[tuple[int, str, str]]:
                 scopes.append(up.name)
             up = parent.get(up)
         found.append((call.lineno, ".".join(reversed(scopes)) or "<module>", "+".join(missing)))
-    return found
+    return len(reads), found
 
 
-def json_read_count(source: str) -> int:
-    tree = ast.parse(source)
-    names = _FileNames(tree)
-    return sum(1 for node in ast.walk(tree) if isinstance(node, ast.Call) and names.is_json_read(node))
+def unguarded_json_reads(source: str) -> list[tuple[int, str, str]]:
+    return _json_reads(source)[1]
 
 
+@cache
 def live_sites() -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, int]]:
     """(file::function -> sorted missing kinds, file::function -> report lines, scan totals)."""
+    unittest.addModuleCleanup(live_sites.cache_clear)
     missing: dict[str, list[str]] = {}
     where: dict[str, list[str]] = {}
     totals = {"files": 0, "json_reads": 0}
@@ -289,8 +299,9 @@ def live_sites() -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, 
         relative = path.relative_to(REPO_ROOT).as_posix()
         source = path.read_text(encoding="utf-8")
         totals["files"] += 1
-        totals["json_reads"] += json_read_count(source)
-        for line, scope, kind in unguarded_json_reads(source):
+        count, findings = _json_reads(source)
+        totals["json_reads"] += count
+        for line, scope, kind in findings:
             key = f"{relative}::{scope}"
             missing.setdefault(key, []).append(kind)
             where.setdefault(key, []).append(f"{relative}:{line} {scope} misses {kind}")

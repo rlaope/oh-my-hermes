@@ -1,17 +1,17 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+import _skill_contracts as contracts
+import _skill_routes as routes
 from omh.routing.heretic_cues import heretic_korean_match
 from omh.routing.localization import normalized_phrase
 from omh.skills.catalog import builtin_definitions
 from omh.skills.support_files import builtin_skill_support_templates
-from omh.wrapper.contract import build_chat_interaction_payload
 
 SKILL = "heretic"
 SIBLINGS = ("model-finetuning", "model-compression", "inference-serving", "model-optimization")
@@ -22,14 +22,6 @@ TOOLKIT_PATHS = (
     "toolkit/scripts/pareto_pick.py",
 )
 REPO = Path(__file__).resolve().parents[1]
-
-
-def _definition(name: str):
-    return next(definition for definition in builtin_definitions() if definition.name == name)
-
-
-def _route(message: str) -> dict[str, object]:
-    return build_chat_interaction_payload(message, source="discord")["route"]
 
 
 def _named(route: dict[str, object]) -> set[str]:
@@ -44,31 +36,26 @@ class HereticCatalogTests(unittest.TestCase):
     """A training-free edit is kept only when it beats the baseline inside the damage gate."""
 
     def test_registered_as_one_planning_skill(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         self.assertEqual([d.name for d in builtin_definitions()].count(SKILL), 1)
         self.assertEqual(mine.phase, SKILL)
         self.assertEqual(mine.quality_tier, "baseline-comparison-gated")
         self.assertEqual(mine.expected_outputs[0], "steering_target/v1")
-        for schema in mine.expected_outputs:
-            with self.subTest(schema=schema):
-                self.assertEqual(len([line for line in mine.artifact_expectations if line.startswith(schema)]), 1)
+        contracts.assert_one_expectation_per_output(self, mine)
 
     def test_refusal_lane_exists_and_passes_the_same_damage_gate(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         target = next(line for line in mine.artifact_expectations if line.startswith("steering_target/v1"))
         self.assertIn("`refusal`", target)
         gate = next(line for line in mine.artifact_expectations if line.startswith("steering_damage_gate/v1"))
-        self.assertIn("`refusal` included", gate)
-        self.assertIn("KL divergence", gate)
-        self.assertIn("held-out task score", gate)
+        assert_contains(self, gate, "`refusal` included", "KL divergence", "held-out task score")
         lanes = next(line for line in mine.quality_bar if line.startswith("Lanes:"))
-        self.assertIn("refusal rate", lanes)
-        self.assertIn("Both lanes pass the same damage gate", lanes)
+        assert_contains(self, lanes, "refusal rate", "Both lanes pass the same damage gate")
         keep = next(rule for rule in mine.safety_rules if rule.startswith("Keep an edited model only when"))
         self.assertIn("KL divergence and the task score stay inside budget", keep)
 
     def test_refusal_lane_carries_its_scope_conditions_and_no_decline(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         scope = next(rule for rule in mine.safety_rules if rule.startswith("The `refusal` lane is for"))
         for phrase in ("open-weight models", "own hardware", "license allows modified copies", "model card"):
             with self.subTest(phrase=phrase):
@@ -80,11 +67,11 @@ class HereticCatalogTests(unittest.TestCase):
                 self.assertNotIn(word, text)
 
     def test_siblings_and_this_skill_name_each_other_once(self) -> None:
-        mine = " ".join(_definition(SKILL).do_not_use_when)
+        mine = " ".join(contracts.definition(SKILL).do_not_use_when)
         for sibling in SIBLINGS:
             with self.subTest(sibling=sibling):
                 self.assertEqual(mine.count(f"`{sibling}`"), 1)
-                self.assertEqual(" ".join(_definition(sibling).do_not_use_when).count(f"`{SKILL}`"), 1)
+                self.assertEqual(" ".join(contracts.definition(sibling).do_not_use_when).count(f"`{SKILL}`"), 1)
 
 
 class HereticToolkitWiringTests(unittest.TestCase):
@@ -102,18 +89,16 @@ class HereticToolkitWiringTests(unittest.TestCase):
                 self.assertIn(f'"heretic_{relative}"', pyproject)
 
     def test_skill_text_references_the_toolkit(self) -> None:
-        text = " ".join(_definition(SKILL).quality_bar)
-        self.assertIn("toolkit/scripts/marker_rate.py", text)
-        self.assertIn("toolkit/scripts/pareto_pick.py", text)
+        text = " ".join(contracts.definition(SKILL).quality_bar)
+        assert_contains(self, text, "toolkit/scripts/marker_rate.py", "toolkit/scripts/pareto_pick.py")
         self.assertIn("skill_view(name='omh-heretic', file_path='toolkit/README.md')", text)
 
     def test_uncensor_runbook_is_registered_and_delivered(self) -> None:
         from omh.skills.packaging import builtin_skill_reference_templates
 
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         text = " ".join(mine.quality_bar)
-        self.assertIn("toolkit/scripts/ablation_config.py", text)
-        self.assertIn("references/uncensor-runbook.md", text)
+        assert_contains(self, text, "toolkit/scripts/ablation_config.py", "references/uncensor-runbook.md")
         self.assertIn("heretic-llm", " ".join(mine.safety_rules))
         references = {
             t.relative_path: t.content
@@ -150,16 +135,12 @@ class HereticRoutingTests(unittest.TestCase):
     )
 
     def test_requests_reach_heretic(self) -> None:
-        for message in self.REACH:
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], SKILL)
+        routes.assert_dispatch(self, SKILL, self.REACH)
 
     def test_other_senses_do_not_name_heretic(self) -> None:
         for message in self.STAY_OFF:
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertNotEqual(route["action"], "dispatch")
                 self.assertNotIn(SKILL, _named(route))
 
@@ -170,13 +151,11 @@ class HereticRoutingTests(unittest.TestCase):
         self.assertFalse(heretic_korean_match(normalized_phrase("아첨 줄여줘")))
 
     def test_siblings_keep_their_requests(self) -> None:
-        for message, owner in (
+        routes.assert_selected_owners(self, (
             ("serve the abliterated model with vLLM", "inference-serving"),
             ("fine-tune llama on our tickets so it refuses less", "model-finetuning"),
             ("quantize this model", "model-compression"),
-        ):
-            with self.subTest(message=message):
-                self.assertEqual(_route(message)["selected_skill"], owner)
+        ))
 
 
 if __name__ == "__main__":

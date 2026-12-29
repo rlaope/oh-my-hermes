@@ -17,7 +17,7 @@ from ..coding.hermes_child_receipts import ReceiptVerificationError, hermes_chil
 from ..coding.routing_observation import JsonValue, authenticate_child_observation, build_routing_observation, render_routing_status_rows, validate_routing_observation
 from ..core.errors import OmhError
 from ..system.local_store import atomic_write_json, read_json_object
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, command_errors
 from .hermes_child_inputs import (
     read_prompt as _read_prompt,
     validate_metadata_args as _validate_metadata_args,
@@ -229,10 +229,8 @@ def _cancelled_from_existing(args: argparse.Namespace) -> dict[str, JsonValue]:
 
 
 def _run_dir(args: argparse.Namespace) -> Path:
-    try:
+    with command_errors(ReceiptVerificationError):
         return hermes_child_run_dir(_paths(args).omh_home, args.run_id, create_root=True)
-    except ReceiptVerificationError as exc:
-        raise OmhError(str(exc)) from exc
 
 
 def _write_observation(
@@ -240,10 +238,8 @@ def _write_observation(
     observation: dict[str, JsonValue],
     dispatch_observation: HermesChildObservation | None = None,
 ) -> dict[str, JsonValue]:
-    try:
+    with command_errors(ReceiptVerificationError):
         return write_signed_observation(_run_dir(args), observation, dispatch_observation)
-    except ReceiptVerificationError as exc:
-        raise OmhError(str(exc)) from exc
 
 
 def _observation_signature_valid(

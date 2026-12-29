@@ -261,9 +261,7 @@ def _valid_delivery_record(data: dict[str, Any]) -> bool:
         if not isinstance(data.get(key, ""), str):
             return False
     fingerprints = data.get("session_route_fingerprints", {})
-    if not isinstance(fingerprints, dict):
-        return False
-    if len(fingerprints) > _MAX_SESSION_ROUTE_FINGERPRINTS:
+    if not isinstance(fingerprints, dict) or len(fingerprints) > _MAX_SESSION_ROUTE_FINGERPRINTS:
         return False
     if any(
         not isinstance(key, str)

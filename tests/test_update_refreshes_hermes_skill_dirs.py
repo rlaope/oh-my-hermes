@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli, turn_omh_on
 from _platform_support import requires_symlinks
 
@@ -115,8 +116,7 @@ class RefreshSkillDirCachesTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), data)
 
     def test_a_home_that_does_not_name_the_pointer_is_left_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer = _layout(root)
             hermes_home = root / ".hermes"
             own = root / "own-skills"
@@ -130,8 +130,7 @@ class RefreshSkillDirCachesTests(unittest.TestCase):
                 self.assertEqual(path.stat().st_mtime_ns, _OLD_NS)
 
     def test_a_missing_config_is_never_created(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer = _layout(root)
             hermes_home = root / ".hermes"
             bare = _profile(hermes_home, "bare")
@@ -141,8 +140,7 @@ class RefreshSkillDirCachesTests(unittest.TestCase):
             self.assertFalse((bare / "config.yaml").exists())
 
     def test_no_pointer_on_disk_touches_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer = root / "current" / "skills"
             _write(root / ".hermes" / "config.yaml", _config_naming(pointer.as_posix()))
 
@@ -173,8 +171,7 @@ class RefreshSkillDirCachesTests(unittest.TestCase):
             self.assertGreater((kami / "config.yaml").stat().st_mtime_ns, _OLD_NS)
 
     def test_hermes_cache_serves_the_old_generation_until_the_refresh(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer = _layout(root)
             hermes_home = root / ".hermes"
             _write(hermes_home / "config.yaml", _config_naming(pointer.as_posix()))
@@ -210,8 +207,7 @@ class UpdateRefreshesSkillDirsTests(unittest.TestCase):
         return pointer, configs
 
     def test_update_touches_every_home_naming_the_pointer_and_says_so(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer, configs = self._registered(root)
             before = {config: config.read_bytes() for config in configs}
             _swap(root / "managed", "gen2")
@@ -230,8 +226,7 @@ class UpdateRefreshesSkillDirsTests(unittest.TestCase):
                 self.assertGreater(config.stat().st_mtime_ns, _OLD_NS)
 
     def test_a_dry_run_touches_nothing_and_says_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pointer, configs = self._registered(root)
             _swap(root / "managed", "gen2")
 

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import math
-from typing import TypeGuard, TypedDict
+from typing import TypeGuard as TypeGuard, TypedDict
 
+from ..core.record_values import is_mapping as _is_mapping
 from .lifecycle_growth_safety import route_lifecycle_workflow_mutation
 from .lifecycle_growth_values import (
     CLAIM_BOUNDARY,
@@ -53,10 +54,6 @@ def _refs(value: object, field: str) -> list[str]:
             raise ValueError(f"{field} must contain strings")
         refs.append(ref)
     return metadata_refs(refs, field=field, required=False)
-
-
-def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
-    return isinstance(value, Mapping)
 
 
 def _mapping(value: object, field: str) -> Mapping[object, object]:

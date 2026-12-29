@@ -21,9 +21,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_omh_paths, temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.converter import convert_from_dir, convert_references_from_dir, convert_skill, discover_skill_files
 from omh.core.errors import OmhError
@@ -117,8 +116,7 @@ class HermesSkillCategoryTests(unittest.TestCase):
 
 class InstalledLayoutTests(unittest.TestCase):
     def test_a_full_install_nests_every_skill_under_its_category(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
 
             for template in builtin_skill_templates():
@@ -131,8 +129,7 @@ class InstalledLayoutTests(unittest.TestCase):
                 self.assertEqual(relative.parts[0], hermes_skill_category(template.name))
 
     def test_a_full_install_leaves_nothing_at_the_flat_depth(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
 
             self.assertEqual(sorted(paths.skills_dir.glob("*/SKILL.md")), [])
@@ -142,8 +139,7 @@ class InstalledLayoutTests(unittest.TestCase):
             )
 
     def test_skill_references_follow_their_skill_into_the_category(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="full")
 
             references = sorted(paths.skills_dir.glob("*/*/references/*.md"))
@@ -170,8 +166,7 @@ class InstalledLayoutTests(unittest.TestCase):
             },
         )
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, source="local", source_dir=Path.cwd(), profile="full")
             apple_dir = paths.skills_dir / omh_skill_install_path("apple-design")
             for relative_path, content in expected.items():
@@ -199,8 +194,7 @@ class InstalledLayoutTests(unittest.TestCase):
         # local modification -- on every machine with a stale worktree under
         # the checkout.
         raw = "---\nname: omh-browser\n---\nsource-sentinel\n"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = root / "source"
             skill = source / "skills/omh-browser/SKILL.md"
             skill.parent.mkdir(parents=True)
@@ -239,8 +233,7 @@ class InstalledLayoutTests(unittest.TestCase):
 
     def test_local_source_ignores_stale_omc_skill_and_reference_copies(self) -> None:
         raw = "---\nname: omh-browser\n---\nsource-sentinel\n"
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = root / "source"
             skill = source / "skills/omh-browser/SKILL.md"
             reference = skill.parent / "references/procedure.md"
@@ -309,8 +302,7 @@ class InstalledLayoutTests(unittest.TestCase):
                     self.assertFalse(paths.manifest_path.exists())
 
     def test_the_manifest_records_the_categorized_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             manifest = install_skill_pack(paths, profile="full")
 
             by_name = {str(record["name"]): str(record["path"]) for record in manifest["skills"]}
@@ -321,8 +313,7 @@ class InstalledLayoutTests(unittest.TestCase):
                 )
 
     def test_the_directory_walk_sees_both_layouts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="core")
             categorized = len(installed_skill_directories(paths.skills_dir))
 
@@ -340,16 +331,14 @@ class DoctorSkillLayoutCheckTests(unittest.TestCase):
         return next(check for check in run_doctor(paths) if check.name == "skill_layout")
 
     def test_a_categorized_install_passes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="core")
 
             check = self._layout_check(paths)
             self.assertTrue(check.ok, check.message)
 
     def test_a_flat_leftover_is_named_with_its_repair(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             install_skill_pack(paths, profile="core")
             label = skill_directory_name("oh-my-hermes")
             leftover = paths.skills_dir / label

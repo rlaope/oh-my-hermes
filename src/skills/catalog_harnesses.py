@@ -23,6 +23,8 @@ from ..source_finder import (
     SOURCE_FINDER_PLAN_SCHEMA_VERSION,
 )
 
+from . import catalog_definitions as _workflow
+from . import catalog_feature_surfaces as _operator
 from .catalog_types import (
     _HERMES_SETUP_FIVE_STEP_BAR,
     _HERMES_SETUP_SKIP_SEMANTICS,
@@ -36,6 +38,41 @@ from .catalog_types import (
     HarnessDefinition,
 )
 
+
+def _metadata_harness(
+    name: str,
+    purpose: str,
+    use_when: str,
+    required_inputs: tuple[str, ...],
+    expected_outputs: tuple[str, ...],
+    stop_conditions: tuple[str, ...],
+    verification: tuple[str, ...],
+    fallback: str,
+    artifact_events: tuple[str, ...],
+    delegation_expectation: str,
+    *,
+    quality_tier: str,
+    quality_bar: tuple[str, ...],
+    wrapper_actions: tuple[str, ...],
+    overclaim_guards: tuple[str, ...],
+    evidence_ladder: tuple[str, ...] | None = None,
+) -> HarnessDefinition:
+    """Use the recorded events as the evidence ladder when the two coincide.
+
+    Supply a separate ladder when a check requires different or additional
+    observations. Explicit empty ladders stay empty.
+    """
+    return HarnessDefinition(
+        name, purpose, use_when, required_inputs, expected_outputs, stop_conditions, verification,
+        fallback, artifact_events, delegation_expectation, "metadata_only",
+        quality_tier=quality_tier,
+        quality_bar=quality_bar,
+        evidence_ladder=artifact_events if evidence_ladder is None else evidence_ladder,
+        wrapper_actions=wrapper_actions,
+        overclaim_guards=overclaim_guards,
+    )
+
+
 def _feature_surface_harness(
     name: str,
     purpose: str,
@@ -48,7 +85,7 @@ def _feature_surface_harness(
     wrapper_actions: tuple[str, ...],
     overclaim_guard: str,
 ) -> HarnessDefinition:
-    return HarnessDefinition(
+    return _metadata_harness(
         name,
         purpose,
         use_when,
@@ -59,7 +96,6 @@ def _feature_surface_harness(
         "If a required target, credential, runtime, or observation is missing, show a blocker or confirmation action instead of claiming completion.",
         (f"{name}_scoped", f"{name}_card_prepared", f"{name}_status_recorded"),
         "Record this harness as Hermes-retained orchestration; external runtime/platform/file/memory/connector evidence requires a separate observed artifact.",
-        "metadata_only",
         quality_tier=quality_tier,
         quality_bar=(
             "Name the workflow objective, owner, input boundary, next action, and stop condition.",
@@ -71,6 +107,48 @@ def _feature_surface_harness(
         overclaim_guards=(overclaim_guard,),
     )
 
+
+# These event runs are common to the recorded artifacts and the evidence
+# ladder. Each declaration still names the steps where the two diverge.
+_FRONTEND_DESIGN_EVENTS = (
+    "frontend_scope_recorded",
+    "initial_generation_contract_prepared_when_greenfield",
+    "reference_packet_selected_when_available",
+    "design_system_contract_prepared",
+    "component_state_inventory_prepared",
+    "route_state_matrix_prepared",
+    "frontend_implementation_handoff_prepared",
+    "browser_capture_observed_when_available",
+)
+_ACCESSIBILITY_REVIEW_EVENTS = (
+    "accessibility_scope_recorded",
+    "wcag_level_recorded",
+    "semantic_structure_review_prepared",
+    "focus_keyboard_trace_recorded_when_available",
+    "screen_reader_map_recorded_when_available",
+    "target_size_pointer_review_prepared",
+    "contrast_reflow_review_prepared",
+)
+_VISUAL_QA_PREPARATION_EVENTS = (
+    "visual_qa_scope_recorded",
+    "web_visual_qa_package_prepared",
+    "message_attachment_projection_prepared",
+    "web_visual_qa_message_card_prepared",
+    "viewport_state_capture_matrix_prepared",
+)
+_VISUAL_QA_OBSERVATION_EVENTS = (
+    "render_capture_manifest_observed",
+    "browser_interaction_trace_observed_when_available",
+    "console_network_health_observed_when_available",
+    "click_path_state_trace_observed_when_available",
+    "accessibility_keyboard_trace_observed_when_available",
+    "visual_diff_observed_when_available",
+    "visual_hotspot_review_observed_when_available",
+    "motion_interaction_capture_observed_when_available",
+    "design_system_functional_oracle_observed_when_available",
+    "visual_fidelity_cjk_oracle_observed_when_available",
+    "visual_qa_verdict_recorded",
+)
 
 _HARNESSES = [
     HarnessDefinition(
@@ -89,7 +167,7 @@ _HARNESSES = [
         wrapper_actions=("prepare_show_reel", "prepare_visual_qa"),
         overclaim_guards=("No render, translation, font/voice support, listening, attachment or publication claim without exact observed evidence.",),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "coding-handling",
         "Route implementation requests through scoped context, edit discipline, tests, review, and evidence.",
         "Use when the user asks Hermes to write, modify, debug, refactor, or review code.",
@@ -100,7 +178,6 @@ _HARNESSES = [
         "If the request is underspecified, ask one concise clarification question before editing.",
         ("run_started", "coding_delegation_recorded", "verification_recorded"),
         "Consult omh coding model-inventory before proposing which executor or model owns the work, and propose only from what the user actually has locally; when composing a split or unit prompts, apply your own model family's discipline from omh coding composition-guide --model <your model>. Record prepared coding delegation with omh coding delegate; record observed execution only when Hermes exposes a separate coding, review, or verification lane.",
-        "metadata_only",
         quality_tier="handoff-gated",
         quality_bar=(
             "Clarify scope before edits when target behavior, files, or verification are missing.",
@@ -149,7 +226,7 @@ _HARNESSES = [
             "Executor completion is not review, CI, merge-readiness, or merge evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "hermes-setup",
         "Walk a local Hermes setup change through prerequisite check, read-only diagnosis, guidance, diff-approved apply, and verification.",
         "Use when the user asks Hermes to configure its own local setup surface - models, parallel tools, web search, or a mail/calendar connection.",
@@ -166,7 +243,6 @@ _HARNESSES = [
         "If a prerequisite is unmet, mark that item \"not applicable\" and continue the rest of the guide instead of blocking or guessing.",
         ("setup_scoped", "diagnosis_recorded", "setup_verification_recorded"),
         "Record this harness as Hermes-retained setup guidance; delegate to a selected coding owner only when the user needs a repository change rather than a local config edit.",
-        "metadata_only",
         quality_tier="hermes-setup-gated",
         quality_bar=_HERMES_SETUP_FIVE_STEP_BAR + _HERMES_SETUP_WRITE_BOUNDARY + _HERMES_SETUP_SKIP_SEMANTICS,
         evidence_ladder=(
@@ -188,7 +264,7 @@ _HARNESSES = [
             "An item marked \"not applicable\" is a skipped prerequisite, not a satisfied one.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "goal-execution",
         "Keep long-running work tied to explicit goals, checkpoints, and durable evidence.",
         "Use when the task has multiple milestones, durable state, or finish-until-done pressure.",
@@ -199,7 +275,6 @@ _HARNESSES = [
         "If Hermes has no goal tool, use a local checklist or file-backed ledger and still name the next action.",
         ("goal_started", "checkpoint_recorded", "goal_completed_or_blocked"),
         "Record goal/delegation participants only when the active Hermes runtime exposes them.",
-        "metadata_only",
         quality_tier="checkpoint-gated",
         quality_bar=(
             "Create or reference a durable goal artifact before long-running progress claims.",
@@ -216,7 +291,7 @@ _HARNESSES = [
             "Intermediate checkpoints cannot replace final verification and review evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "planning",
         "Turn clarified requirements into an execution-ready plan with tradeoffs and tests.",
         "Use before implementation when architecture, sequencing, or validation shape matters.",
@@ -227,7 +302,6 @@ _HARNESSES = [
         "If consensus review is unavailable, do a sequential planner -> reviewer pass.",
         ("plan_started", "options_reviewed", "handoff_recorded"),
         "Record planner, architect, or reviewer delegation only when observed in Hermes metadata or wrapper logs.",
-        "metadata_only",
         quality_tier="acceptance-gated",
         quality_bar=(
             "Make goals, non-goals, decision drivers, options, risks, and test strategy explicit.",
@@ -250,7 +324,7 @@ _HARNESSES = [
             "Unobserved architect or critic review stays not_observed.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "research",
         "Gather current or source-backed evidence before planning or coding handoff.",
         "Use when the request needs web/current/official source evidence or source comparison.",
@@ -261,7 +335,6 @@ _HARNESSES = [
         "If web access is unavailable, state the retrieval gap and fall back to best available local evidence.",
         ("research_started", "source_boundary_recorded", "source_checked", "synthesis_recorded"),
         "Record a research lane only when Hermes or the wrapper exposes source/research evidence; otherwise summarize retrieval limits explicitly.",
-        "metadata_only",
         quality_tier="source-gated",
         quality_bar=(
             "Scope the research question, source boundaries, recency, and jurisdiction or version assumptions before retrieval.",
@@ -287,7 +360,7 @@ _HARNESSES = [
             "A source plan is not observed source retrieval until URLs, citations, or supplied source notes are recorded.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "business-research",
         "Prepare source-backed business research briefs with evidence and inference boundaries.",
         "Use when a business, market, customer, or operational question needs source-scoped research before strategy, meetings, or handoff.",
@@ -298,7 +371,6 @@ _HARNESSES = [
         "If sources are not available, label the result as a research plan or local-context synthesis rather than observed research.",
         ("business_research_scoped", "business_source_checked", "business_synthesis_recorded"),
         "Record business research only when Hermes or the wrapper observes sources or captures a research brief.",
-        "metadata_only",
         quality_tier="source-gated",
         quality_bar=(
             "Scope the business question and source boundary before synthesis.",
@@ -319,7 +391,7 @@ _HARNESSES = [
             "Research synthesis is not a decision, implementation, or verification result.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "strategy-synthesis",
         "Turn goals and evidence into strategy options, tradeoffs, and decision-ready notes.",
         "Use when the request asks for strategy, recommendations, decision notes, or leadership-ready synthesis.",
@@ -330,7 +402,6 @@ _HARNESSES = [
         "If decision authority or evidence is missing, produce assumptions and next questions instead of a final decision.",
         ("strategy_scope_recorded", "options_recorded", "decision_note_recorded"),
         "Record strategy synthesis as Hermes-retained work; record execution only after a later accepted handoff is observed.",
-        "metadata_only",
         quality_tier="decision-gated",
         quality_bar=(
             "Name the decision, drivers, options, tradeoffs, recommendation, and assumptions.",
@@ -350,7 +421,7 @@ _HARNESSES = [
             "A recommendation is not implementation, review, CI, or merge evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "meeting-facilitation",
         "Prepare agendas, discussion prompts, decisions, and record templates.",
         "Use when the request asks Hermes to prepare a meeting, agenda, discussion guide, or follow-up record template.",
@@ -361,7 +432,6 @@ _HARNESSES = [
         "If the meeting already happened, ask for observed notes before treating decisions as outcomes.",
         ("meeting_context_scoped", "agenda_recorded", "record_template_recorded"),
         "Record meeting prep only as prepared content unless observed meeting notes or decisions are supplied.",
-        "metadata_only",
         quality_tier="facilitation-gated",
         quality_bar=(
             "Prepare agenda topics, prompts, decisions needed, and a record template from available context.",
@@ -381,7 +451,7 @@ _HARNESSES = [
             "Draft action items are not observed decisions.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "customer-insight-triage",
         "Cluster customer feedback and choose the next workflow without defaulting to coding.",
         "Use when feedback, bugs, feature asks, or customer signals need classification before planning or implementation.",
@@ -392,7 +462,6 @@ _HARNESSES = [
         "If feedback items are too vague, ask for source or sample items before ranking severity.",
         ("feedback_source_scoped", "feedback_cluster_recorded", "next_workflow_recorded"),
         "Record feedback triage as Hermes-retained analysis; record coding handoff only after explicit accepted coding intent.",
-        "metadata_only",
         quality_tier="triage-gated",
         quality_bar=(
             "Scope the feedback source before clustering.",
@@ -411,7 +480,7 @@ _HARNESSES = [
             "A bug signal is not proof that a fix was implemented or verified.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "ops-review",
         "Summarize observed operating status, risks, blockers, priorities, and follow-up actions.",
         "Use when recurring work needs a weekly/status/operating review with evidence boundaries.",
@@ -422,7 +491,6 @@ _HARNESSES = [
         "If evidence is missing, produce a review scaffold and mark unknowns instead of claiming status.",
         ("ops_scope_recorded", "status_recorded", "followups_recorded"),
         "Record ops review as Hermes-retained status work; execution evidence requires later observed task records.",
-        "metadata_only",
         quality_tier="status-gated",
         quality_bar=(
             "Tie status claims to observed evidence or mark them as unknown.",
@@ -442,7 +510,7 @@ _HARNESSES = [
             "Missing evidence must stay unknown, not inferred green.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "operating-rhythm",
         "Maintain meeting, scrum, sprint, retro, decision, and follow-up history with prepared-vs-observed boundaries.",
         "Use when recurring operating cadence records need durable structure or history.",
@@ -453,18 +521,11 @@ _HARNESSES = [
         "If notes are missing, create a prepared record shell and mark meeting outcomes not_observed.",
         ("operation_rhythm_scoped", "record_structure_prepared", "decisions_actions_recorded", "status_boundary_recorded"),
         "Record operating rhythm as Hermes-retained operations work; record implementation only from later accepted task records.",
-        "metadata_only",
         quality_tier="operations-gated",
         quality_bar=(
             "Name cadence, audience, time window, known notes, and missing evidence before producing a record.",
             "Separate templates from observed minutes, decisions, and action items.",
             "Keep follow-up implementation outside the operating record until a separate handoff is accepted.",
-        ),
-        evidence_ladder=(
-            "operation_rhythm_scoped",
-            "record_structure_prepared",
-            "decisions_actions_recorded",
-            "status_boundary_recorded",
         ),
         wrapper_actions=("show_record", "record_decision", "record_action", "export_markdown", "show_status"),
         overclaim_guards=(
@@ -472,7 +533,7 @@ _HARNESSES = [
             "Draft decisions and action items are not accepted outcomes without supplied evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "report-package",
         "Package supplied inputs into reports, executive briefs, and PPT-ready Markdown/JSON outlines.",
         "Use when report, deck, or upload-package work needs structured outputs without reliability coupling.",
@@ -483,18 +544,11 @@ _HARNESSES = [
         "If inputs are missing, produce a report scaffold and missing-data list instead of fabricating numbers.",
         ("report_scope_recorded", "inputs_organized", "package_outline_prepared", "approval_boundary_recorded"),
         "Record report packaging as Hermes-retained operations work; record stakeholder approval or presentation delivery only when observed.",
-        "metadata_only",
         quality_tier="report-gated",
         quality_bar=(
             "Name audience, period, sections, supplied facts, assumptions, and missing data.",
             "Keep report packaging independent from SLO, incident, or error-budget review unless explicitly requested.",
             "Export only Markdown/JSON outline artifacts unless a presentation generator observes binary deck creation.",
-        ),
-        evidence_ladder=(
-            "report_scope_recorded",
-            "inputs_organized",
-            "package_outline_prepared",
-            "approval_boundary_recorded",
         ),
         wrapper_actions=("show_report", "export_markdown", "export_json", "record_approval", "show_status"),
         overclaim_guards=(
@@ -503,7 +557,7 @@ _HARNESSES = [
             "Report packaging does not require reliability evidence unless the user asks for reliability review.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "materials-package",
         "Plan, hand off, and verify material-processing work across decks, PDFs, spreadsheets, documents, HWP, Markdown, and binary exports.",
         "Use when a Hermes request needs target-format selection, source-input packaging, document-generation handoff, export tracking, or render/formula QA.",
@@ -519,19 +573,11 @@ _HARNESSES = [
         "If source data or target format is missing, create a material scaffold and ask for the smallest missing input before generation.",
         ("material_scope_recorded", "source_inputs_organized", "format_qa_ladder_prepared", "generation_handoff_prepared_if_needed", "export_qa_observed_when_available"),
         "Record material packaging as Hermes-retained planning work; record file generation, QA, approval, upload, or delivery only when a wrapper/operator observes evidence.",
-        "metadata_only",
         quality_tier="material-gated",
         quality_bar=(
             "Name audience, source inputs, target formats, outline sections, missing inputs, assumptions, and output owner.",
             "Represent Markdown/JSON outline, binary export, render QA, spreadsheet formula checks, approval, and delivery as separate stages.",
             "Keep PPTX, PDF, Keynote, DOCX, XLSX, HWP, upload, and delivery claims unavailable until observed file or wrapper evidence exists.",
-        ),
-        evidence_ladder=(
-            "material_scope_recorded",
-            "source_inputs_organized",
-            "format_qa_ladder_prepared",
-            "generation_handoff_prepared_if_needed",
-            "export_qa_observed_when_available",
         ),
         wrapper_actions=(
             "show_material_plan",
@@ -547,7 +593,7 @@ _HARNESSES = [
             "Planned QA checks are not render QA, formula recalculation, approval, or delivery evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "img-summary",
         "Prepare source-specific visual prompt cards for meetings, reports, PRs, issue feedback, research briefings, and release announcements without claiming image generation.",
         "Use when Hermes should turn supplied source or structured card fields into a provider-neutral image-generation prompt card with an appropriate format profile and only the look the user asked for.",
@@ -568,7 +614,6 @@ _HARNESSES = [
         "If image capability is unavailable, show choose/setup image tool fallback actions plus copy/revise/status actions, and keep generation prompt-only until capability is connected.",
         ("visual_card_prepared", "generation_action_available_when_connected", "visual_observation_recorded_when_available"),
         "Record img-summary as Hermes-retained prompt-card preparation; record image generation, visual QA, and delivery only from visual_observation/v1 evidence.",
-        "metadata_only",
         quality_tier="visual-card-gated",
         quality_bar=(
             "Use meeting, PR, issue, research, report, and release format profiles instead of one fixed grid.",
@@ -612,35 +657,16 @@ _HARNESSES = [
             "A generated image observation does not prove visual QA or delivery.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "frontend",
         "Prepare design-system-driven web UI creation, redesign, polish, accessibility, performance, and visual-QA handoffs.",
         "Use when Hermes should make a frontend surface less generic and more robust before implementation by naming the layout, design-system, state, viewport, accessibility, performance, and visual QA contract.",
         (
-            "target app, page, route, or component",
-            "audience and primary user task",
-            "existing design system or missing-system gap",
-            "style references or quality bar",
-            "initial generation mode or redesign mode",
-            "DESIGN.md or design-system source of truth when available",
-            "framework/stack when known",
-            "routes, states, breakpoints, and locale/CJK risks",
+            *_workflow._FRONTEND_INPUTS_COMMON,
             "accessibility and performance constraints",
             "observed browser evidence for completion claims",
         ),
-        (
-            "frontend_design_brief/v1",
-            "frontend_initial_generation_contract/v1 when greenfield",
-            "design_system_contract/v1",
-            "design_reference_selection/v1",
-            "reference_packet/v1 when supplied",
-            "frontend_route_state_matrix/v1",
-            "frontend_component_state_inventory/v1",
-            "frontend_implementation_handoff/v1",
-            "accessibility_performance_expectations/v1",
-            "visual_qa_required/v1",
-            "observed_browser_evidence/v1 when observed",
-        ),
+        _workflow._FRONTEND_OUTPUTS,
         (
             "frontend scope is named",
             "initial generation branch is explicit when no UI/design system exists",
@@ -661,18 +687,10 @@ _HARNESSES = [
         ),
         "If target surface, design system, or rendered evidence is missing, prepare the handoff with the blocker and keep PASS unavailable.",
         (
-            "frontend_scope_recorded",
-            "initial_generation_contract_prepared_when_greenfield",
-            "reference_packet_selected_when_available",
-            "design_system_contract_prepared",
-            "component_state_inventory_prepared",
-            "route_state_matrix_prepared",
-            "frontend_implementation_handoff_prepared",
-            "browser_capture_observed_when_available",
+            *_FRONTEND_DESIGN_EVENTS,
             "visual_qa_required",
         ),
         "Record frontend as Hermes-retained UI/design handoff preparation; code, browser, Lighthouse, accessibility, deployment, and visual QA need observed evidence.",
-        "metadata_only",
         quality_tier="frontend-design-gated",
         quality_bar=(
             "Reject generic AI-looking UI by requiring domain fit, hierarchy, realistic content, stable layout dimensions, and purposeful motion.",
@@ -683,14 +701,7 @@ _HARNESSES = [
             "Require visual-qa with fresh rendered evidence before claiming a frontend surface passed.",
         ),
         evidence_ladder=(
-            "frontend_scope_recorded",
-            "initial_generation_contract_prepared_when_greenfield",
-            "reference_packet_selected_when_available",
-            "design_system_contract_prepared",
-            "component_state_inventory_prepared",
-            "route_state_matrix_prepared",
-            "frontend_implementation_handoff_prepared",
-            "browser_capture_observed_when_available",
+            *_FRONTEND_DESIGN_EVENTS,
             "accessibility_performance_observed_when_available",
             "visual_qa_observed_when_available",
         ),
@@ -713,7 +724,7 @@ _HARNESSES = [
             "A browser capture does not prove accessibility, performance, visual QA, or deployment unless those observations are recorded separately.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "accessibility-audit",
         "Prepare WCAG, keyboard, focus, screen-reader, target-size, contrast, and reflow audit gates for UI surfaces.",
         "Use when Hermes must decide whether a UI surface has enough accessibility evidence for PASS/HOLD/BLOCK before remediation, visual QA, or release claims.",
@@ -725,17 +736,7 @@ _HARNESSES = [
             "known accessibility risks such as keyboard traps, missing labels, contrast, target size, forms, status messages, or reflow",
             "observed assistive-tech, keyboard, or scan evidence for completion claims",
         ),
-        (
-            "accessibility_audit_plan/v1",
-            "wcag_success_criteria_matrix/v1",
-            "semantic_structure_review/v1",
-            "focus_and_keyboard_trace/v1 when observed",
-            "screen_reader_announcement_map/v1 when observed",
-            "target_size_and_pointer_review/v1",
-            "contrast_and_reflow_review/v1",
-            "accessibility_remediation_handoff/v1 when needed",
-            "accessibility_audit_verdict/v1",
-        ),
+        _workflow._ACCESSIBILITY_AUDIT_OUTPUTS,
         (
             "accessibility scope is named",
             "WCAG/policy level is explicit",
@@ -754,17 +755,10 @@ _HARNESSES = [
         ),
         "If keyboard, screen-reader, accessibility-tree, contrast, target-size, or reflow evidence is missing, prepare the audit and keep PASS unavailable.",
         (
-            "accessibility_scope_recorded",
-            "wcag_level_recorded",
-            "semantic_structure_review_prepared",
-            "focus_keyboard_trace_recorded_when_available",
-            "screen_reader_map_recorded_when_available",
-            "target_size_pointer_review_prepared",
-            "contrast_reflow_review_prepared",
+            *_ACCESSIBILITY_REVIEW_EVENTS,
             "accessibility_verdict_recorded",
         ),
         "Record accessibility-audit as Hermes-retained audit guidance; compliance, screen-reader behavior, browser proof, remediation, CI, and release need observed evidence.",
-        "metadata_only",
         quality_tier="accessibility-audit-gated",
         quality_bar=(
             "Map findings to WCAG 2.2 criteria and user impact instead of generic checklist text.",
@@ -773,13 +767,7 @@ _HARNESSES = [
             "Require fresh evidence after the latest UI edit before PASS.",
         ),
         evidence_ladder=(
-            "accessibility_scope_recorded",
-            "wcag_level_recorded",
-            "semantic_structure_review_prepared",
-            "focus_keyboard_trace_recorded_when_available",
-            "screen_reader_map_recorded_when_available",
-            "target_size_pointer_review_prepared",
-            "contrast_reflow_review_prepared",
+            *_ACCESSIBILITY_REVIEW_EVENTS,
             "remediation_route_prepared_when_needed",
             "accessibility_verdict_recorded",
         ),
@@ -800,40 +788,13 @@ _HARNESSES = [
             "Fresh evidence is required after the last UI edit before accessibility PASS can be claimed.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "visual-qa",
         "Prepare observed-only rendered visual QA gates for web, frontend, image, document, and TUI surfaces.",
         "Use when Hermes must require fresh screenshots/renders/captures, objective diff evidence, dual read-only review, CJK/text precision checks, and a PASS/REVISE/BLOCK verdict.",
+        _workflow._VISUAL_QA_INPUTS,
         (
-            "surface type",
-            "target URL, route, file, image, or TUI command when available",
-            "intended design, baseline, or reference",
-            "pages, states, viewports, and locales to cover",
-            "complete page/state/viewport enumeration rather than a sample",
-            "target repository and exact source revision",
-            "known risk areas such as CJK, overflow, responsiveness, or accessibility",
-            "motion and interaction states that need capture",
-            "browser interaction paths, mutating-flow boundary, and test credentials policy when a live web UI is in scope",
-            "console, network, accessibility, and keyboard navigation checks required for browser QA claims",
-            "render/capture evidence bound to the target repository and revision for completion claims",
-        ),
-        (
-            "visual_qa_plan/v1",
-            "web_visual_qa_package/v2",
-            "viewport_state_capture_matrix/v1",
-            "message_attachment_projection/v1 for chat attachments",
-            "web_visual_qa_message_card/v1 for chat message summaries",
-            "render_capture_manifest/v1 when observed",
-            "browser_interaction_trace/v1 when observed",
-            "console_network_health/v1 when observed",
-            "click_path_state_trace/v1 when observed",
-            "accessibility_keyboard_trace/v1 when observed",
-            "visual_diff_evidence/v1 when observed",
-            "visual_hotspot_review/v1 when observed",
-            "motion_interaction_capture/v1 when observed",
-            "dual_oracle_visual_review/v1 when observed",
-            "cjk_layout_findings/v1 when applicable",
-            "visual_qa_verdict/v1",
+            *_workflow._VISUAL_QA_OUTPUTS_COMMON,
             "retry_or_blocker/v1",
         ),
         (
@@ -866,26 +827,11 @@ _HARNESSES = [
         ),
         "If capture lineage is missing or mismatches the target repository/revision, return BLOCK with blocker `lineage_mismatch` and request the smallest matching recapture set.",
         (
-            "visual_qa_scope_recorded",
-            "web_visual_qa_package_prepared",
-            "message_attachment_projection_prepared",
-            "web_visual_qa_message_card_prepared",
-            "viewport_state_capture_matrix_prepared",
+            *_VISUAL_QA_PREPARATION_EVENTS,
             "target_lineage_recorded",
-            "render_capture_manifest_observed",
-            "browser_interaction_trace_observed_when_available",
-            "console_network_health_observed_when_available",
-            "click_path_state_trace_observed_when_available",
-            "accessibility_keyboard_trace_observed_when_available",
-            "visual_diff_observed_when_available",
-            "visual_hotspot_review_observed_when_available",
-            "motion_interaction_capture_observed_when_available",
-            "design_system_functional_oracle_observed_when_available",
-            "visual_fidelity_cjk_oracle_observed_when_available",
-            "visual_qa_verdict_recorded",
+            *_VISUAL_QA_OBSERVATION_EVENTS,
         ),
         "Record visual-qa as Hermes-retained QA planning and verdict narration; screenshots, diffs, browser/TUI captures, and oracle reviews need observed evidence.",
-        "metadata_only",
         quality_tier="visual-qa-gated",
         quality_bar=(
             "PASS requires rendered evidence whose repository and revision exactly match the package target lineage.",
@@ -898,23 +844,9 @@ _HARNESSES = [
             "Return PASS, REVISE, or BLOCK with concrete evidence IDs and missing evidence gaps.",
         ),
         evidence_ladder=(
-            "visual_qa_scope_recorded",
-            "web_visual_qa_package_prepared",
-            "message_attachment_projection_prepared",
-            "web_visual_qa_message_card_prepared",
-            "viewport_state_capture_matrix_prepared",
+            *_VISUAL_QA_PREPARATION_EVENTS,
             "freshness_rule_recorded",
-            "render_capture_manifest_observed",
-            "browser_interaction_trace_observed_when_available",
-            "console_network_health_observed_when_available",
-            "click_path_state_trace_observed_when_available",
-            "accessibility_keyboard_trace_observed_when_available",
-            "visual_diff_observed_when_available",
-            "visual_hotspot_review_observed_when_available",
-            "motion_interaction_capture_observed_when_available",
-            "design_system_functional_oracle_observed_when_available",
-            "visual_fidelity_cjk_oracle_observed_when_available",
-            "visual_qa_verdict_recorded",
+            *_VISUAL_QA_OBSERVATION_EVENTS,
         ),
         wrapper_actions=(
             "prepare_visual_qa",
@@ -942,7 +874,7 @@ _HARNESSES = [
             "One successful viewport or state does not prove visual QA for unobserved pages, states, files, or CJK-heavy regions.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "workspace-audit",
         "Map repository, skill, prompt, plugin, MCP/tool, hook, config, docs, and runtime surfaces before OMH strengthening.",
         "Use when the operator needs an observed local inventory, gap map, or risk scan before choosing implementation, setup, or rule changes.",
@@ -952,13 +884,7 @@ _HARNESSES = [
             "read-only/no-secret boundary",
             "downstream decision or strengthening goal",
         ),
-        (
-            "workspace_audit_plan/v1",
-            "surface_inventory/v1",
-            "capability_gap_matrix/v1",
-            "config_security_findings/v1",
-            "downstream_workflow_recommendation/v1",
-        ),
+        _workflow._WORKSPACE_AUDIT_OUTPUTS_COMMON,
         (
             "audit scope and root are explicit",
             "observed surfaces and inferred gaps are separate",
@@ -980,20 +906,12 @@ _HARNESSES = [
             "downstream_workflow_selected",
         ),
         "Record workspace-audit as Hermes-retained local inventory; record setup repair, config mutation, skill edits, or runtime load only from separate observed evidence.",
-        "metadata_only",
         quality_tier="workspace-audit-gated",
         quality_bar=(
             "Keep the audit read-only and metadata-safe.",
             "Separate observed local surfaces from inferred capability gaps.",
             "Rank gaps by user impact, operational risk, and reviewability.",
             "Route mutations to doctor, rules-distill, verification-gate, or coding handoff as explicit next work.",
-        ),
-        evidence_ladder=(
-            "audit_scope_recorded",
-            "surface_inventory_observed_when_available",
-            "config_security_findings_redacted",
-            "capability_gap_matrix_prepared",
-            "downstream_workflow_selected",
         ),
         wrapper_actions=(
             "prepare_workspace_audit",
@@ -1010,7 +928,7 @@ _HARNESSES = [
             "A capability gap recommendation is not implementation or verification evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "production-audit",
         "Evaluate release, deploy, security, observability, rollback, docs, and support readiness before launch.",
         "Use when a product, service, release, PR, or deliverable needs a production-readiness verdict with observed-only evidence boundaries.",
@@ -1020,13 +938,7 @@ _HARNESSES = [
             "test, CI, deploy, observability, security, and support evidence",
             "rollback owner and acceptable risk threshold",
         ),
-        (
-            "production_audit_plan/v1",
-            "readiness_matrix/v1",
-            "release_gate_verdict/v1",
-            "rollback_and_monitoring_plan/v1",
-            "risk_register/v1",
-        ),
+        _workflow._PRODUCTION_AUDIT_OUTPUTS_COMMON,
         (
             "scope, environment, owners, and risk threshold are explicit",
             "readiness evidence is separated from missing evidence",
@@ -1048,19 +960,11 @@ _HARNESSES = [
             "remediation_route_selected_when_needed",
         ),
         "Record production-audit as Hermes-retained readiness review; record deploy, infra, external scans, monitoring health, support readiness, and fixes only when observed separately.",
-        "metadata_only",
         quality_tier="production-readiness-gated",
         quality_bar=(
             "Cover build, tests, CI, security/privacy, performance, observability, rollback, docs/support, and release communication.",
             "Treat GO/HOLD/BLOCK as a gate verdict tied to observed evidence and missing evidence.",
             "Keep deploy, production access, live traffic, incident closure, and remediation implementation outside the audit lane.",
-        ),
-        evidence_ladder=(
-            "production_scope_recorded",
-            "readiness_matrix_prepared",
-            "release_gate_verdict_recorded",
-            "rollback_monitoring_plan_prepared",
-            "remediation_route_selected_when_needed",
         ),
         wrapper_actions=(
             "prepare_production_audit",
@@ -1076,7 +980,7 @@ _HARNESSES = [
             "GO/HOLD/BLOCK readiness is not implementation, review, CI, merge-readiness, or merge evidence unless those states are observed separately.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "verification-gate",
         "Define and record build, lint, typecheck, test, security, generated-output, review, CI, and DCO evidence before completion or merge.",
         "Use when a change, PR, release, or claim needs a concrete verification matrix and PASS/HOLD/BLOCK verdict.",
@@ -1114,19 +1018,11 @@ _HARNESSES = [
             "claim_verdict_recorded",
         ),
         "Record verification-gate as Hermes-retained evidence gating; record command execution, CI, review, fix, DCO, merge-readiness, and merge only from observed evidence.",
-        "metadata_only",
         quality_tier="verification-gated",
         quality_bar=(
             "Tie every claim to a proving check and note stale or not-run states.",
             "Broaden from targeted checks to generated docs, static checks, CI, and DCO when the changed surface requires it.",
             "Return PASS only when required evidence is fresh and complete.",
-        ),
-        evidence_ladder=(
-            "verification_scope_recorded",
-            "verification_matrix_prepared",
-            "check_results_observed_when_available",
-            "stale_or_missing_checks_recorded",
-            "claim_verdict_recorded",
         ),
         wrapper_actions=(
             "prepare_verification_gate",
@@ -1144,7 +1040,7 @@ _HARNESSES = [
             "A stale or partial check result cannot support PASS for a changed surface outside its scope.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "build-failure-triage",
         "Classify failing build, typecheck, lint, test, CI, and DCO signals into minimal safe remediation handoffs.",
         "Use when a failed local command, CI job, PR check, or DCO signal needs root-cause grouping before implementation or rerun claims.",
@@ -1155,15 +1051,7 @@ _HARNESSES = [
             "allowed fix and rerun boundary",
             "dependency/network/cache permissions",
         ),
-        (
-            "build_failure_triage_plan/v1",
-            "failure_log_digest/v1",
-            "failure_cluster_matrix/v1",
-            "root_cause_hypothesis_set/v1",
-            "minimal_fix_handoff/v1 when remediation is requested",
-            "rerun_plan/v1",
-            "build_failure_triage_verdict/v1",
-        ),
+        _workflow._BUILD_FAILURE_TRIAGE_OUTPUTS,
         (
             "failing surface and log freshness are explicit",
             "failure clusters and likely root causes are separated",
@@ -1188,22 +1076,12 @@ _HARNESSES = [
             "triage_verdict_recorded",
         ),
         "Record build-failure-triage as Hermes-retained failure diagnosis; record code edits, dependency installs, command reruns, CI, DCO, review, and merge only from observed evidence.",
-        "metadata_only",
         quality_tier="build-failure-triage-gated",
         quality_bar=(
             "Keep triage evidence-bound and log-specific.",
             "Group failures by likely root cause and dependency order before proposing fixes.",
             "Prefer the smallest safe handoff and targeted rerun path.",
             "Do not treat a diagnosis as a fixed build or passing CI.",
-        ),
-        evidence_ladder=(
-            "failure_surface_recorded",
-            "failure_log_digest_observed_when_available",
-            "failure_cluster_matrix_prepared",
-            "root_cause_hypotheses_ranked",
-            "minimal_fix_handoff_prepared_when_allowed",
-            "rerun_plan_prepared",
-            "triage_verdict_recorded",
         ),
         wrapper_actions=(
             "prepare_build_failure_triage",
@@ -1222,7 +1100,7 @@ _HARNESSES = [
             "A rerun_plan/v1 is not proof that the rerun happened or passed.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "agent-evaluation",
         "Compare executor or agent choices on reproducible tasks using quality, cost, time, tool, and evidence metrics.",
         "Use when operators need to choose or improve an executor profile from observed benchmark-style evidence rather than anecdotes.",
@@ -1257,19 +1135,11 @@ _HARNESSES = [
             "selection_recommendation_recorded",
         ),
         "Record agent-evaluation as Hermes-retained evaluation design and synthesis; record executor runs, costs, timings, code edits, verification, and reviews only from observed artifacts.",
-        "metadata_only",
         quality_tier="agent-eval-gated",
         quality_bar=(
             "Define tasks, rubric, isolation, budgets, and stop rules before comparing executors.",
             "Separate quality, correctness, time, cost, tool coverage, verification, and review evidence.",
             "Recommend executor choice per scenario with confidence rather than global rankings.",
-        ),
-        evidence_ladder=(
-            "agent_eval_scope_recorded",
-            "task_benchmark_set_prepared",
-            "run_results_observed_when_available",
-            "paired_run_decision_prepared",
-            "selection_recommendation_recorded",
         ),
         wrapper_actions=(
             "prepare_agent_evaluation",
@@ -1286,7 +1156,7 @@ _HARNESSES = [
             "A paired_run_decision/v2 without authenticated comparable runs remains a prepared design, not an evidence-backed comparison.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "rules-distill",
         "Extract repeated principles from skills, prompts, traces, reviews, and failures into reviewed rule candidates.",
         "Use when workflow lessons should become candidate guidance or catalog changes without silently mutating OMH rules.",
@@ -1296,13 +1166,7 @@ _HARNESSES = [
             "rule granularity and acceptance criteria",
             "reviewer or approval requirement",
         ),
-        (
-            "rules_distillation_plan/v1",
-            "principle_candidate_set/v1",
-            "duplication_conflict_report/v1",
-            "review_queue/v1",
-            "approved_patch_handoff/v1 when approved",
-        ),
+        _workflow._RULES_DISTILL_OUTPUTS_COMMON,
         (
             "source corpus and destination boundary are explicit",
             "candidate principles cite repeated evidence",
@@ -1325,21 +1189,12 @@ _HARNESSES = [
             "approved_patch_handoff_prepared_when_approved",
         ),
         "Record rules-distill as Hermes-retained principle extraction; record AGENTS, prompt, skill, docs, memory, or catalog changes only from approved implementation evidence.",
-        "metadata_only",
         quality_tier="rules-distillation-gated",
         quality_bar=(
             "Require repeated evidence before proposing a durable rule.",
             "Deduplicate against existing guidance and preserve narrower scopes or conflicts.",
             "Use imperative, testable wording with non-goals.",
             "Require review approval before any patch handoff.",
-        ),
-        evidence_ladder=(
-            "rules_scope_recorded",
-            "source_corpus_reviewed",
-            "principle_candidates_prepared",
-            "duplication_conflict_report_prepared",
-            "review_state_recorded",
-            "approved_patch_handoff_prepared_when_approved",
         ),
         wrapper_actions=(
             "prepare_rules_distillation",
@@ -1356,7 +1211,7 @@ _HARNESSES = [
             "Approved patch handoff is not implementation, verification, review, CI, or merge evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "codebase-onboarding",
         "Create a repo map, reading path, glossary, risk map, and first-task runway for unfamiliar codebases.",
         "Use before planning or implementation when a new operator, maintainer, or executor needs grounded repo orientation.",
@@ -1366,14 +1221,7 @@ _HARNESSES = [
             "desired depth",
             "read-only/no-secret boundary",
         ),
-        (
-            "codebase_onboarding_plan/v1",
-            "repo_map/v1",
-            "reading_path/v1",
-            "domain_glossary/v1",
-            "risk_and_unknowns_map/v1",
-            "first_task_runway/v1",
-        ),
+        _workflow._CODEBASE_ONBOARDING_OUTPUTS_COMMON,
         (
             "audience, depth, root, and read-only boundary are explicit",
             "observed repo facts and inferred architecture are separate",
@@ -1396,20 +1244,11 @@ _HARNESSES = [
             "first_task_runway_prepared",
         ),
         "Record codebase-onboarding as Hermes-retained repo orientation; record setup, code edits, executor dispatch, and verification only from separate observed evidence.",
-        "metadata_only",
         quality_tier="onboarding-gated",
         quality_bar=(
             "Ground orientation in observed repo files, docs, tests, scripts, and generated surfaces.",
             "Give the operator a reading path and first-task runway rather than a flat inventory.",
             "Keep source facts, inferred architecture, unknowns, and follow-up implementation separate.",
-        ),
-        evidence_ladder=(
-            "onboarding_scope_recorded",
-            "repo_map_observed_when_available",
-            "reading_path_prepared",
-            "domain_glossary_prepared",
-            "risk_unknowns_map_prepared",
-            "first_task_runway_prepared",
         ),
         wrapper_actions=(
             "prepare_codebase_onboarding",
@@ -1427,7 +1266,7 @@ _HARNESSES = [
             "A repo map cannot expose secret values; only redacted paths and risk categories are allowed.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "codegraph-refresh",
         "Refresh local code intelligence, summarize repo structure, and prepare task-scoped codegraph handoff context.",
         "Use before planning, review, or implementation when operators need fresh local codegraph context rather than a narrative repo tour.",
@@ -1467,7 +1306,6 @@ _HARNESSES = [
             "codegraph_handoff_observed_when_available",
         ),
         "Record codegraph-refresh as Hermes-retained local code-intelligence context; record command output, artifact writes, executor dispatch, implementation, review, CI, and merge only from separate observed evidence.",
-        "metadata_only",
         quality_tier="codegraph-gated",
         quality_bar=(
             "Choose build, summary, handoff, `--write`, and `--json` based on the requested outcome.",
@@ -1497,7 +1335,7 @@ _HARNESSES = [
             "A task-scoped handoff is not executor dispatch or completion evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "context-budget-review",
         "Plan compact context, token/cost budgets, summarization checkpoints, and overflow recovery for long agent work.",
         "Use when a long research, coding, review, or multi-agent workflow needs context continuity and budget-risk control.",
@@ -1537,20 +1375,11 @@ _HARNESSES = [
             "provider_usage_observed_when_available",
         ),
         "Record context-budget-review as Hermes-retained budget planning; record provider billing, exact token use, runtime compaction, and executor progress only from observed evidence.",
-        "metadata_only",
         quality_tier="context-budget-gated",
         quality_bar=(
             "Preserve the full user objective, explicit requirements, current PR/CI state, file refs, and verification gaps.",
             "Separate must-keep context, discardable detail, checkpoint summaries, and provider-observed usage.",
             "Define overflow recovery before context pressure causes drift.",
-        ),
-        evidence_ladder=(
-            "context_budget_scope_recorded",
-            "must_keep_context_pack_prepared",
-            "checkpoint_plan_prepared",
-            "budget_risk_register_prepared",
-            "overflow_recovery_route_prepared",
-            "provider_usage_observed_when_available",
         ),
         wrapper_actions=(
             "prepare_context_budget_review",
@@ -1567,7 +1396,7 @@ _HARNESSES = [
             "Estimated cost/token/latency risk is not provider truth unless observed separately.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "security-safety-review",
         "Review prompt, tool, secret, dependency, network, and destructive-action risks before agent or code execution.",
         "Use when a workflow, prompt, code change, dependency, or tool plan needs a redacted security/safety gate.",
@@ -1577,15 +1406,7 @@ _HARNESSES = [
             "risk tolerance and allowed actions",
             "known secrets, external services, or destructive operations to avoid",
         ),
-        (
-            "security_safety_review_plan/v1",
-            "threat_surface_map/v1",
-            "permission_and_secret_risk_matrix/v1",
-            "prompt_injection_risk_review/v1",
-            "safe_action_policy/v1",
-            "plugin_risk_audit/v1 for one explicitly named local plugin directory",
-            "remediation_handoff/v1 when needed",
-        ),
+        _workflow._SECURITY_SAFETY_REVIEW_OUTPUTS_COMMON,
         (
             "target, trust boundary, and allowed actions are explicit",
             "secret values are redacted",
@@ -1609,21 +1430,11 @@ _HARNESSES = [
             "remediation_handoff_prepared_when_needed",
         ),
         "Record security-safety-review as Hermes-retained safety review; record explicit local plugin audit output, scanners, dependency changes, permission changes, credential checks, and fixes only from observed evidence.",
-        "metadata_only",
         quality_tier="security-safety-gated",
         quality_bar=(
             "Keep secret values out of output while preserving paths, keys, and risk categories.",
             "Separate prompt, tool, secret, dependency, network, and destructive-action risks.",
             "Return PASS/HOLD/BLOCK with confirmation gates and remediation handoffs.",
-        ),
-        evidence_ladder=(
-            "security_safety_scope_recorded",
-            "threat_surface_map_prepared",
-            "permission_secret_risk_matrix_prepared",
-            "prompt_injection_review_prepared",
-            "safe_action_policy_recorded",
-            "plugin_risk_audit_observed_for_explicit_path_when_requested",
-            "remediation_handoff_prepared_when_needed",
         ),
         wrapper_actions=(
             "prepare_security_safety_review",
@@ -1643,7 +1454,7 @@ _HARNESSES = [
             "A plugin risk audit is not plugin safety approval, import, registration, execution, dependency installation, network access, or CI evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "source-finder",
         "Prepare typed source candidates, acquisition states, observation provenance, and downstream workflow choices without doing network acquisition.",
         "Use when Hermes should find, classify, or intake source candidates such as papers, links, datasets, GitHub repos, presentations, docs/specs, or unknown sources before downstream processing.",
@@ -1684,21 +1495,12 @@ _HARNESSES = [
             "downstream_workflow_selected",
         ),
         "Record source-finder as Hermes-retained acquisition planning; record search, download, clone, extraction, license, verification, and downstream processing only from observed evidence.",
-        "metadata_only",
         quality_tier="source-acquisition-gated",
         quality_bar=(
             "Keep source acquisition separate from current-source synthesis, paper explanation, recurring monitoring, materials export, and image cards.",
             "Use source_candidate_set/v1 instead of research-department's source_inbox/v1.",
             "Require observation provenance before reporting an observed acquisition state.",
             "Recommend a downstream workflow without claiming it already ran.",
-        ),
-        evidence_ladder=(
-            "source_scope_named",
-            "source_kind_selected",
-            "candidate_set_prepared",
-            "acquisition_status_prepared",
-            "observed_source_evidence_recorded_when_available",
-            "downstream_workflow_selected",
         ),
         wrapper_actions=SOURCE_FINDER_ACTIONS,
         overclaim_guards=(
@@ -1707,7 +1509,7 @@ _HARNESSES = [
             "A downstream workflow recommendation is not proof that paper-learning, research, materials-package, research-department, or an ultrawork delivery cycle ran.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "long-document-reading",
         "Read a very large document through Hermes in page-anchored ranges sized to the read budget, with a covered / next / missing chunk ledger and observed-only extraction boundaries.",
         "Use when a supplied PDF, contract, manual, or report is past one read budget and the answer must stay anchored to pages the session actually read.",
@@ -1746,7 +1548,6 @@ _HARNESSES = [
             "ledger_closed_or_missing_listed",
         ),
         "Record long-document-reading as Hermes-retained reading; record page counts, extraction, scanned-page OCR, range delegation, and hosted OCR only from observed tool results.",
-        "metadata_only",
         quality_tier="long-document-gated",
         quality_bar=(
             "Probe the page count and scanned flags before planning ranges.",
@@ -1766,7 +1567,7 @@ _HARNESSES = [
             "A long_document_card/v1 artifact is not page-count, extraction, OCR, delegation, or whole-document coverage evidence; only ranges the ledger marks covered from observed reads are read.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "paper-learning",
         "Explain supplied papers or paper PDFs at a chosen level with full section coverage, source-state evidence, and observed-only validation boundaries.",
         "Use when Hermes should tutor a user through a supplied paper, arXiv paper, paper PDF, pasted excerpt, or extracted paper text without reducing substantive content.",
@@ -1807,7 +1608,6 @@ _HARNESSES = [
             "user_review_or_revision_recorded_when_available",
         ),
         "Record paper-learning as Hermes-retained explanation planning; record PDF extraction, OCR, external citation checks, math validation, reproduction, peer review, and user approval only from observed evidence.",
-        "metadata_only",
         quality_tier="paper-learning-gated",
         quality_bar=(
             "Choose or ask for very_easy, moderate, or expert before drafting the explanation.",
@@ -1816,14 +1616,6 @@ _HARNESSES = [
             "Use chunked section-by-section explanation for long papers; never call an excerpt a full-paper explanation.",
             "Keep validation and correctness claims unavailable until observed evidence exists.",
         ),
-        evidence_ladder=(
-            "paper_source_scoped",
-            "explanation_level_selected",
-            "extraction_state_recorded",
-            "coverage_ledger_prepared",
-            "section_explanation_prepared",
-            "user_review_or_revision_recorded_when_available",
-        ),
         wrapper_actions=PAPER_LEARNING_ACTIONS,
         overclaim_guards=(
             "A paper_learning_card/v1 artifact is not full PDF extraction, figure OCR, citation checking, math validation, code reproduction, peer review, or proof that paper claims are true.",
@@ -1831,7 +1623,7 @@ _HARNESSES = [
             "Expert-level explanation is not correctness validation.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "scheduled-ops-blueprint",
         "Prepare recurring Hermes operations as schedule/delivery/silence blueprints without claiming runtime execution.",
         "Use when recurring, cron-like, digest, monitoring, or platform-delivery requests need a Hermes-native setup plan and status card.",
@@ -1853,7 +1645,6 @@ _HARNESSES = [
         "If cadence, delivery, or silence policy is missing, prepare the blueprint and ask for the smallest missing confirmation.",
         ("blueprint_scope_recorded", "schedule_policy_prepared", "delivery_policy_prepared", "status_boundary_recorded"),
         "Record prepared native blueprints as Hermes-retained projection metadata; record host automation, delivery, retrieval, or no-agent execution only from observed runtime evidence.",
-        "metadata_only",
         quality_tier="ops-blueprint-gated",
         quality_bar=(
             "Name cadence, timezone uncertainty, delivery target, silence policy, selected skills, context chain, and missing decisions.",
@@ -1885,18 +1676,11 @@ _HARNESSES = [
             "No-agent suitability is only a design hint until a no-agent runtime record exists.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "research-department",
         "Prepare Scout, Analyst, and Briefer research operations with source inbox and briefing status boundaries.",
         "Use when recurring or durable market, competitor, paper, news, or source-monitoring research should become a Hermes workflow pack.",
-        (
-            "topic or watch area",
-            "source boundaries",
-            "cadence",
-            "delivery target",
-            "knowledge-store preference",
-            "synthesis-tool preference",
-        ),
+        _workflow._RESEARCH_DEPARTMENT_INPUTS,
         ("research_department_plan/v1", "source_inbox/v1", "briefing_status/v1", "not-evidence boundary"),
         (
             "research lanes are prepared",
@@ -1916,7 +1700,6 @@ _HARNESSES = [
             "tooling_readiness_prepared",
         ),
         "Record research department plans as Hermes-retained projection metadata; record source retrieval, synthesis-tool output, knowledge-store writes, delivery, and verification only from observed evidence.",
-        "metadata_only",
         quality_tier="research-ops-gated",
         quality_bar=(
             "Name topic, source boundaries, cadence, delivery target, knowledge-store destination, and synthesis-tool readiness.",
@@ -1944,7 +1727,7 @@ _HARNESSES = [
             "Briefing status counts are only prepared status until matching source, synthesis, storage, delivery, or review evidence exists.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "reliability-review",
         "Review incidents, SLOs, error budgets, and remediation follow-ups with strict observed evidence boundaries.",
         "Use when SRE-style incident, postmortem, SLO, error-budget, or service reliability review is requested.",
@@ -1955,18 +1738,11 @@ _HARNESSES = [
         "If metric or incident evidence is unavailable, produce a prepared review scaffold and mark closure evidence not_observed.",
         ("reliability_scope_recorded", "evidence_boundary_recorded", "review_prepared_or_observed", "remediation_boundary_recorded"),
         "Record reliability review as Hermes-retained evidence work; record remediation implementation only from later accepted executor evidence.",
-        "metadata_only",
         quality_tier="reliability-gated",
         quality_bar=(
             "Name service, incident/time window, SLO/error-budget target, source references, and missing observations.",
             "Separate supplied metrics, incident notes, assumptions, and remediation follow-ups.",
             "Keep SLO pass, error-budget health, incident closure, and remediation completion unobserved until evidence is supplied.",
-        ),
-        evidence_ladder=(
-            "reliability_scope_recorded",
-            "evidence_boundary_recorded",
-            "review_prepared_or_observed",
-            "remediation_boundary_recorded",
         ),
         wrapper_actions=("show_evidence", "record_gap", "prepare_handoff", "record_metric", "show_status"),
         overclaim_guards=(
@@ -1974,7 +1750,7 @@ _HARNESSES = [
             "Remediation code changes require a separate accepted executor handoff and verification evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "app-delivery-loop",
         "Run complete app operation loops from idea through decision, handoff, release, deploy, and monitor status.",
         "Use when a Hermes wrapper needs a finished-product-feeling path for idea-to-deploy, CTO loops, or deploy-and-monitor work without hidden coding or infrastructure execution.",
@@ -1985,7 +1761,6 @@ _HARNESSES = [
         "If release scope, owner, or evidence is missing, show the loop scaffold and ask for the smallest missing decision before advancing.",
         ("delivery_loop_scoped", "decision_gate_recorded", "handoff_or_release_status_recorded"),
         "Record app delivery loop evidence only when Hermes, a wrapper, or an operator observes stage acceptance, handoff, deploy, or monitoring events.",
-        "metadata_only",
         quality_tier="delivery-gated",
         quality_bar=(
             "Name the product or release objective, user/customer value, success metric, non-goals, and owner.",
@@ -2016,7 +1791,7 @@ _HARNESSES = [
             "A health watchlist is not observed health evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "goal-loop",
         "Run explicit loop invocations through agentic interviewer -> planner -> researcher -> builder -> reviewer -> loop-controller cycles, with task/project/ambition classification, bounded goal shaping, runtime ticks, handoff, feedback, waiting, and resumable status without hidden execution.",
         "Use when a direct loop invocation or explicit long-horizon goal should keep progressing until a real gate, while still deciding whether the current item is a task, ambition, external wait, or truly loopable work over automation, worktree, skill, connector, subagent, and verification building blocks.",
@@ -2027,7 +1802,6 @@ _HARNESSES = [
         "If no wrapper or CLI artifact is available, keep a visible checklist with the same permission profile and evidence boundaries.",
         ("loop_started", "permission_profile_recorded", "feedback_gate_recorded", "goal_driver_observation_recorded", "phase_transition_observed", "loop_status_card_rendered"),
         "Record loop state as Hermes-retained orchestration; record executor/runtime dispatch, implementation, review, CI, merge, and external publication only when observed by a linked runtime or operator artifact.",
-        "metadata_only",
         quality_tier="loop-gated",
         quality_bar=(
             "Confirm the direct loop trigger as a start/continue signal and do not stop at a picker or passive clarification card.",
@@ -2084,7 +1858,7 @@ _HARNESSES = [
             "External outcomes stay waiting_external_observation until evidence is recorded.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "deep-interview",
         "Clarify intent and boundaries one question at a time before planning or execution.",
         "Use when intent, scope, non-goals, or decision authority are unclear.",
@@ -2099,7 +1873,6 @@ _HARNESSES = [
         "If structured question UI is unavailable, ask one direct question in the current surface, with its candidate answers as a numbered list ending in a free-input entry.",
         ("interview_started", "question_asked", "clarity_recorded"),
         "Record a delegated interviewer only when Hermes exposes that lane; otherwise record sequential clarification.",
-        "metadata_only",
         quality_tier="clarity-gated",
         quality_bar=(
             "Name the missing decision, why it matters, and the smallest answer that would unblock the next step.",
@@ -2121,7 +1894,7 @@ _HARNESSES = [
             "Do not start a handoff while the blocking decision is unanswered.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "decision-frontier",
         "Resolve repository terminology through one dependency-ready decision batch per bounded round.",
         "Use when terminology decisions have explicit prerequisite and branch relationships.",
@@ -2154,20 +1927,12 @@ _HARNESSES = [
             "shared_understanding_confirmed",
         ),
         "Record only thread-visible frontier state; no prepared summary proves staging, planning, handoff, dispatch, or execution.",
-        "metadata_only",
         quality_tier="clarity-gated",
         quality_bar=(
             "Present every currently dependency-ready decision in one numbered batch with stable identifiers.",
             "Keep omitted decisions open and accept recommendations only when the user explicitly chooses them.",
             "Stop on a terminal frontier, explicit user request, or the shared round ceiling without emitting another round.",
             "Confirm the shared-understanding summary separately from any next-path selection.",
-        ),
-        evidence_ladder=(
-            "frontier_entry_confirmed",
-            "ready_batch_presented",
-            "answers_applied_by_id",
-            "round_budget_respected",
-            "shared_understanding_confirmed",
         ),
         wrapper_actions=(
             "prepare_project_terms_context",
@@ -2180,7 +1945,7 @@ _HARNESSES = [
             "A confirmed terminology summary is not staging, handoff, dispatch, execution, review, CI, or merge evidence.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "jit-learn",
         "Confirm the highest-leverage immediate learning target and prepare a source-gated, application-first Markdown resource brief.",
         "Use when the user's present blocker calls for choosing what to learn now before researching fitted books, podcasts, creators, and courses.",
@@ -2220,7 +1985,6 @@ _HARNESSES = [
             "learning_brief_prepared",
         ),
         "Record jit-learn as Hermes-retained interview and research guidance; source retrieval is observed only when links or source notes are captured, and learning remains unobserved.",
-        "metadata_only",
         quality_tier="source-gated",
         quality_bar=(
             "Always ask at least one confirmation question and exactly one question per turn.",
@@ -2228,13 +1992,6 @@ _HARNESSES = [
             "Admit and rank resources by fit, authority, currency, time-to-first-value, and transfer rather than popularity.",
             "Keep every resource field and all four format sections visible, including honest empty-section reasons.",
             "Separate the prepared brief from consumption, learning, progress, application, and blocker-resolution claims.",
-        ),
-        evidence_ladder=(
-            "context_reviewed",
-            "confirmation_asked",
-            "target_confirmed",
-            "research_scoped",
-            "learning_brief_prepared",
         ),
         wrapper_actions=(
             "answer:clarify",
@@ -2250,7 +2007,7 @@ _HARNESSES = [
             "A recommendation cannot prove learning progress or resolution of the original blocker.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "architect",
         "Evaluate system boundaries, integration choices, and long-term maintainability.",
         "Use when a plan touches architecture, runtime integration, extension boundaries, or shared contracts.",
@@ -2261,7 +2018,6 @@ _HARNESSES = [
         "If delegation is unavailable, run a separate self-review pass before coding.",
         ("architecture_review_started", "tradeoff_recorded", "verdict_recorded"),
         "Record architect delegation only when Hermes exposes an architect lane or wrapper-side role result.",
-        "metadata_only",
         quality_tier="boundary-gated",
         quality_bar=(
             "Check the proposed change against documented product and module boundaries.",
@@ -2275,7 +2031,7 @@ _HARNESSES = [
             "Architecture approval does not imply implementation or test success.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "critic",
         "Challenge plan consistency, quality criteria, and missing verification.",
         "Use after planning or before release when a bad assumption would be costly.",
@@ -2286,7 +2042,6 @@ _HARNESSES = [
         "If no critic role exists, do a bug-first checklist review and cite concrete evidence.",
         ("critic_review_started", "finding_recorded", "verdict_recorded"),
         "Record critic delegation only when Hermes exposes a critic lane or wrapper-side role result.",
-        "metadata_only",
         quality_tier="finding-gated",
         quality_bar=(
             "Challenge plan consistency, missing verification, and weak acceptance criteria.",
@@ -2300,7 +2055,7 @@ _HARNESSES = [
             "Approval cannot erase missing downstream verification.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "qa-specialist",
         "Design adversarial scenarios and verify user-visible behavior before completion.",
         "Use when changes affect workflows, installer behavior, docs examples, or routing claims.",
@@ -2311,7 +2066,6 @@ _HARNESSES = [
         "If runtime automation is unavailable, use fixtures and document manual checks.",
         ("qa_started", "scenario_recorded", "pass_fail_recorded"),
         "Record QA delegation only when Hermes exposes a QA lane or wrapper-side QA result.",
-        "metadata_only",
         quality_tier="scenario-gated",
         quality_bar=(
             "Derive adversarial scenarios from user-visible behavior and changed surfaces.",
@@ -2325,7 +2079,7 @@ _HARNESSES = [
             "Failed QA cannot be summarized as complete without a blocker or fix record.",
         ),
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "docs-specialist",
         "Keep public docs accurate, installable, and aligned with actual behavior.",
         "Use whenever user-facing commands, routing behavior, examples, or release posture change.",
@@ -2336,7 +2090,6 @@ _HARNESSES = [
         "If behavior is not implemented yet, label it as roadmap instead of current capability.",
         ("docs_review_started", "claim_checked", "docs_updated"),
         "Record docs delegation only when Hermes exposes a docs lane or wrapper-side docs result.",
-        "metadata_only",
         quality_tier="claim-gated",
         quality_bar=(
             "Check public claims against implemented behavior and known limitations.",
@@ -2461,13 +2214,7 @@ _FEATURE_SURFACE_HARNESSES = (
         "Scope browser/page interaction requests as safe task cards with auth, destructive-action, and observation boundaries.",
         "Use when Hermes should prepare or supervise opening a URL, clicking, logging in, filling forms, or capturing page blockers.",
         ("target URL or page", "allowed interactions", "auth and credential boundary", "stop condition", "destructive-action policy"),
-        (
-            "browser_task_card/v1",
-            "browser_interaction_scope/v1",
-            "browser_auth_boundary/v1",
-            "browser_observation_manifest/v1 when observed",
-            "browser_confirmation_gate/v1 when destructive",
-        ),
+        _operator._BROWSER_OPERATOR_OUTPUTS_COMMON,
         quality_tier="browser-safety-gated",
         evidence_ladder=(
             "scope_recorded",
@@ -2550,13 +2297,7 @@ _FEATURE_SURFACE_HARNESSES = (
         "Scope external app and SaaS connector actions as safe task cards with provider, auth, payload, confirmation, and result boundaries.",
         "Use when Hermes should prepare or supervise email, Slack, Discord, Notion, Linear, Jira, calendar, CRM, or similar provider actions without claiming connector execution.",
         ("provider", "target object or recipient", "allowed connector action", "exact payload", "auth boundary and stop condition"),
-        (
-            "connector_task_card/v1",
-            "connector_scope/v1",
-            "connector_auth_boundary/v1",
-            "connector_confirmation_gate/v1 when mutating or sending",
-            "connector_result_manifest/v1 when observed",
-        ),
+        _operator._CONNECTOR_OPERATOR_OUTPUTS_COMMON,
         quality_tier="connector-safety-gated",
         evidence_ladder=(
             "provider_boundary_recorded",
@@ -2659,16 +2400,7 @@ _FEATURE_SURFACE_HARNESSES = (
             "slash-command naming and collision policy",
             "trust, safety, and review boundary",
         ),
-        (
-            "prompt_import_readiness_card/v1",
-            "prompt_compatibility_audit/v1 for explicitly named local files",
-            "prompt_source_inventory/v1",
-            "prompt_format_matrix/v1",
-            "argument_interpolation_policy/v1",
-            "slash_command_collision_report/v1",
-            "prompt_trust_review/v1",
-            "prompt_import_manifest/v1 when observed",
-        ),
+        _operator._PROMPT_IMPORT_READINESS_OUTPUTS_COMMON,
         quality_tier="prompt-import-gated",
         evidence_ladder=(
             "prompt_sources_recorded",
@@ -2702,16 +2434,7 @@ _FEATURE_SURFACE_HARNESSES = (
             "operator approval and authority",
             "dry-run, emergency stop, rollback, and stop condition",
         ),
-        (
-            "physical_device_readiness_card/v1",
-            "device_safety_envelope/v1",
-            "hazard_and_actuator_inventory/v1",
-            "sensor_camera_gate_policy/v1",
-            "operator_approval_policy/v1",
-            "dry_run_and_simulation_policy/v1",
-            "emergency_stop_and_rollback_plan/v1",
-            "device_trial_manifest/v1 when observed",
-        ),
+        _operator._PHYSICAL_DEVICE_READINESS_OUTPUTS_COMMON,
         quality_tier="physical-device-gated",
         evidence_ladder=(
             "device_scope_selected",
@@ -2768,13 +2491,7 @@ _FEATURE_SURFACE_HARNESSES = (
         "Scope audio, video, YouTube, OCR, screenshot text, receipt image, transcript, timestamp, and clip-summary work with media access, extraction, transcription, and summary evidence boundaries.",
         "Use for meeting recordings, audio transcription, YouTube/video summaries, OCR, screenshot text extraction, receipt image parsing, podcast/webinar summaries, timestamped notes, or clip summaries.",
         ("media type", "source location", "permission boundary", "transcript or extraction availability", "requested output and stop condition"),
-        (
-            "media_input_task_card/v1",
-            "media_source_scope/v1",
-            "transcript_boundary/v1",
-            "media_summary_plan/v1",
-            "media_result_manifest/v1 when observed",
-        ),
+        _operator._MEDIA_INPUT_OPERATOR_OUTPUTS_COMMON,
         quality_tier="media-input-gated",
         evidence_ladder=(
             "media_source_scope_recorded",
@@ -2974,14 +2691,7 @@ _FEATURE_SURFACE_HARNESSES = (
             "fallback or error-handling risk areas",
             "selected owner for any later remediation handoff",
         ),
-        (
-            "failure_signal_audit_plan/v1",
-            "silent_failure_finding/v1 when observed",
-            "fallback_risk_matrix/v1",
-            "propagation_gap_map/v1",
-            "false_green_status_review/v1",
-            "remediation_handoff/v1 when needed",
-        ),
+        _operator._FAILURE_SIGNAL_AUDIT_OUTPUTS,
         quality_tier="failure-signal-gated",
         evidence_ladder=(
             "audit_scope_recorded",
@@ -3012,13 +2722,7 @@ _FEATURE_SURFACE_HARNESSES = (
             "confidence and repeated-evidence threshold",
             "promotion, import, export, or review owner when requested",
         ),
-        (
-            "instinct_ledger_plan/v1",
-            "instinct_candidate/v1",
-            "project_instinct_scope_map/v1",
-            "instinct_promotion_review/v1",
-            "instinct_export_review/v1 when requested",
-        ),
+        _operator._INSTINCT_LEDGER_OUTPUTS,
         quality_tier="instinct-ledger-gated",
         evidence_ladder=(
             "instinct_scope_recorded",
@@ -3180,7 +2884,7 @@ _FEATURE_SURFACE_HARNESSES = (
         ),
         overclaim_guard="A workflow learning artifact, store route, or export bundle is not automatic model training, memory mutation, skill mutation, wiki write, automation creation, execution, verification, review, CI, merge, or proof that future behavior is fixed.",
     ),
-    HarnessDefinition(
+    _metadata_harness(
         "github-issue-intake",
         "Turn a public support-chat report into a confirmed GitHub issue package with duplicate search, direction check, and read-back verification.",
         "Use when a public chat report should become a new GitHub issue through a bounded interview, confirmation gate, and authorized connector handoff.",
@@ -3191,7 +2895,6 @@ _FEATURE_SURFACE_HARNESSES = (
         "If a connector, credential, or confirmation is missing, show the complete package with an explicit blocker instead of claiming an issue was filed.",
         ("github_issue_intake/v1", "direction check", "duplicate status", "confirmation state", "connector request", "read-back result or blocker"),
         "Record this harness as Hermes-retained orchestration; the single scoped create_issue write and its read-back require an authorized Hermes-native/wrapper connector and are never core OMH network calls.",
-        "metadata_only",
         quality_tier="workflow-surface-gated",
         quality_bar=(
             "Name the workflow objective, owner, input boundary, next action, and stop condition.",
@@ -3234,24 +2937,16 @@ _PRIMARY_HARNESSES = {
     "img-summary": "img-summary",
     "design-quality-gate": "visual-qa",
     "design-orchestration": "frontend",
-    "apple-design": "apple-design",
-    "frontend": "frontend",
-    "accessibility-audit": "accessibility-audit",
-    "visual-qa": "visual-qa",
-    "show-reel": "show-reel",
-    "source-finder": "source-finder",
-    "workspace-audit": "workspace-audit",
-    "production-audit": "production-audit",
-    "verification-gate": "verification-gate",
-    "build-failure-triage": "build-failure-triage",
-    "agent-evaluation": "agent-evaluation",
-    "rules-distill": "rules-distill",
-    "codebase-onboarding": "codebase-onboarding",
-    "codegraph-refresh": "codegraph-refresh",
-    "context-budget-review": "context-budget-review",
-    "security-safety-review": "security-safety-review",
-    "paper-learning": "paper-learning",
-    "long-document-reading": "long-document-reading",
+    **{
+        name: name
+        for name in (
+            "apple-design", "frontend", "accessibility-audit", "visual-qa", "show-reel",
+            "source-finder", "workspace-audit", "production-audit", "verification-gate",
+            "build-failure-triage", "agent-evaluation", "rules-distill", "codebase-onboarding",
+            "codegraph-refresh", "context-budget-review", "security-safety-review", "paper-learning",
+            "long-document-reading",
+        )
+    },
     "automation-blueprint": "scheduled-ops-blueprint",
     "research-department": "research-department",
     "reliability-review": "reliability-review",
@@ -3283,13 +2978,13 @@ _PRIMARY_HARNESSES = {
     # `tech-debt-audit` shares `code-review`'s tier, which declares `critic`.
     # Guessing one would launder a guess into a recorded decision; they render
     # no harness line instead.
-    "backend": "coding-handling",
-    "frontend-refactor": "coding-handling",
-    "maestro": "coding-handling",
-    "native-debugging": "coding-handling",
-    "app-debugging": "coding-handling",
-    "relational-db": "coding-handling",
-    "rust": "coding-handling",
+    **dict.fromkeys(
+        (
+            "backend", "frontend-refactor", "maestro", "native-debugging", "app-debugging",
+            "relational-db", "rust",
+        ),
+        "coding-handling",
+    ),
     "model-setup": "hermes-setup",
     "parallel-tools": "hermes-setup",
     "websearch-setup": "hermes-setup",
@@ -3329,37 +3024,16 @@ _PRIMARY_HARNESSES = {
     "product-discovery-validation": "strategy-synthesis",
     "sales-pipeline-review": "ops-review",
 }
-_PRIMARY_HARNESSES.update(
-    {
-        "github-issue-intake": "github-issue-intake",
-        "github-event-ops": "github-event-ops",
-        "agent-board": "agent-board",
-        "memory-new": "memory-new",
-        "memory-sync": "memory-sync",
-        "gateway-intent-card": "gateway-intent-card",
-        "executor-runtime-readiness": "executor-runtime-readiness",
-        "deliverable-package": "deliverable-package",
-        "voice-operator": "voice-operator",
-        "browser-operator": "browser-operator",
-        "workspace-file-operator": "workspace-file-operator",
-        "command-operator": "command-operator",
-        "connector-operator": "connector-operator",
-        "live-info-operator": "live-info-operator",
-        "external-connector-readiness": "external-connector-readiness",
-        "prompt-import-readiness": "prompt-import-readiness",
-        "physical-device-readiness": "physical-device-readiness",
-        "content-operator": "content-operator",
-        "media-input-operator": "media-input-operator",
-        "data-analysis": "data-analysis",
-        "toolbelt-readiness": "toolbelt-readiness",
-        "harness-session-inventory": "harness-session-inventory",
-        "ops-observability-card": "ops-observability-card",
-        "agent-ops-review": "agent-ops-review",
-        "agent-debug": "agent-debug",
-        "failure-signal-audit": "failure-signal-audit",
-        "instinct-ledger": "instinct-ledger",
-        "skill-scout": "skill-scout",
-        "skill-health": "skill-health",
-        "workflow-learning": "workflow-learning",
-    }
+# Only these operators have a reviewed same-name primary harness. In
+# particular, a planning intent alone does not grant one to achievements.
+_OPERATOR_PRIMARY_HARNESSES = (
+    "github-issue-intake", "github-event-ops", "agent-board", "memory-new", "memory-sync",
+    "gateway-intent-card", "executor-runtime-readiness", "deliverable-package", "voice-operator",
+    "browser-operator", "workspace-file-operator", "command-operator", "connector-operator",
+    "live-info-operator", "external-connector-readiness", "prompt-import-readiness",
+    "physical-device-readiness", "content-operator", "media-input-operator", "data-analysis",
+    "toolbelt-readiness", "harness-session-inventory", "ops-observability-card", "agent-ops-review",
+    "agent-debug", "failure-signal-audit", "instinct-ledger", "skill-scout", "skill-health",
+    "workflow-learning",
 )
+_PRIMARY_HARNESSES.update({name: name for name in _OPERATOR_PRIMARY_HARNESSES})

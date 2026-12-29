@@ -4,42 +4,24 @@
 // re-reads on its own, says plainly what it is for when empty, never opens on someone else's CLI run, and a run quiet
 // for a day is not live.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook, trackRequests } from "./bridge-client";
 import { motionDone } from "./motion";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "pv1", "checked-result");
+const emit = (events: Record<string, unknown>[]) => mock("mock.emit", { events });
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "pv1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "pv1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 
 const isOpen = async (page: Page) => /\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "");
 const runsListCalls = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "runs.list").length;
 
 async function load(page: Page, bot = "kami") {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   if (bot !== "kami") await page.getByTestId(`bot-${bot}`).click();
   await expect(page.getByTestId("header")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the panel button sits in the header right: closed it opens Plans, open it closes; gray when on, no accent", async ({ page }) => {
   await load(page, "friren");
@@ -104,9 +86,7 @@ test("Korean: the tooltip and the empty Plans text read without a particle after
   await expect(page.getByTestId("panel-button")).toHaveAttribute("title", /^패널 \((⌘|Ctrl\+)\.\)$/);
   await page.getByTestId("panel-button").click();
   const empty = page.getByTestId("plans-empty");
-  await expect(empty).toContainText("아직 계획이 없어요.");
-  await expect(empty).toContainText("서브에이전트");
-  await expect(empty).toContainText("/dag");
+  for (const text of ["아직 계획이 없어요.", "서브에이전트", "/dag"]) await expect(empty).toContainText(text);
   await expect(empty).not.toContainText("(가)");
 });
 
@@ -161,12 +141,10 @@ test("a delegate_task opens the panel on Plans once per turn, and a close during
   await page.setViewportSize({ width: 1280, height: 820 });
   await load(page, "friren");
   expect(await isOpen(page)).toBe(false);
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "friren" },
-      { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "friren" },
+    { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
+  ]);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
   await expect(page.getByTestId("panel-tab-runs")).toHaveAttribute("aria-selected", "true");
   // the auto-open slides the button left with the panel's edge: a press sent as the slide starts was released on the
@@ -175,34 +153,28 @@ test("a delegate_task opens the panel on Plans once per turn, and a close during
   await page.getByTestId("panel-button").click();
   await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-open\b/);
   // a second fan-out in the same turn leaves it closed
-  await mock("mock.emit", {
-    events: [
-      { event: "tool.end", bot: "friren", tool_id: "d1", name: "delegate_task", ok: true, ms: 10 },
-      { event: "tool.start", bot: "friren", tool_id: "d2", name: "delegate_task", detail: "Again", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
-    ],
-  });
+  await emit([
+    { event: "tool.end", bot: "friren", tool_id: "d1", name: "delegate_task", ok: true, ms: 10 },
+    { event: "tool.start", bot: "friren", tool_id: "d2", name: "delegate_task", detail: "Again", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
+  ]);
   await page.waitForTimeout(500);
   expect(await isOpen(page)).toBe(false);
   // the next turn opens it again
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.end", bot: "friren", outcome: "done" },
-      { event: "turn.start", bot: "friren" },
-      { event: "tool.start", bot: "friren", tool_id: "d3", name: "delegate_task", detail: "Once more", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
-    ],
-  });
+  await emit([
+    { event: "turn.end", bot: "friren", outcome: "done" },
+    { event: "turn.start", bot: "friren" },
+    { event: "tool.start", bot: "friren", tool_id: "d3", name: "delegate_task", detail: "Once more", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
+  ]);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
 });
 
 test("narrower than 1100px a delegate_task leaves the panel closed (it would cover the chat)", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 760 });
   await load(page, "friren");
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "friren" },
-      { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "friren" },
+    { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
+  ]);
   await expect(page.getByTestId("activity")).toHaveCount(1);
   await page.waitForTimeout(500);
   expect(await isOpen(page)).toBe(false);
@@ -210,8 +182,7 @@ test("narrower than 1100px a delegate_task leaves the panel closed (it would cov
 
 test("/delegate opens the run in Plans and keeps both steps inside the work log", async ({ page }) => {
   await load(page);
-  await page.getByTestId("composer").fill("/delegate two lookups");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/delegate two lookups");
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
   await expect(page.getByTestId("panel-tab-runs")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("run-graph-box")).toHaveAttribute("data-run", LIVE);
@@ -225,13 +196,7 @@ test("/delegate opens the run in Plans and keeps both steps inside the work log"
 test("a run quiet for a day is not live: no live dot, a muted 'no update for', not counted on the button", async ({ page }) => {
   // the bridge marks it (`stale`); here the live plan's list row says so
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.ok && ops.get(msg.id) === "runs.list")

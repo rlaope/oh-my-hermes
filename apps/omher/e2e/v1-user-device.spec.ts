@@ -1,46 +1,37 @@
 // PR 4 E2E (rule 92): Reverse Remote/Cloud Agent -> Local PC user_device bridge
 import { expect, test } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 const DEVICE_ID = "omher_browser_e2e_device";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
+function authorize(request_id: string, action: { session_key?: string; tool: string; summary: string; detail?: string }, device_id = DEVICE_ID) {
+  return mock("mock.deviceRequest", {
+    bot: "kami",
+    method: "device.authorize",
+    fields: { request_id, device_id, ...action },
   });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+function execute(request_id: string, exec_id: string, grant: string, command: string) {
+  return mock("mock.deviceRequest", {
+    bot: "kami",
+    method: "device.exec",
+    fields: { request_id, device_id: DEVICE_ID, exec_id, grant, command, login: false, timeout_s: 30 },
+  });
+}
+
+test.beforeEach(mockResetHook(mock));
 
 test("Rule 92: default off refuses remote asks; Ask mode shows full consent card; once grant cannot replay; Revoke all stops immediately", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toBeVisible();
 
   // Default Off: incoming device.authorize is refused immediately with 4403 and zero consent card.
-  await mock("mock.deviceRequest", {
-    bot: "kami",
-    method: "device.authorize",
-    fields: {
-      request_id: "rq-off-1",
-      device_id: DEVICE_ID,
-      tool: "terminal",
-      summary: "Run ls",
-      detail: "ls -la",
-    },
+  await authorize("rq-off-1", {
+    tool: "terminal",
+    summary: "Run ls",
+    detail: "ls -la",
   });
   await expect.poll(async () => (await mock("mock.deviceLog")).responses.length).toBe(1);
   let log = await mock("mock.deviceLog");
@@ -63,31 +54,19 @@ test("Rule 92: default off refuses remote asks; Ask mode shows full consent card
   expect(log.declarations.at(-1).device.mode).toBe("ask");
 
   // Wrong device_id is declined with 4404 without showing a card.
-  await mock("mock.deviceRequest", {
-    bot: "kami",
-    method: "device.authorize",
-    fields: {
-      request_id: "rq-wrong-id",
-      device_id: "some_other_install_9999",
-      tool: "terminal",
-      summary: "Wrong device",
-    },
-  });
+  await authorize("rq-wrong-id", {
+    tool: "terminal",
+    summary: "Wrong device",
+  }, "some_other_install_9999");
   await expect.poll(async () => (await mock("mock.deviceLog")).responses.length).toBe(2);
   log = await mock("mock.deviceLog");
   expect(log.responses.at(-1).error?.code).toBe(4404);
 
   // Valid device.authorize in Ask mode opens the full-detail consent card; Allow once mints a once grant.
-  await mock("mock.deviceRequest", {
-    bot: "kami",
-    method: "device.authorize",
-    fields: {
-      request_id: "rq-ask-once",
-      device_id: DEVICE_ID,
-      tool: "terminal",
-      summary: "Check repository status",
-      detail: "git status --short --branch",
-    },
+  await authorize("rq-ask-once", {
+    tool: "terminal",
+    summary: "Check repository status",
+    detail: "git status --short --branch",
   });
   const card = page.getByTestId("device-authorize-card");
   await expect(card).toBeVisible();
@@ -102,53 +81,23 @@ test("Rule 92: default off refuses remote asks; Ask mode shows full consent card
   expect(typeof granted.grant).toBe("string");
 
   // Execute once with the grant -> succeeds and appears in Recent local actions audit list.
-  await mock("mock.deviceRequest", {
-    bot: "kami",
-    method: "device.exec",
-    fields: {
-      request_id: "rq-exec-1",
-      device_id: DEVICE_ID,
-      exec_id: "ex-1",
-      grant: granted.grant,
-      command: "git status --short --branch",
-      login: false,
-      timeout_s: 30,
-    },
-  });
+  await execute("rq-exec-1", "ex-1", granted.grant, "git status --short --branch");
   await expect.poll(async () => (await mock("mock.deviceLog")).responses.length).toBe(4);
   log = await mock("mock.deviceLog");
   expect(log.responses.at(-1).result.exit_code).toBe(0);
   await expect(page.getByTestId("ud-audit-list")).toContainText("git status --short --branch");
 
   // Replaying the same once-grant is refused with 4403.
-  await mock("mock.deviceRequest", {
-    bot: "kami",
-    method: "device.exec",
-    fields: {
-      request_id: "rq-exec-replay",
-      device_id: DEVICE_ID,
-      exec_id: "ex-2",
-      grant: granted.grant,
-      command: "echo replay",
-      login: false,
-      timeout_s: 30,
-    },
-  });
+  await execute("rq-exec-replay", "ex-2", granted.grant, "echo replay");
   await expect.poll(async () => (await mock("mock.deviceLog")).responses.length).toBe(5);
   log = await mock("mock.deviceLog");
   expect(log.responses.at(-1).error?.code).toBe(4403);
 
   // Escape denies an open consent card.
-  await mock("mock.deviceRequest", {
-    bot: "kami",
-    method: "device.authorize",
-    fields: {
-      request_id: "rq-ask-esc",
-      device_id: DEVICE_ID,
-      tool: "write_file",
-      summary: "Edit README",
-      detail: "README.md",
-    },
+  await authorize("rq-ask-esc", {
+    tool: "write_file",
+    summary: "Edit README",
+    detail: "README.md",
   });
   await expect(card).toBeVisible();
   await card.press("Escape");
@@ -160,16 +109,10 @@ test("Rule 92: default off refuses remote asks; Ask mode shows full consent card
   // Always allow displays explicit warning and auto-mints a session-scoped grant when session_key is present; Revoke all & Stop resets to Off.
   await btnAlways.click();
   await expect(page.getByTestId("ud-always-warn")).toBeVisible();
-  await mock("mock.deviceRequest", {
-    bot: "kami",
-    method: "device.authorize",
-    fields: {
-      request_id: "rq-always-1",
-      device_id: DEVICE_ID,
-      session_key: "sess-main-1",
-      tool: "terminal",
-      summary: "Auto-approved check",
-    },
+  await authorize("rq-always-1", {
+    session_key: "sess-main-1",
+    tool: "terminal",
+    summary: "Auto-approved check",
   });
   await expect.poll(async () => (await mock("mock.deviceLog")).responses.length).toBe(7);
   log = await mock("mock.deviceLog");

@@ -289,9 +289,7 @@ def check_false_completion(
         state.reset_repeats()
         last_failed = state.last_test_failed
         edited = state.edited_since_last_test
-    if not last_failed:
-        return None
-    if not claims_completion(assistant_text or ""):
+    if not last_failed or not claims_completion(assistant_text or ""):
         return None
     if edited:
         detail = "files were edited after the last failed test run, but the tests were not re-run"

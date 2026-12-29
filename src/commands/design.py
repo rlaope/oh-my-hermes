@@ -9,8 +9,7 @@ from ..catalogs.design_data import (
     DESIGN_DATA_KINDS,
     query_design_data,
 )
-from ..installer import OmhError
-from .common import _print_json, _wants_json
+from .common import _print_requested_json, add_command, add_flag, command_errors
 
 
 DESIGN_EPILOG = """Data kinds:
@@ -35,13 +34,9 @@ Boundary:
 
 
 def cmd_design_data(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = query_design_data(args.kind, args.context)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_design_data_summary(payload)
     return 0
 
@@ -101,14 +96,11 @@ def _print_ux_row(row: dict[str, object]) -> None:
 
 
 def cmd_design_study(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         study = prepare_design_study(
             args.surface, args.intent, tuple(args.can), minimal=args.minimal, pattern=args.pattern,
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(study)
+    if _print_requested_json(args, study):
         return 0
     print(f"Design study for {args.surface} ({args.intent})")
     print(study["method"])
@@ -128,12 +120,9 @@ def cmd_design_study(args: argparse.Namespace) -> int:
 
 
 def cmd_design_contrast(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = prepare_design_contrast(args.ink, tuple(args.against), args.role)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(f"Contrast for {payload['ink']} ({args.role}, threshold {payload['threshold']}:1)")
     for sample in payload["samples"]:
@@ -154,9 +143,9 @@ def _add_design_commands(sub) -> None:
     )
     design_sub = design.add_subparsers(dest="design_command", required=True)
 
-    data_cmd = design_sub.add_parser(
-        "data",
-        help="Print design reference rows for one kind, optionally filtered by product context.",
+    data_cmd = add_command(
+        design_sub, "data", cmd_design_data,
+        "Print design reference rows for one kind, optionally filtered by product context.",
     )
     data_cmd.add_argument(
         "--kind",
@@ -170,29 +159,25 @@ def _add_design_commands(sub) -> None:
         metavar="CONTEXT",
         help=f"Filter rows by product context. Values: {', '.join(DESIGN_DATA_CONTEXTS)}.",
     )
-    data_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable design data payload.")
-    data_cmd.set_defaults(func=cmd_design_data)
+    add_flag(data_cmd, "--json", "Print the full machine-readable design data payload.")
 
-    contrast = design_sub.add_parser("contrast", help="Calculate sRGB contrast against supplied backgrounds.")
+    contrast = add_command(design_sub, "contrast", cmd_design_contrast, "Calculate sRGB contrast against supplied backgrounds.")
     contrast.add_argument("--ink", required=True, help="Foreground #RRGGBB or #RRGGBBAA. Quote the hex value.")
     contrast.add_argument("--against", action="append", required=True,
                           help="Opaque #RRGGBB background. Repeat for each sample.")
     contrast.add_argument("--role", choices=tuple(CONTRAST_THRESHOLDS), default="text",
                           help="WCAG 2.2 AA numeric threshold to compare. Defaults to text.")
-    contrast.add_argument("--json", action="store_true", help="Print calculated samples as JSON.")
-    contrast.set_defaults(func=cmd_design_contrast)
+    add_flag(contrast, "--json", "Print calculated samples as JSON.")
 
-    study = design_sub.add_parser("study", help="Prepare techniques and checks for the tools available to an agent.")
+    study = add_command(design_sub, "study", cmd_design_study, "Prepare techniques and checks for the tools available to an agent.")
     study.add_argument("--surface", choices=tuple(STUDIES), required=True)
     study.add_argument("--intent", choices=tuple(INTENTS), required=True)
     study.add_argument("--pattern", choices=tuple(INTERACTION_TRIALS),
                        help="For the interaction surface, add a targeted interruption and recovery check.")
-    study.add_argument("--minimal", action="store_true",
-                       help="Omit examples and the optional stress test while retaining the brief and evidence checks.")
+    add_flag(study, "--minimal", "Omit examples and the optional stress test while retaining the brief and evidence checks.")
     study.add_argument("--can", action="append", default=[], choices=tuple(CAPABILITIES),
                        help="Declared inspection capability. Repeat per capability. Defaults to text only.")
-    study.add_argument("--json", action="store_true", help="Print the prepared design study as JSON.")
-    study.set_defaults(func=cmd_design_study)
+    add_flag(study, "--json", "Print the prepared design study as JSON.")
 
 
 __all__ = [

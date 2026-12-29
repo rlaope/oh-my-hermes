@@ -14,9 +14,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Protocol
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import omh.workflows.browser_skill_promotion_plan as promotion_plan
 import omh.workflows.browser_skill_promotion as lifecycle

@@ -14,9 +14,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from test_browser_skill_promotion import Host
 from test_browser_skill_promotion_plan import _project as project, _passing_trace as passing_trace

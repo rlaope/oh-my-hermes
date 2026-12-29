@@ -11,9 +11,7 @@ from types import ModuleType
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 BENCHMARK = Path(__file__).resolve().parents[1] / "tools" / "benchmarks" / "browser_adapter.py"
 

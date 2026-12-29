@@ -7,9 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding import fanout  # noqa: E402
 from omh.coding.unit_prompt_protocol import composition_calibration_for_model  # noqa: E402
 

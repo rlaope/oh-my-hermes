@@ -22,6 +22,8 @@ from omh.tui.prompts import open_request
 from omh.tui.subagents import OPEN_MARK
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.transcript import NoticeBlock
+from omh.tui.frame import MODE_ACCEPT_PLAN
+from omh.tui.keys import ESCAPE, Key
 
 APPROVAL = ServerRequest("srq-1", "approval", {"command": "rm -rf ./build", "description": "recursive delete"})
 CLARIFY = ServerRequest("srq-2", "clarify", {"questions": [{"qid": "q1", "question": "Which?", "choices": ["a", "b"]}]})
@@ -100,8 +102,6 @@ class EscMeaningTests(unittest.TestCase):
                 ("agent steer", steering, steering_client), ("history search", searching, searching_client)]
 
     def test_no_state_that_gives_esc_another_meaning_offers_it_for_the_interrupt(self) -> None:
-        from omh.tui.keys import ESCAPE, Key
-
         for label, app, client in self.states():
             with self.subTest(state=label):
                 said = self.screen_says(app)
@@ -112,8 +112,6 @@ class EscMeaningTests(unittest.TestCase):
                 self.assertNotIn("session.interrupt", [method for method, _ in client.calls[before:]])  # type: ignore[attr-defined]
 
     def test_an_empty_composer_during_a_turn_offers_it_and_esc_does_it(self) -> None:
-        from omh.tui.keys import ESCAPE, Key
-
         app, client = make_app(busy=True, cols=100)
         said = self.screen_says(app)
         self.assertEqual(said.count("esc to interrupt"), 1)  # offered once, on the working row
@@ -122,7 +120,6 @@ class EscMeaningTests(unittest.TestCase):
         self.assertEqual(client.calls[-1][0], "session.interrupt")
 
     def test_a_draft_during_a_turn_offers_it_too_and_esc_keeps_the_draft(self) -> None:
-        from omh.tui.keys import ESCAPE, Key
         from test_tui_modes import type_text
 
         app, client = make_app(busy=True, cols=100)
@@ -179,8 +176,6 @@ class NarrowSayTests(unittest.TestCase):
         self.assertNotIn("effort", self.rewind_row(70, agents=False, mode=MODE_PLAN, effort="high"))
 
     def test_at_forty_columns_with_accept_and_plan_the_labels_shorten_before_the_say_form_is_cut(self) -> None:
-        from omh.tui.frame import MODE_ACCEPT_PLAN
-
         for effort in ("", "xhigh"):
             with self.subTest(effort=effort):
                 rewind = self.rewind_row(40, agents=False, mode=MODE_ACCEPT_PLAN, effort=effort)
@@ -193,8 +188,6 @@ class NarrowSayTests(unittest.TestCase):
                     self.assertLessEqual(len(row), 40)
 
     def test_the_labels_keep_their_words_where_the_say_form_fits_beside_them(self) -> None:
-        from omh.tui.frame import MODE_ACCEPT_PLAN
-
         for cols in (60, 100):
             with self.subTest(cols=cols):
                 row = self.rewind_row(cols, agents=False, mode=MODE_ACCEPT_PLAN)
@@ -202,8 +195,6 @@ class NarrowSayTests(unittest.TestCase):
 
     def test_a_question_keeps_its_way_out_at_forty_columns_with_accept_and_plan(self) -> None:
         from test_tui_modes import show_mode
-        from omh.tui.frame import MODE_ACCEPT_PLAN
-
         app, _client = make_app(busy=True, cols=40)
         show_mode(app, MODE_ACCEPT_PLAN)
         app._on_server_request(CLARIFY)

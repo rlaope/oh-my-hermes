@@ -122,7 +122,8 @@ def describe_findings(findings: list[dict[str, Any]], *, limit: int = _FINDING_D
 
 
 def _module_findings(path: Path, bundle_dir: Path) -> list[dict[str, Any]]:
-    module = path.relative_to(bundle_dir).as_posix()
+    relative = path.relative_to(bundle_dir)
+    module = relative.as_posix()
     try:
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
@@ -141,9 +142,9 @@ def _module_findings(path: Path, bundle_dir: Path) -> list[dict[str, Any]]:
     # `omh/awareness.py` may climb one level (to `omh`); `omh/hooks/x.py` two.
     # One more than that leaves the bundle, which is where the install differs
     # from this repo, where the same line resolves to `omh.routing` and works.
-    max_relative_level = len(path.relative_to(bundle_dir).parts)
+    max_relative_level = len(relative.parts)
     collector = _Collector(module=module, max_relative_level=max_relative_level)
-    collector.visit_body(tree.body, guarded=False)
+    collector.visit_body(tree.body)
     return collector.findings
 
 
@@ -155,52 +156,38 @@ class _Collector:
         self.max_relative_level = max_relative_level
         self.findings: list[dict[str, Any]] = []
 
-    def visit_body(self, body: list[ast.stmt], *, guarded: bool) -> None:
+    def visit_body(self, body: list[ast.stmt]) -> None:
+        """Skip guarded suites entirely. A function body runs only at call time."""
         for node in body:
-            self.visit(node, guarded=guarded)
-
-    def visit(self, node: ast.stmt, *, guarded: bool) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return  # Deferred to call time; the feature reports its own absence.
-        if isinstance(node, ast.Import):
-            self._record_import(node, guarded=guarded)
-        elif isinstance(node, ast.ImportFrom):
-            self._record_import_from(node, guarded=guarded)
-        elif isinstance(node, ast.Try):
-            self.visit_body(node.body, guarded=guarded or _catches_import_error(node))
-            for handler in node.handlers:
-                # A handler's own imports are not protected by the try it
-                # belongs to; only a nested try or an outer one guards them.
-                self.visit_body(handler.body, guarded=guarded)
-            self.visit_body(node.orelse, guarded=guarded)
-            self.visit_body(node.finalbody, guarded=guarded)
-        elif isinstance(node, ast.If):
-            self.visit_body(node.body, guarded=guarded or _is_type_checking_test(node.test))
-            self.visit_body(node.orelse, guarded=guarded)
-        elif isinstance(node, ast.ClassDef):
-            self.visit_body(node.body, guarded=guarded)
-        elif isinstance(node, (ast.With, ast.AsyncWith)):
-            self.visit_body(node.body, guarded=guarded)
-        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-            self.visit_body(node.body, guarded=guarded)
-            self.visit_body(node.orelse, guarded=guarded)
-
-    def _record_import(self, node: ast.Import, *, guarded: bool) -> None:
-        if guarded:
-            return
-        for alias in node.names:
-            if _is_core_module(alias.name):
-                self._add(node, ABSOLUTE_CORE_IMPORT)
-                return
-
-    def _record_import_from(self, node: ast.ImportFrom, *, guarded: bool) -> None:
-        if guarded:
-            return
-        if node.level == 0:
-            if _is_core_module(node.module or ""):
-                self._add(node, ABSOLUTE_CORE_IMPORT)
-        elif node.level > self.max_relative_level:
-            self._add(node, ESCAPING_RELATIVE_IMPORT)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if _is_core_module(alias.name):
+                        self._add(node, ABSOLUTE_CORE_IMPORT)
+                        break
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and _is_core_module(node.module or ""):
+                    self._add(node, ABSOLUTE_CORE_IMPORT)
+                elif node.level > self.max_relative_level:
+                    self._add(node, ESCAPING_RELATIVE_IMPORT)
+            elif isinstance(node, ast.Try):
+                if not _catches_import_error(node):
+                    self.visit_body(node.body)
+                # The guard covers only the try suite, never its handlers or cleanup.
+                for handler in node.handlers:
+                    self.visit_body(handler.body)
+                self.visit_body(node.orelse)
+                self.visit_body(node.finalbody)
+            elif isinstance(node, ast.If):
+                if not _is_type_checking_test(node.test):
+                    self.visit_body(node.body)
+                self.visit_body(node.orelse)
+            elif isinstance(node, (ast.ClassDef, ast.With, ast.AsyncWith)):
+                self.visit_body(node.body)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+                self.visit_body(node.body)
+                self.visit_body(node.orelse)
 
     def _add(self, node: ast.stmt, kind: str) -> None:
         self.findings.append(

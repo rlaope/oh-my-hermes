@@ -1,3 +1,4 @@
+import { testBot } from "../state/__fixtures__/bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Bot } from "../lib/protocol";
@@ -7,16 +8,7 @@ import { clearDrafts } from "../app/drafts";
 import { attachDesignElement, clearDesignElements, removeDesignElement } from "./attachedElements";
 import { composeMessageWithDesignElements, extractDesignContexts, type DesignPickPayload } from "./designPick";
 
-const BOT: Bot = {
-  name: "kami",
-  display_name: "Kami",
-  is_default: true,
-  model: "claude-sonnet",
-  provider: "anthropic",
-  description: "",
-  status: "online",
-  running: false,
-};
+const BOT: Bot = testBot({ is_default: true, model: "claude-sonnet", provider: "anthropic" });
 
 const HERO_CTA: DesignPickPayload = {
   tag: "button",
@@ -58,12 +50,10 @@ describe("Bubble Design Mode compact element chips", () => {
     const { elements } = extractDesignContexts(rawMsg);
     const expandedHtml = renderToStaticMarkup(<UserDesignChips elements={elements} defaultExpanded={[0]} />);
 
-    expect(expandedHtml).toContain('aria-expanded="true"');
-    expect(expandedHtml).toContain('data-testid="bubble-design-details"');
-    expect(expandedHtml).toContain("#hero-cta");
-    expect(expandedHtml).toContain("src/Hero.tsx:29");
-    expect(expandedHtml).toContain("160×44 @ (48, 312)");
-    expect(expandedHtml).toContain("display: inline-flex; background-color: #ec4899");
+    for (const fragment of [
+      'aria-expanded="true"', 'data-testid="bubble-design-details"', "#hero-cta", "src/Hero.tsx:29",
+      "160×44 @ (48, 312)", "display: inline-flex; background-color: #ec4899",
+    ]) expect(expandedHtml).toContain(fragment);
   });
 
   it("renders element-only messages without an empty body wrapper and leaves normal messages untouched", () => {
@@ -103,10 +93,8 @@ describe("Composer Design Mode element chips", () => {
     const withChipsHtml = renderComposer();
     expect(withChipsHtml.match(/data-testid="design-element-chip"/g)).toHaveLength(2);
     expect(withChipsHtml.match(/data-testid="design-element-chip-remove"/g)).toHaveLength(2);
-    expect(withChipsHtml).toContain("&lt;button#hero-cta.cta&gt;");
-    expect(withChipsHtml).toContain("src/Hero.tsx:29");
-    expect(withChipsHtml).toContain("&lt;a.nav-item&gt;");
-    expect(withChipsHtml).toContain('class="composer has"');
+    for (const fragment of ["&lt;button#hero-cta.cta&gt;", "src/Hero.tsx:29", "&lt;a.nav-item&gt;", 'class="composer has"'])
+      expect(withChipsHtml).toContain(fragment);
 
     // Remove one chip -> only the remaining chip renders
     removeDesignElement(BOT.name, HERO_CTA.selector);

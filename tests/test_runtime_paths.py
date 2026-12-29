@@ -10,9 +10,8 @@ import types
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import runtime_paths, runtime_reader
 from _module_patch import patch_modules
 
@@ -24,8 +23,7 @@ class RuntimePathsTests(unittest.TestCase):
         # POSIX-only fallback here named a second, unowned home on Windows,
         # and `omh` exports it to the terminal it launches as HERMES_HOME, so
         # that gateway refused every session as `storage_unavailable`.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             bare = {key: value for key, value in os.environ.items()
                     if key not in ("HERMES_HOME", "HERMES_DATA_DIR_SUFFIX", "LOCALAPPDATA")}
             with patch.object(runtime_paths, "_host", return_value=None), \
@@ -53,8 +51,7 @@ class RuntimePathsTests(unittest.TestCase):
         # home. On Windows with no HERMES_HOME it named ~/.hermes, a second
         # home the user's Hermes never reads.
         from omh.maintenance import release
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             bare = {key: value for key, value in os.environ.items()
                     if key not in ("HERMES_HOME", "HERMES_DATA_DIR_SUFFIX", "LOCALAPPDATA")}
             with patch.dict("os.environ", bare, clear=True), \
@@ -82,8 +79,7 @@ class RuntimePathsTests(unittest.TestCase):
         config.require_readable_config_before_write = lambda *args: {}
         managed = types.ModuleType("hermes_cli.managed_scope")
         managed.load_managed_config = lambda: {}
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             host_home.set(root / "hermes")
             modules = {
                 "hermes_constants": constants,
@@ -110,8 +106,7 @@ class RuntimePathsTests(unittest.TestCase):
         # Path("~") / "subdir" stringifies to "~\subdir" on Windows; rejecting
         # it as a named-user expansion breaks Windows home-relative inputs while
         # POSIX must stay strict on "~/" and every platform must reject ~user.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             if "\\" in (os.sep, os.altsep):
                 with patch.dict("os.environ", {"HOME": str(root), "USERPROFILE": str(root)}):
                     self.assertEqual(runtime_paths.expand_input_path("~\\subdir"), (root / "subdir").resolve())
@@ -186,8 +181,7 @@ class RuntimePathsTests(unittest.TestCase):
         managed.load_managed_config = lambda: {}
         secrets.build_profile_secret_scope = lambda owner: {"OMH_HOME": str(owner.parent / (owner.name + "-state"))}
         config.require_readable_config_before_write = lambda *args: {}
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             modules = {"hermes_constants": constants, "agent.secret_scope": secrets,
                        "hermes_cli.config": config, "hermes_cli.managed_scope": managed,
                        "agent.runtime_cwd": types.SimpleNamespace(resolve_context_cwd=lambda: None, resolve_agent_cwd=Path.cwd)}
@@ -210,8 +204,7 @@ class RuntimePathsTests(unittest.TestCase):
     def test_standalone_explicit_pairs_and_host_failures(self):
         import os
         from omh.plugin_bundle.omh import runtime_paths as paths
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             with patch_modules({"hermes_constants": None}), patch.dict(os.environ, {
                 "HOME": str(root), "USERPROFILE": str(root),
                 "OMH_HOME": str(root / "state"), "HERMES_HOME": str(root / "profile")
@@ -243,8 +236,7 @@ class RuntimePathsTests(unittest.TestCase):
         from omh.plugin_bundle.omh import runtime_paths as paths
 
         setting = "plugins:\n  enabled:\n    - omh\n  entries:\n    omh:\n      settings:\n        omh_home: {value}\nkanban:\n  x: 1\n"
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             profile = root / "profile"
             profile.mkdir()
 
@@ -347,8 +339,7 @@ class RuntimePathsTests(unittest.TestCase):
         import json
         from omh.plugin_bundle.omh import agent_board_bridge as board, toolcall_rules as rules
         from omh.plugin_bundle.omh import runtime_paths
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             for name in ("a", "b"):
                 rule_path = root / name / "rules" / "toolcall-rules.json"
                 rule_path.parent.mkdir(parents=True)
@@ -372,8 +363,7 @@ class RuntimePathsTests(unittest.TestCase):
     def test_untrusted_evidence_paths_cannot_expand_environment(self):
         import json
         from omh.plugin_bundle.omh.tools.evidence_tool import omh_evidence_handler
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             with patch_modules({"hermes_constants": None}), patch.dict("os.environ", {
                 "OMH_HOME": str(root / "state"), "HERMES_HOME": str(root / "profile"),
                 "SYNTHETIC_PATH_SECRET": "SYNTHETIC_NOT_FOR_OUTPUT",
@@ -399,8 +389,7 @@ class RuntimePathsTests(unittest.TestCase):
 
     def test_foreign_scope_is_not_a_profile_binding(self):
         from omh.plugin_bundle.omh import runtime_paths as paths
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             private, public = root / "private", root / "public"
             secrets = types.SimpleNamespace(is_multiplex_active=lambda: True,
                 current_secret_scope=lambda: {"OMH_HOME": str(private)},
@@ -415,8 +404,7 @@ class RuntimePathsTests(unittest.TestCase):
         from omh.plugin_bundle.omh import runtime_paths as paths
         def config(value):
             return {"plugins": {"entries": {"omh": {"settings": {"omh_home": value}}}}}
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+        with temporary_root(resolve=True) as root:
             managed = config(str(root / "managed"))
             host = types.SimpleNamespace(require_readable_config_before_write=lambda path: config("$UNAVAILABLE_USER_PATH/state"),
                                          load_config_readonly=lambda: managed)

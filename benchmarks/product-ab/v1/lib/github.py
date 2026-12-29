@@ -9,6 +9,8 @@ store.
 
 from __future__ import annotations
 
+from process_options import TEXT_CAPTURE
+
 import json
 import subprocess
 from typing import Any
@@ -28,11 +30,7 @@ class GitHubError(RuntimeError):
 def gh_json(*arguments: str, timeout: int = GH_TIMEOUT_SECONDS) -> Any:
     completed = subprocess.run(
         ["gh", *arguments],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=timeout,
     )
     if completed.returncode:
@@ -49,11 +47,7 @@ def gh_json(*arguments: str, timeout: int = GH_TIMEOUT_SECONDS) -> Any:
 def authenticated() -> bool:
     completed = subprocess.run(
         ["gh", "auth", "status"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=GH_TIMEOUT_SECONDS,
     )
     return completed.returncode == 0

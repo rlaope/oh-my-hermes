@@ -33,16 +33,14 @@ chain; only the interaction between the two is pinned here.
 
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import todo_reconciliation
+from _assertions import assert_contains, assert_excludes
+from _turn_plan_home import SESSION, DeferrablePlanHomeTest
 from omh.plugin_bundle.omh.hooks import nudge_budget, verify_hooks
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
 from omh.plugin_bundle.omh.todo_reconciliation import (
@@ -55,9 +53,7 @@ from omh.plugin_bundle.omh.todo_reconciliation import (
     open_todo_reminder,
     turn_opened_by_message,
 )
-from omh.plugin_bundle.omh.todo_store import build_todo_record, write_todo
 
-SESSION = "tui-session"
 REDIRECTED = "the person asked for the release notes first"
 
 # A question mid-plan, and its opposite: an instruction to keep going. Both are
@@ -90,39 +86,8 @@ LINE_WITH_NO_INBOUND_MESSAGE = (
 )
 
 
-class _PlanHomeTest(unittest.TestCase):
+class _PlanHomeTest(DeferrablePlanHomeTest):
     """A real OMH home with one session's plan in it."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
-        self.hermes = Path(self._tmp.name) / "hermes"
-        self.hermes.mkdir(parents=True, exist_ok=True)
-        # The turn-end budget keeps its last-nudge baseline in a process-global
-        # map and the CI shard planner reorders tests run to run, so a baseline
-        # left behind here surfaces as a failure in whichever test runs next.
-        nudge_budget.reset_nudge_budget()
-        self.addCleanup(nudge_budget.reset_nudge_budget)
-
-    def _write_plan(self, items, *, deferred_reason="", session_ref=SESSION):
-        """`items` is a list of `(text, state)` pairs, or `(text, state, blocked_reason)`."""
-        record = build_todo_record(
-            "plan",
-            [
-                {
-                    "text": item[0],
-                    "state": item[1],
-                    "blocked_reason": item[2] if len(item) > 2 else "",
-                }
-                for item in items
-            ],
-            source="test",
-            session_ref=session_ref,
-            deferred_reason=deferred_reason,
-        )
-        _ = write_todo(self.home, record)
-        return record
 
     def _reminder(self, user_message=""):
         return open_todo_reminder(
@@ -134,6 +99,16 @@ class _PlanHomeTest(unittest.TestCase):
 
     def _open_plan(self):
         return self._write_plan([("land the fix", "done"), ("open the PR", "active")])
+
+
+def _stalled_plan():
+    return {
+        "status": "established",
+        "counts": {"total": 2, "done": 1, "active": 1, "pending": 0, "skipped": 0, "phases": 0},
+        "items": [{"text": "land the fix", "state": "done"}, {"text": "open the PR", "state": "active"}],
+        "updated_age_seconds": 4000.0,
+        "stall": {"status": "unchanged"},
+    }
 
 
 class MessageOpenedTurnTest(_PlanHomeTest):
@@ -192,8 +167,7 @@ class MessageOpenedTurnTest(_PlanHomeTest):
         )
         # The clause that made the resume the default is gone, and so is the
         # one that framed the alternative as an argument to be won.
-        self.assertNotIn("Then resume the plan", line)
-        self.assertNotIn("rather than arguing for the next item", line)
+        assert_excludes(self, line, "Then resume the plan", "rather than arguing for the next item")
 
     def test_a_turn_no_message_opened_renders_exactly_what_it_did_before(self):
         # The regression pin for every session OMH drives by itself. Equality,
@@ -235,16 +209,7 @@ class MessageOpenedTurnTest(_PlanHomeTest):
         # reader's verdict is patched rather than aged on disk: what is under
         # test is which line a stalled plan renders, not how the verdict is
         # reached.
-        todo = {
-            "status": "established",
-            "counts": {"total": 2, "done": 1, "active": 1, "pending": 0, "skipped": 0, "phases": 0},
-            "items": [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ],
-            "updated_age_seconds": 4000.0,
-            "stall": {"status": "unchanged"},
-        }
+        todo = _stalled_plan()
 
         with patch.object(todo_reconciliation, "read_omh_todo", return_value=todo):
             line = self._reminder(A_QUESTION)
@@ -404,16 +369,7 @@ class PlanLineForceTest(_PlanHomeTest):
         # framing lost its own "if nothing is blocking it, move it" in #1730
         # because the drive one sentence earlier is the same ask; what must
         # not happen is the drive going with it.
-        todo = {
-            "status": "established",
-            "counts": {"total": 2, "done": 1, "active": 1, "pending": 0, "skipped": 0, "phases": 0},
-            "items": [
-                {"text": "land the fix", "state": "done"},
-                {"text": "open the PR", "state": "active"},
-            ],
-            "updated_age_seconds": 4000.0,
-            "stall": {"status": "unchanged"},
-        }
+        todo = _stalled_plan()
 
         with patch.object(todo_reconciliation, "read_omh_todo", return_value=todo):
             line = self._reminder()
@@ -454,8 +410,7 @@ class PlanLineForceTest(_PlanHomeTest):
         ):
             with self.subTest(turn=index):
                 self.assertIn(REDIRECTED, line)
-                self.assertIn("not asking you to advance the next item", line)
-                self.assertIn("Do what they asked for", line)
+                assert_contains(self, line, "not asking you to advance the next item", "Do what they asked for")
                 self.assertNotIn(self.DRIVE_CLAUSE, line)
 
     def test_the_reconciliation_instruction_is_on_every_turn_of_every_variant(self):
@@ -473,8 +428,7 @@ class PlanLineForceTest(_PlanHomeTest):
                 for line in self._turns(
                     todo_reconciliation.TODO_RECONCILIATION_FULL_TURNS + 3, **kwargs
                 ):
-                    self.assertIn("reconcile the checklist:", line)
-                    self.assertIn("keep exactly one item active", line)
+                    assert_contains(self, line, "reconcile the checklist:", "keep exactly one item active")
 
 
 class AnswerFirstTurnBudgetTest(_PlanHomeTest):

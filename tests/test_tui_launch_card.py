@@ -23,6 +23,7 @@ import sys
 import tempfile
 import unittest
 
+from _assertions import assert_contains, assert_excludes
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
 from test_tui_modes import SID, RecordingClient
@@ -274,8 +275,7 @@ class CardTests(unittest.TestCase):
 
     def test_past_every_boxed_form_the_last_session_keeps_its_row(self) -> None:
         (row,) = texts(launch_card("violet", self.FACTS, paint("violet"), 100, 1, None))
-        self.assertIn("Check the proactive alerts", row)
-        self.assertIn("/resume 20261022_121251_cf45f40d", row)
+        assert_contains(self, row, "Check the proactive alerts", "/resume 20261022_121251_cf45f40d")
         self.assertEqual(launch_card("violet", Facts("m", "", ""), paint("violet"), 100, 1, None), [])
 
     def test_a_narrow_last_session_row_never_cuts_a_slash_command(self) -> None:
@@ -322,8 +322,7 @@ class LaunchTests(unittest.TestCase):
         run.info()
         screen = "\n".join(run.screen())
         self.assertNotIn("loading…", screen)
-        self.assertIn("DAG", screen)
-        self.assertIn("hermes   creative", screen)
+        assert_contains(self, screen, "DAG", "hermes   creative")
         # Every skill is found by typing / (the completion menu); Hermes' /skills only prints its help here.
         self.assertIn("type / to find one", screen)
         self.assertNotIn("/skills", screen)
@@ -333,8 +332,7 @@ class LaunchTests(unittest.TestCase):
         run = Launched(skills={}, shared=True)
         screen = "\n".join(run.screen())
         self.assertIn("none reported", screen)
-        self.assertNotIn("0 installed", screen)
-        self.assertNotIn("stale path", screen)
+        assert_excludes(self, screen, "0 installed", "stale path")
         run.info()
         self.assertIn("DAG", "\n".join(run.screen()))
 
@@ -483,8 +481,7 @@ class LaunchTests(unittest.TestCase):
         run.info()
         run.screen()
         writes = "".join(run.app.terminal.writes)  # type: ignore[attr-defined]
-        self.assertNotIn("38;2;", writes)
-        self.assertNotIn("38;5;", writes)
+        assert_excludes(self, writes, "38;2;", "38;5;")
         self.assertEqual(run.app._launch_paint().look.brand.depth, NO_COLOR)
         self.assertTrue(run.app._launch_paint().look.brand.bold)
 
@@ -528,8 +525,7 @@ class SnapshotTests(unittest.TestCase):
                 run.app.launch_look = look
                 screen = "\n".join(run.screen())
                 self.assertNotIn("loading…", screen)
-                self.assertIn("last-known", screen)
-                self.assertIn("omh-lone", screen)
+                assert_contains(self, screen, "last-known", "omh-lone")
                 gone = {key: [name for name in names if name != "omh-lone"] for key, names in SKILLS.items()}
                 run.info(gone)
                 screen = "\n".join(run.screen())
@@ -565,8 +561,7 @@ class SnapshotTests(unittest.TestCase):
         run.info({})
         screen = "\n".join(run.screen())
         self.assertIn("none reported", screen)
-        self.assertNotIn("last-known", screen)
-        self.assertNotIn("omh-lone", screen)
+        assert_excludes(self, screen, "last-known", "omh-lone")
         self.assertEqual(kept(first.home), replace(skill_rows({}), last_known=True))
         self.assertIn("none reported", "\n".join(relaunch(first).screen()))
 
@@ -1067,8 +1062,7 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
                     rows = texts(launch_card("spectrum", facts, p, width, 40))
                     self.assertIn(f"skills {expected}", "\n".join(rows))
                 short = "\n".join(texts(launch_card("spectrum", CardTests.FACTS, p, width, 8, skills)))
-                self.assertIn("skills 9 installed · +2 groups", short)
-                self.assertIn("DAG", short)
+                assert_contains(self, short, "skills 9 installed · +2 groups", "DAG")
                 self.assertNotIn("omh-code-review", short)
 
     def test_keys_line_retains_all_essential_keys_in_narrow_boxed_and_ruled_widths(self) -> None:

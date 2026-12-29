@@ -4,26 +4,10 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "her1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "her1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "her1", "result");
 
 async function openHer(page: Page) {
   await page.goto("/");
@@ -49,9 +33,7 @@ const NOUS_BYTES = readFileSync(fileURLToPath(new URL("../public/her/nous.vrm", 
 const gpu = (page: Page) =>
   page.evaluate(() => (window as unknown as { __omherHer?: () => { geometries: number; textures: number } }).__omherHer?.() ?? { geometries: -1, textures: -1 });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("her tab has its own icon in the panel's row: the character on top, the small chat under her, filling the tab", async ({ page }) => {
   await openHer(page);
@@ -153,8 +135,7 @@ test("fold and the options are remembered; hide takes the tab away and Settings 
   await expect(page.getByTestId("her-chat")).toBeVisible();
   await page.getByTestId("her-fold").click();
   await expect(page.getByTestId("her-view")).toBeVisible();
-  await page.getByTestId("her-menu").click();
-  await page.getByTestId("her-gaze").click();
+  for (const id of ["her-menu", "her-gaze"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("her-gaze")).toHaveAttribute("aria-checked", "false");
   await page.getByTestId("her-calm").click();
   await expect(page.getByTestId("her-calm")).toHaveAttribute("aria-checked", "true");
@@ -203,8 +184,7 @@ test.describe("the drawing", () => {
     const b = await frames();
     await page.waitForTimeout(700);
     expect(await frames()).toBe(b);
-    await page.getByTestId("her-fold").click();
-    await page.getByTestId("panel-tab-details").click();
+    for (const id of ["her-fold", "panel-tab-details"]) await page.getByTestId(id).click();
     await page.waitForTimeout(150);
     const c = await frames();
     await page.waitForTimeout(700);

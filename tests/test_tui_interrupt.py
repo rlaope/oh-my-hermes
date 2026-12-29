@@ -16,7 +16,7 @@ import unittest
 from _tui_lines import lines_text
 from test_tui_app import info_row_of
 from test_tui_choice_ui import armed, press
-from test_tui_modes import SID, answer, drawn, make_app, notices, type_text
+from test_tui_modes import SID, answer, drawn, make_app, timed_app, notices, type_text
 from test_tui_questions import COLOUR, TELL_APPROVAL
 from omh.tui.app import EXIT_CONFIRM_SECONDS, UnsentPrompt, EXIT_HINT, INTERRUPTING, QUEUE_HELD_HINT, QueuedLine, Rewind, queue_lines
 from omh.tui.gateway import Event
@@ -227,8 +227,7 @@ class CtrlCExitTests(unittest.TestCase):
     """The Ctrl+C that interrupts a turn also arms the exit, so a second one leaves while the turn is still stopping."""
 
     def test_a_second_ctrl_c_while_the_turn_is_still_stopping_exits(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_input(CTRL_C)
         self.assertEqual(client.named("session.interrupt"), [{"session_id": SID}])
         screen = drawn(app)
@@ -241,8 +240,7 @@ class CtrlCExitTests(unittest.TestCase):
         self.assertEqual(len(client.named("session.interrupt")), 1)  # the second press leaves; it does not ask again
 
     def test_past_the_window_a_ctrl_c_mid_turn_interrupts_again_and_arms_again(self) -> None:
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app._on_input(CTRL_C)
         now[0] += EXIT_CONFIRM_SECONDS + 0.1
         app._expire_exit()
@@ -272,8 +270,7 @@ class CtrlCExitTests(unittest.TestCase):
 
     def test_the_armed_second_press_exits_when_the_queue_came_back_into_the_composer(self) -> None:
         # QA B3: the queue came back between the presses, and the second press cleared it instead of leaving.
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         app.queued.append(QueuedLine("a queued prompt"))
         app._on_input(CTRL_C)
         app._on_event(INTERRUPTED)
@@ -286,8 +283,7 @@ class CtrlCExitTests(unittest.TestCase):
         self.assertEqual(submitted(client), [])
 
     def test_the_armed_second_press_exits_over_a_draft_when_idle_too(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         app._on_input(CTRL_C)
         type_text(app, "kept")
         self.assertIn(EXIT_HINT, info_row_of(drawn(app)))  # what the line promises is what the press does
@@ -297,8 +293,7 @@ class CtrlCExitTests(unittest.TestCase):
         self.assertEqual(app.composer.text, "kept")
 
     def test_past_the_window_ctrl_c_clears_what_came_back_and_does_not_exit(self) -> None:
-        now = [100.0]
-        app, _client = make_app(busy=True, clock=lambda: now[0])
+        app, _client, now = timed_app(busy=True)
         app.queued.append(QueuedLine("a queued prompt"))
         app._on_input(CTRL_C)
         app._on_event(INTERRUPTED)
@@ -321,8 +316,7 @@ class CtrlCExitTests(unittest.TestCase):
                 self.assertEqual(app.composer.text, "kept")
 
     def test_an_idle_arm_gives_a_rewind_or_a_tell_its_own_keys_and_no_exit(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         app._on_input(CTRL_C)  # no turn: arms only
         app.rewind = Rewind(row_id=7, ordinal=2, before=())
         app._set_composer("picked prompt")

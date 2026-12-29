@@ -2,36 +2,15 @@
 // answer does (testId copy-prompt), it puts exactly the typed text on the clipboard, an answer's copy-answer
 // still works beside it, and a thread's prompt (the same Bubble) has it too. A held prompt (not sent yet) has none.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendWithKeyboard } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** Past the onboarding cards, on Kami's main chat. */
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
+const open = openKami;
 
 /** Chromium on Windows stores clipboard text with the engine's CRLF; every other character must match. */
 async function copied(page: Page): Promise<string> {
@@ -43,8 +22,7 @@ const PROMPT = "복사해 둘 프롬프트: v1.2 릴리스 노트 정리";
 test("a sent prompt has a copy control that puts exactly that text on the clipboard", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
-  await page.getByTestId("composer").fill(PROMPT);
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, PROMPT);
 
   const user = page.getByTestId("bubble-user").last();
   await expect(user.locator(".b")).toHaveText(PROMPT);
@@ -70,8 +48,7 @@ test("an answer's copy-answer still works beside the prompt's control", async ({
   const ANSWER = "릴리스 노트는 이미 정리해 두었어요.";
   await mock("mock.answer", { bot: "kami", text: ANSWER });
   await open(page);
-  await page.getByTestId("composer").fill("릴리스 노트 정리됐어?");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "릴리스 노트 정리됐어?");
 
   const answer = page.getByTestId("bubble-bot").last();
   await expect(answer.locator(".b")).toContainText(ANSWER);

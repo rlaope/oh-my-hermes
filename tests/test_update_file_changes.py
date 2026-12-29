@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.commands.update_file_changes import (
     GRAPH_WIDTH,
@@ -260,8 +260,7 @@ class UpdateCommandPrintsFileChangesTests(unittest.TestCase):
                 os.environ.pop("OMH_LANG", None)
                 status, stdout, stderr = run_cli(base + ["update"], output_json=False)
                 self.assertEqual(status, 0, stderr)
-                status, raw, stderr = run_cli(base + ["update", "--json"])
-                self.assertEqual(status, 0, stderr)
+                raw = assert_cli_ok(self, run_cli(base + ["update", "--json"]))
             payload = json.loads(raw)
 
         self.assertIn(TITLE, stdout)

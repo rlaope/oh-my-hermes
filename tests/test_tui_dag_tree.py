@@ -25,7 +25,7 @@ from unittest import mock
 from _delegation_graphs import graph, lane, root
 from _tui_lines import badge_text
 from test_tui_agent_view import agent_event, mode_row, view_text, with_graph
-from test_tui_modes import SID, answer, drawn, make_app, notices, type_text
+from test_tui_modes import SID, answer, drawn, make_app, notices, submit_text, type_text
 from test_tui_subagents import FRAMES, feed
 from omh.tui.dag_tree import RUN_KEY
 from omh.tui.gateway import Event
@@ -636,8 +636,7 @@ class TreeActionTests(unittest.TestCase):
         app._on_input(Key(CHAR, "s"))
         self.assertIsNone(app.tree_selected)
         self.assertEqual(app.agent_steer, subagent_id("group-1"))
-        type_text(app, "skip the docs")
-        app._on_input(Key(ENTER))
+        submit_text(app, "skip the docs")
         self.assertEqual(client.calls, [("subagent.steer", {"session_id": SID, "subagent_id": subagent_id("group-1"),
                                                             "text": "skip the docs"})])
 
@@ -787,8 +786,7 @@ class TurnBoundaryTests(unittest.TestCase):
         app, _client = tree_app()
         app.turn_pending = False  # the turn that sent them ended; the next prompt starts a turn
         agent_event(app, "start", "sa-helper", goal="look something up", child_session_id="helper-session")
-        type_text(app, "how is it going")
-        app._on_input(Key(ENTER))
+        submit_text(app, "how is it going")
         lanes = {subagent_id(key) for key, values in NODES.items() if values[-1]}
         self.assertEqual(set(app.roster.agents), lanes, "the run's lanes stay; the turn's other agent goes")
         self.assertEqual([left(row) for row in view_text(app)], DEFAULT)
@@ -797,16 +795,14 @@ class TurnBoundaryTests(unittest.TestCase):
         app, _client = make_app(busy=True, rows=72, cols=120, clock=lambda: 0.0)
         run_children(app)  # the same children, but no dag graph in the HUD
         app.turn_pending = False
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         self.assertEqual(app.roster.agents, {})
 
     def test_a_run_that_is_over_keeps_nothing(self) -> None:
         nodes = {key: (*values[:5], "done", "accepted", *values[7:]) for key, values in NODES.items()}
         app, _client = tree_app(nodes=nodes)
         app.turn_pending = False
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         self.assertEqual(app.roster.agents, {})
 
     def test_leaving_the_session_keeps_nothing(self) -> None:
@@ -830,8 +826,7 @@ class TurnBoundaryTests(unittest.TestCase):
 
         app, _client = tree_app()  # the run read as open when the next turn starts: a stale payload
         app.turn_pending = False
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         agent_event(app, "start", "sa-new", goal="look something up", child_session_id="new-session")
         lanes = {subagent_id(key) for key, values in NODES.items() if values[-1]}
         take(app, sweep())  # still open
@@ -852,8 +847,7 @@ class TurnBoundaryTests(unittest.TestCase):
     def test_a_lane_a_new_turn_kept_still_takes_its_frames(self) -> None:
         app, _client = tree_app()
         app.turn_pending = False
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         label, _category, model, *_rest, tail = NODES["group-1"]
         app._on_event(Event("subagent.tool", SID, {"subagent_id": subagent_id("group-1"), "goal": f"{label} [dag:{RUN}/group-1]",
                                                    "model": model, "child_session_id": f"20261022_134612_{tail}",
@@ -1115,8 +1109,7 @@ class KeptRunTests(unittest.TestCase):
         agent_event(app, "start", "sa-old-fix", goal=f"Resolve the registry conflict [dag:{RUN}/old-fix]",
                     child_session_id="20261022_134612_0ldf1x00")
         app.turn_pending = False
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         self.assertIn("sa-old-fix", app.roster.agents, "the turn kept the lane while its node was drawn")
         over = {key: (*values[:5], "done", "accepted", *values[7:]) for key, values in NODES.items()}
         self.take(app, other_run(sweep(over)))  # another run is over: this one's lanes stay
@@ -1158,8 +1151,7 @@ class RunEndTests(unittest.TestCase):
         app, _client = tree_app(nodes=OVER)
         turn_end(app)
         view_text(app)
-        type_text(app, "thanks")
-        app._on_input(Key(ENTER))
+        submit_text(app, "thanks")
         self.assertTrue(app._busy())
         self.assertEqual(view_text(app), [], "the finished run's tree is not drawn again for the next turn")
 
@@ -1178,8 +1170,7 @@ class RunEndTests(unittest.TestCase):
         app, _client = tree_app()
         turn_end(app)
         self.assertEqual([left(row) for row in view_text(app)], DEFAULT)
-        type_text(app, "how is it going")
-        app._on_input(Key(ENTER))
+        submit_text(app, "how is it going")
         self.assertEqual([left(row) for row in view_text(app)], DEFAULT)
         held = sweep(OVER)
         held["dag_open"] = True  # a node is out though its lane reads settled, or a repair is due
@@ -1187,8 +1178,7 @@ class RunEndTests(unittest.TestCase):
         with_graph(app, held)
         turn_end(app)
         self.assertGreater(len(view_text(app)), 1)
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         self.assertGreater(len(view_text(app)), 1)
 
     def test_the_end_print_clears_the_view_in_its_frame_though_the_panels_payload_is_older(self) -> None:
@@ -1248,7 +1238,6 @@ class RunEndTests(unittest.TestCase):
     def test_another_run_is_drawn_after_one_ended(self) -> None:
         app, _client = tree_app(nodes=OVER)
         turn_end(app)
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         with_graph(app, other_run(sweep()))
         self.assertGreater(len(view_text(app)), 1)

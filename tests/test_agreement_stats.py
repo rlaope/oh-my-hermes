@@ -4,9 +4,8 @@ import json
 import math
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import IS_NONE, assert_each_field, assert_field_checks, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.quality.agreement_stats import agreement_stats  # noqa: E402
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402
@@ -15,35 +14,26 @@ from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402
 class AgreementStatsTests(unittest.TestCase):
     def test_perfect_agreement(self) -> None:
         stats = agreement_stats([(True, True)] * 3 + [(False, False)] * 2)
-        self.assertEqual(stats["schema_version"], "agreement_stats/v1")
-        self.assertEqual(
-            stats["table"],
-            {"both_include": 3, "both_exclude": 2, "a_only_include": 0, "b_only_include": 0, "n": 5},
+        assert_fields(self, stats,
+            schema_version="agreement_stats/v1",
+            table={"both_include": 3, "both_exclude": 2, "a_only_include": 0, "b_only_include": 0, "n": 5},
         )
         self.assertEqual(stats["observed_agreement"]["percent"], 100.0)
-        self.assertEqual(stats["cohen_kappa"], 1.0)
-        self.assertEqual(stats["pabak"], 1.0)
-        self.assertEqual(stats["kappa_undefined_reason"], "")
-        self.assertEqual(stats["prevalence_note"], "")
+        assert_fields(self, stats, cohen_kappa=1.0, pabak=1.0, kappa_undefined_reason="", prevalence_note="")
         self.assertEqual(reported_rate_shape_errors(stats["observed_agreement"]), ())
 
     def test_total_disagreement(self) -> None:
         stats = agreement_stats([(True, False)] * 2 + [(False, True)] * 2)
-        self.assertEqual(stats["table"]["a_only_include"], 2)
-        self.assertEqual(stats["table"]["b_only_include"], 2)
+        assert_fields(self, stats, "table", a_only_include=2, b_only_include=2)
         self.assertEqual(stats["observed_agreement"]["percent"], 0.0)
-        self.assertEqual(stats["cohen_kappa"], -1.0)
-        self.assertEqual(stats["pabak"], -1.0)
+        assert_fields(self, stats, cohen_kappa=-1.0, pabak=-1.0)
 
     def test_empty_input_is_unmeasured_never_zero(self) -> None:
         stats = agreement_stats([])
         self.assertEqual(stats["table"]["n"], 0)
-        self.assertIsNone(stats["observed_agreement"]["percent"])
-        self.assertEqual(stats["observed_agreement"]["basis"], "no_observations")
-        self.assertIsNone(stats["cohen_kappa"])
-        self.assertIsNone(stats["pabak"])
-        self.assertEqual(stats["kappa_undefined_reason"], "no_observations")
-        self.assertEqual(stats["prevalence_note"], "")
+        assert_field_checks(self, stats, "observed_agreement", percent=IS_NONE, basis="no_observations")
+        assert_each_field(self.assertIsNone, stats, "cohen_kappa", "pabak")
+        assert_fields(self, stats, kappa_undefined_reason="no_observations", prevalence_note="")
         self.assertEqual(reported_rate_shape_errors(stats["observed_agreement"]), ())
 
     def test_one_category_only_leaves_kappa_undefined(self) -> None:
@@ -51,8 +41,7 @@ class AgreementStatsTests(unittest.TestCase):
             with self.subTest(pair=pair):
                 stats = agreement_stats([pair] * 4)
                 self.assertIsNone(stats["cohen_kappa"])
-                self.assertEqual(stats["kappa_undefined_reason"], "expected_agreement_is_one")
-                self.assertEqual(stats["pabak"], 1.0)
+                assert_fields(self, stats, kappa_undefined_reason="expected_agreement_is_one", pabak=1.0)
                 self.assertEqual(stats["observed_agreement"]["percent"], 100.0)
                 self.assertEqual(stats["prevalence_note"], "")
 
@@ -60,9 +49,7 @@ class AgreementStatsTests(unittest.TestCase):
         pairs = [(True, True)] * 85 + [(False, False)] * 5 + [(True, False)] * 5 + [(False, True)] * 5
         stats = agreement_stats(pairs)
         self.assertEqual(stats["observed_agreement"]["percent"], 90.0)
-        self.assertEqual(stats["cohen_kappa"], 0.444)
-        self.assertEqual(stats["pabak"], 0.8)
-        self.assertEqual(stats["prevalence_note"], "kappa_and_pabak_diverge")
+        assert_fields(self, stats, cohen_kappa=0.444, pabak=0.8, prevalence_note="kappa_and_pabak_diverge")
 
     def test_observed_agreement_is_a_reported_rate_naming_its_buckets(self) -> None:
         stats = agreement_stats([(True, True), (False, True), (False, False)])

@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _module_patch import patch_modules
+from _policy_ast import parse_source, policy_nodes
 
 TESTS = Path(__file__).resolve().parent
 PACKAGE = "_module_patch_probe"
@@ -44,7 +45,7 @@ def plain_sys_modules_patches() -> list[str]:
     for path in sorted(TESTS.rglob("*.py")):
         if path.name in PLAIN_PATCH_ALLOWED:
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for node in policy_nodes(parse_source(path.read_text(encoding="utf-8"))):
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)

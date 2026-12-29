@@ -2,13 +2,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.commands.main import build_parser
 from omh.paths import resolve_paths
 from project_identity_fixture import pin_review_first
@@ -130,8 +127,7 @@ class MemoryReviewRevisionCliTests(unittest.TestCase):
         return str(json.loads(stdout)["cards"][0]["review_revision"])
 
     def test_approve_without_a_revision_refuses_and_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             homes, candidate_id = self._capture(root)
 
             status, stdout, _stderr = run_cli([*homes, "memory", "approve", candidate_id])
@@ -143,8 +139,7 @@ class MemoryReviewRevisionCliTests(unittest.TestCase):
             self.assertFalse((root / ".omh" / "memory" / "records").exists())
 
     def test_approve_with_a_stale_revision_refuses_and_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             homes, candidate_id = self._capture(root)
             self._revision(homes, candidate_id)
 
@@ -161,8 +156,7 @@ class MemoryReviewRevisionCliTests(unittest.TestCase):
     def test_stale_review_refusal_never_echoes_caller_revision(self) -> None:
         sensitive_revision = "JBSWY3DPEHPK3PXP" * 3
         for action in ("approve", "reject"):
-            with self.subTest(action=action), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(action=action), temporary_root() as root:
                 homes, candidate_id = self._capture(root)
 
                 status, stdout, stderr = run_cli(
@@ -181,8 +175,7 @@ class MemoryReviewRevisionCliTests(unittest.TestCase):
                 self.assertFalse((root / ".omh" / "memory" / "records").exists())
 
     def test_approve_and_reject_with_the_displayed_revision_succeed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             homes, candidate_id = self._capture(root)
 
             status, stdout, _stderr = run_cli(

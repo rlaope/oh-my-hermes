@@ -9,6 +9,7 @@ from functools import partial
 from test_tui_vim_mode import Composer, ESC, CHIP_TEXT, keys, normal
 from test_tui_vim_character_visual import snapshot, selected_text, vim_app
 from test_tui_modes import SID, type_text, answer
+from _vim_input import assert_move, assert_text_after, type_and_escape
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key, Paste
 
 
@@ -49,15 +50,13 @@ class TestRS(unittest.TestCase):
 
     def test_capture(self):
         for end in ("escape", "v", "y"):
-            c = normal("abcd", 1)
-            keys(c, "vl")
+            c = normal("abcd", 1, command="vl")
             expected = geometry(c)
             c.handle(ESC) if end == "escape" else keys(c, end)
             keys(c, "hgv")
             self.assertEqual(geometry(c), expected)
         c = normal("abc\n  def", 7)
-        keys(c, "Vky")
-        self.assertEqual(c.caret, 0)
+        assert_move(self, c, "Vky", 0)
         keys(c, "gv")
         self.assertEqual(geometry(c), (7, 2, True, (0, 9)))
         for command in ("vld", "vlcX"):
@@ -101,8 +100,7 @@ class TestRS(unittest.TestCase):
         original = c.text
         keys(c, "ix")
         c.handle(ESC)
-        keys(c, "ugv")
-        self.assertEqual(c.text, original)
+        assert_text_after(self, c, "ugv", original)
         self.assertFalse(c.visual)
         c, expected = saved()
         old = c._generation
@@ -179,8 +177,7 @@ class TestRS(unittest.TestCase):
         c.handle(ESC)
         keys(c, "vy")
         generation = c._generation
-        keys(c, ".")
-        self.assertEqual(c.text, "abc")
+        assert_text_after(self, c, ".", "abc")
         self.assertGreater(c._generation, generation)
         self.assertIsNone(c._saved_visual)
         keys(c, "gv")
@@ -193,8 +190,7 @@ class TestRS(unittest.TestCase):
         for command, endpoint in (("gg", 0), ("ge", 0), ("gE", 0)):
             c, _ = saved()
             c.pastes["abc"] = "payload"
-            keys(c, command)
-            self.assertEqual(c.caret, endpoint)
+            assert_move(self, c, command, endpoint)
             self.assertIn(c.caret, c._atoms()[1])
 
     def test_cycle(self):
@@ -250,8 +246,7 @@ class TestRS(unittest.TestCase):
             self.assertFalse(c.take_bell())
         # Terminal insertion motion remains atom-relative after gv, and a
         # counted replay advances from each prior copy's terminal endpoint.
-        c = normal("abcdef", 0)
-        keys(c, "vl")
+        c = normal("abcdef", 0, command="vl")
         c.handle(ESC)
         keys(c, "gvcXY")
         c.handle(Key("left"))
@@ -261,8 +256,7 @@ class TestRS(unittest.TestCase):
         self.assertEqual((c.text, c.caret), ("XXYf", 1))
         keys(c, "u")
         self.assertEqual((c.text, c.caret), ("XYcdef", 1))
-        c = normal("a\nb\nc\nd", 2)
-        keys(c, "V")
+        c = normal("a\nb\nc\nd", 2, command="V")
         c.handle(ESC)
         keys(c, "gvcXY")
         c.handle(Key("left"))
@@ -270,8 +264,7 @@ class TestRS(unittest.TestCase):
         self.assertEqual((c.text, c.caret), ("a\nXY\nc\nd", 2))
         keys(c, "G2.")
         self.assertEqual((c.text, c.caret), ("a\nXY\nc\nXY", 7))
-        keys(c, "u")
-        self.assertEqual(c.text, "a\nXY\nc\nd")
+        assert_text_after(self, c, "u", "a\nXY\nc\nd")
 
     def test_restored_replay_limits(self):
         from dataclasses import replace
@@ -348,17 +341,14 @@ class TestRS(unittest.TestCase):
                 self.assertEqual(c.render(width, height, prompt="> "), visible)
                 c.render(100 if width == 20 else 20, height)
                 self.assertEqual(geometry(c), expected)
-                keys(c, "9999k9999j")
-                self.assertEqual(c.text, text)
+                assert_text_after(self, c, "9999k9999j", text)
                 self.assertIsNone(c.history_index)
 
     def test_routing(self):
         for busy in (False, True):
             for escape in (ESC, Key(ESCAPE, alt=True, protocol=True)):
                 app, client, clock = vim_app(busy=busy)
-                type_text(app, "abvcd")
-                app._on_input(ESC)
-                type_text(app, "0vl")
+                type_and_escape(app, "abvcd", then="0vl")
                 app._on_input(ESC)
                 type_text(app, "g")
                 app.escape_armed = ("exit", clock.now)
@@ -379,9 +369,7 @@ class TestRS(unittest.TestCase):
                     self.assertEqual(client.named("prompt.submit")[-1]["text"], "abvcd")
         for restored in (False, True):
             app, client, _ = vim_app()
-            type_text(app, "abc")
-            app._on_input(ESC)
-            type_text(app, "0vl")
+            type_and_escape(app, "abc", then="0vl")
             app._on_input(ESC)
             if restored:
                 type_text(app, "gv")
@@ -405,11 +393,8 @@ class TestRS(unittest.TestCase):
         for mode in ("v", "V"):
             for busy, enter in ((False, Key(ENTER)), (True, Key(ENTER)), (True, Key(ENTER, ctrl=True))):
                 app, client, _ = vim_app(busy=busy)
-                type_text(app, "abc")
-                app._on_input(ESC)
-                type_text(app, "0" + mode + "l")
-                app._on_input(ESC)
-                type_text(app, "gv")
+                type_and_escape(app, "abc")
+                type_and_escape(app, "0" + mode + "l", then="gv")
                 self.assertTrue(app.composer.visual)
                 app._on_input(enter)
                 self.assertFalse(app.composer.visual)
@@ -422,11 +407,8 @@ class TestRS(unittest.TestCase):
                     method = "session.redirect" if busy else "prompt.submit"
                     self.assertEqual(client.named(method)[-1]["text"], "abc")
             app, client, _ = vim_app(environ={"NO_COLOR": "1"})
-            type_text(app, "abc")
-            app._on_input(ESC)
-            type_text(app, "0" + mode + "l")
-            app._on_input(ESC)
-            type_text(app, "gv")
+            type_and_escape(app, "abc")
+            type_and_escape(app, "0" + mode + "l", then="gv")
             app._on_input(Key(CHAR, "v", ctrl=True))
             with tempfile.TemporaryDirectory() as directory:
                 image = Path(directory) / "clipboard.png"
@@ -439,9 +421,7 @@ class TestRS(unittest.TestCase):
             self.assertFalse(app.composer.visual)
         # Front-picker and waiting-slot ownership with an actual saved range.
         app, client, clock = vim_app()
-        type_text(app, "abc")
-        app._on_input(ESC)
-        type_text(app, "0vl")
+        type_and_escape(app, "abc", then="0vl")
         app._on_input(ESC)
         type_text(app, "g")
         from omh.tui.session_picker import SessionPicker, SessionRow
@@ -460,9 +440,7 @@ class TestRS(unittest.TestCase):
         self.assertFalse(app.picker.waiting)
         self.assertEqual(snapshot(app.composer), before)
         app, client, clock = vim_app()
-        type_text(app, "draft")
-        app._on_input(ESC)
-        type_text(app, "0vl")
+        type_and_escape(app, "draft", then="0vl")
         app._on_input(ESC)
         app._on_server_request(ServerRequest("rs-question", "clarify", CLARIFY))
         clock.now += 1

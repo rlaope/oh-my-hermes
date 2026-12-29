@@ -3,28 +3,18 @@
 // open terminal draws with (and it outlives a restart), a font that is not installed leaves the font as it was, a
 // profile that cannot be read is greyed out, and the button is macOS's only. Shots when OMHER_SHOTS=<dir> is set.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
+import { openTerminalSettings as settings } from "./terminal-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS ? join(process.env.OMHER_SHOTS) : "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "with-params");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, { platform = "MacIntel", theme = "dark" }: { platform?: string; theme?: string } = {}) {
   await page.addInitScript(
@@ -40,22 +30,14 @@ async function open(page: Page, { platform = "MacIntel", theme = "dark" }: { pla
     },
     [platform, theme],
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function terminalClaude(page: Page) {
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-claude").click();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
-}
-
-async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("42 passed");
 }
 
 /** The theme background and font of the terminal inside `scope` (the dev build's hook on every xterm). */
@@ -87,8 +69,7 @@ test("Import from… iTerm2: menu, profile in the preview, Use -> the open termi
 
   const rows = page.getByTestId("term-import-profiles").getByRole("radio");
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("Harbor Night");
-  await expect(rows.first()).toContainText("Default");
+  for (const text of ["Harbor Night", "Default"]) await expect(rows.first()).toContainText(text);
   await expect(rows.first()).toHaveAttribute("aria-checked", "true");
   // the default profile is in the preview at once; the saved settings are not touched yet
   await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#14202b");
@@ -123,18 +104,15 @@ test("a font that is not installed leaves the font as it is; Cancel puts the pre
   await open(page);
   await settings(page);
   await page.getByTestId("term-font").fill("Courier New");
-  await page.getByTestId("term-import").click();
-  await page.getByTestId("term-import-iterm2").click();
+  for (const id of ["term-import", "term-import-iterm2"]) await page.getByTestId(id).click();
   await page.getByTestId("term-import-profile-1").click();
   await expect(page.getByTestId("term-import-font")).toHaveText("NoSuchFontAnywhere-Regular is not on this computer: the font stays as it is.");
   await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#fbf8f0");
   await page.getByTestId("term-import-cancel").click();
   await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#0d0e11");
 
-  await page.getByTestId("term-import").click();
-  await page.getByTestId("term-import-iterm2").click();
-  await page.getByTestId("term-import-profile-1").click();
-  await page.getByTestId("term-import-use").click();
+  for (const id of ["term-import", "term-import-iterm2"]) await page.getByTestId(id).click();
+  for (const id of ["term-import-profile-1", "term-import-use"]) await page.getByTestId(id).click();
   const stored = JSON.parse((await page.evaluate(() => localStorage.getItem("omher.term")))!);
   expect(stored.fontFamily).toBe("Courier New");
   expect(stored.fontSize).toBe(13);
@@ -145,11 +123,9 @@ test("a font that is not installed leaves the font as it is; Cancel puts the pre
 test("Terminal: a profile that cannot be read is greyed out and cannot be used", async ({ page }) => {
   await open(page);
   await settings(page);
-  await page.getByTestId("term-import").click();
-  await page.getByTestId("term-import-terminal").click();
+  for (const id of ["term-import", "term-import-terminal"]) await page.getByTestId(id).click();
   const broken = page.getByTestId("term-import-profile-1");
-  await expect(broken).toContainText("Archived");
-  await expect(broken).toContainText("cannot read this profile");
+  for (const text of ["Archived", "cannot read this profile"]) await expect(broken).toContainText(text);
   await expect(broken).toHaveAttribute("aria-disabled", "true");
   await broken.click({ force: true });
   await expect(broken).toHaveAttribute("aria-checked", "false");
@@ -207,14 +183,12 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByTestId("term-import-iterm2").click();
     await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#14202b");
     await shot("import-preview");
-    await page.getByTestId("term-import").click();
-    await page.getByTestId("term-import-terminal").click();
+    for (const id of ["term-import", "term-import-terminal"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("term-import-profile-1")).toContainText("cannot read this profile");
     await shot("import-terminal");
     // a 900x700 window: the bar wraps, nothing overlaps
     await page.setViewportSize({ width: 900, height: 700 });
-    await page.getByTestId("term-import").click();
-    await page.getByTestId("term-import-iterm2").click();
+    for (const id of ["term-import", "term-import-iterm2"]) await page.getByTestId(id).click();
     await shot("import-narrow");
   });
 }
