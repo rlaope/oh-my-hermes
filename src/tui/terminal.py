@@ -87,6 +87,7 @@ import os
 import re
 import select
 import signal
+import struct
 import sys
 import time
 from types import FrameType, TracebackType
@@ -99,9 +100,10 @@ if TYPE_CHECKING:
     from .terminal_windows import WindowsConsole
 
 try:  # pragma: no cover - exercised by platform, not by a branch test
+    import fcntl
     import termios
-except ImportError:  # pragma: no cover - Windows ships no termios
-    termios = None  # type: ignore[assignment]
+except ImportError:  # pragma: no cover - Windows ships neither
+    fcntl = termios = None  # type: ignore[assignment]
 
 BRACKETED_PASTE_ON = f"{CSI}?2004h"
 BRACKETED_PASTE_OFF = f"{CSI}?2004l"
@@ -186,6 +188,10 @@ _DEVICE_ATTRIBUTES_REPLY = re.compile(rb"\x1b\[\?[0-9;]*c")
 _KITTY_FLAGS_REPLY = re.compile(rb"\x1b\[\?[0-9]*u")
 # XTVERSION: asks the terminal its name and version; the answer is `ESC P > | name ST` (ST is `ESC \`, or BEL).
 XTVERSION_QUERY = f"{CSI}>0q"
+# Asks whether the terminal speaks the kitty graphics protocol (a one pixel image it only checks, `a=q`); one that
+# does answers `OK` before the attributes. The environment cannot say this behind a multiplexer such as Zellij.
+KITTY_GRAPHICS_QUERY = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
+_KITTY_GRAPHICS_REPLY = re.compile(rb"\x1b_Gi=31;([^\x1b]*)\x1b\\")
 _XTVERSION_REPLY = re.compile(rb"\x1bP>\|([^\x1b\x07]*)(?:\x1b\\|\x07)")
 # The terminals an XTVERSION name may get the kitty flags pushed on an answer, by its first word, any case: the
 # ones known to read flag 1 as the TUI does. Ghostty is not one (its kitty mode drops Alt from Backspace).
@@ -265,6 +271,7 @@ def terminal_name(environ: Mapping[str, str]) -> str:
 
 
 INLINE_KITTY = "kitty"
+INLINE_DIRECT = "direct"  # kitty graphics placed on the rows (the terminal answered `KITTY_GRAPHICS_QUERY`)
 INLINE_UNICODE = "unicode"
 # The first omher release that paints kitty Unicode placeholders and says its version in `TERM_PROGRAM_VERSION`.
 OMHER_PLACEHOLDER_VERSION = (1, 1, 4)
@@ -279,12 +286,13 @@ def inline_graphics(environ: Mapping[str, str]) -> str:
     kitty virtual placements (docs.otty.sh, Images: "Unicode placeholders (U+10EEEE virtual placement)") but sets
     `TERM=xterm-256color` and no kitty variable, so it would otherwise get half-blocks, and omher's terminals
     (`TERM_PROGRAM=omher`, which the omher desktop app sets in its terminal sessions), which paint kitty Unicode placeholders
-    too and carry the same xterm TERM, from omher 1.1.4 on (`TERM_PROGRAM_VERSION`; an older omher paints none). The tmux/screen, VS Code and WezTerm guards stay ahead of both."""
+    too and carry the same xterm TERM, from omher 1.1.4 on (`TERM_PROGRAM_VERSION`; an older omher paints none). The tmux/screen, Zellij, VS Code and WezTerm guards stay ahead of both."""
     term = environ.get("TERM", "").lower()
     program = environ.get("TERM_PROGRAM", "").lower()
     if program == "vscode" or environ.get("HERMES_PTY_HOST", "") == "dashboard":
         return INLINE_UNICODE
-    if environ.get("TMUX") or environ.get("STY"):
+    # Zellij paints no placeholders, though the host's kitty or Ghostty variables leak through it.
+    if environ.get("TMUX") or environ.get("STY") or "ZELLIJ" in environ:
         return INLINE_UNICODE
     if program == "wezterm" or environ.get("WEZTERM_PANE"):
         return INLINE_UNICODE
@@ -447,6 +455,10 @@ class Terminal:
         )
         self._name_query = XTVERSION_QUERY if self._push_on_answer and name == environ.get("TERM", "") else ""
         # True while the richer key reports are asked for. Asked, not reported: see the module docstring.
+        # tmux and screen do not pass the query on, and Terminal.app prints what it does not know.
+        quiet = environ.get("TMUX") or environ.get("STY") or environ.get("TERM_PROGRAM") == "Apple_Terminal"
+        self._graphics_query = "" if quiet or environ.get("HERMES_PTY_HOST") == "dashboard" else KITTY_GRAPHICS_QUERY
+        self.kitty_graphics = False  # the terminal answered the graphics query `OK`
         self.keyboard_protocol = False
         # True while mouse reports are on (`set_mouse`), and while they include a held button's motion.
         self.mouse_reporting = False
@@ -581,9 +593,14 @@ class Terminal:
         report as an unknown key, which types nothing.
         """
         self.write(
-            BACKGROUND_QUERY + CURSOR_POSITION_QUERY + self._name_query + self._keyboard_query + DEVICE_ATTRIBUTES_QUERY
+            BACKGROUND_QUERY + CURSOR_POSITION_QUERY + self._graphics_query + self._name_query + self._keyboard_query
+            + DEVICE_ATTRIBUTES_QUERY
         )
         data = self._read_answers(timeout)
+        graphics = _KITTY_GRAPHICS_REPLY.search(data)
+        if graphics is not None:  # an answer to a query, never a key
+            self.kitty_graphics = graphics.group(1) == b"OK"
+            data = data[: graphics.start()] + data[graphics.end() :]
         answered = _DEVICE_ATTRIBUTES_REPLY.search(data)
         flags = _KITTY_FLAGS_REPLY.search(data, 0, answered.start()) if answered is not None else None
         named = _XTVERSION_REPLY.search(data, 0, answered.start()) if answered is not None else None
@@ -691,6 +708,16 @@ class Terminal:
         except OSError:
             return FALLBACK_SIZE
         return (size.columns or FALLBACK_SIZE[0], size.lines or FALLBACK_SIZE[1])
+
+    def cell_ratio(self) -> float:
+        """A character cell's height over its width, from the window's pixel size; 2.0 where it reports none."""
+        if fcntl is None or termios is None:
+            return 2.0
+        try:
+            rows, cols, width, height = struct.unpack("HHHH", fcntl.ioctl(self._output, termios.TIOCGWINSZ, bytes(8)))
+            return (height / rows) / (width / cols) or 2.0
+        except (OSError, ZeroDivisionError):
+            return 2.0
 
     def read(self, timeout: float, wake: int | None = None) -> bytes:
         """Whatever input arrives within `timeout` seconds, b"" if none.

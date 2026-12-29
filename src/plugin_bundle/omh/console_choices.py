@@ -42,6 +42,8 @@ Stdlib only; this ships in the plugin bundle, which may not import `omh`.
 
 from __future__ import annotations
 
+import hashlib
+import os
 from collections.abc import Mapping
 import json
 from typing import Final
@@ -66,6 +68,14 @@ CONSOLE_CHOICES_LINE: Final = (
     "clarify, not a prose list: 2-5 lines of context in your reply first, then one question line under 140 "
     "characters ending in ?, 2-4 choices as `label — short clause`, the recommended one first. A closing offer of "
     "optional further work stays prose."
+)
+# Set by the OMH TUI for its gateway; the file exists while its terminal draws pictures (`tui/app.py`).
+GRAPHICS_FILE_ENV: Final = "OMH_GRAPHICS_FILE"
+GRAPHICS_DIRNAME: Final = "tui-graphics"
+VISUALS_LINE: Final = (
+    "[OMH Visuals] This screen draws images inline: show rather than tell. When a follow-up has something to see "
+    "(a UI, chart, diagram, page or before/after), make the image or look at it with vision_analyze so it appears, "
+    "then say what it shows in a line or two. No decorative images."
 )
 TIMED_OUT_LINE: Final = (
     "[OMH Console Choices] Your last clarify timed out before the person answered. If their message leaves "
@@ -131,7 +141,7 @@ def clarify_timed_out_since_person_spoke(history: object) -> bool:
     return bool(last)
 
 
-def _line_dropped(history: object) -> bool:
+def _line_dropped(history: object, line: str = CONSOLE_CHOICES_LINE) -> bool:
     """Whether the host replays injections (a user row carries `api_content`) and none carries the line any more.
 
     True after a compaction or a resume dropped the first turn's injection, so
@@ -152,7 +162,7 @@ def _line_dropped(history: object) -> bool:
         replayed = True
         clean = row.get("content")
         injected = api_content[len(clean):] if isinstance(clean, str) and api_content.startswith(clean) else api_content
-        if CONSOLE_CHOICES_LINE in injected:
+        if line in injected:
             return False
     return replayed
 
@@ -173,3 +183,68 @@ def console_choices_line(platform: object, history: object, *, is_first_turn: bo
     if person_turn and clarify_timed_out_since_person_spoke(history):
         return TIMED_OUT_LINE
     return CONSOLE_CHOICES_LINE if is_first_turn or _line_dropped(history) else ""
+
+
+def graphics_session_key(session_id: str) -> str:
+    """Fixed-width digest for a session's graphics marker filename under `<omh_home>/runtime/tui-graphics/`."""
+    return hashlib.sha256(session_id.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+
+
+def session_graphics_marker(omh_home: str, session_id: str, pid: int | None = None) -> str:
+    """Path of the per-session graphics marker written by a picture-drawing TUI; "" when home or session is empty."""
+    if not omh_home or not session_id:
+        return ""
+    owner = os.getpid() if pid is None else pid
+    return os.path.join(omh_home, "runtime", GRAPHICS_DIRNAME, f"s-{graphics_session_key(session_id)}.{owner}")
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name != "posix":
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _session_has_graphics(omh_home: str, session_id: str) -> bool:
+    if not omh_home or not session_id:
+        return False
+    folder = os.path.join(omh_home, "runtime", GRAPHICS_DIRNAME)
+    prefix = f"s-{graphics_session_key(session_id)}."
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.startswith(prefix):
+                    continue
+                suffix = name[len(prefix):]
+                if suffix.isdigit() and _pid_alive(int(suffix)):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def visuals_line(
+    platform: object,
+    history: object,
+    *,
+    is_first_turn: bool,
+    omh_home: str = "",
+    session_id: str = "",
+) -> str:
+    """The show-don't-tell line for a session whose screen draws pictures, else "": on its first turn, and again
+    when a compaction dropped it."""
+    if str(platform or "").strip().casefold() != "tui":
+        return ""
+    marker = os.environ.get(GRAPHICS_FILE_ENV, "")
+    has_graphics = (bool(marker) and os.path.exists(marker)) or _session_has_graphics(omh_home, session_id)
+    if not has_graphics:
+        return ""
+    return VISUALS_LINE if is_first_turn or _line_dropped(history, VISUALS_LINE) else ""
