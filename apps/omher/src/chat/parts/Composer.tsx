@@ -9,6 +9,7 @@ import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZo
 import "./attach.css";
 import { useTransfer, type MainTransferKey } from "./composerTransfer";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
+import { composerSyntax } from "./composerSyntax";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
@@ -73,7 +74,7 @@ const appliedDrafts = new WeakSet<object>();
  * the text; if one fails nothing is sent and the chips stay. A "Reply there" chip sits above the text: the
  * next message points the bot at that thread (omher posts nothing). With `skills`, `$` at the start or after a
  * space opens the bot's skills, anywhere in the message, and only while one matches; a `$name` token is drawn as a
- * gray pill by a mirror layer under the textarea (same font, padding and wrapping, scrolled with it), and goes out
+ * pill by a mirror layer under the textarea (same font, padding and wrapping, scrolled with it), and goes out
  * hoisted to the front as `/name` (store `send`). `/name` and `./name` go out as typed, except `./thread` at the start
  * when `onNewThread` is given: `./` opens a one-row picker for it, and a send makes a new thread of this bot with the
  * rest of the message as its first message (threadCommand.ts); the token never reaches the bot.
@@ -197,6 +198,7 @@ export function Composer({
   messageReply?: boolean;
 }) {
   const phone = usePhone();
+  const desktopSyntax = !phonePage();
   const narrow = useNarrow();
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
@@ -290,6 +292,7 @@ export function Composer({
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
+  const [composingDraft, setComposingDraft] = useState(false);
   const [typePulse, setTypePulse] = useState(0);
   const fileBot = fileTarget ? fileTarget.bot : /^(s|fold):/.test(bot.name) ? undefined : bot.name;
   const fileCwd = fileTarget?.cwd;
@@ -347,10 +350,6 @@ export function Composer({
   }, [wantSkills, skills, loadSkills, skillBot]);
   const names = useMemo(() => (skills ?? []).map((s) => s.name), [skills]);
   const threadCmd = onNewThread ? threadCommand(text) : null;
-  const tokens = useMemo(() => {
-    const found = findTokens(text, names);
-    return threadCmd ? [{ name: "thread", start: threadCmd.start, end: threadCmd.end }, ...found.filter((k) => k.start >= threadCmd.end)] : found;
-  }, [text, names, threadCmd?.start, threadCmd?.end]); // eslint-disable-line react-hooks/exhaustive-deps
   // `./` at the start: the built-in ./thread row (no skill list needed; skills are `$name`)
   const tFrag = onNewThread ? threadFragment(text) : null;
   const [tDismissed, setTDismissed] = useState<string | null>(null);
@@ -393,6 +392,18 @@ export function Composer({
     if (localChat && slash) return workflowMenu(slash, names, store.ui.lang);
     return slash?.length ? slash : undefined;
   }, [commands, localChat, slash, names, store.ui.lang, onHandover]);
+  const tokens = useMemo(() => {
+    const found = findTokens(text, names);
+    if (!desktopSyntax) {
+      const skills = found.map(({ start, end }) => ({ start, end, kind: "skill" as const }));
+      return threadCmd ? [{ start: threadCmd.start, end: threadCmd.end, kind: "thread" as const }, ...skills] : skills;
+    }
+    return composerSyntax(text, found, menu, threadCmd);
+  }, [text, names, menu, threadCmd?.start, threadCmd?.end, desktopSyntax]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Links and mentions are only paint. Only skills and thread commands affect submission.
+  const hasControlToken = tokens.some(({ kind }) => kind === "skill" || kind === "thread");
+  const paint = desktopSyntax && tokens.length > 0 && !composingDraft &&
+    (!focused || (caret !== null && !tokens.some((tok) => tok.kind === "skill" && tok.start < caret && caret < tok.end)));
 
   // an agent's own commands: `/` or `$` at the start of the box opens them; typing narrows the list
   const cq = menu?.length ? commandQuery(text) : null;
@@ -449,6 +460,24 @@ export function Composer({
     m.style.width = `${el.clientWidth}px`;
     m.style.height = `${el.clientHeight}px`;
     m.scrollTop = el.scrollTop;
+    m.scrollLeft = el.scrollLeft;
+  }, []);
+
+  const fitSkillLabels = useCallback(() => {
+    const m = mirror.current;
+    if (!m) return;
+    const bounds = m.getBoundingClientRect();
+    const labels = m.querySelectorAll<HTMLElement>(".cm-skill-label");
+    m.querySelectorAll<HTMLElement>(".cm-tok[data-label]").forEach((pill, index) => {
+      const label = labels[index];
+      const rects = pill.getClientRects();
+      const rect = rects[0];
+      const fits = rects.length === 1 && rect.width >= label.getBoundingClientRect().width + 2;
+      pill.toggleAttribute("data-compact", fits);
+      label.toggleAttribute("data-compact", fits);
+      label.style.left = fits ? `${rect.left - bounds.left + m.scrollLeft + rect.width / 2}px` : "";
+      label.style.top = fits ? `${rect.top - bounds.top + m.scrollTop + rect.height / 2}px` : "";
+    });
   }, []);
 
   useLayoutEffect(() => {
@@ -462,15 +491,21 @@ export function Composer({
       placeCaret.current = null;
     }
     syncMirror();
-  }, [text, tokens, syncMirror, asking]); // the hint of an open question can take two lines on a phone
+    fitSkillLabels();
+  }, [text, tokens, syncMirror, fitSkillLabels, asking]); // the hint of an open question can take two lines on a phone
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(syncMirror);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [syncMirror]);
+    if (!el) return;
+    const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => { syncMirror(); fitSkillLabels(); });
+    ro?.observe(el);
+    const select = () => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
+    if (desktopSyntax) el.addEventListener("selectionchange", select);
+    return () => {
+      ro?.disconnect();
+      if (desktopSyntax) el.removeEventListener("selectionchange", select);
+    };
+  }, [syncMirror, fitSkillLabels, desktopSyntax]);
 
   // the picker starts at the `/` being typed, kept inside the composer's width
   useLayoutEffect(() => {
@@ -672,7 +707,7 @@ export function Composer({
   const send = async (forceQueue = false) => {
     if (!has || blocked || offline || sending || transfer.pending) return;
     if (target) {
-      if (!text.trim() || text.trimStart().startsWith("/") || tokens.length || reply || designElements.length) return setErr(t("mr.invalid"));
+      if (!text.trim() || text.trimStart().startsWith("/") || hasControlToken || reply || designElements.length) return setErr(t("mr.invalid"));
       try {
         triggerSpark();
         store.sendReply(bot.name, target, text.trim(), good);
@@ -718,7 +753,7 @@ export function Composer({
     }
     // a `$skill` goes out as `/skill`, and Hermes takes no files with a slash command: say so here, before anything
     // is attached or sent (the main chat, a thread and a held message all start from this box)
-    if (good.length && onSendFiles && tokens.length) return setErr(t("cmp.skillFiles"));
+    if (good.length && onSendFiles && hasControlToken) return setErr(t("cmp.skillFiles"));
     const outText = sentDesign.length > 0
       ? composeMessageWithDesignElements(text.trim(), sentDesign)
       : text;
@@ -934,7 +969,7 @@ export function Composer({
           </div>
         )}
         <div className="composer-input">
-          <div className="cm-field">
+          <div className="cm-field" data-desktop-syntax={desktopSyntax || undefined} data-paint={paint || undefined}>
             <div className={`cm-mirror${ghost ? " ghosted" : ""}`} ref={mirror} aria-hidden="true" data-testid="composer-mirror">
               {ghost ? (
                 <>
@@ -982,7 +1017,9 @@ export function Composer({
               }}
               onSelect={(e) => trackCaret(e.currentTarget)}
               onScroll={syncMirror}
-              onFocus={() => setFocused(true)}
+              onFocus={(e) => { setFocused(true); if (desktopSyntax) trackCaret(e.currentTarget); }}
+              onCompositionStart={() => setComposingDraft(true)}
+              onCompositionEnd={(e) => { setComposingDraft(false); trackCaret(e.currentTarget); }}
               onBlur={() => setFocused(false)}
               onPaste={(e) => {
                 if (offline) return;
@@ -1001,7 +1038,7 @@ export function Composer({
                 }
               }}
               onKeyDown={(e) => {
-                const composing = imeComposing(e);
+                const composing = (desktopSyntax && composingDraft) || imeComposing(e);
                 if (e.repeat && e.key === "Enter" && !e.shiftKey && !composing && !phone) { e.preventDefault(); return; }
                 if (offline) {
                   // nothing to send to yet: Enter does nothing, not even a line break

@@ -1,4 +1,4 @@
-/* Skill tokens (`./name`): the picker above the composer, the composer's mirror layer, the sent bubble's pill. */
+/* Skill picker, desktop draft syntax, and sent-bubble skill pills. */
 
 /* the textarea and its mirror share one box; the mirror sits under it and draws only the token pills */
 .cm-field {
@@ -25,14 +25,67 @@
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
-/* the same-font text gets a gray ground; the side shadows widen it without moving a single glyph */
-.cm-tok {
+.cm-mirror mark { background: none; color: inherit; }
+/* Keep the phone composer's existing paint; desktop swaps to raw text while editing a compact label. */
+.cm-field:not([data-desktop-syntax]) .cm-tok {
   --tok: color-mix(in srgb, var(--ink) 11%, transparent);
   color: transparent;
   background: var(--tok);
   border-radius: 4px;
   box-shadow: -3px 0 0 var(--tok), 3px 0 0 var(--tok);
 }
+
+@media (forced-colors: none) {
+  .cm-field[data-paint] > textarea { color: transparent; caret-color: var(--ink); }
+  .cm-field[data-paint] .cm-mirror { color: var(--ink); }
+  .cm-field[data-paint] :is(.cm-tok, .cm-syntax) {
+    --token-color: color-mix(in srgb, var(--token-ink, var(--ink)) 85%, var(--ink));
+    color: var(--token-color);
+  }
+  .cm-field[data-paint] :is(.cm-tok, [data-kind="mention"]) {
+    --token-fill: color-mix(in srgb, var(--token-ink, var(--ink)) 13%, var(--raise));
+    background: var(--token-fill);
+    border-radius: .45em;
+    box-shadow: -2px 0 var(--token-fill), 2px 0 var(--token-fill);
+  }
+  .cm-field[data-paint] .cm-tok[data-compact] {
+    color: transparent;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--token-color) 25%, var(--raise));
+  }
+  .cm-field[data-paint] .cm-skill-label[data-compact] {
+    visibility: visible;
+    color: color-mix(in srgb, var(--accent) 85%, var(--ink));
+  }
+  .cm-field[data-paint] [data-kind="link"] {
+    text-decoration: underline color-mix(in srgb, currentColor 50%, transparent);
+    text-underline-offset: .15em;
+  }
+}
+@media (forced-colors: active) {
+  .cm-field[data-desktop-syntax] .cm-mirror:not(.ghosted) { visibility: hidden; }
+}
+.cm-tok[data-kind="skill"] { --token-ink: var(--accent); }
+.cm-syntax[data-kind="mention"] { --token-ink: var(--ansi-14); }
+.cm-syntax[data-kind="command"] { --token-ink: var(--ansi-4); }
+.cm-syntax[data-kind="link"] { --token-ink: var(--link); }
+.cm-syntax[data-kind="code"] { --token-ink: var(--ansi-2); }
+/* The literal source still supplies width and wraps. The label is only shown on a single fragment it fits. */
+.cm-skill-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  inline-size: max-content;
+  display: flex;
+  align-items: center;
+  gap: .18em;
+  font-size: .88em;
+  line-height: 1;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  visibility: hidden;
+}
+.cm-skill-label::after { content: attr(data-label); }
+.cm-skill-label svg { inline-size: .78em; block-size: .78em; flex: none; }
 
 /* monospace pill: picker rows and sent bubbles (text drawn as HTML, so the width may differ) */
 .sk-pill {

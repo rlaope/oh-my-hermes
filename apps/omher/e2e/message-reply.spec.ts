@@ -95,9 +95,9 @@ test("a pending Bot Chat reply stays separate from a direct thread handover", as
   await page.getByTestId("thread-back").click();
   await expect(page.getByTestId("reply-tag")).toBeVisible();
   await expect(page.getByTestId("composer")).toHaveValue(command);
-  await say(page, "Keep it");
+  await say(page, "Keep it https://example.org @lib/test.ts");
   await endTurn();
-  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Keep it"]);
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Keep it https://example.org @lib/test.ts"]);
   expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
   expect(await calls("chat.steer")).toHaveLength(0);
 });
