@@ -22,9 +22,10 @@ const FILES = ["defaults", "popular-dark-core", "popular-dark-extended", "popula
 const PLUGIN = "resources/plugins/launch/stablyai.orca-github-vscode-theme";
 
 const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
-const REQUIRED = ["background", "foreground", ...ANSI, ...ANSI.map((c) => `bright${c[0].toUpperCase()}${c.slice(1)}`)];
+const BRIGHT = ANSI.map((c) => `bright${c[0].toUpperCase()}${c.slice(1)}`);
+const REQUIRED = ["background", "foreground", ...ANSI, ...BRIGHT];
 // xterm's ITheme keys, in the order the output writes them
-const ORDER = [
+const BASE = [
   "background",
   "foreground",
   "cursor",
@@ -32,8 +33,8 @@ const ORDER = [
   "selectionBackground",
   "selectionForeground",
   "selectionInactiveBackground",
-  ...REQUIRED.slice(2),
 ];
+const ORDER = [...BASE, ...ANSI, ...BRIGHT];
 const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/;
 
 const clone = process.argv[2];
@@ -111,14 +112,39 @@ const lines = [
   "// The palettes are MIT-licensed data: Copyright (c) 2026 Lovecast Inc. (Orca) and Copyright (c) 2020 Primer",
   "// (the five GitHub palettes). Both notices are in apps/omher/THIRD_PARTY_NOTICES.md.",
   'import type { TermTheme } from "./themes";',
+  'import { orcaTheme, withAnsiPalette } from "./ansiPalette";',
   "",
+  "// Each orcaTheme call starts with the id, name and kind, then the background, foreground and selection background.",
+  "// The normal and bright ANSI banks come next, followed by any cursor and selection foreground overrides.",
   `/** ${themes.length} themes, in Orca's own order: its catalog, then the GitHub palettes. */`,
   "export const ORCA_TERM_THEMES: readonly TermTheme[] = [",
 ];
+function bank(keys, theme, indent = "      ") {
+  const values = keys.map((key) => JSON.stringify(theme[key]));
+  return indent + "[" + values.join(", ") + "],";
+}
 for (const t of themes) {
-  lines.push("  {", `    id: ${JSON.stringify(t.id)},`, `    name: ${JSON.stringify(t.name)},`, `    kind: ${JSON.stringify(t.kind)},`, "    theme: {");
-  for (const key of ORDER) if (t.theme[key]) lines.push(`      ${key}: ${JSON.stringify(t.theme[key])},`);
-  lines.push("    },", "  },");
+  // Only use the defaults for complete palettes. Partial palettes must retain exactly their own slots.
+  const { background, foreground, cursor, cursorAccent, selectionBackground, selectionForeground, selectionInactiveBackground } = t.theme;
+  if (cursor && cursorAccent && selectionBackground && selectionForeground && !selectionInactiveBackground) {
+    lines.push("  orcaTheme(");
+    for (const value of [t.id, t.name, t.kind, background, foreground, selectionBackground]) {
+      lines.push(`    ${JSON.stringify(value)},`);
+    }
+    lines.push(bank(ANSI, t.theme, "    "), bank(BRIGHT, t.theme, "    "));
+    const defaults = { cursor: foreground, cursorAccent: background, selectionForeground: foreground };
+    const overrides = Object.keys(defaults).filter((key) => t.theme[key] !== defaults[key]);
+    if (overrides.length) {
+      lines.push("    {");
+      for (const key of overrides) lines.push(`      ${key}: ${JSON.stringify(t.theme[key])},`);
+      lines.push("    },");
+    }
+    lines.push("  ),");
+    continue;
+  }
+  lines.push("  {", `    id: ${JSON.stringify(t.id)},`, `    name: ${JSON.stringify(t.name)},`, `    kind: ${JSON.stringify(t.kind)},`, "    theme: withAnsiPalette(", "      {");
+  for (const key of BASE) if (t.theme[key]) lines.push(`        ${key}: ${JSON.stringify(t.theme[key])},`);
+  lines.push("      },", bank(ANSI, t.theme), bank(BRIGHT, t.theme), "    ),", "  },");
 }
 lines.push("];", "");
 writeFileSync(OUT, lines.join("\n"));

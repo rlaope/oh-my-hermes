@@ -20,8 +20,7 @@ test("English: type, arrow through the results, Enter opens the page and lights 
   // the results replace the list
   await expect(page.getByTestId("settings-results")).toBeVisible();
   await expect(page.getByTestId("settings-nav-general")).toHaveCount(0);
-  await expect(results(page).first()).toContainText("Line height");
-  await expect(results(page).first()).toContainText("Terminal");
+  for (const text of ["Line height", "Terminal"]) await expect(results(page).first()).toContainText(text);
 
   // a query nothing matches says so
   await field.fill("zzqqxx");
@@ -111,8 +110,7 @@ test("Korean: spaces do not matter, and the picked row is lit", async ({ page })
   await expect(field).toHaveAttribute("placeholder", "설정 검색");
   for (const q of ["다크 모드", "다크모드"]) {
     await field.fill(q);
-    await expect(results(page).first(), q).toContainText("테마");
-    await expect(results(page).first(), q).toContainText("일반");
+    for (const text of ["테마", "일반"]) await expect(results(page).first(), q).toContainText(text);
   }
   // a title with a space, typed without one
   await field.fill("줄높이");

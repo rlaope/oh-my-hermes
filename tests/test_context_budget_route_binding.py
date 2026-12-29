@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, TypedDict
 
+from _assertions import FALSY, IS_NONE, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from omh.coding.model_routing import resolve_model_route
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
@@ -70,8 +71,7 @@ class RouteBoundBudgetTests(unittest.TestCase):
         status = self.cli("status")
         # Then exact route metadata, freshness and observed-only arithmetic survive.
         record = status["route_capacity"]
-        self.assertEqual(record["route_identity"]["provider"], "provider-a")
-        self.assertEqual(record["route_identity"]["wire_model"], "model-a")
+        assert_fields(self, record, "route_identity", provider="provider-a", wire_model="model-a")
         self.assertEqual(record["usable_budget_tokens"], {"value": 80000, "class": "observed"})
         self.assertEqual(record["derivation"]["operation"], "window-output-reserve-retained")
         for name in self.fields:
@@ -134,8 +134,7 @@ class RouteBoundBudgetTests(unittest.TestCase):
         # Then capacity equality preserves the plan, not the old route identity.
         self.assertEqual(after["plan_id"], before["plan_id"])
         self.assertEqual(after["must_keep_pack"], before["must_keep_pack"])
-        self.assertFalse(after["stale"])
-        self.assertEqual(after["invalidation"], {"reason": "none", "action": "continue"})
+        assert_field_checks(self, after, stale=FALSY, invalidation={"reason": "none", "action": "continue"})
         self.assertEqual(after["route_capacity"]["route_identity"]["wire_model"], "model-x")
         self.assertEqual(after["route_history"][-1], before["route_capacity"]["route_identity_digest"])
         self.assertEqual(self.hook("model-x")["omh_context_budget"]["plan_id"], before["plan_id"])
@@ -173,10 +172,8 @@ class RouteBoundBudgetTests(unittest.TestCase):
         self.assertEqual(after["invalidation"]["reason"], "capacity_shrank")
         for result in (before, after, self.hook("model-b")["omh_context_budget"]):
             self.assertEqual(result["provider_usage_observed"], "not_observed")
-            self.assertEqual(result["compaction_observed"], "not_observed")
-            self.assertEqual(result["billing_observed"], "not_observed")
-            self.assertIsNone(result["observation_clocks"]["provider_usage"])
-            self.assertIsNone(result["observation_clocks"]["compaction"])
+            assert_fields(self, result, compaction_observed="not_observed", billing_observed="not_observed")
+            assert_field_checks(self, result, "observation_clocks", provider_usage=IS_NONE, compaction=IS_NONE)
         self.assertEqual(after["local_token_estimate"]["class"], "assumed")
 
     def test_routing_and_cache_regression(self) -> None:
@@ -266,8 +263,7 @@ class RouteBoundBudgetTests(unittest.TestCase):
         delta = second["must_keep_delta"]
         # Then the report names the class, not only that the digest differs.
         self.assertFalse(delta["digest_matches"])
-        self.assertEqual(delta["comparison"], "compared")
-        self.assertEqual(delta["missing_classes"], ["open_questions"])
+        assert_fields(self, delta, comparison="compared", missing_classes=["open_questions"])
         self.assertEqual(
             delta["reduced_classes"],
             [{"item_class": "prohibitions", "previous_count": 2, "current_count": 1, "dropped_refs": ["no-schema-rewrite"]}],

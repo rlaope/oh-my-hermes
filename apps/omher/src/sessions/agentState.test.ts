@@ -19,6 +19,7 @@ import {
   waitOf,
   type AgentState,
   type HookFacts,
+  type PollDeps,
   type ShellFacts,
   type StateInput,
   type TailFacts,
@@ -255,6 +256,15 @@ describe("Claude Code's own hooks (rule 66)", () => {
   });
 });
 
+function usePollClock() {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+}
+
+function pollEverySecond(deps: PollDeps) {
+  return startAgentStatePoll(deps, 1_000);
+}
+
 describe("the poll", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -262,29 +272,25 @@ describe("the poll", () => {
   });
 
   it("asks the shell for the rows with Claude Code or Codex in front, and tells of a change once", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     const asked: unknown[] = [];
     const changes: [string, string | null][] = [];
     const models: string[] = [];
     let facts: ShellFacts[] = [{ pty: 7, status: "waiting", waitingFor: "permission", tail: { turn: "open", model: "claude-opus-5-5", changedAt: NOW } }];
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [
-          { id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555" },
-          { id: "g", pty: 8, agent: "grok" },
-        ],
-        ask: async (a) => {
-          asked.push(a);
-          return facts;
-        },
-        listOk: () => true,
-        local: () => ({ working: false }),
-        changed: (id, s) => changes.push([id, s ? `${s.state}:${s.wait ?? ""}` : null]),
-        model: (_, m) => models.push(m),
+    const stop = pollEverySecond({
+      rows: () => [
+        { id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555" },
+        { id: "g", pty: 8, agent: "grok" },
+      ],
+      ask: async (a) => {
+        asked.push(a);
+        return facts;
       },
-      1_000,
-    );
+      listOk: () => true,
+      local: () => ({ working: false }),
+      changed: (id, s) => changes.push([id, s ? `${s.state}:${s.wait ?? ""}` : null]),
+      model: (_, m) => models.push(m),
+    });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(asked).toEqual([[{ pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555", list: true }]]);
     expect(changes).toEqual([["a", "waiting:permission"]]);
@@ -304,17 +310,14 @@ describe("the poll", () => {
   it("a rejected ask drops its deadline and the next tick still asks", async () => {
     vi.useFakeTimers();
     const ask = vi.fn(async () => { throw new Error("shell unavailable"); });
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
-        ask,
-        listOk: () => false,
-        local: () => ({ working: false, screen: "approve" }),
-        changed: vi.fn(),
-        model: vi.fn(),
-      },
-      1_000,
-    );
+    const stop = pollEverySecond({
+      rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+      ask,
+      listOk: () => false,
+      local: () => ({ working: false, screen: "approve" }),
+      changed: vi.fn(),
+      model: vi.fn(),
+    });
     await vi.advanceTimersByTimeAsync(2_000);
     expect(ask).toHaveBeenCalledTimes(2);
     expect(agentStateOf("a")?.by).toBe("screen");
@@ -324,24 +327,20 @@ describe("the poll", () => {
   });
 
   it("stopping with an ask in flight clears its deadline immediately and ignores the late answer", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     let answer!: (facts: ShellFacts[]) => void;
     const changed = vi.fn();
     const model = vi.fn();
     const edits = vi.fn();
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
-        ask: () => new Promise<ShellFacts[]>((resolve) => { answer = resolve; }),
-        listOk: () => false,
-        local: () => ({ working: false, screen: "approve" }),
-        changed,
-        model,
-        edits,
-      },
-      1_000,
-    );
+    const stop = pollEverySecond({
+      rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+      ask: () => new Promise<ShellFacts[]>((resolve) => { answer = resolve; }),
+      listOk: () => false,
+      local: () => ({ working: false, screen: "approve" }),
+      changed,
+      model,
+      edits,
+    });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(vi.getTimerCount()).toBe(1);
     stop();
@@ -356,25 +355,21 @@ describe("the poll", () => {
   });
 
   it("asks nothing and changes nothing while the session ends, and goes on after", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     vi.stubGlobal("window", {});
     let asks = 0;
     const changes: [string, string | null][] = [];
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
-        ask: async () => {
-          asks++;
-          return [{ pty: 7, tail: { turn: "open", changedAt: NOW } }];
-        },
-        listOk: () => false,
-        local: () => ({ working: false }),
-        changed: (id, s) => changes.push([id, s?.state ?? null]),
-        model: () => undefined,
+    const stop = pollEverySecond({
+      rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+      ask: async () => {
+        asks++;
+        return [{ pty: 7, tail: { turn: "open", changedAt: NOW } }];
       },
-      1_000,
-    );
+      listOk: () => false,
+      local: () => ({ working: false }),
+      changed: (id, s) => changes.push([id, s?.state ?? null]),
+      model: () => undefined,
+    });
     await onEndNotice({ ending: true, ttlMs: 120_000 });
     await vi.advanceTimersByTimeAsync(3_000);
     expect(asks).toBe(0);
@@ -388,29 +383,25 @@ describe("the poll", () => {
   });
 
   it("asks for the files edited only while the warning is on, and hands them on per row (rule 64)", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     let on = true;
     let rows = [{ id: "a", pty: 7, agent: "claude" }, { id: "b", pty: 8, agent: "codex" }];
     const asked: { edits?: boolean }[][] = [];
     const seen: [string, string[]][][] = [];
-    const stop = startAgentStatePoll(
-      {
-        rows: () => rows,
-        // the shell sends them only when asked (agent_state.rs); a row it says nothing of gets none
-        ask: async (a) => {
-          asked.push(a);
-          return a[0]?.edits ? [{ pty: 7, tail: { turn: "open", changedAt: NOW, edits: [{ path: "/home/u/proj/src/app.ts", at: NOW - 1_000 }] } }] : [{ pty: 7, tail: { turn: "open", changedAt: NOW } }];
-        },
-        listOk: () => false,
-        local: () => ({ working: false }),
-        changed: () => undefined,
-        model: () => undefined,
-        editsOk: () => on,
-        edits: (s) => seen.push(s.map((x) => [x.row.id, x.edits.map((e) => e.path)])),
+    const stop = pollEverySecond({
+      rows: () => rows,
+      // the shell sends them only when asked (agent_state.rs); a row it says nothing of gets none
+      ask: async (a) => {
+        asked.push(a);
+        return a[0]?.edits ? [{ pty: 7, tail: { turn: "open", changedAt: NOW, edits: [{ path: "/home/u/proj/src/app.ts", at: NOW - 1_000 }] } }] : [{ pty: 7, tail: { turn: "open", changedAt: NOW } }];
       },
-      1_000,
-    );
+      listOk: () => false,
+      local: () => ({ working: false }),
+      changed: () => undefined,
+      model: () => undefined,
+      editsOk: () => on,
+      edits: (s) => seen.push(s.map((x) => [x.row.id, x.edits.map((e) => e.path)])),
+    });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(asked.at(-1)!.map((a) => a.edits)).toEqual([true, true]);
     expect(seen.at(-1)).toEqual([["a", ["/home/u/proj/src/app.ts"]], ["b", []]]);
@@ -426,8 +417,7 @@ describe("the poll", () => {
   });
 
   it("reads hook records only while the switch is on, only for Claude Code rows omher started, with the list's own time (rule 66)", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     let on = true;
     const asked: { pty: number; hooks?: boolean; list: boolean }[][] = [];
     const changes: [string, string | null][] = [];
@@ -436,28 +426,25 @@ describe("the poll", () => {
       { pty: 7, status: "busy", listAt: Date.now() - 3_000, tail: { turn: "open", changedAt: Date.now() - 2_000 }, hook: { event: "permission", at: Date.now() - 500, tool: "Bash" } },
       { pty: 8, status: "busy", listAt: Date.now() - 3_000, tail: { turn: "open", changedAt: Date.now() - 2_000 }, hook: { event: "permission", at: Date.now() - 500 } },
     ];
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [
-          { id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555", hooks: true, since: NOW - 60_000 },
-          // a Claude Code typed into a Shell row: omher gave it no hooks
-          { id: "s", pty: 8, agent: "claude", conversation: "22222222-2222-4333-8444-555555555555" },
-          { id: "c", pty: 9, agent: "codex", hooks: true },
-        ],
-        ask: async (a) => {
-          asked.push(a);
-          // as the shell: a hook record only when asked for it
-          return facts().map((f) => (a.find((x) => x.pty === f.pty)?.hooks ? f : { ...f, hook: null }));
-        },
-        listOk: () => true,
-        local: () => ({ working: true }),
-        activity: () => 0,
-        changed: (id, s) => changes.push([id, s ? `${s.state}:${s.wait ?? ""}:${s.by}` : null]),
-        model: () => undefined,
-        hooksOk: () => on,
+    const stop = pollEverySecond({
+      rows: () => [
+        { id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555", hooks: true, since: NOW - 60_000 },
+        // a Claude Code typed into a Shell row: omher gave it no hooks
+        { id: "s", pty: 8, agent: "claude", conversation: "22222222-2222-4333-8444-555555555555" },
+        { id: "c", pty: 9, agent: "codex", hooks: true },
+      ],
+      ask: async (a) => {
+        asked.push(a);
+        // as the shell: a hook record only when asked for it
+        return facts().map((f) => (a.find((x) => x.pty === f.pty)?.hooks ? f : { ...f, hook: null }));
       },
-      1_000,
-    );
+      listOk: () => true,
+      local: () => ({ working: true }),
+      activity: () => 0,
+      changed: (id, s) => changes.push([id, s ? `${s.state}:${s.wait ?? ""}:${s.by}` : null]),
+      model: () => undefined,
+      hooksOk: () => on,
+    });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(asked.at(-1)!.map((a) => [a.pty, a.hooks])).toEqual([[7, true], [8, undefined], [9, undefined]]);
     expect(agentStateOf("a")).toEqual({ state: "waiting", wait: "permission", by: "hook" });
@@ -476,21 +463,17 @@ describe("the poll", () => {
   });
 
   it("a row that is gone forgets its state", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     let rows = [{ id: "a", pty: 7, agent: "codex" }];
     const changes: [string, string | null][] = [];
-    const stop = startAgentStatePoll(
-      {
-        rows: () => rows,
-        ask: async () => [{ pty: 7, tail: { turn: "open", changedAt: NOW } }],
-        listOk: () => false,
-        local: () => ({ working: false }),
-        changed: (id, s) => changes.push([id, s?.state ?? null]),
-        model: () => undefined,
-      },
-      1_000,
-    );
+    const stop = pollEverySecond({
+      rows: () => rows,
+      ask: async () => [{ pty: 7, tail: { turn: "open", changedAt: NOW } }],
+      listOk: () => false,
+      local: () => ({ working: false }),
+      changed: (id, s) => changes.push([id, s?.state ?? null]),
+      model: () => undefined,
+    });
     await vi.advanceTimersByTimeAsync(1_000);
     rows = [];
     await vi.advanceTimersByTimeAsync(1_000);
@@ -503,22 +486,18 @@ describe("the poll", () => {
   });
 
   it("a reply that never comes does not stop the poll, and no second ask goes out while one is out (S1)", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     let asks = 0;
     const changes: [string, string | null][] = [];
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
-        // the shell never answers the first ask
-        ask: () => (++asks === 1 ? new Promise<ShellFacts[]>(() => undefined) : Promise.resolve([{ pty: 7, tail: { turn: "open", changedAt: Date.now() } }])),
-        listOk: () => false,
-        local: () => ({ working: false, screen: "approve" }),
-        changed: (id, s) => changes.push([id, s ? `${s.state}:${s.by}` : null]),
-        model: () => undefined,
-      },
-      1_000,
-    );
+    const stop = pollEverySecond({
+      rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+      // the shell never answers the first ask
+      ask: () => (++asks === 1 ? new Promise<ShellFacts[]>(() => undefined) : Promise.resolve([{ pty: 7, tail: { turn: "open", changedAt: Date.now() } }])),
+      listOk: () => false,
+      local: () => ({ working: false, screen: "approve" }),
+      changed: (id, s) => changes.push([id, s ? `${s.state}:${s.by}` : null]),
+      model: () => undefined,
+    });
     await vi.advanceTimersByTimeAsync(1_000 + ASK_TIMEOUT_MS);
     // the poll went on without the answer: the screen's dialog is the row's state
     expect(changes).toEqual([["a", "waiting:screen"]]);
@@ -533,26 +512,22 @@ describe("the poll", () => {
   });
 
   it("Claude Code's list is asked less often while its answer stays the same and the row is quiet, at once again on activity, and not while the screen shows a dialog (S5)", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     const listed: number[] = [];
     let stirred = 0;
     let screen: "approve" | null = null;
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [{ id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555" }],
-        ask: async (a) => {
-          if (a[0]!.list) listed.push(Date.now() - NOW);
-          return [{ pty: 7, ...(a[0]!.list ? { status: "idle" as const } : {}) }];
-        },
-        listOk: () => true,
-        local: () => ({ working: false, screen }),
-        activity: () => stirred,
-        changed: () => undefined,
-        model: () => undefined,
+    const stop = pollEverySecond({
+      rows: () => [{ id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555" }],
+      ask: async (a) => {
+        if (a[0]!.list) listed.push(Date.now() - NOW);
+        return [{ pty: 7, ...(a[0]!.list ? { status: "idle" as const } : {}) }];
       },
-      1_000,
-    );
+      listOk: () => true,
+      local: () => ({ working: false, screen }),
+      activity: () => stirred,
+      changed: () => undefined,
+      model: () => undefined,
+    });
     await vi.advanceTimersByTimeAsync(62_000);
     // 4 s, then twice as long each time the answer was the same with nothing happening in the row
     expect(listed).toEqual([1_000, 5_000, 13_000, 29_000, 61_000]);
@@ -604,21 +579,17 @@ describe("a program's own OSC 7501 report (rule 79)", () => {
   });
 
   it("a Claude Code row's report waits for the poll, which lets it fill only while the CLI is silent", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    usePollClock();
     let facts: ShellFacts[] = [{ pty: 7, status: "busy", tail: { turn: "open", changedAt: NOW } }];
     const changes: string[] = [];
-    const stop = startAgentStatePoll(
-      {
-        rows: () => [{ id: "a", pty: 7, agent: "claude" }],
-        ask: async () => facts,
-        listOk: () => true,
-        local: () => ({ working: false }),
-        changed: (_, s) => changes.push(s ? `${s.state}:${s.by}` : "-"),
-        model: () => undefined,
-      },
-      1_000,
-    );
+    const stop = pollEverySecond({
+      rows: () => [{ id: "a", pty: 7, agent: "claude" }],
+      ask: async () => facts,
+      listOk: () => true,
+      local: () => ({ working: false }),
+      changed: (_, s) => changes.push(s ? `${s.state}:${s.by}` : "-"),
+      model: () => undefined,
+    });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(changes).toEqual(["working:list"]);
     // a report arrives: kept, not shown over the busy list

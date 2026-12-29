@@ -4,7 +4,8 @@
 // recognised (or a lookalike host) stays a plain link, shortened to its real host and path. Clicking in chat opens the right panel.
 // Cmd/Ctrl-click keeps the system opener. An `obsidian://`
 // link is named the same way but is text, not a link: the opener takes only web links and threads (rule 22).
-import { memo, useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useListenerSnapshot } from "../../lib/useListenerSnapshot";
 import { BrandIcon } from "../../ui/brandIcons";
 import { PrIcon } from "../../ui/PrIcon";
 import type { NodePr, PrState } from "../../lib/runs";
@@ -48,14 +49,7 @@ function ask(bot: string) {
 }
 
 function usePlaces(needed: boolean): LinkPlaces {
-  useSyncExternalStore(
-    (f) => {
-      listeners.add(f);
-      return () => listeners.delete(f);
-    },
-    () => version,
-    () => version,
-  );
+  useListenerSnapshot(listeners, () => version);
   const bot = needed ? currentBot() : null;
   useEffect(() => {
     if (bot) ask(bot);

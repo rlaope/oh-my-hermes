@@ -6,14 +6,15 @@ import contextlib
 import io
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from _assertions import assert_contains, assert_fields
 from _local_package import load_local_package
+from _watch_fixtures import _create_executions_db, _write_jobs
 
 load_local_package()
 
@@ -36,49 +37,6 @@ from omh.maintenance.watch_view import (  # noqa: E402
     reason_words,
     schedule_words,
 )
-
-
-def _create_executions_db(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.execute(
-        """
-        CREATE TABLE executions (
-            id TEXT PRIMARY KEY,
-            job_id TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'cron',
-            status TEXT NOT NULL,
-            claimed_at TEXT NOT NULL,
-            started_at TEXT,
-            finished_at TEXT,
-            error TEXT,
-            delivery_outcome TEXT
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE cron_incidents (
-            id TEXT PRIMARY KEY,
-            job_id TEXT NOT NULL,
-            error_sig TEXT NOT NULL,
-            state TEXT NOT NULL,
-            failure_type TEXT NOT NULL DEFAULT 'unknown',
-            first_seen_at TEXT NOT NULL,
-            last_seen_at TEXT NOT NULL,
-            closed_at TEXT,
-            error TEXT NOT NULL
-        )
-        """
-    )
-    conn.commit()
-    return conn
-
-
-def _write_jobs(home: Path, jobs: list[dict[str, object]]) -> None:
-    cron_dir = home / "cron"
-    cron_dir.mkdir(parents=True, exist_ok=True)
-    (cron_dir / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
 
 
 def _seed_multi_profile_hermes(root: Path) -> None:
@@ -171,6 +129,10 @@ def _seed_multi_profile_hermes(root: Path) -> None:
     conn2.close()
 
 
+def _watches_args(omh: str, hermes: str, *options: str) -> list[str]:
+    return ["--omh-home", omh, "--hermes-home", hermes, "watches", *options]
+
+
 class WatchSourceParityTests(unittest.TestCase):
     def test_ten_source_catalog_parity(self) -> None:
         self.assertEqual(
@@ -246,23 +208,17 @@ class WatchHealthAndFormattingTests(unittest.TestCase):
             _seed_multi_profile_hermes(root)
             proof = cron_proof_payload(root)
             view = build_watches_view(proof)
-            self.assertEqual(view["counts"]["jobs"], 5)
-            self.assertEqual(view["counts"]["needs_action"], 1)
-            self.assertEqual(view["counts"]["retrying_transient"], 1)
-            self.assertEqual(view["counts"]["healthy_quiet"], 2)
-            self.assertEqual(view["counts"]["paused"], 1)
-            self.assertEqual(view["counts"]["never_ran"], 3)
-            self.assertEqual(view["counts"]["silent_green"], 1)
+            assert_fields(self, view, "counts",
+                jobs=5, needs_action=1, retrying_transient=1, healthy_quiet=2, paused=1, never_ran=3,
+                silent_green=1,
+            )
 
             text = format_watches_text(view, detail=True)
-            self.assertIn("Needs your action (1):", text)
-            self.assertIn("Retrying transiently (1):", text)
-            self.assertIn("Healthy & quiet (2):", text)
-            self.assertIn("Paused (1):", text)
-            self.assertIn("Silent-green (error: not_in_channel):", text)
-            self.assertIn("No recorded runs yet", text)
-            self.assertIn("Recent runs: ex-1:ok", text)
-            self.assertIn("Incident inc-1 [open/rate_limit]: HTTP 429", text)
+            assert_contains(self, text,
+                "Needs your action (1):", "Retrying transiently (1):", "Healthy & quiet (2):", "Paused (1):",
+                "Silent-green (error: not_in_channel):", "No recorded runs yet", "Recent runs: ex-1:ok",
+                "Incident inc-1 [open/rate_limit]: HTTP 429",
+            )
 
 
 class WatchesCliTests(unittest.TestCase):
@@ -321,64 +277,34 @@ class WatchesCliTests(unittest.TestCase):
             hermes_home = Path(tmp) / "hermes"
             _seed_multi_profile_hermes(hermes_home)
 
-            rc, stdout, _ = self._run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "watches"]
-            )
+            rc, stdout, _ = self._run_cli(_watches_args(str(omh_home), str(hermes_home)))
             self.assertEqual(rc, 0)
-            self.assertIn("Needs your action (1):", stdout)
-            self.assertIn("No recorded runs yet", stdout)
-            self.assertIn("Invite the bot there", stdout)
+            assert_contains(self, stdout, "Needs your action (1):", "No recorded runs yet", "Invite the bot there")
 
             rc_json, json_out, _ = self._run_cli(
-                [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
-                    "watches",
-                    "--profile",
-                    "research",
-                    "--health",
-                    "retrying_transient",
+                _watches_args(
+                    str(omh_home), str(hermes_home),
+                    "--profile", "research",
+                    "--health", "retrying_transient",
                     "--json",
-                ]
+                ),
             )
             self.assertEqual(rc_json, 0)
             payload = json.loads(json_out)
             self.assertEqual(payload["schema_version"], "omh_watches/v1")
-            self.assertEqual(payload["counts"]["profiles"], 1)
-            self.assertEqual(payload["counts"]["jobs"], 1)
+            assert_fields(self, payload, "counts", profiles=1, jobs=1)
             self.assertEqual(payload["groups"]["retrying_transient"][0]["id"], "pr-watch-core")
 
-            rc_detail, detail_out, _ = self._run_cli(
-                [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
-                    "watches",
-                    "--detail",
-                ]
-            )
+            rc_detail, detail_out, _ = self._run_cli(_watches_args(str(omh_home), str(hermes_home), "--detail"))
             self.assertEqual(rc_detail, 0)
             self.assertIn("Execution: ok | Delivery:", detail_out)
 
             rc_never, never_out, _ = self._run_cli(
-                [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
-                    "watches",
-                    "--health",
-                    "never_ran",
-                    "--json",
-                ]
+                _watches_args(str(omh_home), str(hermes_home), "--health", "never_ran", "--json"),
             )
             self.assertEqual(rc_never, 0)
             never_payload = json.loads(never_out)
-            self.assertEqual(never_payload["counts"]["jobs"], 3)
-            self.assertEqual(never_payload["counts"]["never_ran"], 3)
+            assert_fields(self, never_payload, "counts", jobs=3, never_ran=3)
 
     def test_bare_cron_proof_stays_raw_json_and_text_flag_renders_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -398,8 +324,7 @@ class WatchesCliTests(unittest.TestCase):
                 ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "cron-proof", "--text"]
             )
             self.assertEqual(rc_text, 0)
-            self.assertIn("Needs your action (1):", text_out)
-            self.assertIn("No recorded runs yet", text_out)
+            assert_contains(self, text_out, "Needs your action (1):", "No recorded runs yet")
 
     def test_fast_dispatch_parity_for_watches(self) -> None:
         self.assertIn("watches", SUBCOMMAND_REGISTRARS)

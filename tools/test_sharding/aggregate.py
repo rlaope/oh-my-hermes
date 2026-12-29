@@ -12,16 +12,16 @@ from __future__ import annotations
 import argparse
 import collections
 from dataclasses import dataclass
+import heapq
 import json
-import math
 from pathlib import Path
 import sys
-from typing import Final
+from typing import Final, Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.test_sharding import JsonValue, ShardingError
-from tools.test_sharding.plan import MAX_DURATION_SECONDS, load_quarantine
+from tools.test_sharding.plan import MAX_DURATION_SECONDS, load_quarantine, parse_durations
 
 MAX_TIMING_ENTRIES: Final = 50_000
 TOP_SLOWEST: Final = 10
@@ -63,20 +63,23 @@ def _string_list(payload: dict[str, JsonValue], key: str, source: Path) -> tuple
     return tuple(sorted(value))
 
 
-def load_result(path: Path) -> ShardResult:
-    """Parse one untrusted result file into the aggregate's typed boundary."""
-
+def _load_v1(path: Path, kind: Literal["plan", "result"]) -> dict[str, JsonValue]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ShardingError(f"result file is not readable JSON: {path.name}") from exc
-    if (
-        not isinstance(payload, dict)
-        or isinstance(payload.get("version"), bool)
-        or not isinstance(payload.get("version"), int)
-        or payload.get("version") != 1
-    ):
-        raise ShardingError(f"result {path.name} must be a version-1 JSON object")
+        source = path.name if kind == "result" else path
+        raise ShardingError(f"{kind} file is not readable JSON: {source}") from exc
+    version = payload.get("version") if isinstance(payload, dict) else None
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+        label = f"result {path.name}" if kind == "result" else "plan file"
+        raise ShardingError(f"{label} must be a version-1 JSON object")
+    return payload
+
+
+def load_result(path: Path) -> ShardResult:
+    """Parse one untrusted result file into the aggregate's typed boundary."""
+
+    payload = _load_v1(path, "result")
     lane = payload.get("lane")
     kind = payload.get("kind")
     shard = payload.get("shard")
@@ -99,14 +102,10 @@ def load_result(path: Path) -> ShardResult:
     if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
         raise ShardingError(f"result {path.name} has a malformed attempt")
     durations = payload.get("durations")
-    if not isinstance(durations, dict) or not all(
-        isinstance(test_id, str)
-        and not isinstance(seconds, bool)
-        and isinstance(seconds, int | float)
-        and math.isfinite(seconds)
-        for test_id, seconds in durations.items()
-    ):
-        raise ShardingError(f"result {path.name} has malformed durations")
+    error = f"result {path.name} has malformed durations"
+    if not isinstance(durations, dict):
+        raise ShardingError(error)
+    samples = parse_durations(durations, MAX_DURATION_SECONDS, error)
     return ShardResult(
         lane=lane,
         kind=kind,
@@ -117,24 +116,14 @@ def load_result(path: Path) -> ShardResult:
         skipped=_string_list(payload, "skipped", path),
         failures=_string_list(payload, "failures", path),
         errors=_string_list(payload, "errors", path),
-        durations={test_id: min(max(float(seconds), 0.0), MAX_DURATION_SECONDS) for test_id, seconds in durations.items()},
+        durations=samples,
     )
 
 
-def load_plan(path: Path) -> dict[int, tuple[str, ...]]:
+def load_plan(path: Path, *, preserve_order: bool = False) -> dict[int, tuple[str, ...]]:
     """Parse and internally reconcile the static plan before trusting results."""
 
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ShardingError(f"plan file is not readable JSON: {path}") from exc
-    if (
-        not isinstance(payload, dict)
-        or isinstance(payload.get("version"), bool)
-        or not isinstance(payload.get("version"), int)
-        or payload.get("version") != 1
-    ):
-        raise ShardingError("plan file must be a version-1 JSON object")
+    payload = _load_v1(path, "plan")
     shards, quarantine, counts = payload.get("shards"), payload.get("quarantine"), payload.get("counts")
     shard_count = payload.get("shard_count")
     if (
@@ -152,8 +141,8 @@ def load_plan(path: Path) -> dict[int, tuple[str, ...]]:
     for key, value in shards.items():
         if not isinstance(key, str) or not key.isdecimal() or not isinstance(value, list) or not all(isinstance(test_id, str) for test_id in value):
             raise ShardingError(f"plan shard {key} is malformed")
-        parsed[int(key)] = tuple(sorted(value))
-    assigned = [test_id for shard in parsed.values() for test_id in shard] + sorted(quarantine)
+        parsed[int(key)] = tuple(value) if preserve_order else tuple(sorted(value))
+    assigned = [test_id for shard in parsed.values() for test_id in shard] + quarantine
     if (
         len(assigned) != len(set(assigned))
         or counts["discovered"] != len(assigned)
@@ -199,7 +188,9 @@ def lane_plans(default: dict[int, tuple[str, ...]], lanes: tuple[str, ...], over
     plans = {lane: overrides.get(lane, default) for lane in lanes}
     baseline_ids = sorted(test_id for tests in default.values() for test_id in tests)
     for lane, plan in plans.items():
-        if plan[QUARANTINE_KEY] != default[QUARANTINE_KEY] or sorted(test_id for tests in plan.values() for test_id in tests) != baseline_ids:
+        if plan[QUARANTINE_KEY] != default[QUARANTINE_KEY] or (
+            plan is not default and sorted(test_id for tests in plan.values() for test_id in tests) != baseline_ids
+        ):
             raise ShardingError(f"plan for {lane} does not cover the same tests and quarantine as the default plan")
     return plans
 
@@ -266,13 +257,18 @@ def reconcile(plans: dict[str, dict[int, tuple[str, ...]]], results: list[ShardR
             result = indexed.get((lane, shard))
             if result is None:
                 raise ShardingError(f"missing result for {lane} {label}")
-            if result.planned != planned or result.accounted() != planned or len(result.accounted()) != len(set(result.accounted())):
+            if (
+                result.planned != planned
+                or (accounted := result.accounted()) != planned
+                or len(accounted) != len(set(accounted))
+            ):
                 raise ShardingError(f"result for {lane} {label} does not account for every planned test")
             if result.failures or result.errors:
                 raise ShardingError(f"{lane} {label} reports {len(result.failures)} failures, {len(result.errors)} errors")
-            if not set(result.durations).issubset(result.executed):
+            if result.durations.keys() - result.executed:
                 raise ShardingError(f"{lane} {label} reports durations for unexecuted tests")
-            all_durations.update({test_id: max(all_durations.get(test_id, 0.0), seconds) for test_id, seconds in result.durations.items()})
+            for test_id, seconds in result.durations.items():
+                all_durations[test_id] = max(all_durations.get(test_id, 0.0), seconds)
             executed += len(result.executed)
             skipped += len(result.skipped)
     expected = plans[lanes[0]]
@@ -282,14 +278,14 @@ def reconcile(plans: dict[str, dict[int, tuple[str, ...]]], results: list[ShardR
     for lane in lanes:
         lane_results = [indexed[lane, shard] for shard in plans[lane]]
         lines.append(f"{lane} ({len(plans[lane]) - 1} shards): {sum(len(result.executed) for result in lane_results)} executed, {sum(len(result.skipped) for result in lane_results)} skipped, {sum(sum(result.durations.values()) for result in lane_results):.1f}s cumulative")
-    slowest = sorted(all_durations.items(), key=lambda item: (-item[1], item[0]))[:TOP_SLOWEST]
+    slowest = heapq.nsmallest(TOP_SLOWEST, all_durations.items(), key=lambda item: (-item[1], item[0]))
     lines.append("slowest tests (performance data):")
     lines.extend(f"  {seconds:.2f}s  {test_id}" for test_id, seconds in slowest)
     modules: collections.Counter[str] = collections.Counter()
     for test_id, seconds in all_durations.items():
-        modules[test_id.split(".")[0]] += seconds
+        modules[test_id.partition(".")[0]] += seconds
     lines.append("slowest modules (performance data):")
-    lines.extend(f"  {seconds:.1f}s  {module}" for module, seconds in sorted(modules.items(), key=lambda item: (-item[1], item[0]))[:TOP_SLOWEST])
+    lines.extend(f"  {seconds:.1f}s  {module}" for module, seconds in heapq.nsmallest(TOP_SLOWEST, modules.items(), key=lambda item: (-item[1], item[0])))
     return lines
 
 
@@ -301,9 +297,11 @@ def write_timings(path: Path, results: list[ShardResult], live: set[str]) -> Non
         for test_id, seconds in result.durations.items():
             if test_id in live:
                 durations[test_id] = max(durations.get(test_id, 0.0), seconds)
-    kept = sorted(durations, key=lambda test_id: (-durations[test_id], test_id))[:MAX_TIMING_ENTRIES]
+    if len(durations) > MAX_TIMING_ENTRIES:
+        kept = sorted(durations, key=lambda test_id: (-durations[test_id], test_id))[:MAX_TIMING_ENTRIES]
+        durations = {test_id: durations[test_id] for test_id in kept}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 1, "durations": {test_id: durations[test_id] for test_id in sorted(kept)}}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(json.dumps({"version": 1, "durations": durations}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -316,6 +314,7 @@ def _parser() -> argparse.ArgumentParser:
     lanes.add_argument("--event", help="GitHub event name; requires that event's EXPECTED_LANES")
     parser.add_argument("--lane-plan", action="append", default=[], help="LANE=PATH: a lane that ran its own plan (repeatable)")
     parser.add_argument("--timings-out", type=Path)
+    parser.add_argument("--primary-timings-out", type=Path, help="timings from lanes running the default plan")
     return parser
 
 
@@ -338,8 +337,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ShardingError(f"no shard results found in {args.results_dir}")
         results, superseded = newest_attempts([load_result(path) for path in paths])
         lines = reconcile(plans, results) + superseded
-        if args.timings_out is not None:
-            write_timings(args.timings_out, results, {test_id for plan in plans.values() for tests in plan.values() for test_id in tests})
+        if args.timings_out is not None or args.primary_timings_out is not None:
+            # Reconciliation has already established the same inventory on every lane.
+            live = {test_id for tests in plans[lanes[0]].values() for test_id in tests}
+            if args.timings_out is not None:
+                if args.primary_timings_out and args.primary_timings_out.resolve() == args.timings_out.resolve():
+                    raise ShardingError("timing histories need distinct output paths")
+                write_timings(args.timings_out, results, live)
+            if args.primary_timings_out is not None:
+                write_timings(args.primary_timings_out, [r for r in results if r.lane not in overrides], live)
     except ShardingError as exc:
         print(f"test sharding aggregate: {exc}", file=sys.stderr)
         return 2

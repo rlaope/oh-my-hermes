@@ -76,8 +76,7 @@ async function connect(page: Page, bidi: boolean) {
   });
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("voice-call").click();
-  await page.getByTestId("voice-call-start").click();
+  for (const id of ["voice-call", "voice-call-start"]) await page.getByTestId(id).click();
   const strip = page.getByTestId("voice-call-strip");
   await expect(strip).toHaveAttribute("data-engine", "gpt-live");
   await expect(strip).toHaveAttribute("data-status", "listening");

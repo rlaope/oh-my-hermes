@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..core.record_values import dict_or_empty as _object, nonempty_strings as _string_list
+
 WORK_ARTIFACT_COPY_MANIFEST_SCHEMA_VERSION = "work_artifact_copy_manifest/v1"
 
 COPY_CLAIM_BOUNDARY = (
@@ -167,13 +169,3 @@ def _entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(artifacts, list):
         return []
     return [entry for entry in artifacts if isinstance(entry, dict)]
-
-
-def _object(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _string_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item)]

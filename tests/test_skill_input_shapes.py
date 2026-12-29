@@ -1,6 +1,7 @@
 """Skills that describe a command's input file must name the keys the command's parser requires."""
 from __future__ import annotations
 
+from _assertions import assert_contains
 from pathlib import Path
 import unittest
 
@@ -46,9 +47,7 @@ class SkillInputShapeTests(unittest.TestCase):
                      snapshot.MCP_TOOL_NAME_SNAPSHOT_SCHEMA_VERSION):
             with self.subTest(name=name):
                 self.assertIn(name, body)
-        self.assertIn("`id` and `version`", body)
-        self.assertIn("`opencode-mcp-tool-naming`", body)
-        self.assertIn("`unsupported_adapter`", body)
+        assert_contains(self, body, "`id` and `version`", "`opencode-mcp-tool-naming`", "`unsupported_adapter`")
 
     def test_harness_documented_snapshot_is_accepted(self) -> None:
         raw = {
@@ -64,8 +63,7 @@ class SkillHostClaimTests(unittest.TestCase):
     def test_cron_cancel_is_named_with_the_version_that_has_it(self) -> None:
         body = _body("omh-cancel")
         self.assertIn("`hermes cron cancel <job_id>`", body)
-        self.assertIn("0.22.6 and later", body)
-        self.assertIn("report the live run as still going", body)
+        assert_contains(self, body, "0.22.6 and later", "report the live run as still going")
 
     def test_gateway_card_states_what_a_refused_silence_marker_becomes(self) -> None:
         body = _body("omh-gateway-intent-card")

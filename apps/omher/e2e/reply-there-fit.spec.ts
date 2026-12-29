@@ -4,6 +4,7 @@
 // with a wider font than macOS sets (Windows' Malgun Gothic, Yu Gothic UI and Microsoft YaHei UI run wider), the
 // button must stay one line, opaque, and clear of every visible text box in its row.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,27 +13,9 @@ import { fileURLToPath } from "node:url";
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** A wider text face than macOS sets, on every element: what Windows' fonts do to the same words. */
 const WIDE_FONT = `* { font-family: Verdana, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif !important;

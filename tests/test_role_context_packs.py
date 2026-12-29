@@ -17,14 +17,12 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_root
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 from omh.codegraph.schema import CODEGRAPH_CONTEXT_TRUTH_LEVEL
 from omh.coding_delegation import build_coding_delegation_payload
 from omh.local_store import atomic_write_text
@@ -81,23 +79,20 @@ def _handoff_of(payload):
     raise AssertionError(f"payload prepared no coding handoff: {sorted(payload)}")
 
 
+def _discord_refactor(**options):
+    return build_coding_delegation_payload("risky refactor", source="discord", **options)
+
+
 class AcceptedHandoffNamesOnePackHashTests(unittest.TestCase):
     """AC1: every accepted handoff names exactly one immutable pack hash."""
 
     def test_prepared_handoff_names_one_hash_that_matches_its_pack(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Run the full unittest suite before claiming verification")
-            payload = build_coding_delegation_payload(
-                "risky refactor",
-                source="discord",
-                executor_target="codex",
-                memory_recall_pack=_recall_pack(paths),
-            )
+            payload = _discord_refactor(executor_target="codex", memory_recall_pack=_recall_pack(paths))
             _, handoff = _handoff_of(payload)
 
-            self.assertIn("role_context_pack_hash", handoff)
-            self.assertIn("role_context_pack", handoff)
+            assert_contains(self, handoff, "role_context_pack_hash", "role_context_pack")
             self.assertIsInstance(handoff["role_context_pack_hash"], str)
             self.assertEqual(handoff["role_context_pack_hash"], handoff["role_context_pack"]["pack_hash"])
             self.assertEqual(handoff["role_context_pack"]["schema_version"], ROLE_CONTEXT_PACK_SCHEMA_VERSION)
@@ -122,11 +117,7 @@ class AcceptedHandoffNamesOnePackHashTests(unittest.TestCase):
         self.assertIn("must name exactly one role_context_pack_hash before acceptance", errors[0])
 
     def test_every_prepared_coding_handoff_carries_a_pack_even_with_no_guidance(self) -> None:
-        payload = build_coding_delegation_payload(
-            "risky refactor",
-            source="discord",
-            executor_target="claude-code",
-        )
+        payload = _discord_refactor(executor_target="claude-code")
         _, handoff = _handoff_of(payload)
 
         self.assertEqual(validate_accepted_role_context(handoff, "handoff"), [])
@@ -136,15 +127,9 @@ class AcceptedHandoffNamesOnePackHashTests(unittest.TestCase):
         from omh.runtime.artifacts import _handoff_contract_summary
         from omh.runtime.records import _compact_executor_handoff, _compact_prompt_handoff, _compact_runtime_handoff
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification means the full unittest suite, not a subset")
-            payload = build_coding_delegation_payload(
-                "risky refactor",
-                source="discord",
-                executor_target="codex",
-                memory_recall_pack=_recall_pack(paths),
-            )
+            payload = _discord_refactor(executor_target="codex", memory_recall_pack=_recall_pack(paths))
             key, handoff = _handoff_of(payload)
             compactor = {
                 "executor_handoff": _compact_executor_handoff,
@@ -168,8 +153,7 @@ class AcceptedPlanHandoffCliTests(unittest.TestCase):
     """AC1 end to end: the repo's real acceptance path pins and stores a pack."""
 
     def test_delegating_from_an_accepted_plan_pins_and_stores_the_pack(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             common = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
@@ -205,8 +189,7 @@ class NewPackNeverMutatesAnAcceptedOneTests(unittest.TestCase):
     """AC2: changing guidance mints a new pack; nothing edits an accepted one."""
 
     def test_changing_a_record_summary_yields_a_different_hash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             _approve(paths, "Verification also runs the byte gates")
             recall = _recall_pack(paths)
@@ -225,8 +208,7 @@ class NewPackNeverMutatesAnAcceptedOneTests(unittest.TestCase):
             )
 
     def test_reordering_the_same_records_yields_a_different_hash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             _approve(paths, "Verification also runs the byte gates")
             recall = _recall_pack(paths)
@@ -248,8 +230,7 @@ class NewPackNeverMutatesAnAcceptedOneTests(unittest.TestCase):
             )
 
     def test_dropping_a_record_mints_a_new_pack_and_leaves_the_stored_one_untouched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             _approve(paths, "Verification also runs the byte gates")
             recall = _recall_pack(paths)
@@ -269,8 +250,7 @@ class NewPackNeverMutatesAnAcceptedOneTests(unittest.TestCase):
             self.assertEqual(read_role_context_pack(paths, accepted["pack_hash"]), accepted)
 
     def test_a_handoff_pinned_to_the_old_hash_still_names_the_old_hash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             _approve(paths, "Verification also runs the byte gates")
             recall = _recall_pack(paths)
@@ -292,8 +272,7 @@ class NewPackNeverMutatesAnAcceptedOneTests(unittest.TestCase):
             self.assertEqual(validate_accepted_role_context(handoff, "handoff"), [])
 
     def test_rewriting_the_same_pack_is_a_no_op_rather_than_an_edit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             pack = build_role_context_pack()
             first = write_role_context_pack(paths, pack)
             stat_before = first.stat().st_mtime_ns
@@ -303,8 +282,7 @@ class NewPackNeverMutatesAnAcceptedOneTests(unittest.TestCase):
             self.assertEqual(first.stat().st_mtime_ns, stat_before)
 
     def test_a_pack_edited_out_of_band_no_longer_answers_to_its_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             pack = build_role_context_pack(memory_recall_pack=_recall_pack(paths))
             path = write_role_context_pack(paths, pack)
@@ -406,8 +384,7 @@ class NoMutatingWriterTests(unittest.TestCase):
         self.assertEqual(pack["records"][0]["record_id"], "wrapper item #7 (thread)")
 
     def test_the_store_path_refuses_anything_that_is_not_a_content_hash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             for unsafe in ("../escape", "not-a-hash", "A" * 64, ""):
                 with self.subTest(unsafe=unsafe), self.assertRaisesRegex(ValueError, "unsafe role context pack hash"):
                     role_context_pack_path(paths, unsafe)
@@ -419,8 +396,7 @@ class NeutralContractAcrossExecutorProfilesTests(unittest.TestCase):
     profiles = ("codex", "claude-code", "hermes", "generic")
 
     def test_all_four_profiles_get_an_identical_contract_from_identical_guidance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Every executor runs the full unittest suite for verification")
 
             packs = {
@@ -445,14 +421,11 @@ class NeutralContractAcrossExecutorProfilesTests(unittest.TestCase):
                     self.assertEqual(validate_role_context_pack(pack), [])
 
     def test_owner_specific_fields_live_on_the_handoff_not_in_the_pack(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Every executor runs the full unittest suite for verification")
             handoffs = {}
             for profile in self.profiles:
-                payload = build_coding_delegation_payload(
-                    "risky refactor",
-                    source="discord",
+                payload = _discord_refactor(
                     executor_target=profile,
                     memory_recall_pack=_recall_pack(paths, executor_target=profile),
                 )
@@ -467,8 +440,7 @@ class NeutralContractAcrossExecutorProfilesTests(unittest.TestCase):
             )
 
     def test_the_perspective_lens_still_scopes_which_records_reach_a_profile(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Shared verification rule for every executor")
             _approve(paths, "codex needs an explicit verification command", observed="codex")
 
@@ -499,8 +471,7 @@ class PackGuardTests(unittest.TestCase):
         )
 
     def test_a_pack_edited_in_place_stops_matching_its_own_hash(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             pack = build_role_context_pack(memory_recall_pack=_recall_pack(paths))
             pack["records"][0]["reason"] = "rewritten"
@@ -522,16 +493,14 @@ class PackGuardTests(unittest.TestCase):
         handoff_without: dict[str, object] = {}
 
         self.assertTrue(role_context_pack_is_empty(empty))
-        self.assertEqual(empty["records"], [])
-        self.assertEqual(empty["record_count"], 0)
+        assert_fields(self, empty, records=[], record_count=0)
         self.assertEqual(validate_role_context_pack(empty), [], "an empty pack is a real, valid pack")
         self.assertEqual(validate_accepted_role_context(handoff_with_empty, "h"), [])
         self.assertNotEqual(validate_accepted_role_context(handoff_without, "h"), [])
         self.assertNotIn("role_context_pack_hash", handoff_without)
 
     def test_an_empty_pack_hash_differs_from_every_non_empty_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             empty = build_role_context_pack()
             filled = build_role_context_pack(memory_recall_pack=_recall_pack(paths))
@@ -539,8 +508,7 @@ class PackGuardTests(unittest.TestCase):
             self.assertNotEqual(empty["pack_hash"], filled["pack_hash"])
 
     def test_the_hash_is_deterministic_and_carries_no_wall_clock(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             recall = _recall_pack(paths)
 
@@ -576,8 +544,7 @@ class PackGuardTests(unittest.TestCase):
 
 class ExplainedRecordTests(unittest.TestCase):
     def test_every_included_record_carries_a_human_readable_reason(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full unittest suite")
             pack = build_role_context_pack(memory_recall_pack=_recall_pack(paths))
 
@@ -602,8 +569,7 @@ class ExplainedRecordTests(unittest.TestCase):
         self.assertEqual(freshness_reason_detail("eligible"), "", "eligible is not a freshness reason")
 
     def test_context_pack_items_are_explained_by_their_own_truth_level(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full unittest suite")
             context_pack = build_handoff_context_pack(paths, executor_target="codex")
             pack = build_role_context_pack(context_pack=context_pack)
@@ -617,8 +583,7 @@ class ExplainedRecordTests(unittest.TestCase):
 
 class PreAcceptanceDiffTests(unittest.TestCase):
     def test_the_diff_names_additions_removals_and_reorders(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _approve(paths, "Verification runs the full suite")
             _approve(paths, "Verification also runs the byte gates")
             recall = _recall_pack(paths)
@@ -639,8 +604,7 @@ class PreAcceptanceDiffTests(unittest.TestCase):
             reversed_recall["included_records"].reverse()
             reordered = build_role_context_pack(memory_recall_pack=reversed_recall)
             reorder_diff = diff_role_context_packs(current, reordered)
-            self.assertEqual(reorder_diff["added"], [])
-            self.assertEqual(reorder_diff["removed"], [])
+            assert_fields(self, reorder_diff, added=[], removed=[])
             self.assertTrue(reorder_diff["reordered"])
             self.assertTrue(reorder_diff["changed"], "a reorder is a different pack, so the diff says changed")
 

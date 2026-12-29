@@ -15,9 +15,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_excludes, assert_fields
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 from _delegation_state import PARENT, homes, start, stop  # noqa: E402
@@ -68,20 +67,28 @@ def started(home, node: str, *, now: float) -> None:
     home.usage(f"child-{node}", "glm-5.3-flash", last_seen=now)
 
 
+def start_export_api(home) -> float:
+    defined(home)
+    now = time.time()
+    started(home, "api", now=now)
+    return now
+
+
+def accept_export(home, node: str) -> None:
+    write_handoff(home, node)
+    call(action="settle", run="export", node=node, outcome="accepted")
+
+
 class GraphTests(unittest.TestCase):
     def test_the_graph_draws_the_run_with_its_recorded_edges(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 1)
-        self.assertEqual(graph["status"], "active")
-        self.assertEqual(graph["name"], "export feature")
+        assert_fields(self, graph, status="active", name="export feature")
         self.assertTrue(graph["dag_open"])
         by_id = {node["id"]: node for node in graph["nodes"]}
         self.assertEqual(set(by_id), {"root", "d:export:api", "d:export:ui", "d:export:verify"})
-        self.assertEqual(by_id["d:export:api"]["state"], "running")
-        self.assertEqual(by_id["d:export:api"]["model"], "glm-5.3-flash")
+        assert_fields(self, by_id, "d:export:api", state="running", model="glm-5.3-flash")
         self.assertEqual(by_id["d:export:ui"]["state"], "dispatched")
         self.assertEqual((by_id["d:export:ui"]["category"], by_id["d:export:ui"]["category_source"]),
                          ("unspecified-low", "dag_plan"))
@@ -98,9 +105,7 @@ class GraphTests(unittest.TestCase):
     def test_a_node_bound_to_a_child_carries_the_childs_output_tokens(self) -> None:
         # The same fact a native lane carries: what the child's own state.db row has counted, out of the fingerprint.
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             home.tokens("child-api", 1234)
             graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 1)
             home.tokens("child-api", 56_000)
@@ -122,9 +127,7 @@ class GraphTests(unittest.TestCase):
         # the first hour; past what the room holds it drops out whole, never cut.
         def boxes(count: int | None, seconds: int, width: int = 100):
             with homes() as home:
-                defined(home)
-                now = time.time()
-                started(home, "api", now=now)
+                now = start_export_api(home)
                 if count is not None:
                     home.tokens("child-api", count)
                 home.usage("child-api", "glm-5.3-flash", last_seen=now + seconds - 1)  # running, not no news
@@ -152,8 +155,7 @@ class GraphTests(unittest.TestCase):
         with homes() as home:
             defined(home)
             for node in ("api", "ui"):
-                write_handoff(home, node)
-                call(action="settle", run="export", node=node, outcome="accepted")
+                accept_export(home, node)
             call(action="settle", run="export", node="verify", outcome="failed")
             call(action="repair", run="export", node="verify", nodes=[
                 {"id": "fix", "label": "Fix export", "category": "quick", "prompt": PROMPT}])
@@ -172,8 +174,7 @@ class GraphTests(unittest.TestCase):
         with homes() as home:
             defined(home)
             for node in ("api", "ui"):
-                write_handoff(home, node)
-                call(action="settle", run="export", node=node, outcome="accepted")
+                accept_export(home, node)
             call(action="settle", run="export", node="verify", outcome="failed")
             call(action="repair", run="export", node="verify", nodes=[
                 {"id": "fix", "label": "Fix export", "category": "quick", "prompt": PROMPT}])
@@ -218,15 +219,13 @@ class GraphTests(unittest.TestCase):
     def test_added_nodes_hang_below_where_they_came_from(self) -> None:
         with homes() as home:
             defined(home)
-            write_handoff(home, "api")
-            call(action="settle", run="export", node="api", outcome="accepted")
+            accept_export(home, "api")
             call(action="settle", run="export", node="ui", outcome="failed")
             call(action="repair", run="export", node="ui", nodes=[
                 {"id": "fix-ui", "label": "Fix the button", "category": "quick", "prompt": PROMPT,
                  "depends_on": ["api"], "write_scope": ["src/ui.py"]}])
             for node in ("fix-ui", "verify"):
-                write_handoff(home, node)
-                call(action="settle", run="export", node=node, outcome="accepted")
+                accept_export(home, node)
             call(action="extend", run="export", nodes=[
                 {"id": "csv", "label": "Add CSV export", "category": "quick", "prompt": PROMPT, "depends_on": ["api"],
                  "write_scope": ["src/api.py"]},
@@ -263,15 +262,13 @@ class GraphTests(unittest.TestCase):
         # the indent from their own titles; the flat rows beside them keep the status room a flat tree gives them.
         with homes() as home:
             defined(home)
-            write_handoff(home, "api")
-            call(action="settle", run="export", node="api", outcome="accepted")
+            accept_export(home, "api")
             call(action="settle", run="export", node="ui", outcome="failed")
             call(action="repair", run="export", node="ui", nodes=[
                 {"id": "fix-ui", "label": "Fix the button, with its hotkey", "category": "quick", "prompt": PROMPT,
                  "depends_on": ["api"], "write_scope": ["src/ui.py"]}])
             for node in ("fix-ui", "verify"):
-                write_handoff(home, node)
-                call(action="settle", run="export", node=node, outcome="accepted")
+                accept_export(home, node)
             call(action="extend", run="export", nodes=[
                 {"id": "csv", "label": "Add CSV export", "category": "quick", "prompt": PROMPT, "depends_on": ["api"],
                  "write_scope": ["src/api.py"]}])
@@ -284,8 +281,7 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(next(row for row in rows if "Export API" in row).endswith("accepted 1h 02m"), rows)
         # Where the statuses leave room it goes back to the nested titles: at 120 they are whole.
         wide = "\n".join(render_delegation_view(late, width=120, layout="tree").text_lines())
-        self.assertIn("Fix the button, with its hotkey ", wide)
-        self.assertIn("Add CSV export ", wide)
+        assert_contains(self, wide, "Fix the button, with its hotkey ", "Add CSV export ")
 
     def test_a_compacted_parent_still_finds_its_run(self) -> None:
         with homes() as home:
@@ -297,9 +293,7 @@ class GraphTests(unittest.TestCase):
 
     def test_a_session_with_two_runs_draws_the_newest_and_any_named_one_alone(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             call(action="define", run="second", name="second feature", nodes=[NODES[0]])
             start(home, "child-only", "sa-only", "only [dag:second/api]", now=now + 1)
             home.session("child-only", "glm-5.3-flash", parent=PARENT, effort="low")
@@ -330,9 +324,7 @@ class GraphTests(unittest.TestCase):
     def test_an_unbound_child_is_an_outside_lane_not_a_layer_of_the_run(self) -> None:
         """A ledger child no `[dag:export/...]` marker binds stays a node — flagged, layered nowhere, with no edge."""
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             # A plain delegate_task spawn in the same conversation, and a child it spawned: both outside.
             start(home, "child-free", "sa-free", "Fix the typo", now=now + 1)
             home.session("child-free", "glm-5.3-flash", parent=PARENT, effort="low")
@@ -363,9 +355,7 @@ class GraphTests(unittest.TestCase):
 
     def test_the_outside_group_draws_after_the_run_not_inside_it(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             start(home, "child-free", "sa-free", "Fix the typo", now=now + 1)
             home.session("child-free", "glm-5.3-flash", parent=PARENT, effort="low")
             graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 2)
@@ -421,9 +411,7 @@ class GraphTests(unittest.TestCase):
 
     def test_a_node_whose_stop_hermes_filed_under_the_rotated_parent_has_returned(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             later = "20261020_160000_later"
             home.rotate(PARENT, later)
             stop(home, "child-api", parent=later, now=now + 1)  # Hermes names the parent's current segment
@@ -440,8 +428,7 @@ class GraphTests(unittest.TestCase):
                     ["--omh-home", str(home.omh), "--hermes-home", str(home.hermes), "hud", "--graph"],
                     output_json=False)
         self.assertEqual(code, 0, stderr)
-        self.assertIn("\nexport feature · ", stdout)
-        self.assertIn("Export API", stdout)
+        assert_contains(self, stdout, "\nexport feature · ", "Export API")
 
 
 class MessengerTests(unittest.TestCase):
@@ -454,8 +441,7 @@ class MessengerTests(unittest.TestCase):
             first = reply("Dispatched the first layer.", turn="t1")
             for node in ("api", "ui"):
                 stop(home, f"child-{node}", now=now + 5)
-                write_handoff(home, node)
-                call(action="settle", run="export", node=node, outcome="accepted")
+                accept_export(home, node)
             # The parent answers a completion turn with the run's own status line: no second line is added, and the
             # counts are recorded, so the next reply with nothing new adds nothing either.
             second = reply("DAG export feature · 2/3 done · 0 running", turn="t2")
@@ -469,8 +455,7 @@ class MessengerTests(unittest.TestCase):
             rerun = call(action="settle", run="export", node="fix", outcome="accepted")
             # The fix is in, and the verification runs again: the run is not over until that run passes.
             fourth = reply("Fixed; verifying again.", turn="t4")
-            write_handoff(home, "verify")
-            call(action="settle", run="export", node="verify", outcome="accepted")
+            accept_export(home, "verify")
             fifth = reply("Verified.", turn="t5")
             sixth = reply("Anything else?", turn="t6")
         self.assertIn("🟣 DAG · export feature · 3 tasks · 2 layers", first)
@@ -480,8 +465,7 @@ class MessengerTests(unittest.TestCase):
                                        "+1 added (repair: Fix the red test)"), third)
         self.assertEqual([c["nodes"] for c in rerun["calls"]], [["verify"]])
         self.assertTrue(fourth.endswith("🟣 DAG export feature · 3/4 done · 0 running"), fourth)
-        self.assertIn("🟣 DAG · export feature · ended", fifth)
-        self.assertIn("4 tasks · 4 done", fifth)
+        assert_contains(self, fifth, "🟣 DAG · export feature · ended", "4 tasks · 4 done")
         self.assertIsNone(sixth)
 
     def test_a_separate_agent_never_counts_towards_the_dag_or_delays_its_end(self) -> None:
@@ -498,8 +482,7 @@ class MessengerTests(unittest.TestCase):
                 home.usage("child-free", "glm-5.3-flash", last_seen=now)
                 first = reply("Working.", platform=platform)
                 self.assertIn("🟣 DAG · export feature · 3 tasks · 2 layers", first)
-                self.assertIn("🔵 Agents · 1 task", first)
-                self.assertIn("Fix a typo", first)
+                assert_contains(self, first, "🔵 Agents · 1 task", "Fix a typo")
                 self.assertEqual(first.count("```"), 2, "one shared block")
                 stop(home, "child-api", now=now + 1)
                 write_handoff(home, "api")
@@ -511,24 +494,19 @@ class MessengerTests(unittest.TestCase):
                 self.assertIsNone(reply("Still running.", turn="t3", platform=platform))
                 stop(home, "child-ui", now=now + 2)
                 for node in ("ui", "verify"):
-                    write_handoff(home, node)
-                    call(action="settle", run="export", node=node, outcome="accepted")
+                    accept_export(home, node)
                 ended = reply("Export is ready.", turn="t4", platform=platform)
-                self.assertIn("🟣 DAG · export feature · ended", ended)
-                self.assertIn("3 tasks · 3 done", ended)
+                assert_contains(self, ended, "🟣 DAG · export feature · ended", "3 tasks · 3 done")
                 self.assertNotIn("Fix a typo", ended)
                 stop(home, "child-free", now=now + 3)
                 later = reply("Typo fixed.", turn="t5", platform=platform)
-                self.assertIn("🔵 Agents · ended", later)
-                self.assertIn("1 task · 1 done", later)
+                assert_contains(self, later, "🔵 Agents · ended", "1 task · 1 done")
                 self.assertNotIn("DAG", later)
                 self.assertIsNone(reply("All done.", turn="t6", platform=platform))
 
     def test_a_tool_line_and_a_separate_agents_end_are_each_shown_once(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             start(home, "child-free", "sa-free", "Fix a typo", now=now)
             home.session("child-free", "glm-5.3-flash", parent=PARENT)
             reply("Working.")
@@ -544,15 +522,12 @@ class MessengerTests(unittest.TestCase):
 
     def test_both_workflows_change_on_one_line_and_a_skipped_post_stays_due(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             start(home, "child-free", "sa-free", "Fix a typo", now=now)
             home.session("child-free", "glm-5.3-flash", parent=PARENT)
             reply("Working.")
             stop(home, "child-api", now=now + 1)
-            write_handoff(home, "api")
-            call(action="settle", run="export", node="api", outcome="accepted")
+            accept_export(home, "api")
             home.usage("child-free", "glm-5.3-flash", last_seen=now)
             self.assertIsNone(reply("x" * 1795, turn="t2"))
             rendered = reply("Working.", turn="t3")
@@ -576,18 +551,14 @@ class MessengerTests(unittest.TestCase):
             dag_pause.resume_run(home.omh, home.hermes, PARENT, "export", now=now + 2)
             resumed = reply("Resuming.", turn="t4")
             self.assertIn("🟣 DAG export feature · 0/3 done · 0 running", resumed)
-            self.assertNotIn("paused", resumed)
-            self.assertNotIn("tasks", resumed)
+            assert_excludes(self, resumed, "paused", "tasks")
 
     def test_a_reply_that_only_mentions_the_run_still_gets_its_count_line(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             reply("Dispatched.", turn="t1")
             stop(home, "child-api", now=now + 5)
-            write_handoff(home, "api")
-            call(action="settle", run="export", node="api", outcome="accepted")
+            accept_export(home, "api")
             mentioned = reply("The DAG export feature run is moving.", turn="t2")
         self.assertTrue(mentioned.endswith("\n\n🟣 DAG export feature · 1/3 done · 0 running"), mentioned)
 
@@ -616,9 +587,7 @@ class MessengerTests(unittest.TestCase):
         # The parent reports instead of repairing: nothing will move, so the end block goes now, not after the
         # 15-minute stall; a repair made later reopens the run with a count line.
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             reply("Dispatched.", turn="t1")
             stop(home, "child-api", now=now + 5)
             call(action="settle", run="export", node="api", outcome="failed", reason="no key")
@@ -646,8 +615,7 @@ class MessengerTests(unittest.TestCase):
             first = reply("Dispatched the first layer.", turn="t1")
             for node in ("api", "ui"):
                 stop(home, f"child-{node}", now=now + 5)
-            write_handoff(home, "api")
-            call(action="settle", run="export", node="api", outcome="accepted")
+            accept_export(home, "api")
             call(action="settle", run="export", node="ui", outcome="failed")
             line = call(action="repair", run="export", node="ui", nodes=[
                 {"id": "fix-ui", "label": "Fix the button", "category": "quick", "prompt": PROMPT}])["status_line"]
@@ -667,9 +635,7 @@ class MessengerTests(unittest.TestCase):
 
     def test_a_reply_that_is_the_status_line_names_the_added_node_and_nothing_repeats_it(self) -> None:
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             reply("Dispatched.", turn="t1")
             stop(home, "child-api", now=now + 5)
             call(action="settle", run="export", node="api", outcome="failed")
@@ -691,9 +657,7 @@ class MessengerTests(unittest.TestCase):
         self.assertEqual(added_clause([("extend", "CSV export"), ("extend", "CSV docs"), ("extend", "Verify CSV")]),
                          "+3 added (extend: CSV export, CSV docs, +1 more)")
         with homes() as home:
-            defined(home)
-            now = time.time()
-            started(home, "api", now=now)
+            now = start_export_api(home)
             reply("Dispatched.", turn="t1")
             stop(home, "child-api", now=now + 5)
             call(action="settle", run="export", node="api", outcome="failed")
@@ -716,8 +680,7 @@ class MessengerTests(unittest.TestCase):
             start_post = reply("Dispatched.", turn="t1")
             for node in ("api", "ui", "verify"):
                 stop(home, f"child-{node}", now=now + 5)
-                write_handoff(home, node)
-                call(action="settle", run="export", node=node, outcome="accepted")
+                accept_export(home, node)
             end_post = reply("All passed.", turn="t2")
             call(action="extend", run="export", nodes=[
                 {"id": "csv", "label": "Add CSV export", "category": "quick", "prompt": PROMPT, "depends_on": ["api"],
@@ -732,8 +695,7 @@ class MessengerTests(unittest.TestCase):
         self.assertEqual(status, "🟣 DAG export feature · 3/4 done · 0 running · +1 added (extend: Add CSV export)")
         self.assertTrue(reopened.endswith(status), reopened)
         self.assertNotIn("```", reopened)  # no second start block
-        self.assertIn("🟣 DAG · export feature · ended", closing)
-        self.assertIn("4 tasks · 4 done", closing)
+        assert_contains(self, closing, "🟣 DAG · export feature · ended", "4 tasks · 4 done")
 
     def test_a_runs_posts_are_the_same_with_and_without_token_counts(self) -> None:
         # Messengers do not change: a growing count on the children's rows leaves every post byte-identical.
@@ -750,15 +712,13 @@ class MessengerTests(unittest.TestCase):
                 stop(home, "child-api", now=now + 5)
                 if counted:
                     home.tokens("child-api", 4_900)
-                write_handoff(home, "api")
-                call(action="settle", run="export", node="api", outcome="accepted")
+                accept_export(home, "api")
                 said.append(reply("The API is in.", turn="t2"))
                 stop(home, "child-ui", now=now + 6)
                 if counted:
                     home.tokens("child-ui", 7_800)
                 for node in ("ui", "verify"):
-                    write_handoff(home, node)
-                    call(action="settle", run="export", node=node, outcome="accepted")
+                    accept_export(home, node)
                 said.append(reply("Verified.", turn="t3"))
                 return said
 
@@ -796,8 +756,7 @@ class HandoffNotCheckedTests(unittest.TestCase):
             settled = call(action="settle", run="export", node="api", outcome="accepted")
             mid = reply("API is in.", turn="t1b")
             for node in ("ui", "verify"):
-                write_handoff(home, node)
-                call(action="settle", run="export", node=node, outcome="accepted")
+                accept_export(home, node)
             graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=now + 10)
             end = reply("Verified.", turn="t2")
             with patch("omh.commands.hud._encodes", return_value=True):

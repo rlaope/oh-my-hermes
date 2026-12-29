@@ -5,11 +5,9 @@
 // CSI 13;2 u to pi / oh-my-pi / Droid, leaves the protocol's own CSI 13;2 u alone, and keeps \\r for a shell.
 // The same on every platform: run with OMHER_E2E_PLATFORM=Win32 too.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp, settle, typed } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, settle, typed, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const focus = (page: Page) => page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
 

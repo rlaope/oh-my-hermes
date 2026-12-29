@@ -1,3 +1,4 @@
+import { mapStorage } from "../../lib/__fixtures__/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearScroll, forgetScroll, getScroll, saveScroll } from "./scrollMemory";
 
@@ -36,11 +37,7 @@ describe("restoring reading positions on a fresh boot", () => {
   };
   beforeEach(() => {
     disk.clear();
-    vi.stubGlobal("localStorage", {
-      getItem: (k: string) => disk.get(k) ?? null,
-      setItem: (k: string, v: string) => void disk.set(k, v),
-      removeItem: (k: string) => void disk.delete(k),
-    });
+    vi.stubGlobal("localStorage", mapStorage(disk));
   });
   afterEach(() => vi.unstubAllGlobals());
 

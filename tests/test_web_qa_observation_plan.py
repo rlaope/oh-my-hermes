@@ -7,9 +7,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.workflows.web_qa_observation_plan import (
     HARD_LIMITS,
@@ -83,6 +81,10 @@ def observation_request() -> dict[str, object]:
         "limits": {},
         "round": {"round_id": "round-1", "ordinal": 1},
     }
+
+
+def _anonymous_route(route_id, url):
+    return {"route_id": route_id, "state_id": "anonymous", "expected_terminal": "document_ready", "url": url}
 
 
 class WebQaObservationPlanTests(unittest.TestCase):
@@ -179,12 +181,7 @@ class WebQaObservationPlanTests(unittest.TestCase):
 
         oversized_container = observation_request()
         oversized_container["condition"]["routes"] = [
-            {
-                "route_id": f"route-{number}",
-                "state_id": "anonymous",
-                "expected_terminal": "document_ready",
-                "url": "https://qa.example.test/",
-            }
+            _anonymous_route(f"route-{number}", "https://qa.example.test/")
             for number in range(3_000)
         ]
         with self.assertRaisesRegex(WebQaObservationPlanError, "node bound"):
@@ -224,18 +221,8 @@ class WebQaObservationPlanTests(unittest.TestCase):
     def test_canonicalizes_ipv6_and_scheme_specific_ports(self) -> None:
         request = observation_request()
         request["condition"]["routes"] = [
-            {
-                "route_id": "ipv6-default",
-                "state_id": "anonymous",
-                "expected_terminal": "document_ready",
-                "url": "https://[2001:db8::1]:443/checkout",
-            },
-            {
-                "route_id": "ipv6-non-default",
-                "state_id": "anonymous",
-                "expected_terminal": "document_ready",
-                "url": "http://[2001:db8::2]:8080/catalog",
-            },
+            _anonymous_route("ipv6-default", "https://[2001:db8::1]:443/checkout"),
+            _anonymous_route("ipv6-non-default", "http://[2001:db8::2]:8080/catalog"),
         ]
         routes = build_web_qa_observation_plan(request)["condition"]["routes"]
 

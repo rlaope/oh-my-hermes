@@ -7,11 +7,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import tree_bytes as tree
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _installer_home import InstallerNeedsItsOwnHome
 
@@ -44,8 +47,25 @@ SMALL_PACK = (
 )
 
 
-def tree(root):
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+def checkout_snapshot(root):
+    """All files, directories, modes and bytes. Never follow links in a reused clone."""
+    result = {}
+    pending = [""]
+    while pending:
+        name = pending.pop()
+        path = os.path.join(root, name) if name else root
+        info = os.lstat(path)
+        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise AssertionError(f"Unexpected reparse point in checkout: {name}")
+        if stat.S_ISDIR(info.st_mode):
+            result[name] = (info.st_mode, None)
+            pending.extend(os.path.join(name, child) for child in os.listdir(path))
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            with open(path, "rb") as file:
+                result[name] = (info.st_mode, file.read())
+        else:
+            raise AssertionError(f"Unexpected entry in checkout: {name}")
+    return result
 
 
 FOREIGN = "my-skill/SKILL.md"
@@ -372,8 +392,7 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual(manifest["source"], "agent-skills" if host != "claude" else ".claude/agent-skills")
             self.assertEqual(manifest["evidence"], "docs/AGENT-SKILLS.md#host-support-matrix")
             for scope in ("repo", "user"):
-                with self.subTest(host=host, scope=scope), tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp).resolve()
+                with self.subTest(host=host, scope=scope), temporary_root(resolve=True) as root:
                     home, repo = root / "home", root / "project"
                     home.mkdir()
                     repo.mkdir()
@@ -416,8 +435,7 @@ class HostAdapterTests(unittest.TestCase):
         self.assertEqual(rejected.exception.code, 2)
 
     def test_gate_catches_every_adapter_missing_stale_and_crlf_preserves_claude(self):
-        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with cli_pack_is_small(), temporary_root() as root:
             custom = root / ".claude/skills/triage-sweep/SKILL.md"
             custom.parent.mkdir(parents=True)
             custom.write_bytes(b"custom skill\n")
@@ -474,18 +492,35 @@ class HostAdapterTests(unittest.TestCase):
 
     def _tampering_fails_before_writes(self, shell):
         for host in ROOT_HOSTS:
-            for mutation in TAMPERING:
-                with self.subTest(host=host, mutation=mutation), tempfile.TemporaryDirectory() as tmp:
-                    clone, repo = self._own_checkout(tmp, host)
-                    tamper(self, clone, mutation, pack_dir(host))
-                    result = install(shell, clone, host, repo)
-                    self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertTrue(result.stderr)
-                    self.assertEqual(list(repo.iterdir()), [])
+            with tempfile.TemporaryDirectory() as holder:
+                ready = Path(holder).resolve() / "ready"
+                pristine = None
+                for mutation in TAMPERING:
+                    with self.subTest(host=host, mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                        clone, repo = self._own_checkout(tmp, host, ready)
+                        if pristine is None:
+                            pristine = checkout_snapshot(clone)
+                        tamper(self, clone, mutation, pack_dir(host))
+                        damaged = checkout_snapshot(clone)
+                        result = install(shell, clone, host, repo)
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertTrue(result.stderr)
+                        self.assertEqual(list(repo.iterdir()), [])
+                        # A failed assertion discards this clone. Only reuse a checkout
+                        # the installer left untouched, undoing the test's file edits.
+                        self.assertTrue(checkout_snapshot(clone) == damaged, "Installer changed its checkout")
+                        for name in damaged.keys() - pristine.keys():
+                            (clone / name).unlink()
+                        for name, original in pristine.items():
+                            if damaged.get(name) != original:
+                                shutil.copy2(ROOT / name, clone / name)
+                        clone.rename(ready)
 
-    def _own_checkout(self, tmp, host):
+    def _own_checkout(self, tmp, host, ready=None):
         clone, repo = Path(tmp).resolve() / "clone", Path(tmp).resolve() / "project"
         repo.mkdir()
+        if ready is not None and ready.exists():
+            return ready.rename(clone), repo
         # Both packs, so an installer that reads the untampered one succeeds and fails the test.
         shutil.copytree(ROOT / "agent-skills", clone / "agent-skills")
         shutil.copytree(ROOT / f".{host}", clone / f".{host}", ignore=shutil.ignore_patterns("skills"))
@@ -564,8 +599,7 @@ class HostAdapterTests(unittest.TestCase):
 
     def test_cli_warns_when_both_pack_roots_hold_the_pack(self):
         from contextlib import chdir
-        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with cli_pack_is_small(), temporary_root(resolve=True) as root:
             home, repo, other = root / "home", root / "project", root / "other"
             for path in (home, repo, other):
                 path.mkdir()
@@ -594,8 +628,7 @@ class HostAdapterTests(unittest.TestCase):
     def test_edited_toolkit_recovery_is_move_aside_not_rerun(self):
         from contextlib import chdir
         relative = "omh-show-reel/toolkit/scripts/timeline.py"
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home, repo = root / "home", root / "project"
             home.mkdir()
             repo.mkdir()
@@ -629,8 +662,7 @@ class HostAdapterTests(unittest.TestCase):
         for hasher in ("sha256sum", "shasum"):
             if not shutil.which(hasher):
                 continue  # Only the installed platform checksum utilities can be exercised.
-            with self.subTest(hasher=hasher), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(hasher=hasher), temporary_root(resolve=True) as root:
                 binaries, repo = root / "bin", root / "project"
                 binaries.mkdir()
                 repo.mkdir()

@@ -410,9 +410,7 @@ def person_text(message: object, *, messaging: bool = True) -> str:
 
 def _names_jev_affirmatively(text: str) -> bool:
     """The one consent rule: `text` names Jev, negates nothing, and is in a script the cues read."""
-    if not _JEV_TOKEN.search(text):
-        return False
-    if _NEGATION_CUE.search(text):
+    if not _JEV_TOKEN.search(text) or _NEGATION_CUE.search(text):
         return False
     return all(_READABLE_LETTER.match(char) for char in text if char.isalpha())
 

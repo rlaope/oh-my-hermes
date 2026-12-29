@@ -83,9 +83,7 @@ def _options(parser: argparse.ArgumentParser) -> set[str]:
 
 class EvidenceProbeBoundsTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        base = Path(temp.name).resolve()
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.host_cwd = base / "project"
         self.host_cwd.mkdir()
         self.outside = base / "elsewhere"
@@ -705,9 +703,7 @@ class EndedCommandTests(unittest.TestCase):
     """A command OMH ends takes along everything it started, as `npm test` or a script starts its tests."""
 
     def setUp(self) -> None:
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.folder = Path(temp.name)
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.beat = self.folder / "beat"
         # It would start the child again if the child ended first.
         (self.folder / "parent.py").write_text(

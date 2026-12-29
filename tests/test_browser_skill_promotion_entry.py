@@ -9,16 +9,17 @@ import unittest
 from tests._cli_harness import run_cli
 
 
+def _promotion_status_args(root, command, skill):
+    return [command, "promotion", "status", "--project-root", str(root), "--skill-name", skill]
+
+
 class BrowserSkillPromotionEntryTests(unittest.TestCase):
     def test_public_status_is_project_local_and_does_not_activate(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             subprocess.run(["git", "init", "-q", str(root)], check=True)
 
-            status, stdout, stderr = run_cli([
-                "web-qa", "promotion", "status", "--project-root", str(root),
-                "--skill-name", "checkout-confirmation",
-            ])
+            status, stdout, stderr = run_cli(_promotion_status_args(root, "web-qa", "checkout-confirmation"))
 
             self.assertEqual(status, 0, stderr)
             result = json.loads(stdout)
@@ -32,10 +33,7 @@ class BrowserSkillPromotionEntryTests(unittest.TestCase):
             root = Path(temporary)
             subprocess.run(["git", "init", "-q", str(root)], check=True)
 
-            status, _, _ = run_cli([
-                "web-qa", "promotion", "status", "--project-root", str(root),
-                "--skill-name", "../../escape",
-            ])
+            status, _, _ = run_cli(_promotion_status_args(root, "web-qa", "../../escape"))
 
             self.assertNotEqual(status, 0)
             self.assertFalse((root / ".omh").exists())
@@ -49,10 +47,7 @@ class SkillPromotionMountTests(unittest.TestCase):
             root = Path(temporary)
             subprocess.run(["git", "init", "-q", str(root)], check=True)
 
-            status, stdout, stderr = run_cli([
-                "learning", "promotion", "status", "--project-root", str(root),
-                "--skill-name", "receipt-reconciliation",
-            ])
+            status, stdout, stderr = run_cli(_promotion_status_args(root, "learning", "receipt-reconciliation"))
 
             self.assertEqual(status, 0, stderr)
             result = json.loads(stdout)

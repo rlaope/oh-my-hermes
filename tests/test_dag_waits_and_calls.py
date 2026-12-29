@@ -348,8 +348,7 @@ class WakeTests(unittest.TestCase):
 class ParkedSayTests(unittest.TestCase):
     def test_a_park_is_told_what_wakes_the_session_and_how_to_end_the_wait(self) -> None:
         """Mutation: say nothing on a park (as before): the node waits for a turn nobody arranged."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             moment = 1_800_000_000.0  # 2027-01-15 08:00:00 UTC
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
@@ -367,8 +366,7 @@ class ParkedSayTests(unittest.TestCase):
 
     def test_a_park_keeps_its_say_when_the_next_wave_is_refused(self) -> None:
         """Mutation: build the refused-wave reply from the refusal alone: nothing arms the wait, as before."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             moment = 1_800_000_000.0
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
@@ -382,8 +380,7 @@ class ParkedSayTests(unittest.TestCase):
         self.assertIn('action=ready run=feat node=a handle="ci:run-5"', parked["say"])
 
     def test_a_one_shot_session_is_not_told_to_arm_a_wait_it_cannot_outlive(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             moment = 1_800_000_000.0
             budget = {"limit": 4, "spent": 0, "remaining": 4}
             with patch.object(dag_tool.time, "time", return_value=moment), \
@@ -422,8 +419,7 @@ class ParkedHandoffTests(unittest.TestCase):
         self.assertEqual((done["status"], _nodes(done)), ("ok", [["b"]]))
 
     def test_the_line_stops_only_an_accept(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a"), node("verify", role="verify", depends_on=("a",))],
                  criteria=CRITERIA, goal="Ship the export API")
             handoff(home, "feat", "a", self.PARKED)
@@ -432,8 +428,7 @@ class ParkedHandoffTests(unittest.TestCase):
 
     def test_a_verify_node_is_not_accepted_on_it_and_a_failed_one_keeps_its_criteria(self) -> None:
         """The criteria read and the line are one read of the file: neither hides the other."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a"), node("verify", role="verify", depends_on=("a",))],
                  criteria=CRITERIA, goal="Ship the export API")
             handoff(home, "feat", "a")
@@ -707,8 +702,7 @@ class JoinedBatchFragmentationTests(unittest.TestCase):
         self.assertEqual(dag_run.joined_batch_lint(record), [])
 
     def test_define_emits_joined_batch_lint_only_in_joined_mode(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             nodes = [
                 node("a", category="quick", scope=()),
                 node("b", category="unspecified-low", scope=()),

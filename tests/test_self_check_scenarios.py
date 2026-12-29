@@ -1,6 +1,7 @@
 """Negative controls inject faults into the same code used by the installed probes."""
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality import self_check_scenarios as checks  # noqa: E402
 
@@ -92,8 +91,7 @@ class SelfCheckScenarioTests(unittest.TestCase):
         with patch.object(checks.dag, "read_run", side_effect=forget_pause):
             row = _run(trials=16)["dag-order"]
             self.assertEqual(row, _run(trials=16)["dag-order"])
-            self.assertEqual(row["status"], "failed")
-            self.assertEqual(row["steps"], ["pause", "reload"])
+            assert_fields(self, row, status="failed", steps=["pause", "reload"])
             with tempfile.TemporaryDirectory() as tmp:
                 self.assertEqual(checks._play(Path(tmp), row["steps"]), row["actual"])
                 for step in row["steps"]:
@@ -115,8 +113,7 @@ class SelfCheckScenarioTests(unittest.TestCase):
 
         with patch.object(setup, "write_setup_profile", side_effect=drop_approvals):
             row = _run()["memory-reopen"]
-        self.assertEqual(row["actual"], "approved-changed")
-        self.assertEqual(row["status"], "failed")
+        assert_fields(self, row, actual="approved-changed", status="failed")
         self.assertNotIn("lantern", json.dumps(row))
 
     def test_completed_execution_cannot_substitute_for_a_delivery_receipt(self):
@@ -124,8 +121,7 @@ class SelfCheckScenarioTests(unittest.TestCase):
 
         with patch.object(cron_proof, "_resolve_delivery_state", return_value="delivered"):
             row = _run()["cron-delivery"]
-        self.assertEqual(row["actual"], "delivery-mismatch")
-        self.assertEqual(row["steps"], ["complete", "none"])
+        assert_fields(self, row, actual="delivery-mismatch", steps=["complete", "none"])
         with patch.object(cron_proof, "_classify_health_state", return_value="healthy_quiet"):
             row = _run()["cron-delivery"]
         self.assertEqual(row["actual"], "failure-hidden")

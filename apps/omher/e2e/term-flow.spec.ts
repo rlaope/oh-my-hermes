@@ -3,6 +3,8 @@
 // with the size it ended on. In the app the shell reads a program only as far ahead of the page as these
 // acknowledgements allow (src-tauri/src/sessions.rs FLOW_HIGH / FLOW_LOW).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 /** RESIZE_SETTLE_MS in src/terminal/resizeHold.ts. */
@@ -12,18 +14,7 @@ const FRAME = 16;
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Flow = { op: "feed" | "ack"; id: number; bytes: number };
 type Call = { op: string; id?: number; cols?: number; rows?: number; bytes?: number };
@@ -41,20 +32,16 @@ async function terminal(page: Page) {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omh", "grok"];
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await chooseSessionFolder(page);
   await page.getByTestId("session-agent-grok").click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   // the banner has been printed, taken by the terminal and acknowledged
   await expect.poll(async () => (await flow(page)).filter((f) => f.op === "ack").length).toBe(1);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("every message the program prints is acknowledged once, with its byte count, in order", async ({ page }) => {
   await terminal(page);

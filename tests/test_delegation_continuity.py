@@ -20,9 +20,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_omh_paths
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.commands.coding import (  # noqa: E402
@@ -60,8 +60,7 @@ class WriteTargetTests(unittest.TestCase):
     """The one allowed destination resolves under the OMH goals dir, never a product tree."""
 
     def test_user_scope_target_is_under_omh_home_goals(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             target = continuity_write_target(paths)
             goals_dir = Path(target["goals_dir"])
             self.assertEqual(goals_dir, paths.omh_home / "goals")
@@ -88,8 +87,7 @@ class WriteTargetTests(unittest.TestCase):
 
 class LedgerCreationTests(unittest.TestCase):
     def test_persisting_a_merge_delegation_creates_a_required_pending_criterion(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             payload = _merge_payload()
             record = _record_delegation_continuity(paths, payload)
             self.assertTrue(record["recorded"])
@@ -100,20 +98,17 @@ class LedgerCreationTests(unittest.TestCase):
             (criterion,) = goal["acceptance_criteria"]
             self.assertEqual(criterion["id"], MERGE_OBLIGATION_CRITERION_IDS["merge"])
             self.assertIs(criterion["required"], True)
-            self.assertEqual(criterion["status"], "pending")
-            self.assertEqual(criterion["evidence_refs"], [])
+            assert_fields(self, criterion, status="pending", evidence_refs=[])
 
     def test_a_plain_delegation_records_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             payload = build_coding_delegation_payload(_MESSAGE, executor_target="codex")
             record = _record_delegation_continuity(paths, payload)
             self.assertFalse(record["recorded"])
             self.assertFalse(paths.goals_dir.exists())
 
     def test_re_delegation_links_the_existing_ledger_without_overwriting(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             payload = _merge_payload()
             first = _record_delegation_continuity(paths, payload)
             record_goal_checkpoint(paths, first["goal_id"], "made progress", status="in_progress")
@@ -127,8 +122,7 @@ class LedgerCreationTests(unittest.TestCase):
             self.assertTrue(any(c["summary"] == "made progress" for c in goal["checkpoints"]))
 
     def test_a_linked_run_is_an_in_progress_checkpoint_not_a_completion(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             payload = _merge_payload()
             record = _record_delegation_continuity(paths, payload)
             payload["delegation_continuity_record"] = record
@@ -136,8 +130,7 @@ class LedgerCreationTests(unittest.TestCase):
             goal = read_goal_ledger(paths, record["goal_id"])
             self.assertIn("run-abc", goal["linked_runtime_runs"])
             (checkpoint,) = goal["checkpoints"]
-            self.assertEqual(checkpoint["status"], "in_progress")
-            self.assertEqual(checkpoint["criteria_refs"], [])
+            assert_fields(self, checkpoint, status="in_progress", criteria_refs=[])
             # The obligation is still open: linking a subtask satisfied no criterion.
             gate = build_goal_completion_gate(paths, record["goal_id"])
             self.assertFalse(gate["ready"])
@@ -145,8 +138,7 @@ class LedgerCreationTests(unittest.TestCase):
 
 class SubtaskIsNotGoalTests(unittest.TestCase):
     def test_a_completed_review_subtask_leaves_the_merge_obligation_open(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _record_delegation_continuity(paths, _merge_payload())
             goal_id = record["goal_id"]
             # The delegated review run is observed complete, with observed-class
@@ -169,8 +161,7 @@ class SubtaskIsNotGoalTests(unittest.TestCase):
 
 class CancellationTests(unittest.TestCase):
     def test_explicit_cancellation_is_terminal_and_refuses_later_checkpoints(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _record_delegation_continuity(paths, _merge_payload())
             goal_id = record["goal_id"]
             cancelled = cancel_goal_ledger(paths, goal_id, reason="user cancelled the merge")
@@ -181,15 +172,13 @@ class CancellationTests(unittest.TestCase):
 
 class ReconciliationTests(unittest.TestCase):
     def test_the_obligation_is_reconcilable_from_the_persisted_ledger_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             goal_id = _record_delegation_continuity(paths, _merge_payload())["goal_id"]
             # Rebuild from disk with no live process in hand: this is the
             # after-resume/compaction path.
             reread = resolve_paths(paths.omh_home, paths.hermes_home)
             continuation = build_goal_continuation(reread, goal_id)
-            self.assertEqual(continuation["goal_status"], "active")
-            self.assertEqual(continuation["next_action"], "record_checkpoint")
+            assert_fields(self, continuation, goal_status="active", next_action="record_checkpoint")
             missing = continuation["status_card"]["missing_criteria"]
             self.assertEqual(
                 [c["id"] for c in missing], [MERGE_OBLIGATION_CRITERION_IDS["merge"]]
@@ -206,13 +195,11 @@ class AwarenessGuardrailTests(unittest.TestCase):
     def test_the_card_carries_both_goal_1_and_goal_2_clauses(self) -> None:
         shape = str(self._coding_handoff_card()["first_response_shape"])
         # Goal 1's preserved-merge clause.
-        self.assertIn("post-verification", shape)
-        self.assertIn("no merge", shape)
+        assert_contains(self, shape, "post-verification", "no merge")
         # Goal 2's write-location clause.
         self.assertIn(".omh/goals", shape)
         self.assertIn(RUNTIME_HOME, shape)
-        self.assertIn(".omx", shape)
-        self.assertIn("subtask completing is not the parent goal completing", shape)
+        assert_contains(self, shape, ".omx", "subtask completing is not the parent goal completing")
 
     def test_a_write_location_rail_line_is_present(self) -> None:
         cues = awareness_primer_payload()["workflow_cues"]

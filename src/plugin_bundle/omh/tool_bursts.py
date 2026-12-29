@@ -1261,9 +1261,7 @@ def record_repeat_refusal(
                 return None
             history = _decided_history(_fresh_history(current["history"], now=tick))
             cycle = _detect_cycle(history)
-            if cycle is None:
-                return None
-            if not _call_is_in_cycle(history[-cycle[0] :], name, digest):
+            if cycle is None or not _call_is_in_cycle(history[-cycle[0] :], name, digest):
                 return None
             intercepted = min(MAX_INTERCEPTED_COUNT, int(current["intercepted"]) + 1)
             streaks[session] = {

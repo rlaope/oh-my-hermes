@@ -398,9 +398,7 @@ def _merge_in_place(existing: InitiativeCard, incoming: InitiativeCard) -> Initi
 
 def _recovery_resolves_card(card: InitiativeCard, recovery: RecoverySignal) -> bool:
     """Return True iff ``recovery`` validly resolves ``card`` under strict SHA and scope rules."""
-    if card.status == "resolved":
-        return False
-    if recovery.profile and recovery.profile != card.profile:
+    if card.status == "resolved" or (recovery.profile and recovery.profile != card.profile):
         return False
     if recovery.connection_epoch and card.connection_epoch and recovery.connection_epoch != card.connection_epoch:
         return False

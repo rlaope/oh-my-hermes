@@ -4,6 +4,8 @@
 // out as typed. The bubble keeps the text as typed with a monospace pill. A SESSIONS chat keeps its agent's own
 // `/` and `$` menu and never gets this picker.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, openFriren } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -11,22 +13,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // screenshots stay in the app's own ignored test-results/, never under anyone's Hermes home
 const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "shots", "omher-fable/shots3");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const mock = mockReply(MOCK, "x1", "envelope");
 
 const calls = async () => (await mock("mock.calls")).result.calls as { op: string; params: any }[];
 const sends = async () => (await calls()).filter((c) => c.op === "chat.send").map((c) => c.params.text);
@@ -35,17 +22,7 @@ const said = async () => (await calls()).filter((c) => c.op === "chat.send" || c
 const lists = async () => (await calls()).filter((c) => c.op === "skills.list").length;
 const options = (page: Page) => page.getByTestId("skill-option");
 
-async function openFriren(page: Page) {
-  await page.goto("/");
-  await page.getByTestId("bot-friren").click();
-  await expect(page.getByTestId("header").getByText("Friren", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("composer")).toBeEnabled();
-  await page.getByTestId("composer").click();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("$ mid-message: the picker filters, Enter inserts a pill, Send hoists it to the front as /name", async ({ page }) => {
   await openFriren(page);
@@ -177,8 +154,7 @@ test("Esc closes until the fragment changes; with no match there is no popup and
   // a price or a variable matches no skill: no popup at any point, and the first Enter sends
   await box.fill("");
   await box.pressSequentially("pay $20");
-  await expect(page.getByTestId("skill-picker")).toHaveCount(0);
-  await expect(page.getByTestId("skill-none")).toHaveCount(0);
+  for (const id of ["skill-picker", "skill-none"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect.poll(said).toEqual(["pay $20"]);
   await box.pressSequentially("echo $HOME");
@@ -272,10 +248,7 @@ test.skip("a SESSIONS chat keeps its agent's own / menu and never gets the bot s
     w.__omherMockAgents = ["claude", "codex", "omo", "omh"];
   });
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, "claude");
   const box = page.getByTestId("composer");
   await box.fill("/status");
   await page.keyboard.press("Enter");
@@ -283,12 +256,10 @@ test.skip("a SESSIONS chat keeps its agent's own / menu and never gets the bot s
 
   await box.fill("/");
   await expect(page.getByTestId("command-picker")).toBeVisible();
-  await expect(page.getByTestId("skill-picker")).toHaveCount(0);
-  await expect(page.getByTestId("skill-hint")).toHaveCount(0);
+  for (const id of ["skill-picker", "skill-hint"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await box.fill("");
   await box.pressSequentially("fix this $pl");
-  await expect(page.getByTestId("skill-picker")).toHaveCount(0);
-  await expect(page.getByTestId("command-picker")).toHaveCount(0);
+  for (const id of ["skill-picker", "command-picker"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("composer-mirror").locator(".cm-tok")).toHaveCount(0);
   expect(await lists()).toBe(0);
 });

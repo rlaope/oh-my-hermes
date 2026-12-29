@@ -39,8 +39,7 @@ def steer_answers(env: Env, *answers) -> None:
 
 class ChatSteer(BridgeCase):
     async def test_steer_goes_to_the_main_chat_and_passes_hermes_answer_back(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
             steer_answers(env, {"status": "queued", "text": "also check the logs"})
             r = await s.req("chat.steer", bot="kami", text="also check the logs")
@@ -54,9 +53,7 @@ class ChatSteer(BridgeCase):
             self.assertEqual(c.find("session.interrupt"), [])
 
     async def test_rejected_is_passed_back_with_no_fallback_inside_the_bridge(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             steer_answers(env, {"status": "rejected", "text": "x"}, {"status": "weird"})
             r = await s.req("chat.steer", bot="kami", text="x")
             self.assertEqual(r["result"], {"status": "rejected"})
@@ -69,9 +66,7 @@ class ChatSteer(BridgeCase):
                 self.assertEqual(c.find(m), [], m)
 
     async def test_a_gateway_refusal_is_an_error_and_nothing_else_is_sent(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             steer_answers(env, GatewayRPCError("agent does not support steer"))
             r = await s.req("chat.steer", bot="kami", text="x")
             # Hermes answered no (4010): a definite refusal, the app may send it normally after the turn
@@ -79,9 +74,7 @@ class ChatSteer(BridgeCase):
             self.assertEqual(env.clients["kami"].find("prompt.submit"), [])
 
     async def test_a_live_agents_plain_rejected_is_uncertain_only_delivered_false_is_rejected(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             steer_answers(env, {"status": "rejected", "text": "x", "execution_generation": 3, "authority_epoch": 1},
                           {"status": "rejected", "text": "x", "execution_generation": 3, "authority_epoch": 1, "delivered": False},
                           {"status": "rejected", "text": "x"})
@@ -93,9 +86,7 @@ class ChatSteer(BridgeCase):
             self.assertEqual((await s.req("chat.steer", bot="kami", text="x"))["result"], {"status": "rejected"})
 
     async def test_a_lost_answer_stays_an_error_never_rejected(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             steer_answers(env, TimeoutError())
             r = await s.req("chat.steer", bot="kami", text="x")
             self.assertFalse(r["ok"])
@@ -103,8 +94,7 @@ class ChatSteer(BridgeCase):
             self.assertEqual(env.clients["kami"].find("prompt.submit"), [])
 
     async def test_a_held_message_goes_out_queued(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             self.assertTrue((await s.req("chat.send", bot="kami", text="held one", queued=True))["ok"])
             self.assertTrue((await s.req("chat.send", bot="kami", text="plain"))["ok"])
             sub = env.clients["kami"].find("prompt.submit")
@@ -113,8 +103,7 @@ class ChatSteer(BridgeCase):
 
     async def test_a_folder_chat_takes_it_any_other_session_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
                 # an id this bridge did not create (a stored session, the main chat's runtime id, not a string)
                 for sid in ("20261108_235229_aaaf70c4", MAIN_RUNTIME, 3):
@@ -137,8 +126,7 @@ class ChatSteer(BridgeCase):
                 self.assertEqual(c.find("prompt.submit"), [])
 
     async def test_needs_text(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             for text in (None, "", "   ", 5):
                 r = await s.req("chat.steer", bot="kami", text=text)
                 self.assertEqual(r["error"]["code"], "bad_request", text)
@@ -180,9 +168,7 @@ class LeftoverSteer(BridgeCase):
         return c
 
     async def test_the_main_chats_leftover_steer_reaches_the_app_before_turn_end(self):
-        async with Env(source="cli") as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(source="cli")) as (env, s):
             receipt_with(env, LEFT)
             c = await self._turn_with_steer(env, s)
             kinds = s.kinds()
@@ -198,8 +184,7 @@ class LeftoverSteer(BridgeCase):
 
     async def test_a_folder_chats_leftover_steer_reaches_the_app_too(self):
         with tempfile.TemporaryDirectory() as folder:
-            async with Env(source="cli") as env:
-                s = await self.open(env)
+            async with self.connected(Env(source="cli")) as (env, s):
                 fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
                 receipt_with(env, LEFT)
                 await self._turn_with_steer(env, s, sid="rt-folder-0", session=fid)
@@ -207,18 +192,14 @@ class LeftoverSteer(BridgeCase):
                 self.assertEqual((ev["text"], ev.get("session")), (LEFT, fid))
 
     async def test_a_steer_the_turn_read_leaves_nothing(self):
-        async with Env(source="cli") as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(source="cli")) as (env, s):
             receipt_with(env, None)
             await self._turn_with_steer(env, s)
             [settled] = [e for e in s.events if e["event"] == "steer.leftover"]
             self.assertEqual(settled["text"], "")
 
     async def test_an_unreadable_receipt_says_the_steer_may_be_lost(self):
-        async with Env(source="cli") as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(source="cli")) as (env, s):
             receipt_with(env, None, fail=GatewayRPCError("not_found"))
             await self._turn_with_steer(env, s)
             [ev] = [e for e in s.events if e["event"] == "steer.leftover"]
@@ -226,9 +207,7 @@ class LeftoverSteer(BridgeCase):
 
     async def test_a_tui_or_desktop_session_is_left_to_hermes(self):
         # Hermes' own gateway runs a non-CLI session's leftover steer as the next turn: reading it here would send twice
-        async with Env(source="tui") as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(source="tui")) as (env, s):
             receipt_with(env, LEFT)
             c = await self._turn_with_steer(env, s)
             [ev] = [e for e in s.events if e["event"] == "steer.leftover"]
@@ -237,8 +216,7 @@ class LeftoverSteer(BridgeCase):
 
     async def test_a_thread_returns_the_leftover_in_its_own_session(self):
         from test_threads import ThreadEnv
-        async with ThreadEnv(source="cli") as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(source="cli")) as (env, s):
             tid = (await s.req("thread.create", bot="kami", title="receipt test"))["result"]["thread"]
             receipt_with(env, LEFT)
             await self._turn_with_steer(env, s, sid="rt-" + tid, session=tid)
@@ -246,9 +224,7 @@ class LeftoverSteer(BridgeCase):
             self.assertEqual((ev["text"], ev.get("session")), (LEFT, tid))
 
     async def test_completion_can_arrive_before_the_steer_rpc_reply(self):
-        async with Env(source="cli") as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(source="cli")) as (env, s):
             receipt_with(env, LEFT)
             c = env.clients["kami"]
             c.push("message.start", {}, execution_generation=5)
@@ -272,9 +248,7 @@ class LeftoverSteer(BridgeCase):
 
     async def test_a_stopped_turns_leftover_is_never_queued_for_an_automatic_send(self):
         # Stop: whatever the receipt holds, the person decides; the app gets `unknown`, never the text to auto-send
-        async with Env(source="cli") as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(source="cli")) as (env, s):
             receipt_with(env, LEFT)
             c = env.clients["kami"]
             c.push("message.start", {}, execution_generation=5)
@@ -289,9 +263,7 @@ class LeftoverSteer(BridgeCase):
             self.assertEqual(c.find("prompt.submit"), [])
 
     async def test_a_turn_with_no_steer_reads_no_receipt(self):
-        async with Env(source="cli") as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(source="cli")) as (env, s):
             receipt_with(env, LEFT)
             c = env.clients["kami"]
             c.push("message.start", {}, execution_generation=5)

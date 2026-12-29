@@ -19,17 +19,19 @@ homes; nothing here may read or write the developer's own `~/.hermes` or
 from __future__ import annotations
 
 import ast
+from functools import cache
 import os
 import threading
 import time
 import unittest
 from unittest import mock
 from pathlib import Path
+from typing import NamedTuple
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _policy_ast import parse_source, policy_nodes
+from _test_temp_root import temporary_project
+import _load_local_omh  # noqa: F401
 from omh.install import config_adapter  # noqa: E402
 from omh.system.local_store import atomic_replace_text  # noqa: E402
 from omh.config_adapter import (  # noqa: E402
@@ -132,11 +134,14 @@ class _Home:
         self.config.write_text(BASE_CONFIG, encoding="utf-8", newline="")
 
 
+def _update_home_config(home, transform, **options):
+    return update_config(home.config, transform, omh_home=home.omh, **options)
+
+
 class UpdateConfigDisciplineTests(unittest.TestCase):
     def test_a_route_landing_between_the_read_and_the_write_is_not_erased(self) -> None:
         """The interleave the issue describes, driven from inside the mutation."""
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             landed: list[int] = []
 
             def _claim(text: str) -> ConfigChange:
@@ -161,8 +166,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
 
     def test_the_compare_is_load_bearing(self) -> None:
         """Mutation proof: with the compare stubbed out, the route is erased."""
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _claim(text: str) -> ConfigChange:
                 if "delegation:" not in text:
@@ -203,23 +207,17 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         restructured so the decision happens inside the mutation, and why
         `MutationShapeGateTests` below refuses one that drops its argument.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             stale = read_config(home.config)
             write_delegation_route(home.hermes, model="glm-5.3")
 
-            update = update_config(
-                home.config,
-                lambda _text: ConfigChange(True, "stale", stale),
-                omh_home=home.omh,
-            )
+            update = _update_home_config(home, lambda _text: ConfigChange(True, "stale", stale))
 
             self.assertTrue(update.written)
             self.assertNotIn("delegation:", read_config(home.config))
 
     def test_a_file_that_keeps_moving_refuses_rather_than_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _always_races(text: str) -> ConfigChange:
                 home.config.write_text(text + f"# {os.urandom(4).hex()}\n", encoding="utf-8", newline="")
@@ -232,16 +230,11 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             self.assertNotIn("external_dirs", read_config(home.config))
 
     def test_a_mutation_that_changes_nothing_leaves_the_bytes_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             before = home.config.read_bytes()
             signature = config_file_signature(home.config)
 
-            update = update_config(
-                home.config,
-                lambda text: ConfigChange(False, "nothing to do", text),
-                omh_home=home.omh,
-            )
+            update = _update_home_config(home, lambda text: ConfigChange(False, "nothing to do", text))
 
             self.assertFalse(update.changed)
             self.assertFalse(update.written)
@@ -249,16 +242,10 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             self.assertEqual(config_file_signature(home.config), signature)
 
     def test_dry_run_decides_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             before = home.config.read_bytes()
 
-            update = update_config(
-                home.config,
-                lambda text: set_memory_provider(text, "omh"),
-                omh_home=home.omh,
-                dry_run=True,
-            )
+            update = _update_home_config(home, lambda text: set_memory_provider(text, "omh"), dry_run=True)
 
             self.assertTrue(update.changed)
             self.assertFalse(update.written)
@@ -268,8 +255,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX file modes")
     def test_the_replacement_carries_the_destination_mode(self) -> None:
         """A rename installs the temp file's mode, which is this process's umask."""
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.config.chmod(0o600)
 
             update_config(home.config, lambda text: set_memory_provider(text, "omh"), omh_home=home.omh)
@@ -310,8 +296,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         refusal either. It is refused now, and the message says which
         timeout it was.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _raises(_text: str) -> ConfigChange:
                 raise TimeoutError("something else entirely")
@@ -332,8 +317,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         `omh setup` maps that to its own error, which predates this
         function. Swallowing it here would take that mapping away.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _raises(_text: str) -> ConfigChange:
                 raise ValueError("unsupported shape")
@@ -350,8 +334,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         and the test reads the delays it was asked for. Without this,
         deleting the sleep left all twenty other cases green.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             delays: list[float] = []
 
             def _always_races(text: str) -> ConfigChange:
@@ -359,13 +342,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
                 return ensure_external_dir(text, "/tmp/omh/skills")
 
             with self.assertRaises(ConfigConcurrentUpdate):
-                update_config(
-                    home.config,
-                    _always_races,
-                    omh_home=home.omh,
-                    attempts=4,
-                    sleep=delays.append,
-                )
+                _update_home_config(home, _always_races, attempts=4, sleep=delays.append)
 
             # One pause between rounds, never after the last.
             self.assertEqual(len(delays), 3)
@@ -376,8 +353,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
                 self.assertLessEqual(delay, 0.005 * attempt * 1.5)
 
     def test_one_attempt_is_reported_in_the_singular(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
 
             def _always_races(text: str) -> ConfigChange:
                 home.config.write_text(text + "# x\n", encoding="utf-8", newline="")
@@ -410,8 +386,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, "symlink"), "needs symlink support")
     def test_a_symlinked_config_is_refused_rather_than_replaced_with_a_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             self._assert_symlink_refused(home, self._symlinked_config(home))
 
     @unittest.skipUnless(hasattr(os, "symlink"), "needs symlink support")
@@ -433,8 +408,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         Setting `os.O_NOFOLLOW = 0` reproduces that composition here,
         because it is the same `getattr` the reader performs.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             real = self._symlinked_config(home)
             # `create=True` removes the name again where it did not exist
             # (Windows). Leaving it defined there made `hasattr(os,
@@ -453,8 +427,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         file swapped for a symlink between the read and the replace from
         being detected at all.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             self._symlinked_config(home)
             reads: list[Path] = []
             real_reader = delegation_routing.read_config_snapshot
@@ -465,27 +438,18 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
 
             with mock.patch.object(config_adapter, "read_config_snapshot", _follows, create=True):
                 with self.assertRaises(ConfigUnwritable):
-                    update_config(
-                        home.config,
-                        lambda text: set_memory_provider(text, "omh"),
-                        omh_home=home.omh,
-                    )
+                    _update_home_config(home, lambda text: set_memory_provider(text, "omh"))
 
             # Refused before the reader ran at all, so no compare happened.
             self.assertEqual(reads, [])
 
     @unittest.skipIf(os.name == "nt", "POSIX file modes")
     def test_an_unreadable_config_refuses_without_naming_a_race(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             home.config.chmod(0o000)
             try:
                 with self.assertRaises(ConfigUnwritable):
-                    update_config(
-                        home.config,
-                        lambda text: set_memory_provider(text, "omh"),
-                        omh_home=home.omh,
-                    )
+                    _update_home_config(home, lambda text: set_memory_provider(text, "omh"))
             finally:
                 home.config.chmod(0o600)
 
@@ -499,8 +463,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         name was the only thing claiming the two families share a lock.
         Here the holder is `write_route_with_baseline`, stopped mid-write.
         """
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             entered = threading.Event()
             release = threading.Event()
             outcome: list[object] = []
@@ -530,12 +493,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(10))
                 with self.assertRaises(ConfigConcurrentUpdate) as caught:
-                    update_config(
-                        home.config,
-                        lambda text: set_memory_provider(text, "omh"),
-                        omh_home=home.omh,
-                        attempts=1,
-                    )
+                    _update_home_config(home, lambda text: set_memory_provider(text, "omh"), attempts=1)
             finally:
                 release.set()
                 holder.join(10)
@@ -559,12 +517,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
 
-            update = update_config(
-                home.config,
-                lambda text: set_memory_provider(text, "omh"),
-                omh_home=home.omh,
-                dry_run=True,
-            )
+            update = _update_home_config(home, lambda text: set_memory_provider(text, "omh"), dry_run=True)
 
             self.assertTrue(update.changed)
             self.assertFalse(update.written)
@@ -576,12 +529,7 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             home = _Home(Path(tmp))
             with route_write_lock(home.omh, timeout_seconds=0.05):
                 started = time.monotonic()
-                preview = update_config(
-                    home.config,
-                    lambda text: set_memory_provider(text, "omh"),
-                    omh_home=home.omh,
-                    dry_run=True,
-                )
+                preview = _update_home_config(home, lambda text: set_memory_provider(text, "omh"), dry_run=True)
                 waited = time.monotonic() - started
 
             self.assertTrue(preview.changed)
@@ -634,10 +582,8 @@ class LineEndingPreservationTests(unittest.TestCase):
                 )
                 home.config.write_bytes(original.encode("utf-8"))
 
-                update = update_config(
-                    home.config,
-                    lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                    omh_home=home.omh,
+                update = _update_home_config(
+                    home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
                 )
 
                 self.assertTrue(update.written)
@@ -662,11 +608,7 @@ class LineEndingPreservationTests(unittest.TestCase):
             home = _Home(Path(tmp))
             home.config.write_bytes(b"model: test-model\r\nmemory:\r\n  limit: 5")
 
-            res = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            res = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertTrue(res.written)
             raw = home.config.read_bytes()
             self.assertFalse(raw.endswith((b"\n", b"\r")))
@@ -675,11 +617,7 @@ class LineEndingPreservationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             home.config.unlink()
-            res = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            res = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertTrue(res.written)
             raw = home.config.read_bytes()
             self.assertNotIn(b"\r", raw)
@@ -688,11 +626,7 @@ class LineEndingPreservationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             home.config.write_bytes(b"")
-            res = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            res = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertTrue(res.written)
             raw = home.config.read_bytes()
             self.assertNotIn(b"\r", raw)
@@ -702,17 +636,13 @@ class LineEndingPreservationTests(unittest.TestCase):
         from omh.install.config_adapter import _detect_line_ending, set_plugin_setting
 
         glyph = "<:omh_book:555555555555555555>"
-        with TemporaryDirectory() as tmp:
-            home = _Home(Path(tmp))
+        with temporary_project(_Home) as home:
             original = b"model: test-model\r\nmemory:\r\n  limit: 5\r\n"
             home.config.write_bytes(original)
 
             # Dry run previews CRLF without touching disk bytes
-            preview = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-                dry_run=True,
+            preview = _update_home_config(
+                home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph), dry_run=True,
             )
             self.assertTrue(preview.changed)
             self.assertFalse(preview.written)
@@ -733,11 +663,7 @@ class LineEndingPreservationTests(unittest.TestCase):
             self.assertEqual(after_first.replace(b"\r\n", b"").count(b"\n"), 0)
 
             # Repeated call is idempotent and leaves bytes identical
-            second = update_config(
-                home.config,
-                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
-                omh_home=home.omh,
-            )
+            second = _update_home_config(home, lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph))
             self.assertFalse(second.changed)
             self.assertFalse(second.written)
             self.assertEqual(home.config.read_bytes(), after_first)
@@ -750,6 +676,54 @@ class LineEndingPreservationTests(unittest.TestCase):
         self.assertEqual(_detect_line_ending("single line"), "\n")
 
 
+class _WriterSites(NamedTuple):
+    direct: list[str]
+    aliases: list[str]
+    lower: list[str]
+    unnamed: list[str]
+    mutations: list[tuple[str, ast.AST]]
+
+
+@cache
+def _writer_sites() -> _WriterSites:
+    """Read each module once. Only update_config callers need lexical scope resolution."""
+    unittest.addModuleCleanup(_writer_sites.cache_clear)
+    sites = _WriterSites([], [], [], [], [])
+    lower = {"atomic_write_text", "write_text", "write_bytes", "open"}
+    for path in sorted(SRC.rglob("*.py")):
+        tree = parse_source(path.read_text(encoding="utf-8"), filename=str(path))
+        relative = path.relative_to(REPO_ROOT)
+        has_update = False
+        for node in policy_nodes(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == "write_config" and alias.asname:
+                        sites.aliases.append(f"{relative}:{node.lineno} as {alias.asname}")
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if target == "write_config":
+                sites.direct.append(f"{relative}:{node.lineno}")
+            elif target == "update_config":
+                has_update = True
+                if not any(keyword.arg == "omh_home" for keyword in node.keywords):
+                    sites.unnamed.append(f"{relative}:{node.lineno}")
+            elif target in lower and node.args:
+                destination = func.value if isinstance(func, ast.Attribute) else node.args[0]
+                if "hermes_config_path" in ast.unparse(destination):
+                    sites.lower.append(f"{relative}:{node.lineno} -> {target}")
+        if has_update:
+            for where, node, scopes in _update_config_calls(tree, path):
+                # Keyword and positional mutations must both reach the two shape gates.
+                mutation = node.args[1] if len(node.args) >= 2 else next(
+                    (keyword.value for keyword in node.keywords if keyword.arg == "mutate"), ast.Pass()
+                )
+                resolved = resolve_in_scope(mutation.id, scopes) if isinstance(mutation, ast.Name) else None
+                sites.mutations.append((where, resolved if resolved is not None else mutation))
+    return sites
+
+
 class CallSiteGateTests(unittest.TestCase):
     """Re-derive every `config.yaml` writer in `src/` from source.
 
@@ -758,21 +732,8 @@ class CallSiteGateTests(unittest.TestCase):
     the source tree.
     """
 
-    def _calls(self, name: str) -> list[str]:
-        found: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if target == name:
-                    found.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
-        return found
-
     def test_no_module_writes_the_config_outside_update_config(self) -> None:
-        writers = [site for site in self._calls("write_config") if "install/config_adapter.py" not in site]
+        writers = [site for site in _writer_sites().direct if "install/config_adapter.py" not in site]
 
         self.assertEqual(
             writers,
@@ -784,16 +745,7 @@ class CallSiteGateTests(unittest.TestCase):
 
     def test_write_config_is_not_imported_under_another_name(self) -> None:
         """The gate above matches a call by name, so a rename would hide one."""
-        aliased: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.ImportFrom):
-                    continue
-                for alias in node.names:
-                    if alias.name == "write_config" and alias.asname:
-                        aliased.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} as {alias.asname}")
-
+        aliased = _writer_sites().aliases
         self.assertEqual(aliased, [], f"a renamed import hides the call from the gate above: {aliased}")
 
     def test_nothing_writes_a_hermes_config_path_expression_a_level_lower(self) -> None:
@@ -816,22 +768,7 @@ class CallSiteGateTests(unittest.TestCase):
         answering that needs dataflow, not a name. A reviewer still owns
         that spelling.
         """
-        lower = {"atomic_write_text", "write_text", "write_bytes", "open"}
-        sites: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            source = path.read_text(encoding="utf-8")
-            tree = ast.parse(source, filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or not node.args:
-                    continue
-                func = node.func
-                target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if target not in lower:
-                    continue
-                destination = ast.unparse(func.value) if isinstance(func, ast.Attribute) else ast.unparse(node.args[0])
-                if "hermes_config_path" in destination:
-                    sites.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} -> {target}")
-
+        sites = _writer_sites().lower
         self.assertEqual(
             sites,
             [],
@@ -846,19 +783,7 @@ class CallSiteGateTests(unittest.TestCase):
         on a branch: the config it writes can belong to a Hermes home this
         invocation is not bound to, whose OMH home it cannot name.
         """
-        unnamed: list[str] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                target = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if target != "update_config":
-                    continue
-                if not any(keyword.arg == "omh_home" for keyword in node.keywords):
-                    unnamed.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
-
+        unnamed = _writer_sites().unnamed
         self.assertEqual(unnamed, [], f"these take the compare but not the shared lock: {unnamed}")
 
 
@@ -882,31 +807,6 @@ class MutationShapeGateTests(unittest.TestCase):
     update and is syntactically indistinguishable from a correct one. That
     half is a review question, not a gate one.
     """
-
-    def _mutations(self) -> list[tuple[str, ast.AST]]:
-        found: list[tuple[str, ast.AST]] = []
-        for path in sorted(SRC.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for where, node, scopes in _update_config_calls(tree, path):
-                # The mutation reaches `update_config` positionally or as
-                # `mutate=`. Collecting only the positional form let a
-                # keyword call skip both gates below without either of them
-                # saying so.
-                mutation = node.args[1] if len(node.args) >= 2 else next(
-                    (keyword.value for keyword in node.keywords if keyword.arg == "mutate"),
-                    None,
-                )
-                if mutation is None:
-                    found.append((where, ast.Pass()))
-                    continue
-                if isinstance(mutation, ast.Lambda):
-                    found.append((where, mutation))
-                    continue
-                resolved = (
-                    resolve_in_scope(mutation.id, scopes) if isinstance(mutation, ast.Name) else None
-                )
-                found.append((where, resolved if resolved is not None else mutation))
-        return found
 
     def test_a_name_resolves_to_the_definition_in_its_own_scope(self) -> None:
         """Two functions can share a name; the gate must read the right one.
@@ -943,7 +843,7 @@ def outer_b():
     def test_every_call_site_passes_a_mutation_this_gate_can_read(self) -> None:
         unreadable = [
             where
-            for where, node in self._mutations()
+            for where, node in _writer_sites().mutations
             if not isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef))
         ]
 
@@ -957,7 +857,7 @@ def outer_b():
 
     def test_no_mutation_discards_the_text_it_was_handed(self) -> None:
         discarding: list[str] = []
-        for where, node in self._mutations():
+        for where, node in _writer_sites().mutations:
             if not isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             positional = node.args.posonlyargs + node.args.args
@@ -997,8 +897,8 @@ class OsFlagModellingGateTests(unittest.TestCase):
         """
         offenders: list[str] = []
         for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
+            tree = parse_source(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in policy_nodes(tree, statements_only=True):
                 if isinstance(node, ast.Assign):
                     targets = node.targets
                 elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):

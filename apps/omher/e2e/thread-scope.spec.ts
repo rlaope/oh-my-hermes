@@ -2,26 +2,11 @@
 // session) and never the bot's main chat; a slow press on a thread row or its × does not lift the bot row it sits
 // in, and ⌥↓ on a focused thread row does not reorder the bots. Unread and notifications: store.threadScope.test.ts.
 import { expect, test, type Page } from "@playwright/test";
+import { sendComposer as say, openKami } from "./chat-actions";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "g2", "checked-result");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "g2") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "g2", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 const interrupts = async () =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === "chat.interrupt").map((c) => c.params);
 const listed = (page: Page) =>
@@ -31,19 +16,13 @@ const listed = (page: Page) =>
 async function withThread(page: Page): Promise<string> {
   await mock("mock.reset");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await mock("mock.manual", { bot: "kami" });
   const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Scoped work", cwd: "/work/scope", ago: 1 }] });
   await page.reload();
   await expect(page.getByTestId(`thread-row-${threads[0]}`)).toBeVisible();
   return threads[0] as string;
 }
-async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
 test("Esc in an open thread stops that thread's turn, not the bot's main chat", async ({ page }) => {
   const id = await withThread(page);
   await page.getByTestId(`thread-row-${id}`).getByTestId("thread-open").click();

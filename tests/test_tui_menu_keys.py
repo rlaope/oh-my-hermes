@@ -12,7 +12,7 @@ from __future__ import annotations
 import unittest
 
 from test_tui_catalog import CATALOG, catalog_app
-from test_tui_modes import SID, make_app, notices, type_text
+from test_tui_modes import SID, make_app, notices, submit_text, type_text
 from omh.tui.app import App, PathItem
 from omh.tui.keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, UP, Key, Paste
 
@@ -30,16 +30,14 @@ def path_app(typed: str = "fix @src/fo") -> App:
 class EnterOnTheSlashMenuTests(unittest.TestCase):
     def test_enter_takes_the_highlighted_command_and_sends_nothing(self) -> None:
         app, client = catalog_app()
-        type_text(app, "/mo")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/mo")
         self.assertEqual(app.composer.text, "/model ")
         self.assertEqual(client.calls, [])
         self.assertEqual(app.transcript.blocks, [])
 
     def test_a_second_enter_runs_the_command_taken(self) -> None:
         app, client = catalog_app()
-        type_text(app, "/con")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/con")
         self.assertEqual(app.composer.text, "/config ")
         app._on_input(Key(ENTER))
         self.assertEqual(client.calls, [("slash.exec", {"command": "config", "session_id": SID})])
@@ -230,8 +228,7 @@ class MidLineSlashMenuTests(unittest.TestCase):
         for typed in ("path /opt", "fix /a", "a /", "please /ul"):
             with self.subTest(typed=typed):
                 app, client = catalog_app()
-                type_text(app, typed)
-                app._on_input(Key(ENTER))
+                submit_text(app, typed)
                 self.assertEqual(client.named("prompt.submit"), [{"session_id": SID, "text": typed}])
                 self.assertEqual([call for call in client.calls if call[0] == "slash.exec"], [])
 
@@ -341,12 +338,10 @@ class LeadingSlashMenuUnchangedTests(unittest.TestCase):
 
     def test_enter_takes_a_partial_name_and_runs_a_whole_one(self) -> None:
         app, client = catalog_app()
-        type_text(app, "/mo")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/mo")
         self.assertEqual((app.composer.text, client.calls), ("/model ", []))
         app, client = catalog_app()
-        type_text(app, "/config")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/config")
         self.assertEqual(client.calls, [("slash.exec", {"command": "config", "session_id": SID})])
 
     def test_theme_lists_the_launch_looks(self) -> None:
@@ -445,8 +440,7 @@ class HistoryRecallSlashMenuTests(unittest.TestCase):
         app, _client = catalog_app()
         app.composer.history = ["old prompt", "/config", "/model"]
         app._on_input(Key(CHAR, "r", ctrl=True))
-        type_text(app, "con")
-        app._on_input(Key(ENTER))
+        submit_text(app, "con")
         self.assertEqual((app.composer.text, app._menu_rows()), ("/config", []))
         app._on_input(Key(BACKSPACE))
         self.assertEqual(app._menu_rows()[0][0], "/config")

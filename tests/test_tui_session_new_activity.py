@@ -17,6 +17,7 @@ from test_tui_modes import make_app
 from omh.tui.gateway import Event
 from omh.tui.keys import DOWN, Key
 from omh.tui.profile_sessions import Inventory, RenderedRowProof, ack_rendered_rows
+from _tui_session_receipts import ack_default_rows
 from omh.tui.session_picker import SessionPicker, SessionRow
 from omh.tui.session_seen_store import (
     SeenScope,
@@ -160,6 +161,18 @@ def insert_message(
          display_kind, display_metadata, ident, uid),
     )
     return int(cur.lastrowid)
+
+
+def _resumed_dialogue(session, role, text, answer):
+    return {
+        "session_id": session,
+        "stored_session_id": "s1",
+        "info": {"profile_name": "default"},
+        "messages": [
+            {"role": role, "text": text, "row_id": 1},
+            {"role": "assistant", "text": answer, "row_id": 2},
+        ],
+    }
 
 
 class SessionNewActivityTests(unittest.TestCase):
@@ -433,15 +446,7 @@ class SessionNewActivityTests(unittest.TestCase):
             insert_message(db, "s1", "assistant", "raced reply", msg_id=3, timestamp=250)
             db.commit()
 
-        app._on_session_resumed("s1", {
-            "session_id": "live-s1-b",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [
-                {"role": "user", "text": "q1", "row_id": 1},
-                {"role": "assistant", "text": "a1", "row_id": 2},
-            ],
-        })
+        app._on_session_resumed("s1", _resumed_dialogue("live-s1-b", "user", "q1", "a1"))
         # Prepaint: ack must not fire before _render() writes the frame.
         self.assertIsNone(app.last_seen_ack)
         app._render()
@@ -565,12 +570,7 @@ class SessionNewActivityTests(unittest.TestCase):
             db.commit()
         app, _ = self._make_app()
         app.launch_profile = "default"
-        app._on_session_resumed("s1", {
-            "session_id": "live-s1",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [{"role": "user", "text": "q1", "row_id": 1}, {"role": "assistant", "text": "a1", "row_id": 2}],
-        })
+        app._on_session_resumed("s1", _resumed_dialogue("live-s1", "user", "q1", "a1"))
         app._render()
         self.assertTrue(app.last_seen_ack.result(5))
 
@@ -818,15 +818,7 @@ class SessionNewActivityTests(unittest.TestCase):
 
         env = dict(self.env, HERMES_TUI_RESUME="s1")
         app, client = self._make_app(environ=env)
-        resume_answer = {
-            "session_id": "live-start",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [
-                {"role": "user", "text": "q1", "row_id": 1},
-                {"role": "assistant", "text": "a1", "row_id": 2},
-            ],
-        }
+        resume_answer = _resumed_dialogue("live-start", "user", "q1", "a1")
         client.call = lambda method, params, **_kw: resume_answer  # type: ignore[attr-defined]
         app.startup()
         # Prepaint: must NOT have acked yet.
@@ -850,12 +842,7 @@ class SessionNewActivityTests(unittest.TestCase):
         app, _ = self._make_app()
         app.launch_profile = "default"
         app._open_pager("Other", [()])
-        app._on_session_resumed("s1", {
-            "session_id": "live-s1",
-            "stored_session_id": "s1",
-            "info": {"profile_name": "default"},
-            "messages": [{"role": "assistant", "text": "a1", "row_id": 1}, {"role": "assistant", "text": "a2", "row_id": 2}],
-        })
+        app._on_session_resumed("s1", _resumed_dialogue("live-s1", "assistant", "a1", "a2"))
         app._render()  # paints pager only, not transcript
         self.assertIsNone(app.last_seen_ack)
         self.assertTrue(self._row_for(Inventory.read(self.env), "default", "s1").unseen)
@@ -953,15 +940,10 @@ class SessionNewActivityTests(unittest.TestCase):
             self.assertFalse(ack_rendered_rows(remote_env, profile="default", session_id="opened", row_ids=[3]))
 
         # Mismatched rendered text proof (alone or mixed with valid older row) must fail closed.
-        self.assertFalse(ack_rendered_rows(
-            self.env,
-            profile="default",
-            session_id="opened",
-            row_ids=[2, 3],
-            row_proofs=[
-                RenderedRowProof(row_id=2, role="assistant", text="v1"),
-                RenderedRowProof(row_id=3, role="assistant", text="wrong text"),
-            ],
+        self.assertFalse(ack_default_rows(
+            self.env, "opened", [2, 3],
+            (2, "assistant", "v1"),
+            (3, "assistant", "wrong text"),
         ))
         self.assertTrue(self._row_for(Inventory.read(self.env), "default", "opened").unseen)
 
@@ -1172,60 +1154,30 @@ class SessionNewActivityTests(unittest.TestCase):
             insert_session(db, "s1", "GapProbe")
             insert_message(db, "s1", "user", "q1", msg_id=1, timestamp=101)
             db.commit()
-        self.assertTrue(
-            ack_rendered_rows(
-                self.env,
-                profile="default",
-                session_id="s1",
-                row_ids=[1],
-                row_proofs=[RenderedRowProof(row_id=1, role="user", text="q1")],
-            )
-        )
+        self.assertTrue(ack_default_rows(self.env, "s1", [1], (1, "user", "q1")))
         with closing(sqlite3.connect(self.default_db)) as db:
             insert_message(db, "s1", "assistant", "a1", msg_id=2, timestamp=102)
             insert_message(db, "s1", "user", "q2", msg_id=3, timestamp=103)
             db.commit()
-        self.assertFalse(
-            ack_rendered_rows(
-                self.env,
-                profile="default",
-                session_id="s1",
-                row_ids=[3],
-                row_proofs=[RenderedRowProof(row_id=3, role="user", text="q2")],
-            )
-        )
+        self.assertFalse(ack_default_rows(self.env, "s1", [3], (3, "user", "q2")))
         self.assertTrue(self._row_for(Inventory.read(self.env), "default", "s1").unseen)
 
         # 2. Valid earlier prefix (2) then unpainted gap (3) and rendered tail (4) -> advances only to 2.
         with closing(sqlite3.connect(self.default_db)) as db:
             insert_message(db, "s1", "assistant", "a2", msg_id=4, timestamp=104)
             db.commit()
-        self.assertTrue(
-            ack_rendered_rows(
-                self.env,
-                profile="default",
-                session_id="s1",
-                row_ids=[2, 4],
-                row_proofs=[
-                    RenderedRowProof(row_id=2, role="assistant", text="a1"),
-                    RenderedRowProof(row_id=4, role="assistant", text="a2"),
-                ],
-            )
-        )
+        self.assertTrue(ack_default_rows(
+            self.env, "s1", [2, 4],
+            (2, "assistant", "a1"),
+            (4, "assistant", "a2"),
+        ))
         self.assertTrue(self._row_for(Inventory.read(self.env), "default", "s1").unseen)
         # Proving 3 and 4 now clears unseen.
-        self.assertTrue(
-            ack_rendered_rows(
-                self.env,
-                profile="default",
-                session_id="s1",
-                row_ids=[3, 4],
-                row_proofs=[
-                    RenderedRowProof(row_id=3, role="user", text="q2"),
-                    RenderedRowProof(row_id=4, role="assistant", text="a2"),
-                ],
-            )
-        )
+        self.assertTrue(ack_default_rows(
+            self.env, "s1", [3, 4],
+            (3, "user", "q2"),
+            (4, "assistant", "a2"),
+        ))
         self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s1").unseen)
 
     def test_c5_visible_ineligible_visible_sequence_clears_when_eligible_proved(self) -> None:
@@ -1233,15 +1185,7 @@ class SessionNewActivityTests(unittest.TestCase):
             insert_session(db, "s1", "IneligibleMiddle")
             insert_message(db, "s1", "user", "q1", msg_id=1, timestamp=101)
             db.commit()
-        self.assertTrue(
-            ack_rendered_rows(
-                self.env,
-                profile="default",
-                session_id="s1",
-                row_ids=[1],
-                row_proofs=[RenderedRowProof(row_id=1, role="user", text="q1")],
-            )
-        )
+        self.assertTrue(ack_default_rows(self.env, "s1", [1], (1, "user", "q1")))
         with closing(sqlite3.connect(self.default_db)) as db:
             insert_message(db, "s1", "assistant", "visible one", msg_id=2, timestamp=102)
             insert_message(db, "s1", "user", "[System: hidden note]", msg_id=3, timestamp=103)
@@ -1249,18 +1193,11 @@ class SessionNewActivityTests(unittest.TestCase):
             insert_message(db, "s1", "assistant", "visible two", msg_id=5, timestamp=105)
             db.commit()
 
-        self.assertTrue(
-            ack_rendered_rows(
-                self.env,
-                profile="default",
-                session_id="s1",
-                row_ids=[2, 5],
-                row_proofs=[
-                    RenderedRowProof(row_id=2, role="assistant", text="visible one"),
-                    RenderedRowProof(row_id=5, role="assistant", text="visible two"),
-                ],
-            )
-        )
+        self.assertTrue(ack_default_rows(
+            self.env, "s1", [2, 5],
+            (2, "assistant", "visible one"),
+            (5, "assistant", "visible two"),
+        ))
         self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s1").unseen)
 
     def test_c1_waiting_user_block_stays_in_live_block_ids_and_eviction_clears_painted_ids(self) -> None:
@@ -1300,15 +1237,7 @@ class SessionNewActivityTests(unittest.TestCase):
                     "OMH_HOME": str(omh_home),
                     "USER": "tester",
                 }
-                self.assertTrue(
-                    ack_rendered_rows(
-                        odd_env,
-                        profile="default",
-                        session_id="s1",
-                        row_ids=[1],
-                        row_proofs=[RenderedRowProof(row_id=1, role="assistant", text="hello")],
-                    )
-                )
+                self.assertTrue(ack_default_rows(odd_env, "s1", [1], (1, "assistant", "hello")))
                 seen_db = seen_db_path(omh_home)
                 assert seen_db is not None
                 self.assertTrue(seen_db.exists())
@@ -1400,15 +1329,7 @@ class SessionNewActivityTests(unittest.TestCase):
             return st
 
         with mock.patch.object(Path, "lstat", fake_lstat):
-            self.assertTrue(
-                ack_rendered_rows(
-                    self.env,
-                    profile="default",
-                    session_id="s-win",
-                    row_ids=[1],
-                    row_proofs=[RenderedRowProof(row_id=1, role="assistant", text="hi")],
-                )
-            )
+            self.assertTrue(ack_default_rows(self.env, "s-win", [1], (1, "assistant", "hi")))
             self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-win").unseen)
 
     def test_c4_atomic_schema_rebuild_db_deletion_and_run_ack_error_isolation(self) -> None:
@@ -1565,28 +1486,18 @@ class SessionNewActivityTests(unittest.TestCase):
             db.commit()
 
         # First open of compacted s-cmp only receives active rows [4, 5].
-        self.assertTrue(ack_rendered_rows(
-            self.env,
-            profile="default",
-            session_id="s-cmp",
-            row_ids=[4, 5],
-            row_proofs=[
-                RenderedRowProof(row_id=4, role="assistant", text="old a"),
-                RenderedRowProof(row_id=5, role="assistant", text="fresh"),
-            ],
+        self.assertTrue(ack_default_rows(
+            self.env, "s-cmp", [4, 5],
+            (4, "assistant", "old a"),
+            (5, "assistant", "fresh"),
         ))
         self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-cmp").unseen)
 
         # First open of rotated child s-rot-2 only receives child rows [12, 13].
-        self.assertTrue(ack_rendered_rows(
-            self.env,
-            profile="default",
-            session_id="s-rot-2",
-            row_ids=[12, 13],
-            row_proofs=[
-                RenderedRowProof(row_id=12, role="assistant", text="p-a"),
-                RenderedRowProof(row_id=13, role="assistant", text="child reply"),
-            ],
+        self.assertTrue(ack_default_rows(
+            self.env, "s-rot-2", [12, 13],
+            (12, "assistant", "p-a"),
+            (13, "assistant", "child reply"),
         ))
         self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-rot-2").unseen)
 

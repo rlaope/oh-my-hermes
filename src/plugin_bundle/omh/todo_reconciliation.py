@@ -1106,9 +1106,7 @@ def continuation_claim_without_resume(
     stalled = str(todo_stall_status or "") in TODO_UNCHANGED_STATUSES
     count = unacknowledged if isinstance(unacknowledged, int) else 0
     outstanding = count > 0
-    if not stalled and not outstanding:
-        return None
-    if not _claims_continuation(text):
+    if (not stalled and not outstanding) or not _claims_continuation(text):
         return None
     facts: list[str] = []
     if stalled:

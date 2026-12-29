@@ -564,8 +564,11 @@ _VERIFICATION_TERMS = (
 )
 
 
+_SUMMARY_WHITESPACE = re.compile(r"\s+")
+
+
 def _safe_summary(value: str, *, limit: int = 240) -> str:
-    summary = re.sub(r"\s+", " ", str(value)).strip()
+    summary = _SUMMARY_WHITESPACE.sub(" ", str(value)).strip()
     if len(summary) <= limit:
         return summary
     return summary[: limit - 1].rstrip() + "..."

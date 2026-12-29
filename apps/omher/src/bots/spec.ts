@@ -6,6 +6,7 @@
 // app (`omher.pendingSteps`, bot -> its pending steps), so the bot's page shows it with Retry / Forget. A convenience
 // only: an empty or unreadable store offers nothing. The edits a bot's page sends later (role, speech style) are built
 // here too, and so is the typed-name check of Delete bot (BOUNDARY rule 76).
+import { saveLocalJson } from "../lib/localPrefs";
 import { isFaceId, type FaceId } from "../ui/Avatar";
 import { CONNECTS, oneLine, PROFILE_NAME, quoted, roleMessage, STYLE_LINE, STYLES, type Connect, type Style } from "../addbot/templates";
 
@@ -115,11 +116,8 @@ export function readSteps(): StepStore {
 }
 
 function writeSteps(all: StepStore): void {
-  try {
-    localStorage.setItem(PENDING_STEPS_KEY, JSON.stringify(all));
-  } catch {
-    /* storage refused: the page simply offers nothing later */
-  }
+  /* storage refused: the page simply offers nothing later */
+  saveLocalJson(PENDING_STEPS_KEY, all);
   if (typeof window !== "undefined") window.dispatchEvent(new Event(STEPS_EVENT));
 }
 

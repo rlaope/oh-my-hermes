@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from omh.quality.working_tree_fingerprint import WorkingTreeFingerprint, WorkingTreeFingerprintState
 from omh.skills.catalog import builtin_definitions
 
@@ -25,7 +25,7 @@ class QualityEvidenceCliTests(unittest.TestCase):
         self.assertIn("either inline JSON or a file", stderr)
     def test_prepare_prints_prepared_boundary_from_inline_requirements(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 [
                     "--omh-home", str(Path(tmp) / ".omh"), "--hermes-home", str(Path(tmp) / ".hermes"),
                     "quality-evidence", "prepare", "--repository", "local/omh", "--commit", "abc",
@@ -35,22 +35,20 @@ class QualityEvidenceCliTests(unittest.TestCase):
                     "--claims", '[{"id":"claim-1","statement":"safe"}]',
                 ]
             )
-        self.assertEqual(status, 0, stderr)
-        package = json.loads(stdout)
+        package = assert_cli_json(self, cli_result)
         self.assertEqual(package["status"], "prepared_not_observed")
         self.assertEqual(package["subject"]["source"]["commit_sha"], "abc")
         self.assertIn("not observed QA", package["claim_boundary"])
 
     def test_prepare_accepts_self_critique_and_assigns_deterministic_requirement_ids(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli([
+            cli_result = run_cli([
                 "--omh-home", str(Path(tmp) / ".omh"), "--hermes-home", str(Path(tmp) / ".hermes"),
                 "quality-evidence", "prepare", "--repository", "r", "--commit", "c", "--tree", "t",
                 "--title", "gate", "--executor", "executor", "--scenarios", "[{\"name\":\"smoke\"}]",
                 "--self-critique", "[\"What is unobserved?\"]",
             ])
-        self.assertEqual(status, 0, stderr)
-        package = json.loads(stdout)
+        package = assert_cli_json(self, cli_result)
         self.assertEqual(package["qa_scenarios"][0]["id"], "scenario-1")
         self.assertEqual(package["self_critique_questions"], ["What is unobserved?"])
 
@@ -65,11 +63,10 @@ class QualityEvidenceCliTests(unittest.TestCase):
                 "claim_requirements": [{"id": "claim-1"}], "self_critique_questions": [],
                 "claim_boundary": "Prepared requirements are not observed execution evidence.",
             }), encoding="utf-8")
-            status, stdout, stderr = run_cli([
+            cli_result = run_cli([
                 "quality-evidence", "assess", "--package", str(package), "--observations", "[]",
             ])
-        self.assertEqual(status, 0, stderr)
-        assessment = json.loads(stdout)
+        assessment = assert_cli_json(self, cli_result)
         self.assertFalse(assessment["ready_for_completion"])
         self.assertEqual(assessment["dimensions"]["scenario_coverage"]["status"], "unknown")
         self.assertIn("does not prove external execution", assessment["claim_boundary"])

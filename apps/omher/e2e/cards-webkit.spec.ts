@@ -2,6 +2,7 @@
 // card). The question card's digit keys must work after a click there too.
 import { existsSync } from "node:fs";
 import { expect, test, webkit } from "@playwright/test";
+import { mockResetHook } from "./bridge-client";
 
 test.use({ browserName: "webkit" });
 // Only the macOS window is WebKit (Windows' is WebView2, Chromium). CI's macOS job installs WebKit for this spec;
@@ -23,9 +24,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<v
   ws.close();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("interview in WebKit: click a row, press a digit, the right row is checked", async ({ page }) => {
   await page.goto("/");

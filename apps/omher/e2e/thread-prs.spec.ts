@@ -8,37 +8,16 @@
 // 4. a bot's answer naming a PR at the end of a turn brings the mark and card;
 // 5. a peer bot's thread (the mock lists one; the real bridge lists none over SSH) is never read: number, no state.
 // Shots: OMHER_SHOTS=<dir> -> thread-prs-{rows,card,needs}.png
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `thread-prs-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "thread-prs");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -105,9 +84,7 @@ async function open(page: Page) {
 const row = (page: Page, id: string) => page.getByTestId(`thread-row-${id}`);
 const notes = (page: Page) => page.evaluate(() => (window as unknown as { __notes: string[] }).__notes.slice());
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each row shows its newest PR: number, state and checks; no gh answer shows the number alone", async ({ page }) => {
   const id = await seed();
@@ -141,9 +118,7 @@ test("the transcript's card: under the answer that named it, opens the PR page o
   const cards = chat.getByTestId("thread-pr-card");
   await expect(cards).toHaveCount(2); // #101 and #100, the bot's own; the person's #99 has none
   const newest = cards.filter({ hasText: "#101" });
-  await expect(newest).toContainText("acme/web");
-  await expect(newest).toContainText("Open");
-  await expect(newest).toContainText("Checks failing");
+  for (const text of ["acme/web", "Open", "Checks failing"]) await expect(newest).toContainText(text);
   await expect(newest).toHaveAttribute("data-checks", "failing");
   await expect(cards.filter({ hasText: "#100" })).toContainText("Closed");
   await expect(cards.filter({ hasText: "#99" })).toHaveCount(0);
@@ -171,8 +146,7 @@ test("Needs you lists an open PR with failing checks, rings once for that head, 
   await expect.poll(() => notes(page)).toEqual(["Failing PR: checks failing on #101|acme/web"]);
   await strip.click();
   const item = page.getByTestId("needs-pr");
-  await expect(item).toContainText("Checks");
-  await expect(item).toContainText("checks failing on #101");
+  for (const text of ["Checks", "checks failing on #101"]) await expect(item).toContainText(text);
   await shot(page, "needs");
   await item.click();
   await expect(page.getByTestId("thread-title")).toHaveText("Failing PR");
@@ -202,8 +176,7 @@ test("a bot answer naming a PR at the end of a turn brings its mark and card", a
   await mock("mock.prs", { prs: { "acme/web#110": { state: "open", checks: "running" } } });
   await mock("mock.threadAnswer", { bot: "kami", thread: id["No PR yet"], text: `Opened ${url(110)} for the log fix.` });
   const card = page.getByTestId("thread-pr-card");
-  await expect(card).toContainText("#110");
-  await expect(card).toContainText("Checks running");
+  for (const text of ["#110", "Checks running"]) await expect(card).toContainText(text);
   await expect(row(page, id["No PR yet"]).getByTestId("thread-pr")).toHaveAttribute("data-checks", "running");
 });
 

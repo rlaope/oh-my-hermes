@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fixture_files import canonical_json_bytes as _canonical_bytes
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -46,15 +47,6 @@ PROFILE_PRIVATE_KEYS = {
     "candidate_id",
     "review_id",
 }
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
 
 
 def _authoritative_snapshot(store: Path) -> dict[str, tuple[int, str]]:

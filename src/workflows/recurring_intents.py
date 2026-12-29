@@ -97,6 +97,8 @@ from ..local_store import (
     validate_json_artifact_dir,
 )
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
+from ._artifact_records import preview as _preview
 from ..system.secure_regular_file import SecureFileError, open_regular_read, read_bounded
 from .hermes_ops import (
     PREPARED_NATIVE_BLUEPRINT_SCHEMA_VERSION,
@@ -1178,19 +1180,9 @@ def update_recurring_intent(paths: OmhPaths, record: dict[str, Any]) -> dict[str
 
 
 def list_recurring_intents(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for intent_path in sorted(paths.recurring_intents_dir.glob("*.json")):
-        record, error = read_json_object_result(intent_path)
-        if error:
-            continue
-        if record:
-            records.append(record)
-    records.sort(key=lambda item: str(item.get("created_at", "")))
-    if limit is not None:
-        if limit < 1:
-            return []
-        records = records[-limit:]
-    return records
+    return _artifacts.list_records(
+        sorted(paths.recurring_intents_dir.glob("*.json")), read_json_object_result, limit=limit,
+    )
 
 
 def list_recurring_intents_for_reconcile(paths: OmhPaths) -> list[dict[str, Any]]:
@@ -1260,13 +1252,9 @@ def validate_recurring_intent_store(paths: OmhPaths) -> dict[str, Any]:
         valid_index_versions=(RECURRING_INTENT_INDEX_SCHEMA_VERSION,),
         index_error_message="recurring intent index cache has unsupported schema_version",
     )
-    return {
-        "schema_version": RECURRING_INTENT_VALIDATION_SCHEMA_VERSION,
-        "ok": not errors,
-        "intent_count": len(records),
-        "errors": errors,
-        "index_authority": "cache_only",
-    }
+    return _artifacts.validation_result(
+        RECURRING_INTENT_VALIDATION_SCHEMA_VERSION, errors, intent_count=len(records),
+    )
 
 
 def render_recurring_intent_text(record: dict[str, Any]) -> str:
@@ -1963,25 +1951,16 @@ def _intent_path(paths: OmhPaths, intent_id: str) -> Path:
     if not _valid_intent_id(intent_id):
         raise ValueError("intent_id must contain only letters, digits, and hyphens, and must not contain path separators")
     path = paths.recurring_intents_dir / f"{intent_id}.json"
-    root = paths.recurring_intents_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("intent_id escapes recurring intent storage")
-    return path
+    return _artifacts.checked_path(path, paths.recurring_intents_dir, "intent_id escapes recurring intent storage")
 
 
 def _write_index_cache(paths: OmhPaths) -> None:
     records = list_recurring_intents(paths)
     ensure_dir(paths.recurring_intents_root, private=True)
-    atomic_write_json(
-        paths.recurring_intents_index_path,
-        {
-            "schema_version": RECURRING_INTENT_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "intents": [summarize_recurring_intent(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.recurring_intents_index_path,
+        RECURRING_INTENT_INDEX_SCHEMA_VERSION, utc_now(),
+        intents=[summarize_recurring_intent(record) for record in records],
     )
 
 
@@ -2003,10 +1982,3 @@ def _slugify(value: str) -> str:
 
 def _valid_intent_id(value: str) -> bool:
     return bool(_INTENT_ID_RE.fullmatch(str(value)))
-
-
-def _preview(value: str, *, limit: int) -> str:
-    clean = " ".join(str(value).split())
-    if len(clean) <= limit:
-        return clean
-    return clean[: max(0, limit - 3)].rstrip() + "..."

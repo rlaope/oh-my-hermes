@@ -334,6 +334,18 @@ pub struct LayoutState {
     pub error: Option<String>,
 }
 
+impl LayoutState {
+    /// A missing layout and a rejected custom layout both display the built-in configuration.
+    fn fallback(path: String, custom: bool, error: Option<String>) -> Self {
+        Self {
+            config: LayoutConfig::default(),
+            custom,
+            path,
+            error,
+        }
+    }
+}
+
 /// Sanitize a single-line text label, collapsing control characters and capping Unicode char count.
 fn clean_line(raw: &str, max_chars: usize) -> String {
     let mut out = String::new();
@@ -560,111 +572,56 @@ pub fn read_state(home: &Path) -> LayoutState {
     let path_str = path.to_string_lossy().into_owned();
 
     if let Err(err) = ensure_safe_dir(home) {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(err),
-        };
+        return LayoutState::fallback(path_str, true, Some(err));
     }
 
     // Missing file: clean default state.
     let meta = match fs::symlink_metadata(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: false,
-                path: path_str,
-                error: None,
-            };
+            return LayoutState::fallback(path_str, false, None);
         }
         Err(e) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: false,
-                path: path_str,
-                error: Some(format!("could not read layout metadata: {e}")),
-            };
+            return LayoutState::fallback(path_str, false, Some(format!("could not read layout metadata: {e}")));
         }
     };
 
     if meta.file_type().is_symlink() {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some("layout file must not be a symlink".into()),
-        };
+        return LayoutState::fallback(path_str, true, Some("layout file must not be a symlink".into()));
     }
     if !meta.is_file() {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some("layout path is not a regular file".into()),
-        };
+        return LayoutState::fallback(path_str, true, Some("layout path is not a regular file".into()));
     }
 
     let file = match open_regular_no_follow(&path) {
         Ok(f) => f,
         Err(err) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: true,
-                path: path_str,
-                error: Some(err),
-            };
+            return LayoutState::fallback(path_str, true, Some(err));
         }
     };
 
     let file_len = match file.metadata() {
         Ok(m) => m.len(),
         Err(e) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: true,
-                path: path_str,
-                error: Some(format!("cannot stat layout file: {e}")),
-            };
+            return LayoutState::fallback(path_str, true, Some(format!("cannot stat layout file: {e}")));
         }
     };
     if file_len > MAX_FILE {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(format!("layout file exceeds {MAX_FILE} bytes")),
-        };
+        return LayoutState::fallback(path_str, true, Some(format!("layout file exceeds {MAX_FILE} bytes")));
     }
 
     let mut buf = Vec::new();
     if let Err(e) = file.take(MAX_FILE + 1).read_to_end(&mut buf) {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(format!("could not read layout file: {e}")),
-        };
+        return LayoutState::fallback(path_str, true, Some(format!("could not read layout file: {e}")));
     }
     if buf.len() as u64 > MAX_FILE {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(format!("layout file exceeds {MAX_FILE} bytes")),
-        };
+        return LayoutState::fallback(path_str, true, Some(format!("layout file exceeds {MAX_FILE} bytes")));
     }
 
     let text = match String::from_utf8(buf) {
         Ok(s) => s,
         Err(_) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: true,
-                path: path_str,
-                error: Some("layout file is not valid UTF-8".into()),
-            };
+            return LayoutState::fallback(path_str, true, Some("layout file is not valid UTF-8".into()));
         }
     };
 
@@ -675,12 +632,7 @@ pub fn read_state(home: &Path) -> LayoutState {
             path: path_str,
             error: None,
         },
-        Err(err) => LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(err),
-        },
+        Err(err) => LayoutState::fallback(path_str, true, Some(err)),
     }
 }
 
@@ -798,12 +750,7 @@ pub fn reset_config(home: &Path) -> Result<LayoutState, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("could not remove {}: {e}", path.display())),
     }
-    Ok(LayoutState {
-        config: LayoutConfig::default(),
-        custom: false,
-        path: path.to_string_lossy().into_owned(),
-        error: None,
-    })
+    Ok(LayoutState::fallback(path.to_string_lossy().into_owned(), false, None))
 }
 
 /// Atomically write the agent schema guide to `~/.omher/LAYOUT_AGENTS.md` (mode `0600`).
@@ -907,12 +854,7 @@ impl LayoutWatcher {
             },
             None => WatchState {
                 stamp: FileStamp::Missing,
-                last: LayoutState {
-                    config: LayoutConfig::default(),
-                    custom: false,
-                    path: String::new(),
-                    error: None,
-                },
+                last: LayoutState::fallback(String::new(), false, None),
             },
         };
         let state = Arc::new(Mutex::new(initial));

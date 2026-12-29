@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..plugin_bundle.omh.toolcall_rules import (
     MAX_RULES_FILE_BYTES,
     TOOLCALL_RULES_SCHEMA_VERSION,

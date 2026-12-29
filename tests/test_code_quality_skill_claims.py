@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -53,19 +54,16 @@ class DebuggingReferencesTests(unittest.TestCase):
 
     def test_the_required_checks_come_from_the_ruleset_and_a_missing_one_is_evidence_missing(self):
         text = _text("omh-verification-gate")
-        self.assertIn("rules/branches/", text)
-        self.assertIn("a required context with no result is missing evidence", text)
+        assert_contains(self, text, "rules/branches/", "a required context with no result is missing evidence")
 
     def test_the_merge_commit_is_read_from_the_checkout_log(self):
         text = _text("omh-build-failure-triage")
-        self.assertIn("HEAD is now at", text)
-        self.assertIn("returns the PR head", text)
+        assert_contains(self, text, "HEAD is now at", "returns the PR head")
         self.assertIn("introduced` only after one rerun at head fails again", text)
 
     def test_bisect_exit_codes_are_stated(self):
         text = (ROOT / "skills/omh-git-workflow/references/git-repair-method.md").read_text(encoding="utf-8")
-        self.assertIn("a build failure exits 125", text)
-        self.assertIn("rerere.enabled", text)
+        assert_contains(self, text, "a build failure exits 125", "rerere.enabled")
 
 
 if __name__ == "__main__":

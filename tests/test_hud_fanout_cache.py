@@ -22,9 +22,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_progress import (  # noqa: E402
     append_progress_event,
@@ -199,9 +197,7 @@ class HudFanoutCurrencyTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
         self.recorded = _record(self.paths)
         self.home = self.paths.omh_home.resolve()

@@ -14,10 +14,9 @@ import json
 import time
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_excludes, assert_excludes_at
 from _delegation_state import PARENT, dispatched, homes, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
@@ -43,8 +42,7 @@ def context_of(record: dict, node_id: str, home) -> str:
 
 class ContractFieldTests(unittest.TestCase):
     def test_define_stores_both_lists_and_contract_2(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             result = call(action="define", run="feat", nodes=[contracted(
                 node("api", scope=("src/api.py",)),
                 forbidden=["  run the full test suite  ", "touch\n files outside src/api.py"],
@@ -61,9 +59,7 @@ class ContractFieldTests(unittest.TestCase):
         for fields in ({}, {"forbidden": []}, {"stop": None}, {"forbidden": [], "stop": []}):
             with self.subTest(fields=fields):
                 record = dag_run.new_record(PARENT, "feat", "", "", [contracted(node("api", scope=("a.py",)), **fields)], 0)
-                self.assertNotIn("contract", record["nodes"][0])
-                self.assertNotIn("forbidden", record["nodes"][0])
-                self.assertNotIn("stop", record["nodes"][0])
+                assert_excludes_at(self, record, ("nodes", 0), "contract", "forbidden", "stop")
                 self.assertEqual(record["digest"], plain["digest"])
         given = dag_run.new_record(PARENT, "feat", "", "", [contracted(node("api", scope=("a.py",)),
                                                                         forbidden=["no network"])], 0)
@@ -193,8 +189,7 @@ class LifecycleStageTests(unittest.TestCase):
         self.assertEqual(derived["api"]["stage"], "defined")
         self.assertEqual(derived["ui"]["stage"], "defined")
 
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("ui", depends_on=("api",), scope=("b.py",))])
             defined = call(action="status", run="feat")
@@ -343,8 +338,7 @@ class VerifyToolHistoryTests(unittest.TestCase):
         attempt = next(item for item in stored["nodes"] if item["id"] == "verify")["attempts"][-1]
         self.assertEqual(attempt["child_tools"], {"read_file": 1, "write_file": 1})
         self.assertIs(attempt["verify_ran"], False)
-        self.assertNotIn("SECRET_ARG", ledger_text)
-        self.assertNotIn("SECRET_OUT", ledger_text)
+        assert_excludes(self, ledger_text, "SECRET_ARG", "SECRET_OUT")
 
     def test_verify_child_that_ran_terminal_is_accepted_and_failed_marks_verify_ran_true(self) -> None:
         with homes() as home:
@@ -380,14 +374,12 @@ class VerifyToolHistoryTests(unittest.TestCase):
             ledger = read_ledger(home.omh, PARENT)
         self.assertEqual(accepted["status"], "ok", accepted)
         attempt = next(item for item in stored["nodes"] if item["id"] == "verify")["attempts"][-1]
-        self.assertNotIn("child_tools", attempt)
-        self.assertNotIn("verify_ran", attempt)
+        assert_excludes(self, attempt, "child_tools", "verify_ran")
         verify_child = next(c for c in ledger["children"] if c["child_session_id"] == "child-verify")
         self.assertNotIn("tools", verify_child["stop"])
 
     def test_non_verify_node_is_not_refused_for_read_write_tools(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             home.hermes.joinpath("config.yaml").write_text("delegation:\n  max_concurrent_children: 10\n")
             call(action="define", run="feat", nodes=FEATURE)
             now = time.time()

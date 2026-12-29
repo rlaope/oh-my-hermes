@@ -4,12 +4,10 @@ import hashlib
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_json, assert_cli_ok, checkout_capture_args, run_cli
 
 import omh.web_visual_qa as web_visual_qa_facade
 from omh.workflows.web_visual_qa_contracts import JsonObject
@@ -20,6 +18,41 @@ from omh.web_visual_qa import (
 )
 
 
+def _package_checkout(base: list[str], *fields: str):
+    return run_cli(base + [
+        "package", "--package-id", "checkout-qa", "--target", "Checkout page", *fields,
+    ])
+
+
+def _checkout_capture(*, risk, summary, redaction):
+    return build_web_visual_qa_package(
+        package_id="checkout-qa",
+        target="Checkout page",
+        source="discord",
+        risk_level=risk,
+        estimated_cost_tier="low",
+        criteria=[
+            {
+                "criterion_id": "layout",
+                "label": "Layout fits",
+                "pass_rule": "No overlap",
+                "severity": "blocking",
+            }
+        ],
+        captures=[
+            {
+                "capture_id": "desktop",
+                "role": "desktop",
+                "path_or_uri": "/tmp/desktop.png",
+                "mime_type": "image/png",
+                "viewport": "desktop-1440",
+                "evidence_summary": summary,
+                "redaction_status": redaction,
+            }
+        ],
+    )
+
+
 class WebVisualQaMessageCardTests(unittest.TestCase):
     def test_message_card_projects_discord_package_without_delivery_claim(self) -> None:
         package = _reviewed_package("/tmp/desktop.png")
@@ -27,13 +60,10 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         card = build_web_visual_qa_message_card(package)
 
         self.assertEqual(card["schema_version"], "web_visual_qa_message_card/v1")
-        self.assertEqual(card["source"], "discord")
-        self.assertEqual(card["headline"], "Web visual QA hold: Checkout page")
-        self.assertEqual(card["route"]["route"], "request_operator_review")
-        self.assertEqual(card["route"]["label"], "Operator review required")
+        assert_fields(self, card, source="discord", headline="Web visual QA hold: Checkout page")
+        assert_fields(self, card, "route", route="request_operator_review", label="Operator review required")
         self.assertEqual(card["route"]["next_action"], "record_operator_review")
-        self.assertEqual(card["attachment_summary"]["eligible_count"], 1)
-        self.assertEqual(card["attachment_summary"]["blocked_count"], 0)
+        assert_fields(self, card, "attachment_summary", eligible_count=1, blocked_count=0)
         self.assertFalse(card["attachment_summary"]["delivery_observed"])
         self.assertEqual(card["criteria"][0]["status"], "hold")
         self.assertEqual(card["captures"][0]["path_or_uri"], "/tmp/desktop.png")
@@ -75,31 +105,8 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         self.assertIn("route.routing_basis[0].id is unsupported", errors)
 
     def test_low_cost_unresolved_capture_keeps_operator_route_with_multimodal_suggestion(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-qa",
-            target="Checkout page",
-            source="discord",
-            risk_level="medium",
-            estimated_cost_tier="low",
-            criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Layout fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop checkout viewport captured.",
-                    "redaction_status": "not_needed",
-                }
-            ],
+        package = _checkout_capture(
+            risk="medium", summary="Desktop checkout viewport captured.", redaction="not_needed",
         )
 
         card = build_web_visual_qa_message_card(package)
@@ -115,31 +122,9 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         self.assertEqual(validate_web_visual_qa_message_card(card), [])
 
     def test_sensitive_capture_is_blocked_from_message_attachments(self) -> None:
-        package = build_web_visual_qa_package(
-            package_id="checkout-qa",
-            target="Checkout page",
-            source="discord",
-            risk_level="low",
-            estimated_cost_tier="low",
-            criteria=[
-                {
-                    "criterion_id": "layout",
-                    "label": "Layout fits",
-                    "pass_rule": "No overlap",
-                    "severity": "blocking",
-                }
-            ],
-            captures=[
-                {
-                    "capture_id": "desktop",
-                    "role": "desktop",
-                    "path_or_uri": "/tmp/desktop.png",
-                    "mime_type": "image/png",
-                    "viewport": "desktop-1440",
-                    "evidence_summary": "Desktop checkout viewport captured with account details visible.",
-                    "redaction_status": "contains_sensitive_content",
-                }
-            ],
+        package = _checkout_capture(
+            risk="low", summary="Desktop checkout viewport captured with account details visible.",
+            redaction="contains_sensitive_content",
         )
 
         card = build_web_visual_qa_message_card(package)
@@ -147,8 +132,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         self.assertEqual(package["routing"]["route"], "redact_before_message")
         self.assertEqual(package["routing"]["message_delivery"], "prepare_message_card_without_attachments")
         self.assertEqual(card["route"]["label"], "Redaction required")
-        self.assertEqual(card["attachment_summary"]["eligible_count"], 0)
-        self.assertEqual(card["attachment_summary"]["blocked_count"], 1)
+        assert_fields(self, card, "attachment_summary", eligible_count=0, blocked_count=1)
         self.assertIn("sensitive_capture_requires_redaction", card["route"]["safety_flags"])
         self.assertEqual(validate_web_visual_qa_message_card(card), [])
 
@@ -159,89 +143,50 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
         self.assertNotIn("attachment_projection", web_visual_qa_facade.__all__)
 
     def test_show_command_outputs_message_card_json_and_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             capture_path = root / "desktop.png"
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
-                    "checkout-qa",
-                    "--target",
-                    "Checkout page",
-                    "--source",
-                    "discord",
-                    "--risk-level",
-                    "high",
-                    "--estimated-cost-tier",
-                    "low",
-                    "--criterion",
-                    "layout:Layout fits:No overlap:blocking",
-                    "--capture",
-                    f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
-                    "--criteria-result",
-                    "layout:hold:desktop:operator:Desktop captured; mobile still needs review:blocking",
-                    "--multimodal-review",
-                    "vision:observed:host_vision:low:medium:desktop:Host vision checked desktop overlap",
-                    "--verdict",
-                    "hold",
-                    "--json",
-                ]
+            status, stdout, stderr = _package_checkout(base,
+                "--source", "discord",
+                "--risk-level", "high",
+                "--estimated-cost-tier", "low",
+                "--criterion", "layout:Layout fits:No overlap:blocking",
+                "--capture", f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
+                "--criteria-result", "layout:hold:desktop:operator:Desktop captured; mobile still needs review:blocking",
+                "--multimodal-review", "vision:observed:host_vision:low:medium:desktop:Host vision checked desktop overlap",
+                "--verdict", "hold",
+                "--json",
             )
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(json.loads(stdout)["package_id"], "checkout-qa")
 
-            status, stdout, stderr = run_cli(base + ["show", "--package-id", "checkout-qa", "--json"])
-
-            self.assertEqual(status, 0, stderr)
-            card = json.loads(stdout)
+            card = assert_cli_json(self, run_cli(base + ["show", "--package-id", "checkout-qa", "--json"]))
             self.assertEqual(card["schema_version"], "web_visual_qa_message_card/v1")
             self.assertEqual(card["route"]["label"], "Operator review required")
             self.assertEqual(card["attachment_summary"]["eligible_count"], 1)
 
-            status, stdout, stderr = run_cli(base + ["show", "--package-id", "checkout-qa"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
-            self.assertIn("Web visual QA message card", stdout)
-            self.assertIn("Route: Operator review required", stdout)
+            stdout = assert_cli_ok(self, run_cli(base + ["show", "--package-id", "checkout-qa"], output_json=False))
+            assert_contains(self, stdout, "Web visual QA message card", "Route: Operator review required")
             self.assertIn("Attachments: 1 eligible, 0 blocked; delivery not observed", stdout)
             self.assertIn("Layout fits: hold - Desktop captured; mobile still needs review", stdout)
             self.assertIn("Boundary:", stdout)
 
     def test_package_command_accepts_redaction_and_attachment_capture_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             capture_path = root / "desktop.png"
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
-                    "checkout-qa",
-                    "--target",
-                    "Checkout page",
-                    "--source",
-                    "discord",
-                    "--risk-level",
-                    "low",
-                    "--estimated-cost-tier",
-                    "low",
-                    "--criterion",
-                    "layout:Layout fits:No overlap:blocking",
-                    "--capture",
-                    f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
-                    "--capture-redaction-status",
-                    "contains_sensitive_content",
-                    "--capture-attachment",
-                    "eligible",
-                    "--json",
-                ]
+            status, stdout, stderr = _package_checkout(base,
+                "--source", "discord",
+                "--risk-level", "low",
+                "--estimated-cost-tier", "low",
+                "--criterion", "layout:Layout fits:No overlap:blocking",
+                "--capture", f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
+                "--capture-redaction-status", "contains_sensitive_content",
+                "--capture-attachment", "eligible",
+                "--json",
             )
 
             self.assertEqual(status, 0, stderr)
@@ -251,12 +196,11 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertEqual(package["routing"]["route"], "redact_before_message")
 
     def test_package_command_preserves_colons_and_enum_words_in_capture_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             capture_path = root / "desktop.png"
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, stdout, stderr = run_cli(
+            package = assert_cli_json(self, run_cli(
                 base
                 + [
                     "package",
@@ -273,38 +217,21 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
                     ),
                     "--json",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            package = json.loads(stdout)
+            ))
             self.assertEqual(package["captures"][0]["evidence_summary"], "Status: checkout still overlaps:redacted:eligible")
-            self.assertEqual(package["captures"][0]["redaction_status"], "unknown")
-            self.assertEqual(package["captures"][0]["attachment"], "eligible")
+            assert_fields(self, package, "captures", 0, redaction_status="unknown", attachment="eligible")
 
     def test_package_command_rejects_malformed_capture_metadata_flags(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             capture_path = root / "desktop.png"
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
-                    "checkout-qa",
-                    "--target",
-                    "Checkout page",
-                    "--criterion",
-                    "layout:Layout fits:No overlap:blocking",
-                    "--capture",
-                    f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
-                    "--capture-redaction-status",
-                    "contains_sensitive_content",
-                    "--capture-attachment",
-                    "eligble",
-                    "--json",
-                ]
+            status, stdout, stderr = _package_checkout(base,
+                "--criterion", "layout:Layout fits:No overlap:blocking",
+                "--capture", f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
+                "--capture-redaction-status", "contains_sensitive_content",
+                "--capture-attachment", "eligble",
+                "--json",
             )
 
             self.assertEqual(status, 2)
@@ -312,57 +239,31 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertIn("--capture-attachment must be one of eligible, blocked, not_requested", stderr)
 
     def test_capture_file_command_imports_local_screenshot_as_managed_attachment(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source_path = root / "desktop.png"
             screenshot_bytes = b"\x89PNG\r\n\x1a\nweb-qa-screenshot"
             source_path.write_bytes(screenshot_bytes)
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
-                    "checkout-qa",
-                    "--target",
-                    "Checkout page",
-                    "--source",
-                    "discord",
-                    "--criterion",
-                    "layout:Layout fits:No overlap:blocking",
-                    "--json",
-                ]
+            status, stdout, stderr = _package_checkout(base,
+                "--source", "discord",
+                "--criterion", "layout:Layout fits:No overlap:blocking",
+                "--json",
             )
             self.assertEqual(status, 0, stderr)
             self.assertEqual(json.loads(stdout)["status"], "prepared")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "capture-file",
-                    "--package-id",
-                    "checkout-qa",
-                    "--capture-id",
-                    "desktop",
-                    "--source-path",
+            package = assert_cli_json(self, run_cli(
+                base + checkout_capture_args(
                     str(source_path),
-                    "--role",
-                    "desktop",
-                    "--viewport",
-                    "desktop-1440",
-                    "--summary",
-                    "Desktop checkout screenshot imported from browser QA.",
-                    "--redaction-status",
-                    "not_needed",
-                    "--attachment",
-                    "eligible",
+                    "--role", "desktop",
+                    "--viewport", "desktop-1440",
+                    "--summary", "Desktop checkout screenshot imported from browser QA.",
+                    "--redaction-status", "not_needed",
+                    "--attachment", "eligible",
                     "--json",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            package = json.loads(stdout)
+                ),
+            ))
             capture = package["captures"][0]
             managed_path = Path(capture["path_or_uri"])
             self.assertTrue(managed_path.is_file())
@@ -372,51 +273,26 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertEqual(capture["sha256"], hashlib.sha256(screenshot_bytes).hexdigest())
             self.assertEqual(capture["mime_type"], "image/png")
 
-            status, stdout, stderr = run_cli(base + ["show", "--package-id", "checkout-qa", "--json"])
-
-            self.assertEqual(status, 0, stderr)
-            card = json.loads(stdout)
+            card = assert_cli_json(self, run_cli(base + ["show", "--package-id", "checkout-qa", "--json"]))
             attachment = card["attachment_projection"]["items"][0]
             self.assertEqual(attachment["path_or_uri"], str(managed_path))
             self.assertEqual(attachment["capture_origin"], "imported_local_file")
             self.assertEqual(card["attachment_summary"]["eligible_count"], 1)
 
     def test_capture_file_command_rejects_non_image_bytes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source_path = root / "desktop.png"
             source_path.write_text("not an image", encoding="utf-8")
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
-                    "checkout-qa",
-                    "--target",
-                    "Checkout page",
-                    "--criterion",
-                    "layout:Layout fits:No overlap:blocking",
-                    "--json",
-                ]
+            status, _stdout, stderr = _package_checkout(base,
+                "--criterion", "layout:Layout fits:No overlap:blocking",
+                "--json",
             )
             self.assertEqual(status, 0, stderr)
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "capture-file",
-                    "--package-id",
-                    "checkout-qa",
-                    "--capture-id",
-                    "desktop",
-                    "--source-path",
-                    str(source_path),
-                    "--summary",
-                    "Desktop checkout screenshot.",
-                    "--json",
-                ]
+                base + checkout_capture_args(str(source_path), "--summary", "Desktop checkout screenshot.", "--json"),
             )
 
             self.assertEqual(status, 2)
@@ -424,25 +300,14 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertIn("--source-path must contain PNG, JPEG, or WebP image bytes", stderr)
 
     def test_show_command_rejects_stale_package_with_sensitive_attachment_projection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             capture_path = root / "desktop.png"
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "package",
-                    "--package-id",
-                    "checkout-qa",
-                    "--target",
-                    "Checkout page",
-                    "--criterion",
-                    "layout:Layout fits:No overlap:blocking",
-                    "--capture",
-                    f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
-                    "--json",
-                ]
+            status, _stdout, stderr = _package_checkout(base,
+                "--criterion", "layout:Layout fits:No overlap:blocking",
+                "--capture", f"desktop:desktop:{capture_path}:image/png:desktop-1440:Desktop checkout viewport captured.",
+                "--json",
             )
 
             self.assertEqual(status, 0, stderr)

@@ -7,30 +7,14 @@
 // "Create and make another" keeps role and style and picks the next face; a double click creates once. Screenshots
 // dark and light at 1280x800 and 1024x700.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 // Screenshots stay out of the repo (OMHER_SHOTS_DIR, else Playwright's ignored test-results).
 const SHOTS = process.env.OMHER_SHOTS_DIR || "test-results/addbot-create-shots";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "c1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "c1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "c1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -78,9 +62,7 @@ async function contrast(page: Page, selector: string): Promise<number[]> {
   }, selector);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test.describe("B0: the Add-bot popover fits the window", () => {
   test.use({ viewport: { width: 1280, height: 600 } });
@@ -172,8 +154,7 @@ test.describe("B0: the Add-bot popover fits the window", () => {
     await page.addInitScript(() => localStorage.setItem("omher.roster", JSON.stringify(["kami"])));
     await openPopover(page);
     await expect(page.getByTestId("addbot-friren")).toBeVisible();
-    await expect(page.getByTestId("addbot-omh-tui")).toHaveCount(0);
-    await expect(page.getByTestId("addbot-search")).toHaveCount(0);
+    for (const id of ["addbot-omh-tui", "addbot-search"]) await expect(page.getByTestId(id)).toHaveCount(0);
   });
 });
 
@@ -188,8 +169,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
     await expect(page.getByTestId("addbot-faces").locator(".nb-face")).toHaveCount(15);
     // Upload is a tile like the faces, with an icon and a name, not a bare glyph
     const up = page.getByTestId("addbot-upload");
-    await expect(up).toHaveAttribute("aria-label", "Upload a picture");
-    await expect(up).toHaveAttribute("title", "Upload a picture");
+    for (const attr of ["aria-label", "title"]) await expect(up).toHaveAttribute(attr, "Upload a picture");
     await expect(up.locator("svg")).toHaveCount(1);
     const tile = await page.getByTestId("addbot-face-blob").boundingBox();
     const upBox = await up.boundingBox();
@@ -244,8 +224,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
     await expect(page.getByTestId("addbot-face-kitty")).toHaveAttribute("aria-checked", "true");
     await page.getByTestId("addbot-face-pudding").click();
     await page.getByTestId("addbot-role").fill("Watches deploys\nand `pages` me /usage");
-    await page.getByTestId("addbot-style-polite").click();
-    await page.getByTestId("addbot-create").click();
+    for (const id of ["addbot-style-polite", "addbot-create"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("addbot-done")).toContainText("ops-bot is made and its chat is open; it writes down its role and style");
     await expect(page.getByTestId("addbot-reply-note")).toContainText("Where to reply");
     expect((await calls("bots.create")).map((c) => c.params)).toEqual([{ name: "ops-bot", description: "Watches deploys and `pages` me /usage" }]);
@@ -273,8 +252,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
     await page.getByTestId("addbot-name").press("Enter");
     await expect(page.getByTestId("addbot-done")).toContainText("plain-bot is made and its chat is open.");
     expect((await calls("bots.create")).map((c) => c.params)).toEqual([{ name: "plain-bot" }]);
-    expect(await calls("bots.set_avatar")).toEqual([]);
-    expect(await calls("chat.send")).toEqual([]);
+    for (const op of ["bots.set_avatar", "chat.send"]) expect(await calls(op)).toEqual([]);
   });
 
   test("a template chip and a role: the apply line leads the one message", async ({ page }) => {
@@ -352,8 +330,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
         await openPopover(page, "new");
         await page.getByTestId("addbot-name").fill("ops-bot");
         await page.getByTestId("addbot-role").fill("Watches deploys and pages me");
-        await page.getByTestId("addbot-style-polite").click();
-        await page.getByTestId("addbot-face-cloud").click();
+        for (const id of ["addbot-style-polite", "addbot-face-cloud"]) await page.getByTestId(id).click();
         await page.locator("#nb-dlg-t").click();
         // centred, min(760px, 100vw - 48px) wide, inside the window, Create on screen
         const box = (await page.locator(".nb-dlg").boundingBox())!;

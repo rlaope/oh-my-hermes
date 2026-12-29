@@ -2,26 +2,10 @@
 // missing OpenAI key setup hint + one-click Chained fallback, live call strip mute/end lifecycle,
 // keyboard accessibility, Web Audio failure reporting, barge-in race safety, and streaming STT error fallback.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -134,15 +118,12 @@ async function installVoiceStubs(page: Page, opts: { noAudioContext?: boolean; r
   }, opts);
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("first voice call press shows Chained vs GPT-Live mode selection card with keyboard navigation, setup hint, Chained fallback, and solid matte badge", async ({ page }) => {
   await installVoiceStubs(page);
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 
   // First press on Voice Call opens the mode selection card (never auto-starts)
   await page.getByTestId("voice-call").click();
@@ -164,9 +145,7 @@ test("first voice call press shows Chained vs GPT-Live mode selection card with 
   await expect(page.getByTestId("voice-call")).toBeFocused();
 
   // Reopen, pick GPT-Live, then use one-click Chained fallback
-  await page.getByTestId("voice-call").click();
-  await page.getByTestId("voice-mode-live").click();
-  await page.getByTestId("voice-fallback-chained").click();
+  for (const id of ["voice-call", "voice-mode-live", "voice-fallback-chained"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("voice-call-card")).toBeHidden();
   await expect(page.getByTestId("voice-call-strip")).toBeVisible();
   await expect(page.getByTestId("voice-call-strip")).toHaveAttribute("data-engine", "chained");
@@ -193,11 +172,9 @@ test("first voice call press shows Chained vs GPT-Live mode selection card with 
 test("Chained call fails cleanly with an error instead of hanging in Listening when Web Audio is unavailable", async ({ page }) => {
   await installVoiceStubs(page, { noAudioContext: true });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 
-  await page.getByTestId("voice-call").click();
-  await page.getByTestId("voice-call-start").click();
+  for (const id of ["voice-call", "voice-call-start"]) await page.getByTestId(id).click();
 
   await expect(page.getByTestId("voice-call-error")).toBeVisible();
   await expect(page.getByTestId("voice-call-error")).toContainText(/Web Audio/);
@@ -215,8 +192,7 @@ test("Chained barge-in while openTtsStream is in flight does not replay an older
   });
   await mock("mock.manual", { bot: "kami", on: true });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [], call: ["kami"] })));
 
   // Start Chained voice call directly (consent already saved)
@@ -276,8 +252,7 @@ test("live streaming dictation falls back to voice.transcribe and releases lease
     provider: "whisper",
   });
 
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [] })));
 
   const box = page.getByTestId("composer");

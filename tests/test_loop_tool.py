@@ -36,12 +36,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from _module_patch import patch_modules
 from _standalone_bundle import run_in_no_package_host
-from _local_package import load_local_package
-
-load_local_package()
 from omh.plugin_bundle.omh import loop_bridge, package_backend  # noqa: E402
 from omh.plugin_bundle.omh.metadata import PROVIDED_TOOLS, TOOL_FILE_STEMS  # noqa: E402
 from omh.plugin_bundle.omh.tools import BUILTIN_TOOL_NAMES, builtin_tool_schemas  # noqa: E402
@@ -148,6 +146,13 @@ def tool(**args: object) -> dict:
     return json.loads(omh_loop_handler(dict(args), session_id=session))
 
 
+def _start_install_tool(**options):
+    return tool(
+        action="start", goal_summary=GOAL, goal_reframe=REFRAME,
+        success_criteria=["install path fixed"], **options,
+    )
+
+
 class _LoopHome(unittest.TestCase):
     """One temporary OMH home shared by a CLI loop and a tool loop."""
 
@@ -191,13 +196,7 @@ class _LoopHome(unittest.TestCase):
             "--criterion", "install path fixed",
             "--loop-id", _CLI_LOOP,
         )
-        started = tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            loop_id=_TOOL_LOOP,
-        )
+        started = _start_install_tool(loop_id=_TOOL_LOOP)
         self.assertEqual(started["status"], "ok", started)
 
 
@@ -321,6 +320,10 @@ class CliArtifactShapeTests(_LoopHome):
         self.assertEqual(str(payload["queue_item"]["queue_id"]), queue_id)
 
 
+def _run_loop_once(case):
+    return tool(action="run_once", loop_id=_TOOL_LOOP, expected_revision=case.revision(_TOOL_LOOP))
+
+
 class ToolCliParityTests(_LoopHome):
     """The same action through both adapters reaches the same loop state."""
 
@@ -368,16 +371,9 @@ class ToolCliParityTests(_LoopHome):
             "--criterion", "install path fixed",
             "--loop-id", _CLI_LOOP,
         )
-        tool_started = tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            loop_id=_TOOL_LOOP,
-        )
+        tool_started = _start_install_tool(loop_id=_TOOL_LOOP)
         self.assert_card_parity(cli_started, tool_started)
-        self.assertEqual(tool_started["record_revision"], 1)
-        self.assertTrue(tool_started["mutation_applied"])
+        assert_field_checks(self, tool_started, record_revision=1, mutation_applied=TRUTHY)
 
     def test_start_records_the_tool_as_the_origin(self) -> None:
         self.start_both()
@@ -401,11 +397,7 @@ class ToolCliParityTests(_LoopHome):
     def test_run_once_advances_both_the_same_way(self) -> None:
         self.start_both()
         cli_run = self.cli("loop", "run-once", "--loop", _CLI_LOOP)
-        tool_run = tool(
-            action="run_once",
-            loop_id=_TOOL_LOOP,
-            expected_revision=self.revision(_TOOL_LOOP),
-        )
+        tool_run = _run_loop_once(self)
         self.assertEqual(cli_run["run_once"]["outcome"], "created_tick")
         self.assertEqual(scrub(cli_run["run_once"]), scrub(tool_run["run_once"]))
         self.assert_card_parity(cli_run, tool_run)
@@ -415,11 +407,7 @@ class ToolCliParityTests(_LoopHome):
         self.cli("loop", "run-once", "--loop", _CLI_LOOP)
         tool(action="run_once", loop_id=_TOOL_LOOP, expected_revision=self.revision(_TOOL_LOOP))
         cli_again = self.cli("loop", "run-once", "--loop", _CLI_LOOP)
-        tool_again = tool(
-            action="run_once",
-            loop_id=_TOOL_LOOP,
-            expected_revision=self.revision(_TOOL_LOOP),
-        )
+        tool_again = _run_loop_once(self)
         self.assertEqual(cli_again["run_once"]["outcome"], "pending_queue_exists")
         self.assertEqual(scrub(cli_again["run_once"]), scrub(tool_again["run_once"]))
 
@@ -593,8 +581,7 @@ class ToolEnvelopeTests(_LoopHome):
     def test_a_read_never_claims_a_transition(self) -> None:
         self.start_both()
         boundary = tool(action="status", loop_id=_TOOL_LOOP)["prepared_versus_observed"]
-        self.assertFalse(boundary["omh_transition_recorded"])
-        self.assertFalse(boundary["mutating_action"])
+        assert_each_field(self.assertFalse, boundary, "omh_transition_recorded", "mutating_action")
 
     def test_a_mutation_claims_an_omh_transition_and_nothing_downstream(self) -> None:
         self.start_both()
@@ -629,8 +616,7 @@ class ToolEnvelopeTests(_LoopHome):
         rows = tool(action="status", loop_id=_TOOL_LOOP)["next_actions"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["loop_next_action"], "continue_loop")
-        self.assertEqual(rows[0]["omh_loop_action"], "run_once")
-        self.assertEqual(rows[0]["cli"], "omh loop run-once")
+        assert_fields(self, rows, 0, omh_loop_action="run_once", cli="omh loop run-once")
 
     def test_the_session_binding_block_names_the_configured_home(self) -> None:
         self.start_both()
@@ -683,13 +669,7 @@ class FailClosedTests(_LoopHome):
 
     def test_start_needs_no_revision_because_it_has_no_prior_one(self) -> None:
         self.assertEqual(
-            tool(
-                action="start",
-                goal_summary=GOAL,
-                goal_reframe=REFRAME,
-                success_criteria=["install path fixed"],
-                loop_id=_TOOL_LOOP,
-            )["status"],
+            _start_install_tool(loop_id=_TOOL_LOOP)["status"],
             "ok",
         )
 
@@ -833,14 +813,7 @@ class ForeignFieldTests(_LoopHome):
             "--loop-id", _CLI_LOOP,
             "--permission-profile", "full_loop",
         )
-        started = tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            loop_id=_TOOL_LOOP,
-            permission_profile="full_loop",
-        )
+        started = _start_install_tool(loop_id=_TOOL_LOOP, permission_profile="full_loop")
         self.assertEqual(started["status"], "ok")
         before = self.cli("loop", "status", "--loop", _TOOL_LOOP)["loop"]["authority_envelope"]
         self.assertEqual(before["permission_profile"], "full_loop")
@@ -970,11 +943,7 @@ class SessionBindingBoundaryTests(_LoopHome):
                 internal_gap="QA gate missing",
                 expected_revision=self.revision(_TOOL_LOOP),
             )
-        tool(
-            action="run_once",
-            loop_id=_TOOL_LOOP,
-            expected_revision=self.revision(_TOOL_LOOP),
-        )
+        _run_loop_once(self)
         # The session id is checked and echoed, never stored. If a later
         # change persists it, this fails and the comment in `loop_bridge` that
         # says it is not an attribution record has to move with it.
@@ -1024,8 +993,7 @@ class ErrorDetailTests(_LoopHome):
         detail = payload["error_detail"]
         self.assertIn("action=status", detail)
         self.assertNotIn(str(self.omh_home), detail)
-        self.assertNotIn("cycle.json", detail)
-        self.assertNotIn("/", detail)
+        assert_excludes(self, detail, "cycle.json", "/")
 
     def test_a_malformed_record_reports_the_fault_without_the_store_path(self) -> None:
         from omh.system.paths import resolve_paths
@@ -1051,8 +1019,7 @@ class ErrorDetailTests(_LoopHome):
             "loop_rule_violation", ValueError(f"{home}/loops/x/cycle.json: broken"), home
         )
         self.assertNotIn(home, detail)
-        self.assertIn("<omh_home>", detail)
-        self.assertIn("broken", detail)
+        assert_contains(self, detail, "<omh_home>", "broken")
 
     def test_the_cli_still_reports_the_path_it_could_not_read(self) -> None:
         # The redaction is the model-facing envelope's, not the operator's: an
@@ -1233,8 +1200,7 @@ class StandaloneBundleTests(unittest.TestCase):
         module, blocked = self._standalone_tool()
         with mock.patch("builtins.__import__", side_effect=blocked):
             payload = json.loads(module.omh_loop_handler({"action": "status"}, session_id=SESSION))
-        self.assertEqual(payload["status"], "error")
-        self.assertEqual(payload["error"], "service_unavailable")
+        assert_fields(self, payload, status="error", error="service_unavailable")
         self.assertFalse(payload["mutation_applied"])
         self.assertEqual(payload["package_backend"]["status"], "broken")
         self.assertIn("omh --omh-home", payload["error_detail"])
@@ -1262,8 +1228,7 @@ class PackageBackendClassificationTests(_LoopHome):
     """Every failed core import refuses; only a host with no `omh` reads absent."""
 
     def assert_refused_without_writing(self, payload: dict, status: str) -> dict:
-        self.assertEqual(payload["status"], "error")
-        self.assertEqual(payload["error"], "service_unavailable")
+        assert_fields(self, payload, status="error", error="service_unavailable")
         self.assertFalse(payload["mutation_applied"])
         self.assertEqual(payload["record_revision"], 0)
         backend = payload["package_backend"]
@@ -1276,13 +1241,7 @@ class PackageBackendClassificationTests(_LoopHome):
         return backend
 
     def start(self) -> dict:
-        return tool(
-            action="start",
-            goal_summary=GOAL,
-            goal_reframe=REFRAME,
-            success_criteria=["install path fixed"],
-            permission_profile="observe_only",
-        )
+        return _start_install_tool(permission_profile="observe_only")
 
     def test_an_interpreter_with_no_omh_package_reads_absent(self) -> None:
         observed = run_in_no_package_host(_NO_PACKAGE_CALLS, cwd=self.hermes_home)
@@ -1290,14 +1249,12 @@ class PackageBackendClassificationTests(_LoopHome):
         for name in ("status", "start"):
             with self.subTest(action=name):
                 backend = self.assert_refused_without_writing(observed[name], "absent")
-                self.assertEqual(backend["failed_import"], "omh")
-                self.assertEqual(backend["package_version"], "")
+                assert_fields(self, backend, failed_import="omh", package_version="")
                 detail = observed[name]["error_detail"]
                 self.assertIn("The OMH plugin is registered", detail)
                 # The one repair: the `omh` command records its own package
                 # beside the bundle, which the bundle then imports (#2166).
-                self.assertIn("Run `omh update` (or `omh setup`)", detail)
-                self.assertIn("then restart Hermes", detail)
+                assert_contains(self, detail, "Run `omh update` (or `omh setup`)", "then restart Hermes")
                 # The remedy a package-manager-owned environment forbids.
                 for forbidden in ("pip", "uv ", "manage yourself"):
                     self.assertNotIn(forbidden, detail)
@@ -1340,8 +1297,7 @@ class PackageBackendClassificationTests(_LoopHome):
             payload = tool(action="status")
             row_backend = loop_bridge.loop_backend_status()
         backend = self.assert_refused_without_writing(payload, "broken")
-        self.assertEqual(backend["error_type"], "RuntimeError")
-        self.assertEqual(backend["failed_import"], "")
+        assert_fields(self, backend, error_type="RuntimeError", failed_import="")
         self.assertIn("failed with RuntimeError", payload["error_detail"])
         self.assertNotIn("failed at import time", json.dumps(payload))
         self.assertEqual(row_backend["status"], "broken")
@@ -1512,8 +1468,7 @@ class SkewedPackageHostTests(unittest.TestCase):
                         _SKEWED_HOST_CALLS.replace("@FINDER@", finder), cwd=root, extra_paths=(site,)
                     )
                 loop = observed["loop"]
-                self.assertEqual(loop["error"], "service_unavailable")
-                self.assertFalse(loop["mutation_applied"])
+                assert_field_checks(self, loop, error="service_unavailable", mutation_applied=FALSY)
                 backend = loop["package_backend"]
                 self.assertEqual(backend["status"], status)
                 self.assertNotEqual(backend["status"], "absent")
@@ -1572,9 +1527,7 @@ class RaisingImportHookTests(unittest.TestCase):
                 observed = run_in_no_package_host(_RAISING_OMH_HOOK_CALLS, cwd=root)
         backend = observed["loop"]["package_backend"]
         self.assertEqual(observed["loop"]["error"], "service_unavailable")
-        self.assertEqual(backend["status"], "broken")
-        self.assertEqual(backend["error_type"], "RuntimeError")
-        self.assertEqual(backend["found_omh"], "other")
+        assert_fields(self, backend, status="broken", error_type="RuntimeError", found_omh="other")
         self.assertNotIn("finder broke", json.dumps(observed))
         self.assertEqual(observed["gate"]["status"], "unavailable")
         self.assertEqual(observed["gate"]["package_backend"]["status"], "broken")
@@ -1657,8 +1610,7 @@ class InterpreterSiteOffPathTests(unittest.TestCase):
             observed = self._host(root, installed=True)
             self.assertEqual(list((root / ".omh").rglob("cycle.json")), [])
         # The reporter's own check: the interpreter alone imports it.
-        self.assertTrue(observed["importable_alone"])
-        self.assertFalse(observed["omh_spec"])
+        assert_field_checks(self, observed, importable_alone=TRUTHY, omh_spec=FALSY)
         own_site = observed["own_site"]
         loop = observed["loop"]
         self.assertEqual(loop["error"], "service_unavailable")
@@ -1675,8 +1627,7 @@ class InterpreterSiteOffPathTests(unittest.TestCase):
         for forbidden in ("install oh-my-hermes", "manage yourself", "pip", "uv "):
             self.assertNotIn(forbidden, detail)
         gate = observed["gate"]
-        self.assertEqual(gate["status"], "unavailable")
-        self.assertEqual(gate["reason_code"], "package_backend_absent")
+        assert_fields(self, gate, status="unavailable", reason_code="package_backend_absent")
         self.assertEqual(gate["package_backend"].get("off_path_install"), backend.get("off_path_install"))
         self.assertIn("own site directory, which is not on its import path", gate["detail"])
 
@@ -1782,8 +1733,7 @@ class RegistrationMirrorTests(unittest.TestCase):
             if entry["name"] == "omh_loop"
         )
         self.assertTrue(row["supported_by_cli_backend"])
-        self.assertEqual(row["cli_backend_surface"], "omh loop")
-        self.assertFalse(row["observed_in_this_environment"])
+        assert_field_checks(self, row, cli_backend_surface="omh loop", observed_in_this_environment=FALSY)
 
     def test_the_handler_signature_matches_the_neighbours(self) -> None:
         source = ast.parse((_BUNDLE / "tools" / "loop_tool.py").read_text(encoding="utf-8"))

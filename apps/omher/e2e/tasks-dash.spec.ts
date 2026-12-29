@@ -11,57 +11,18 @@
 //    says "try again soon"; every call sends only an account id and a repository.
 // Shots (OMHER_SHOTS=<dir>): tasks-dash-dark, tasks-dash-light.
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { taskRow, now, type Row } from "./task-host";
+import { captureShots } from "./screenshots";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "m1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const A = "example@github.com";
 const WEB = "example/web-console";
 const API = "example/api";
 const LIB = "acme/lib";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "m1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "m1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
-
-const now = () => Math.floor(Date.now() / 1000);
-type Row = Record<string, unknown>;
-function pr(repo: string, number: number, p: Row = {}): Row {
-  return {
-    repo,
-    number,
-    title: `Pull ${repo}#${number}`,
-    url: `https://github.com/${repo}/pull/${number}`,
-    pr: true,
-    draft: false,
-    state: "open",
-    author: "contributor-b",
-    labels: [],
-    created: now() - 86_400,
-    updated: now() - number * 60,
-    asked: false,
-    ci: "",
-    review: "",
-    conflict: false,
-    requested: 0,
-    ...p,
-  };
-}
+const pr = taskRow({ title: "Pull", author: "contributor-b", age: 86_400 });
 const run = (id: number, p: Row = {}): Row => ({ id, workflow: "CI", title: "t", branch: "main", event: "push", state: "passed", created: now() - id * 60, started: now() - id * 60, updated: now() - id * 60 + 494, url: `https://github.com/x/actions/runs/${id}`, ...p });
 
 function dashData() {
@@ -139,12 +100,7 @@ async function setup(page: Page, opts: { chosen?: boolean; theme?: "dark" | "lig
 const taskCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherTaskCalls?: any[] }).__omherTaskCalls ?? []));
 const prOrder = (page: Page) => page.getByTestId("dash-pr-list").locator(".tk-dash-pr").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
+const shot = captureShots(SHOTS);
 
 async function openDash(page: Page) {
   await page.getByTestId("ghdash-open").click();
@@ -152,16 +108,13 @@ async function openDash(page: Page) {
   await expect(page.getByTestId("tasks-scope-gh")).toHaveAttribute("aria-pressed", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("with no GitHub account chosen there is no GitHub row, and the scope offers Connect GitHub", async ({ page }) => {
   await setup(page, { chosen: false });
   await expect(page.getByTestId("tasks-bar")).toBeVisible();
   await expect(page.getByTestId("ghdash-bar")).toHaveCount(0);
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-gh").click();
+  for (const id of ["tasks-open", "tasks-scope-gh"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("dash-connect")).toBeVisible();
   await page.getByTestId("dash-connect-btn").click();
   await expect(page.getByTestId("accounts-github")).toBeVisible();
@@ -228,8 +181,7 @@ test("only the tabs 전체 and 내 리뷰 요청; GitHub's list: Open count, CI 
   await expect(tabs).toHaveCount(2);
   await expect(tabs.nth(0)).toContainText("전체");
   await expect(tabs.nth(1)).toContainText("내 리뷰 요청");
-  await expect(page.getByTestId("dash-prs")).not.toContainText("내가 연 PR");
-  await expect(page.getByTestId("dash-prs")).not.toContainText("bot이 연 PR");
+  for (const text of ["내가 연 PR", "bot이 연 PR"]) await expect(page.getByTestId("dash-prs")).not.toContainText(text);
   await expect(page.getByTestId("dash-tab-all")).toContainText("4");
   await expect(page.getByTestId("dash-tab-asked")).toContainText("2");
   await expect(page.getByTestId("dash-open-count")).toContainText("4 Open");
@@ -246,9 +198,8 @@ test("only the tabs 전체 and 내 리뷰 요청; GitHub's list: Open count, CI 
   await expect(pill).toHaveText("bug");
   expect(await pill.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(215, 58, 74, 0.18)");
   // the second line: #number · when · author · review state
-  await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText("#212");
-  await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText("contributor-b");
-  await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText("승인됨");
+  for (const text of ["#212", "contributor-b", "승인됨"])
+    await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText(text);
   await expect(page.getByTestId(`dash-asked-${WEB}#209`)).toBeVisible();
   // the review tab
   await page.getByTestId("dash-tab-asked").click();

@@ -6,11 +6,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _projection_cli_support import create_projection_fixture, run_omh  # noqa: E402
+
+
+def _fanout_health(root, metadata):
+    return run_omh(root, "runtime", "health-summary", "--run-id", str(metadata["fanout_id"]), "--json")
 
 
 class RuntimeCriticalPathTests(unittest.TestCase):
@@ -18,14 +20,7 @@ class RuntimeCriticalPathTests(unittest.TestCase):
         with TemporaryDirectory(prefix="omh-runtime-critical-path-") as raw:
             root = Path(raw) / "fixture"
             metadata = create_projection_fixture(root, "happy")
-            summary = run_omh(
-                root,
-                "runtime",
-                "health-summary",
-                "--run-id",
-                str(metadata["fanout_id"]),
-                "--json",
-            )
+            summary = _fanout_health(root, metadata)
 
             self.assertEqual(summary["schema_version"], "run_health_summary/v2")
             section = summary["critical_path_health"]
@@ -40,14 +35,7 @@ class RuntimeCriticalPathTests(unittest.TestCase):
         with TemporaryDirectory(prefix="omh-runtime-critical-path-bad-") as raw:
             root = Path(raw) / "fixture"
             metadata = create_projection_fixture(root, "adversarial")
-            summary = run_omh(
-                root,
-                "runtime",
-                "health-summary",
-                "--run-id",
-                str(metadata["fanout_id"]),
-                "--json",
-            )
+            summary = _fanout_health(root, metadata)
 
             section = summary["critical_path_health"]
             self.assertIsNone(section["metrics"])

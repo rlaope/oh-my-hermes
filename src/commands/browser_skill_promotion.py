@@ -28,7 +28,7 @@ from ..workflows.browser_skill_promotion_approval import BrowserSkillPromotionAp
 from ..workflows.browser_skill_promotion_plan import BrowserSkillPromotionPlanError
 from ..workflows.browser_workflow_learning import BrowserTraceError
 from ..workflows.skill_promotion_source import SkillPromotionSourceError
-from .common import _has_generic_failure_signal, _print_json
+from .common import _has_generic_failure_signal, _print_json, add_group
 
 
 # A promoted skill is visible only while its managed `SKILL.md` validates, so
@@ -57,9 +57,7 @@ def _skill_promotion_exit_code(payload: Any) -> int:
     success either, so this mapper cannot be passed by ignoring them.
     """
     summary, failed = _has_generic_failure_signal(payload)
-    if failed:
-        return 1
-    if str(summary.get("status", "")) in _PROMOTION_NOT_INSTALLED_STATUSES:
+    if failed or str(summary.get("status", "")) in _PROMOTION_NOT_INSTALLED_STATUSES:
         return 1
     return 0
 
@@ -93,8 +91,7 @@ def add_skill_promotion_commands(
     ),
     summary: str = "Review and explicitly promote one reviewed promotion source into this project.",
 ) -> None:
-    promotion = parent.add_parser("promotion", help=summary)
-    commands = promotion.add_subparsers(dest="browser_skill_promotion_command", required=True)
+    commands = add_group(parent, "promotion", dest="browser_skill_promotion_command", help=summary)
     diff = commands.add_parser("diff", help="Render the exact promotion diff and native preflight.")
     _source_skill(diff, source_flag, source_help); diff.add_argument("--operation", choices=("install", "update"), default="install"); diff.set_defaults(func=lambda args: _run(lambda: review_browser_skill_lifecycle(args.project_root, args.source_id, args.skill_name, operation=args.operation)))
     approve = commands.add_parser("approve", help="Persist exact-diff promotion approval.")

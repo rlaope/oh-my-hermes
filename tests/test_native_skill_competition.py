@@ -3,10 +3,8 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.quality.native_skill_competition import (
     NATIVE_COMPETITION_CASES,
     build_native_skill_competition_report,
@@ -48,10 +46,7 @@ class NativeSkillCompetitionTests(unittest.TestCase):
         report = build_native_skill_competition_report()
 
         self.assertEqual(report["schema_version"], "omh_native_skill_competition/v1")
-        self.assertEqual(report["case_count"], 13)
-        self.assertEqual(report["passed_count"], 13)
-        self.assertEqual(report["failed_count"], 0)
-        self.assertEqual(report["failures"], [])
+        assert_fields(self, report, case_count=13, passed_count=13, failed_count=0, failures=[])
         for result in report["results"]:
             with self.subTest(case=result["case_id"]):
                 self.assertEqual(result["actual_winner"], result["expected_winner"])
@@ -84,8 +79,7 @@ class NativeSkillCompetitionTests(unittest.TestCase):
 
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
-        self.assertIn("cases: 13/13 passing", stdout)
-        self.assertIn("failures: none", stdout)
+        assert_contains(self, stdout, "cases: 13/13 passing", "failures: none")
 
         status, stdout, stderr = run_cli(["demo", "native-competition", "--json"], output_json=False)
 

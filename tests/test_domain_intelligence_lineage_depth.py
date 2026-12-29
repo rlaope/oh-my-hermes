@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_omh_workspace
 from _local_package import load_local_package
 
 
@@ -138,9 +137,7 @@ def _validation_chain(length: int) -> tuple[
 class DomainIntelligenceLineageDepthTests(unittest.TestCase):
     def test_valid_511_revision_chain_validates_without_python_recursion(self) -> None:
         current, context = _validation_chain(511)
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             validate_profile_artifact(paths, current, context=context)
 
@@ -154,9 +151,7 @@ class DomainIntelligenceLineageDepthTests(unittest.TestCase):
         tampered["payload_digest"] = canonical_profile_digest(tampered)
         review = context.reviews[f"direview_{current['profile_id']}_r256"]
         review["payload_digest"] = tampered["payload_digest"]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             with self.assertRaisesRegex(
                 ValueError, "approved_candidate_lineage_required"

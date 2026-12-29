@@ -152,9 +152,7 @@ def transform_kanban_readback(
     string this function refuses rather than one it returns.
     """
     name = str(tool_name or "")
-    if name not in KANBAN_READBACK_TOOLS:
-        return None
-    if not isinstance(result, str) or not result:
+    if name not in KANBAN_READBACK_TOOLS or (not isinstance(result, str) or not result):
         return None
     try:
         parsed = json.loads(result)

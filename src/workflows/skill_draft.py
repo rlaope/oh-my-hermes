@@ -35,6 +35,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ..core.record_values import dict_or_empty as _object
 from ..local_store import atomic_write_json, read_json_object
 from ..paths import OmhPaths
 from ..skills.catalog import SkillDefinition, builtin_definitions, omh_skill_display_name
@@ -723,10 +724,6 @@ def _content_draft_id(name: str, runs: list[dict[str, str]], sections: dict[str,
 
 def _safe_id(value: str) -> str:
     return _SAFE_ID_PATTERN.sub("-", str(value)).strip("-")[:120] or "record"
-
-
-def _object(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
 
 
 def _objects(value: Any) -> list[dict[str, Any]]:

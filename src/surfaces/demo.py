@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Any as Any
 
+from ..core.record_values import nested_dict as _nested
 from ..coding_delegation import CODING_EXECUTOR_TARGETS
 from ..executors import executor_label
 from ..harness_quality import build_harness_progress
@@ -269,8 +270,3 @@ def _first_string(items: list[dict[str, object]], key: str) -> str:
     if not items:
         return ""
     return str(items[0].get(key, ""))
-
-
-def _nested(payload: dict[str, object], key: str) -> dict[str, Any]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}

@@ -8,29 +8,15 @@
 // 3. the row menu puts New thread in its own group (icon, divider), the management items below in their old order.
 // Shots: OMHER_SHOTS=<dir> -> thread-entry-{sidebar,picker,menu}-{dark,light}.png (ko)
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -39,8 +25,7 @@ async function setup(page: Page, opts: { theme?: "dark" | "light"; lang?: string
     localStorage.setItem("omher.theme", t);
     if (l) localStorage.setItem("omher.lang", l);
   }, [opts.theme ?? "dark", opts.lang ?? ""] as const);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** The thread the app opened last (the one thread.create made). */
@@ -53,9 +38,7 @@ async function created(page: Page) {
   return (await chat.getAttribute("data-thread"))!;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("./ lists ./thread first; ./thread alone opens an empty thread with the composer focused", async ({ page }) => {
   await setup(page);
@@ -149,8 +132,7 @@ test("inside a thread, a refused ./thread <task> keeps the typed task", async ({
 test("no New thread line under a bot: the tree holds only its threads; the row's + is the way in", async ({ page }) => {
   await setup(page);
   // demo (2026-11-19): a "+ New thread" line always under the bot is too much. Kami is open with no threads: nothing
-  await expect(page.getByTestId("threads-kami")).toHaveCount(0);
-  await expect(page.getByTestId("thread-new")).toHaveCount(0);
+  for (const id of ["threads-kami", "thread-new"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.getByTestId("bot-row-kami").hover();
   await page.getByTestId("bot-new-kami").click();
   const id = await created(page);
@@ -226,8 +208,7 @@ test("the row's + opens a new thread; an offline bot has no + and no New thread 
   await page.getByTestId("bot-row-omh-tui").hover();
   await expect(page.getByTestId("bot-new-omh-tui")).toHaveCount(0);
   await page.getByTestId("bot-omh-tui").click({ button: "right" });
-  await expect(page.getByTestId("row-new-thread")).toHaveCount(0);
-  await expect(page.getByTestId("row-menu-sep")).toHaveCount(0);
+  for (const id of ["row-new-thread", "row-menu-sep"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("the row menu sets New thread apart: its own group with an icon and a divider, then the management items", async ({ page }) => {
@@ -278,8 +259,7 @@ test("shots: sidebar with threads (no New thread line), the ./th picker, the row
   for (const theme of ["dark", "light"] as const) {
     await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
     await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(3);
     await expect(page.getByTestId("thread-new")).toHaveCount(0);
     const box = page.getByTestId("composer");

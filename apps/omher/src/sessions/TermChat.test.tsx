@@ -96,15 +96,11 @@ describe("TermChat 원시 PTY 덤프 폐기 및 정제된 한국어 진행 상�
     const html = renderToStaticMarkup(<TermChat rec={REC} conv={{ agent: "omh", ref: "omh:abcdefgh23" }} />);
 
     expect(mockState.readScreenLines).not.toHaveBeenCalled();
-    expect(html).not.toContain("OH-MY-HERMES");
-    expect(html).not.toContain("♆");
-    expect(html).not.toContain("terminal(hostname)");
-    expect(html).not.toContain("raw-pty-secret-dump");
-    expect(html).not.toContain("Deliberating");
-    expect(html).not.toContain("esc to interrupt");
-    expect(html).not.toContain("Ask Hermes anything");
-    expect(html).not.toContain('data-testid="thinking"');
-    expect(html).not.toContain('data-testid="bubble-streaming"');
+    for (const fragment of [
+      "OH-MY-HERMES", "♆", "terminal(hostname)", "raw-pty-secret-dump", "Deliberating",
+      "esc to interrupt", "Ask Hermes anything", 'data-testid="thinking"',
+      'data-testid="bubble-streaming"',
+    ]) expect(html).not.toContain(fragment);
 
     expect(html).toContain('data-testid="term-live-activity"');
     expect(html).toContain("답변 생각 중…");

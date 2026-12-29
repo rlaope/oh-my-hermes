@@ -1,3 +1,4 @@
+import { testConnection, emptyWorkspaceReply } from "../state/__fixtures__/bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { allDrafts, clearDrafts, getDraft, setDraft } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap } from "./resume";
@@ -183,9 +184,7 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
     let slowChatRequested = false;
 
     const makeBridge = (hangSlow: boolean): BridgeLike => ({
-      connect: async () => {},
-      onAny: () => () => {},
-      onStatus: () => () => {},
+      ...testConnection(),
       request: (async (op: string, params: { bot?: string }) => {
         if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
         if (op === "bots.list") return { bots: [makeBot("kami"), makeBot("slow")] };
@@ -200,11 +199,7 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
           if (hangSlow && params.bot === "slow") return slowThreads.promise;
           return { threads: [] };
         }
-        if (op === "elsewhere.list") return { sessions: [] };
-        if (op === "routines.list") return { routines: [] };
-        if (op === "automations.list") return { automations: [] };
-        if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-        return {};
+        return emptyWorkspaceReply(op);
       }) as BridgeLike["request"],
     });
 
@@ -267,9 +262,7 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
     const never = () => new Promise<never>(() => {});
     let settled = false;
     const bridge: BridgeLike = {
-      connect: async () => {},
-      onAny: () => () => {},
-      onStatus: () => () => {},
+      ...testConnection(),
       request: (async (op: string, params: { bot?: string }) => {
         if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
         if (op === "bots.list") return { bots: [makeBot("kami"), makeBot("slow")] };
@@ -332,9 +325,7 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
         ),
       );
       const bridge: BridgeLike = {
-        connect: async () => {},
-        onAny: () => () => {},
-        onStatus: () => () => {},
+        ...testConnection(),
         request: (async (op: string, params: { bot?: string; thread?: string }) => {
           if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
           if (op === "bots.list") return { bots: [makeBot("kami"), makeBot("slow")] };
@@ -342,11 +333,7 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
           if (op === "thread.list") return params.bot === "slow" ? threadsReply.promise : { threads: [] };
           if (op === "thread.open")
             return { thread: params.thread, session_id: params.thread, title: "Saved", cwd: "/w", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "" };
-          if (op === "elsewhere.list") return { sessions: [] };
-          if (op === "routines.list") return { routines: [] };
-          if (op === "automations.list") return { automations: [] };
-          if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-          return {};
+          return emptyWorkspaceReply(op);
         }) as BridgeLike["request"],
       };
       return bootWith(bridge);
@@ -424,19 +411,13 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
 
     const slowChat = deferred<ReturnType<typeof emptyOpen>>();
     const bridge: BridgeLike = {
-      connect: async () => {},
-      onAny: () => () => {},
-      onStatus: () => () => {},
+      ...testConnection(),
       request: (async (op: string, params: { bot?: string }) => {
         if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
         if (op === "bots.list") return { bots: [makeBot("kami"), makeBot("slow")] };
         if (op === "chat.open") return params.bot === "slow" ? slowChat.promise : emptyOpen(params.bot!);
         if (op === "thread.list") return { threads: [] };
-        if (op === "elsewhere.list") return { sessions: [] };
-        if (op === "routines.list") return { routines: [] };
-        if (op === "automations.list") return { automations: [] };
-        if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-        return {};
+        return emptyWorkspaceReply(op);
       }) as BridgeLike["request"],
     };
 
@@ -519,19 +500,13 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
     let settled = false;
 
     const bridge: BridgeLike = {
-      connect: async () => {},
-      onAny: () => () => {},
-      onStatus: () => () => {},
+      ...testConnection(),
       request: (async (op: string, params: { bot?: string }) => {
         if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
         if (op === "bots.list") return { bots: [makeBot("kami"), makeBot("slow")] };
         if (op === "chat.open") return params.bot === "slow" ? slowChat.promise : emptyOpen(params.bot!);
         if (op === "thread.list") return params.bot === "slow" ? slowThreads.promise : { threads: [] };
-        if (op === "elsewhere.list") return { sessions: [] };
-        if (op === "routines.list") return { routines: [] };
-        if (op === "automations.list") return { automations: [] };
-        if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-        return {};
+        return emptyWorkspaceReply(op);
       }) as BridgeLike["request"],
     };
 
@@ -561,19 +536,13 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
 
     const botsList = deferred<{ bots: ReturnType<typeof makeBot>[] }>();
     const bridge: BridgeLike = {
-      connect: async () => {},
-      onAny: () => () => {},
-      onStatus: () => () => {},
+      ...testConnection(),
       request: (async (op: string) => {
         if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
         if (op === "bots.list") return botsList.promise;
         if (op === "chat.open") return new Promise(() => {});
         if (op === "thread.list") return new Promise(() => {});
-        if (op === "elsewhere.list") return { sessions: [] };
-        if (op === "routines.list") return { routines: [] };
-        if (op === "automations.list") return { automations: [] };
-        if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-        return {};
+        return emptyWorkspaceReply(op);
       }) as BridgeLike["request"],
     };
 
@@ -596,9 +565,7 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
   it("works with no prior snapshot when the slow bot rejects with gateway_error", async () => {
     expect(local.getItem(RESUME_KEY)).toBeNull();
     const bridge: BridgeLike = {
-      connect: async () => {},
-      onAny: () => () => {},
-      onStatus: () => () => {},
+      ...testConnection(),
       request: (async (op: string, params: { bot?: string }) => {
         if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
         if (op === "bots.list") return { bots: [makeBot("kami"), makeBot("slow")] };
@@ -607,11 +574,7 @@ describe("resumeBoot with slow or hanging bots (#4225)", () => {
           return emptyOpen(params.bot!);
         }
         if (op === "thread.list") return { threads: [] };
-        if (op === "elsewhere.list") return { sessions: [] };
-        if (op === "routines.list") return { routines: [] };
-        if (op === "automations.list") return { automations: [] };
-        if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-        return {};
+        return emptyWorkspaceReply(op);
       }) as BridgeLike["request"],
     };
 

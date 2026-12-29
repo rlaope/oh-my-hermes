@@ -1,42 +1,31 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+import _skill_contracts as contracts
+import _skill_routes as routes
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
-from omh.skills.catalog import builtin_definitions
-from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates
-from omh.wrapper.contract import build_chat_interaction_payload
+from omh.skills.packaging import builtin_skill_reference_templates
 
 SKILL = "commit-pr-authoring"
 REFERENCE_PATH = "references/commit-and-pr-conventions.md"
-
-
-def _definition(name: str):
-    return next(definition for definition in builtin_definitions() if definition.name == name)
-
-
-def _route(message: str) -> dict[str, object]:
-    return build_chat_interaction_payload(message, source="discord")["route"]
 
 
 class CommitPrAuthoringCatalogTests(unittest.TestCase):
     def test_tested_lists_only_observed_commands(self) -> None:
         """#1711: the ledger decides the line, and wording cannot promote a row."""
 
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         rule = next(rule for rule in mine.safety_rules if rule.startswith("List a command under `Tested:`"))
-        self.assertIn("observed", rule)
-        self.assertIn("`Not-tested:`", rule)
-        self.assertIn("whatever the wording says", rule)
+        assert_contains(self, rule, "observed", "`Not-tested:`", "whatever the wording says")
         self.assertIn("evidence_ledger/v1", mine.expected_outputs)
         self.assertTrue(any("observed ledger row" in line for line in mine.final_checklist))
 
     def test_it_reads_the_repo_convention_and_never_commits(self) -> None:
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         self.assertIn("repo_convention_read/v1", mine.expected_outputs)
         self.assertTrue(any("template" in step and "log" in step for step in mine.opening_steps))
         self.assertTrue(any(rule.startswith("Never commit, amend, push, or open the PR") for rule in mine.safety_rules))
@@ -50,7 +39,7 @@ class CommitPrAuthoringCatalogTests(unittest.TestCase):
         }
         reference = references[REFERENCE_PATH]
         self.assertIn("Wording never promotes a row", reference)
-        body = next(template.content for template in builtin_skill_templates() if template.name == SKILL)
+        body = contracts.body(SKILL)
         self.assertIn(REFERENCE_PATH, body)
 
     def test_a_commit_is_staged_by_named_path(self) -> None:
@@ -62,18 +51,13 @@ class CommitPrAuthoringCatalogTests(unittest.TestCase):
         thing that sweep takes with it.
         """
 
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         rule = next(rule for rule in mine.safety_rules if "`git add -A`" in rule)
         self.assertTrue(rule.startswith("Name the paths a commit covers and have them staged by path"))
-        self.assertIn("never write or recommend", rule)
-        self.assertIn("`git add .`", rule)
+        assert_contains(self, rule, "never write or recommend", "`git add .`")
         self.assertTrue(any("lists the paths the commit covers" in line for line in mine.artifact_expectations))
         self.assertTrue(any("lists the paths to stage" in line for line in mine.final_checklist))
-        reference = next(
-            template.content
-            for template in builtin_skill_reference_templates()
-            if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-        )
+        reference = contracts.reference(SKILL, REFERENCE_PATH)
         self.assertIn("## 6. What the commit covers", reference)
         self.assertIn("A path that is dirty and not on the list is reported as left out", reference)
 
@@ -85,46 +69,39 @@ class CommitPrAuthoringCatalogTests(unittest.TestCase):
         whose log actually uses it; either missing, it is left off.
         """
 
-        mine = _definition(SKILL)
+        mine = contracts.definition(SKILL)
         rule = next(rule for rule in mine.safety_rules if "`[verified]`" in rule)
         self.assertIn("is a projection of the evidence ledger", rule)
         self.assertIn("the ledger holds the observed row it claims", rule)
         self.assertIn("the repository's log uses that prefix", rule)
         self.assertTrue(rule.endswith("never as a default."))
-        reference = next(
-            template.content
-            for template in builtin_skill_reference_templates()
-            if template.skill_name == SKILL and template.relative_path == REFERENCE_PATH
-        )
-        self.assertIn("It is never a default", reference)
-        self.assertIn("the reviewer's own verdict, not the author's", reference)
+        reference = contracts.reference(SKILL, REFERENCE_PATH)
+        assert_contains(self, reference, "It is never a default", "the reviewer's own verdict, not the author's")
 
 
 class CommitPrAuthoringRoutingTests(unittest.TestCase):
     def test_the_issue_rows_dispatch_here(self) -> None:
         for message in ("write the commit message", "draft the PR body"):
             with self.subTest(message=message):
-                route = _route(message)
+                route = routes.discord_route(message)
                 self.assertEqual(route["action"], "dispatch")
                 self.assertEqual(route["selected_skill"], SKILL)
                 self.assertEqual(awareness_route_hint(message).get("selected_workflow"), SKILL)
 
     def test_the_same_words_outside_a_repository_stay_away(self) -> None:
-        for message in (
+        routes.assert_no_dispatch_or_candidate(self, SKILL, (
             "write a PR description of our product launch for the press release",
             "write a message to my landlord about the pull request for more time",
             "I need to commit to a message for my wedding speech",
             "draft the body of my cover letter",
             "the job description template for a nurse",
-        ):
-            with self.subTest(message=message):
-                route = _route(message)
-                self.assertNotEqual(route["action"], "dispatch")
-                self.assertNotEqual(route.get("candidate_skill"), SKILL)
+        ))
 
     def test_siblings_keep_their_lanes(self) -> None:
-        self.assertEqual(_route("file this as a github issue")["selected_skill"], "github-issue-intake")
-        self.assertEqual(_route("write the release notes for version 2.0")["selected_skill"], "content-operator")
+        self.assertEqual(routes.discord_route("file this as a github issue")["selected_skill"], "github-issue-intake")
+        self.assertEqual(
+            routes.discord_route("write the release notes for version 2.0")["selected_skill"], "content-operator"
+        )
 
 
 if __name__ == "__main__":

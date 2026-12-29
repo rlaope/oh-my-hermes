@@ -21,15 +21,14 @@ job. There is no fixture to get wrong.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 import ast
 import re
 import unittest
 from pathlib import Path
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.native_capability_blueprint import (  # noqa: E402
     BLUEPRINT_DIGEST_KEYS,
     BLUEPRINT_PRIVACY,
@@ -222,8 +221,7 @@ class AffectedSurfaceTests(unittest.TestCase):
         with self.assertRaises(NativeCapabilityBlueprintError) as raised:
             blueprint(affected_surfaces=(*REQUIRED_NATIVE_CAPABILITY_SURFACES, "vscode_agent_plugin"))
         message = str(raised.exception)
-        self.assertIn("do not exist in this repository", message)
-        self.assertIn("vscode_agent_plugin", message)
+        assert_contains(self, message, "do not exist in this repository", "vscode_agent_plugin")
         self.assertEqual(unknown_surfaces(["skill_catalog", "vscode_agent_plugin"]), ("vscode_agent_plugin",))
 
     def test_the_surface_accessor_refuses_an_invalid_blueprint(self) -> None:
@@ -365,9 +363,7 @@ class SourceMechanicBoundaryTests(unittest.TestCase):
         # diff, which is the "separate approved boundary" the criterion names.
         for requirement in OMH_RUNTIME_REQUIREMENTS:
             with self.subTest(requirement=requirement):
-                self.assertNotIn("host", requirement)
-                self.assertNotIn("remote", requirement)
-                self.assertNotIn("network", requirement)
+                assert_excludes(self, requirement, "host", "remote", "network")
 
 
 class BlueprintIsNotACapabilityTests(unittest.TestCase):
@@ -448,8 +444,7 @@ class DeterminismTests(unittest.TestCase):
 
         self.assertNotEqual(early["prepared_at"], late["prepared_at"])
         self.assertEqual(early["blueprint_digest"], late["blueprint_digest"])
-        self.assertNotIn("prepared_at", BLUEPRINT_DIGEST_KEYS)
-        self.assertNotIn("blueprint_digest", BLUEPRINT_DIGEST_KEYS)
+        assert_excludes(self, BLUEPRINT_DIGEST_KEYS, "prepared_at", "blueprint_digest")
 
     def test_closed_vocabulary_order_does_not_change_the_digest(self) -> None:
         forward = blueprint(affected_surfaces=REQUIRED_NATIVE_CAPABILITY_SURFACES)

@@ -206,9 +206,7 @@ RELEASES = [
 @unittest.skipIf(sys.platform == "win32", "install.sh is the POSIX installer; install.ps1 covers Windows")
 class OmherInstallerTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.home = self.root / "home"
         self.home.mkdir()
         self.bin = self.root / "bin"

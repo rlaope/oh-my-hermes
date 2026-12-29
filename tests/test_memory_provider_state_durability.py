@@ -18,9 +18,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 from test_memory_prefetch_canonical import approve, provider, serve
 from omh.plugin_bundle.omh import memory_provider as provider_module
 from omh.plugin_bundle.omh import memory_state_files
@@ -111,8 +110,7 @@ class ConcurrentStateTests(unittest.TestCase):
 
 class UnreadableStoreTests(unittest.TestCase):
     def test_a_corrupt_record_is_named_and_the_valid_one_still_served(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             approve(root, "current project release checklist")
             (root / ".omh" / "memory" / "records" / "garbage.json").write_text("{not json", encoding="utf-8")
 
@@ -132,8 +130,7 @@ class UnreadableStoreTests(unittest.TestCase):
             self.assertEqual(validate_prefetch_receipt(receipt), [])
 
     def test_a_clean_store_reports_nothing_unreadable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             approve(root, "current project release checklist")
             live = provider(root)
             serve(live, "release checklist")
@@ -146,8 +143,7 @@ class UnreadableStoreTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "needs POSIX permissions enforced on this user")
     def test_an_unlistable_records_directory_is_not_an_empty_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             approve(root, "current project release checklist")
             records = root / ".omh" / "memory" / "records"
             records.chmod(0)
@@ -162,8 +158,7 @@ class UnreadableStoreTests(unittest.TestCase):
 
 class SwallowedWriteFailureTests(unittest.TestCase):
     def test_a_failed_receipt_write_keeps_the_pack_and_reaches_the_next_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             approve(root, "current project release checklist")
             live = provider(root)
             receipt_path = prefetch_receipt_path(root / ".omh")
@@ -213,8 +208,7 @@ class SwallowedWriteFailureTests(unittest.TestCase):
             self.assertEqual(len(live._write_failures), provider_module.WRITE_FAILURE_LIMIT)
 
     def test_a_tampered_failure_field_fails_validation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             approve(root, "current project release checklist")
             live = provider(root)
             serve(live, "release checklist")

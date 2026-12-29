@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
 
-
-load_local_package()
 from omh.local_store import atomic_write_json
 from omh.paths import resolve_paths
 from omh.wrapper.contract import build_chat_interaction_payload
@@ -81,8 +79,7 @@ class MemoryProviderPostureShapeTests(unittest.TestCase):
                     self.assertIn(field["status"], _STATUSES)
                     self.assertIn("evidence_class", field)
         self.assertEqual(posture["schema_version"], "memory_provider_posture/v1")
-        self.assertEqual(posture["state"], "prepared_not_observed")
-        self.assertEqual(posture["storage_boundary"], "hosted_api")
+        assert_fields(self, posture, state="prepared_not_observed", storage_boundary="hosted_api")
 
     def test_an_unsupplied_dimension_stays_unknown_instead_of_inheriting_a_default(self) -> None:
         posture = _posture()
@@ -188,10 +185,8 @@ class MemoryProviderPostureEvidenceTests(unittest.TestCase):
         posture = _posture(payload)
 
         export = posture["lifecycle_operations"]["export"]
-        self.assertEqual(export["status"], "ready")
-        self.assertEqual(export["evidence_class"], "observed_trial_receipt")
-        self.assertEqual(export["observed_receipt_id"], "trial-1")
-        self.assertEqual(export["observed_scope"], "user")
+        assert_fields(self, export, status="ready", evidence_class="observed_trial_receipt")
+        assert_fields(self, export, observed_receipt_id="trial-1", observed_scope="user")
         self.assertEqual(posture["lifecycle_operations"]["import"]["status"], "unknown")
         self.assertEqual(posture["rejected_trials"], [])
 
@@ -291,8 +286,7 @@ class MemoryProviderPostureBoundaryTests(unittest.TestCase):
             parse_memory_provider_posture_input(unsupported)
 
     def test_write_uses_the_operations_memory_provider_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             artifact = write_memory_provider_posture(paths, _posture())
 
@@ -302,9 +296,7 @@ class MemoryProviderPostureBoundaryTests(unittest.TestCase):
             self.assertTrue(artifact["posture_id"].startswith("memory_provider_"))
 
     def test_write_rejects_storage_resolving_outside_omh_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             paths.omh_home.mkdir()
             outside = root / "outside"
             outside.mkdir()
@@ -314,8 +306,7 @@ class MemoryProviderPostureBoundaryTests(unittest.TestCase):
                 write_memory_provider_posture(paths, _posture())
 
     def test_ops_cli_prepares_a_posture_without_contacting_the_provider(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             input_path = root / "provider.json"
             atomic_write_json(input_path, _input_payload())
 

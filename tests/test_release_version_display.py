@@ -9,13 +9,16 @@ The package version is already recorded; these tests pin that it is used.
 from __future__ import annotations
 
 import unittest
+import tempfile
 
 from omh.commands.setup import (
     _command_package_display_change,
     _release_card_identity,
     _release_update_status,
 )
+from omh.commands.setup import _workflow_content_status
 from omh.version import __version__
+from omh.install.installer import install_skill_pack
 
 PREVIEW_URL = "https://github.com/rlaope/oh-my-hermes/archive/refs/heads/main.zip"
 
@@ -156,11 +159,6 @@ class WorkflowContentChangeTests(unittest.TestCase):
         return OmhPaths(omh_home=Path(tmp) / "omh", hermes_home=Path(tmp) / "hermes")
 
     def test_identical_content_is_reported_as_unchanged(self) -> None:
-        import tempfile
-
-        from omh.commands.setup import _workflow_content_status
-        from omh.install.installer import install_skill_pack
-
         with tempfile.TemporaryDirectory() as tmp:
             paths = self._paths(tmp)
             install_skill_pack(paths, source="builtin", source_dir=None, force=True, dry_run=False, profile="core")
@@ -174,11 +172,6 @@ class WorkflowContentChangeTests(unittest.TestCase):
             self.assertFalse(second["changed"])
 
     def test_a_real_content_move_is_reported_as_changed(self) -> None:
-        import tempfile
-
-        from omh.commands.setup import _workflow_content_status
-        from omh.install.installer import install_skill_pack
-
         with tempfile.TemporaryDirectory() as tmp:
             paths = self._paths(tmp)
             install_skill_pack(paths, source="builtin", source_dir=None, force=True, dry_run=False, profile="core")
@@ -190,20 +183,12 @@ class WorkflowContentChangeTests(unittest.TestCase):
             self.assertTrue(after["changed"])
 
     def test_dry_run_makes_no_claim(self) -> None:
-        import tempfile
-
-        from omh.commands.setup import _workflow_content_status
-
         with tempfile.TemporaryDirectory() as tmp:
             status = _workflow_content_status(self._paths(tmp), "abc", dry_run=True)
             self.assertFalse(status["known"])
             self.assertNotIn("changed", status)
 
     def test_missing_manifest_makes_no_claim(self) -> None:
-        import tempfile
-
-        from omh.commands.setup import _workflow_content_status
-
         with tempfile.TemporaryDirectory() as tmp:
             status = _workflow_content_status(self._paths(tmp), "abc", dry_run=False)
             self.assertFalse(status["known"])
@@ -211,8 +196,6 @@ class WorkflowContentChangeTests(unittest.TestCase):
 
     def test_previous_hash_comes_from_recorded_state(self) -> None:
         import json
-        import tempfile
-
         from omh.commands.setup import _previous_manifest_sha256
 
         with tempfile.TemporaryDirectory() as tmp:

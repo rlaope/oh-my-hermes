@@ -9,12 +9,10 @@ describe("WhatsNewContent", () => {
 
   it("renders the version heading, bundled bullets, Got it button, and release notes link", () => {
     const html = renderToStaticMarkup(<WhatsNewContent version="1.3.10" onClose={() => {}} />);
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain('aria-modal="true"');
-    expect(html).toContain('data-testid="whats-new-dialog"');
-    expect(html).toContain("What&#x27;s new in 1.3.10");
-    expect(html).toContain(">Got it</button>");
-    expect(html).toContain(">Full release notes</button>");
+    for (const fragment of [
+      'role="dialog"', 'aria-modal="true"', 'data-testid="whats-new-dialog"', "What&#x27;s new in 1.3.10",
+      ">Got it</button>", ">Full release notes</button>",
+    ]) expect(html).toContain(fragment);
     for (const item of WHATS_NEW["1.3.10"]) {
       const escaped = item.replace(/'/g, "&#x27;");
       expect(html).toContain(escaped);

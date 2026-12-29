@@ -20,6 +20,7 @@ from ..local_store import (
     utc_now,
 )
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
 
 
 PAPER_LEARNING_CARD_SCHEMA_VERSION = "paper_learning_card/v1"
@@ -121,6 +122,18 @@ PAPER_LEARNING_LEVEL_CONTRACT = {
 }
 
 
+_PAPER_LEVEL_ALIASES = {
+    alias: level
+    for level, spellings in (
+        ("very_easy", ("easy", "very_easy", "beginner", "plain", "쉽게", "아주_쉽게")),
+        ("moderate", ("moderate", "medium", "normal", "intermediate", "적당한")),
+        ("expert", ("expert", "advanced", "technical", "전문가급")),
+        ("choose", ("choose", "ask")),
+    )
+    for alias in spellings
+}
+
+
 def normalize_paper_learning_level(level: str | None) -> str:
     """Normalize user-facing level aliases without changing explanation content."""
     return paper_learning_level_or_none(level) or "choose"
@@ -136,26 +149,7 @@ def paper_learning_level_or_none(level: str | None) -> str | None:
     if not level:
         return "choose"
     normalized = level.strip().lower().replace("-", "_").replace(" ", "_")
-    aliases = {
-        "easy": "very_easy",
-        "very_easy": "very_easy",
-        "beginner": "very_easy",
-        "plain": "very_easy",
-        "쉽게": "very_easy",
-        "아주_쉽게": "very_easy",
-        "moderate": "moderate",
-        "medium": "moderate",
-        "normal": "moderate",
-        "intermediate": "moderate",
-        "적당한": "moderate",
-        "expert": "expert",
-        "advanced": "expert",
-        "technical": "expert",
-        "전문가급": "expert",
-        "choose": "choose",
-        "ask": "choose",
-    }
-    return aliases.get(normalized)
+    return _PAPER_LEVEL_ALIASES.get(normalized)
 
 
 def normalize_paper_source_state(
@@ -885,15 +879,10 @@ def _paper_dir(paths: OmhPaths, paper_id: str) -> Path:
 def _write_index_cache(paths: OmhPaths) -> None:
     records = list_paper_learning_records(paths)
     ensure_dir(paths.paper_learning_dir, private=True)
-    atomic_write_json(
-        paths.paper_learning_index_path,
-        {
-            "schema_version": PAPER_LEARNING_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "papers": [summarize_paper_learning_record(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.paper_learning_index_path,
+        PAPER_LEARNING_INDEX_SCHEMA_VERSION, utc_now(),
+        papers=[summarize_paper_learning_record(record) for record in records],
     )
 
 

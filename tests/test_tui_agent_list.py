@@ -15,11 +15,14 @@ import json
 import re
 import unittest
 
+from _assertions import assert_contains, assert_contains_at
 from _tui_gateway_replay import Scenario, recorded_answer, spans
 from _tui_lines import INFO_INSET, badge_text, lines_text, RULE_ROW, without_badge
 from test_tui_agent_view import STARTS, VIEW, agent_app, agent_event, mode_row, relay, screen_info_index, view_rows
 from test_tui_app import LIVE_ID, NO_TERMIOS, AppTestCase, Step, startup_answers, info_index
-from test_tui_modes import SID, RecordingClient, answer, composer_index, drawn, make_app, notices, queue, steers, type_text
+from test_tui_modes import (
+    SID, RecordingClient, answer, composer_index, drawn, make_app, notices, queue, steers, submit_text, type_text,
+)
 from test_tui_subagents import FIRST, FRAMES, SECOND, main_row
 from omh.tui import gateway_contract as contract
 from omh.tui.agent_view import (
@@ -112,8 +115,7 @@ class ListFocusTests(unittest.TestCase):
 
     def test_with_no_agent_down_is_still_the_composers(self) -> None:
         app, _client = make_app()
-        type_text(app, "an earlier prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "an earlier prompt")
         app._on_input(Key(UP))
         self.assertEqual(app.composer.text, "an earlier prompt")
         app._on_input(Key(DOWN))  # the input history's way back to the empty draft
@@ -124,8 +126,7 @@ class ListFocusTests(unittest.TestCase):
 
     def test_with_agents_down_still_walks_the_history_until_the_composer_is_empty(self) -> None:
         app, _client = make_app()
-        type_text(app, "an earlier prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "an earlier prompt")
         relay(app, STARTS)
         app._on_input(Key(UP))
         app._on_input(Key(DOWN))
@@ -581,8 +582,7 @@ class OutputWhileAViewIsOpenTests(unittest.TestCase):
     LONG = "\n".join(f"usage row {number}" for number in range(40))
 
     def sent(self, app: App, command: str) -> None:
-        type_text(app, command)
-        app._on_input(Key(ENTER))
+        submit_text(app, command)
 
     def check_waited(self, app: App, view: list[str]) -> None:
         self.assertEqual(drawn(app), view)  # the view is still the one drawn
@@ -699,8 +699,7 @@ class AgentActionTests(unittest.TestCase):
         app._on_input(Key(CHAR, "s"))
         self.assertIsNone(app.list_selected)  # the composer has the keys for the text
         self.assertIn("steering find usages of", " ".join(under_the_frame(app)))
-        type_text(app, "skip the tests folder")
-        app._on_input(Key(ENTER))
+        submit_text(app, "skip the tests folder")
         self.assertEqual(
             client.calls,
             [("subagent.steer", {"session_id": SID, "subagent_id": FIRST, "text": "skip the tests folder"})],
@@ -714,8 +713,7 @@ class AgentActionTests(unittest.TestCase):
         self.assertEqual(set(params), {"session_id", "subagent_id", "text"})
         app, client = focused()
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "use the other file")
-        app._on_input(Key(ENTER))
+        submit_text(app, "use the other file")
         answer(app, client, result)  # Hermes 6c61c3e27d: rejected
         self.assertIn("Hermes did not take the steer", steers(app)[-1])
         self.assertTrue(steers(app)[-1].endswith("· find usages of: use the other file"), steers(app))
@@ -725,8 +723,7 @@ class AgentActionTests(unittest.TestCase):
     def test_a_steer_hermes_refuses_says_why_and_comes_back_to_the_composer(self) -> None:
         app, client = focused()
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "use it")
-        app._on_input(Key(ENTER))
+        submit_text(app, "use it")
         answer(app, client, error={"code": 4009, "message": "agent busy."})
         self.assertEqual(
             steers(app)[-1],
@@ -750,8 +747,7 @@ class AgentActionTests(unittest.TestCase):
                     app, client = focused(clock=lambda: now[0])
                     app.stored_id = "stored-1"
                     app._on_input(Key(CHAR, "s"))
-                    type_text(app, "use it")
-                    app._on_input(Key(ENTER))
+                    submit_text(app, "use it")
                     steer = len(client.calls)
                     if leave == "new":
                         app._on_new_session({"session_id": "live-2", "stored_session_id": "stored-2"})
@@ -768,8 +764,7 @@ class AgentActionTests(unittest.TestCase):
                     )
                     said = [text for text in notices(app, NOTICE_WARN) if "stored-1" in text]
                     self.assertEqual(len(said), 1, notices(app))
-                    self.assertIn("find usages of", said[0])
-                    self.assertIn("not sent to this one", said[0])
+                    assert_contains_at(self, said, (0,), "find usages of", "not sent to this one")
 
     def test_an_agent_whose_id_is_blank_is_not_listed_so_no_steer_row_can_be_left_held(self) -> None:
         app, client = make_app(busy=True, clock=lambda: 0.0)
@@ -801,9 +796,7 @@ class AgentActionTests(unittest.TestCase):
     def test_the_hint_names_both_keys(self) -> None:
         app, _client = focused()
         self.assertEqual(under_the_frame(app)[-1], AGENT_LIST_HINT)
-        self.assertIn("⏎ view", AGENT_LIST_HINT)
-        self.assertIn("x stop", AGENT_LIST_HINT)
-        self.assertIn("s steer", AGENT_LIST_HINT)
+        assert_contains(self, AGENT_LIST_HINT, "⏎ view", "x stop", "s steer")
 
     def test_the_contract_declares_both_calls_with_a_session_and_an_agent(self) -> None:
         self.assertEqual(contract.CLIENT_METHODS["subagent.interrupt"], {"session_id", "subagent_id"})
@@ -843,8 +836,7 @@ class AgentRowsDuringATurnTests(unittest.TestCase):
     def test_a_steer_leaves_the_delegate_call_running_and_lands_after_it(self) -> None:
         app, client = self.delegating()
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "skip the tests folder")
-        app._on_input(Key(ENTER))
+        submit_text(app, "skip the tests folder")
         self.assertEqual(lines_text(app.transcript.live_lines(100, DEFAULT_THEME))[-1],
                          "┃ ❯ find usages of: skip the tests folder")  # the main steer's format, while it waits
         answer(app, client, {"status": "queued", "subagent_id": FIRST, "text": "skip the tests folder"})
@@ -892,8 +884,7 @@ class AgentRowsDuringATurnTests(unittest.TestCase):
     def test_a_refused_steer_leaves_the_delegate_call_running(self) -> None:
         app, client = self.delegating()
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "use the other file")
-        app._on_input(Key(ENTER))
+        submit_text(app, "use the other file")
         answer(app, client, {"status": "rejected"})
         self.assert_running(app)
         self.assertEqual(app.composer.text, "use the other file")
@@ -905,8 +896,7 @@ class AgentRowsDuringATurnTests(unittest.TestCase):
         app._on_event(Event("message.delta", SID, {"text": "First half, "}))
         app._on_input(Key(DOWN))
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "shorter")
-        app._on_input(Key(ENTER))
+        submit_text(app, "shorter")
         answer(app, client, {"status": "queued", "subagent_id": FIRST, "text": "shorter"})
         app._on_event(Event("message.delta", SID, {"text": "second half."}))
         app._on_event(Event("message.complete", SID, {"text": "First half, second half.", "status": "complete"}))
@@ -1275,8 +1265,7 @@ class AgentReplayTests(AppTestCase):
             Step(b"\x04", when=lambda: "Interrupted." in terminal.history() and terminal.idle(),
                  label="the end"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         captures = terminal.captures
         view = captures["view"]
         status = info_index(view) - 3  # the agent view's three rows are the screen's last ones

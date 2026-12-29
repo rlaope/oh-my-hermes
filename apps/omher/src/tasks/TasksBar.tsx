@@ -5,6 +5,7 @@
 // row keeps their lists read while omher runs (me.ts startMePolling). With a github.com account chosen, a GitHub row
 // under it opens the Tasks page on the GitHub dashboard (DashView.tsx) in one click.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { watchMenu } from "../lib/menuDismiss";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { setBar, setScope, setSource, useTasks } from "./state";
@@ -25,12 +26,7 @@ export function TasksBar() {
   useEffect(() => startMePolling(), []);
   useEffect(() => {
     if (!menu) return;
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const down = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setMenu(null);
-    };
-    document.addEventListener("mousedown", down);
-    return () => document.removeEventListener("mousedown", down);
+    return watchMenu(ref, () => setMenu(null));
   }, [menu]);
   const threadsState = useMemo(
     () => threadsBadgeState(s),

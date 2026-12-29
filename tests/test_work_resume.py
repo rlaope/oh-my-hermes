@@ -21,9 +21,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import work_resume  # noqa: E402
 from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler  # noqa: E402
@@ -80,9 +79,7 @@ def _state_db(home: Path, rows: list[dict], *, include_created_source: bool = Tr
 
 class WorkResumeTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh = self.root / "omh"
         self.hermes = self.root / "hermes"
         env = patch.dict(os.environ, {"OMH_HOME": str(self.omh), "HERMES_HOME": str(self.hermes)})
@@ -199,11 +196,10 @@ class WorkResumeTest(unittest.TestCase):
         self.assertEqual((entry["surface"], entry["repo"], entry["branch"]), ("tui", "oh-my-hermes", "feature/parser"))
         self.assertEqual([item["state"] for item in entry["plan"]["items"]], ["done", "active", "pending"])
         text = result["text"]
-        self.assertIn("tui session in oh-my-hermes on feature/parser", text)
-        self.assertIn('Plan "Ship parser": 1 of 3 declared done', text)
-        self.assertIn("[x] Parser fix", text)
-        self.assertIn("[>] Regression test", text)
-        self.assertIn("not observed results", text)
+        assert_contains(self, text,
+            "tui session in oh-my-hermes on feature/parser", 'Plan "Ship parser": 1 of 3 declared done',
+            "[x] Parser fix", "[>] Regression test", "not observed results",
+        )
         # Metadata only: free text Hermes stores beside the row never leaves it.
         self.assertNotIn("PRIVATE", json.dumps(result))
 
@@ -227,8 +223,7 @@ class WorkResumeTest(unittest.TestCase):
     def test_no_prior_work_says_so(self):
         _state_db(self.hermes, [{"id": "tui-1", "source": "tui"}, {"id": "desk-1", "source": "desktop"}])
         result = self.resume("desk-1")
-        self.assertEqual(result["status"], "none")
-        self.assertEqual(result["work"], [])
+        assert_fields(self, result, status="none", work=[])
         self.assertIn("No earlier OMH work is recorded", result["text"])
 
     def test_own_session_plan_is_not_earlier_work(self):
@@ -311,8 +306,7 @@ class WorkResumeTest(unittest.TestCase):
         for session in ("hook-1", "slack-anon", "slack-room", "slack-thread", "tui-child"):
             with self.subTest(session=session):
                 result = self.resume(session)
-                self.assertEqual(result["status"], "unlinked_surface")
-                self.assertEqual(result["work"], [])
+                assert_fields(self, result, status="unlinked_surface", work=[])
                 self.assertNotIn("Parser fix", result["text"])
 
     def test_unknown_or_missing_session_fails_closed(self):
@@ -397,8 +391,7 @@ class WorkResumeTest(unittest.TestCase):
 
         result = self.resume("norm-desk")
         self.assertEqual(result["status"], "found", result)
-        self.assertEqual(result["realm"], "local")
-        self.assertEqual(result["surface"], "desktop")
+        assert_fields(self, result, realm="local", surface="desktop")
         surfaces = {entry["surface"] for entry in result["work"]}
         self.assertEqual(surfaces, {"tui", "cli", "acp"})
         self.assertIn("Direct TUI work", result["text"])
@@ -424,9 +417,7 @@ class WorkResumeTest(unittest.TestCase):
             with self.subTest(created_source=origin):
                 result = self.resume(f"bad-{idx}")
                 self.assertEqual(result["status"], "unlinked_surface", result)
-                self.assertEqual(result["surface"], "local")
-                self.assertEqual(result["realm"], "none")
-                self.assertEqual(result["work"], [])
+                assert_fields(self, result, surface="local", realm="none", work=[])
                 self.assertNotIn("Owner local", result["text"])
 
         # An attended local caller never sees normalized rows lacking a recognized local origin.

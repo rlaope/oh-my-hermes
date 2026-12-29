@@ -98,7 +98,8 @@
   font-weight: 600;
 }
 
-.wf-crumb-sep {
+.wf-crumb-sep,
+.wf-recent-label {
   color: var(--muted);
   font-size: var(--fs-xs);
 }
@@ -108,11 +109,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-.wf-recent-label {
-  font-size: var(--fs-xs);
-  color: var(--muted);
 }
 
 .wf-chip {

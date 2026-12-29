@@ -9,6 +9,7 @@ import { t, tx, type Key } from "../i18n";
 import { setHerPrefs, useHerPrefs } from "../her/prefs";
 import { DEFAULT_LEAD, useLayoutConfig, type LayoutView } from "../layout/layoutConfig";
 import { applyUserZoom, useUiZoom, ZOOM_PRESETS } from "../app/zoom";
+import { guardedButton } from "../ui/actionButton";
 
 // OMH is the brand's own set and Hermes is a product's name: both keep it in every language
 const BRAND_NAME = { omh: "OMH", hermes: "Hermes" } as const;
@@ -334,24 +335,12 @@ export function Appearance() {
           </div>
           <div className="st-v">
             <div className="ap-layout-acts">
-              <button
-                type="button"
-                className="st-btn"
-                disabled={layoutBusy}
-                onClick={() => void onWriteGuide()}
-                data-testid="layout-write-guide"
-              >
-                {t("layout.writeGuide")}
-              </button>
-              <button
-                type="button"
-                className="st-btn"
-                disabled={layoutBusy || (!layout.custom && !layout.error)}
-                onClick={() => void onResetLayout()}
-                data-testid="layout-reset"
-              >
-                {t("layout.reset")}
-              </button>
+              {guardedButton("st-btn", layoutBusy, () => void onWriteGuide(), "layout-write-guide", t("layout.writeGuide"))}
+              {guardedButton(
+                "st-btn", layoutBusy || (!layout.custom && !layout.error),
+                () => void onResetLayout(),
+                "layout-reset", t("layout.reset"),
+              )}
             </div>
           </div>
         </div>

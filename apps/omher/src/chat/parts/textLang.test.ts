@@ -10,10 +10,8 @@ describe("koText", () => {
     expect(koText("PR #3211 리뷰 반영했어요")).toBe("ko");
   });
   it("leaves English, Japanese, Chinese and empty text unmarked", () => {
-    expect(koText("Connected")).toBeUndefined();
-    expect(koText("今日はKubernetesの設定を確認しました。")).toBeUndefined();
-    expect(koText("今天检查了Kubernetes的配置。")).toBeUndefined();
-    expect(koText("")).toBeUndefined();
+    for (const text of ["Connected", "今日はKubernetesの設定を確認しました。", "今天检查了Kubernetes的配置。", ""])
+      expect(koText(text)).toBeUndefined();
     expect(koText(undefined)).toBeUndefined();
   });
   it("one Korean word in another language does not make the text Korean", () => {

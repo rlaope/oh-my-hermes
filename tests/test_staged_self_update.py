@@ -13,7 +13,9 @@ from typing import Callable, Literal, Protocol, TypeAlias, TypedDict
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _assertions import FALSY, assert_contains, assert_field_checks, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import cli_homes, run_cli
 
 from omh.commands import setup as setup_commands
 from omh.config_adapter import external_dirs
@@ -377,27 +379,23 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_venv_and_pip_failures_delete_candidates_without_moving_the_pair(self):
         for failure in ("venv", "pip"):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 before = (root / "current").resolve()
                 result = self._run(root, args, plan, self._runner(failure=failure))
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "staging")
+                assert_field_checks(self, result, ok=FALSY, phase="staging")
                 self.assertEqual((root / "current").resolve(), before)
                 self.assertFalse(Path(result["candidate"]["path"]).exists())
                 self._assert_pair(root, before)
 
     def test_import_version_and_pack_smokes_never_touch_the_real_pair(self):
         for failure, version in (("import", ""), ("version", "1.0.6"), ("pack", "")):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 home_before = (root / "omh" / "skills").stat().st_mtime_ns
                 config_before = (root / "hermes" / "config.yaml").read_bytes()
                 result = self._run(root, args, plan, self._runner(failure=failure, version=version))
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "verification")
+                assert_field_checks(self, result, ok=FALSY, phase="verification")
                 self.assertFalse(Path(result["candidate"]["path"]).exists())
                 self.assertEqual((root / "omh" / "skills").stat().st_mtime_ns, home_before)
                 self.assertEqual((root / "hermes" / "config.yaml").read_bytes(), config_before)
@@ -409,8 +407,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # its own store (`plugins.entries.omh.settings.omh_home`, read by the
         # standalone lane since #1679) resolves elsewhere now; the migration
         # must still link and strip the registration where it actually sits.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             legacy = root / "legacy"
             (legacy / "bin").mkdir(parents=True)
             default_skills = root / ".omh" / "skills"
@@ -439,8 +436,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertEqual(state["migration"]["status"], "completed")
 
     def test_migration_launcher_failure_keeps_old_pair_and_cleans_candidate(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             legacy, args, plan = self._fixture(root)
             with patch("omh.install.self_update_state._retarget_launcher", side_effect=OSError("locked")):
                 result = self._run(root, args, plan, self._runner())
@@ -449,8 +445,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertEqual((root / "bin" / "omh").resolve(), (legacy / "bin" / "omh").resolve())
 
     def test_activation_replace_failure_is_recoverable_without_rollback(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             previous = (root / "current").resolve()
             original = switch_current
@@ -475,8 +470,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_nonzero_and_timeout_post_activation_roll_back_and_reenter_previous(self):
         for failure, restore_ok in (("post", False), ("timeout", False), ("post", True), ("timeout", True)):
-            with self.subTest(failure=failure, restore_ok=restore_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure=failure, restore_ok=restore_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 calls: list[list[str]] = []
@@ -497,8 +491,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                     )
 
                 result = self._run(root, args, plan, recording_runner)
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "post_activation")
+                assert_field_checks(self, result, ok=FALSY, phase="post_activation")
                 self.assertTrue(result["rollback"]["performed"])
                 # The re-entered update's stderr is the only place the cause
                 # is written; it has to reach the result, not just the terminal.
@@ -519,19 +512,16 @@ class StagedSelfUpdateTests(unittest.TestCase):
                     self.assertIs(pending["restore_required"], True)
                     self.assertEqual(pending["candidate"], result["candidate"]["path"])
                     self.assertEqual(Path(_text(pending["previous"], "previous generation")).resolve(), previous.resolve())
-                    self.assertEqual(result["rollback"]["restored"], "")
-                    self.assertEqual(result["rollback"]["status"], "failed")
+                    assert_fields(self, result, "rollback", restored="", status="failed")
                     self.assertEqual(result["rollback"]["reason"], expected_reason)
-                    self.assertEqual(result["recovery"]["status"], "required")
-                    self.assertEqual(result["recovery"]["action"], "restore_failed")
+                    assert_fields(self, result, "recovery", status="required", action="restore_failed")
 
     def test_rollback_reentry_is_marked_so_its_summary_says_rollback(self):
         # The rollback re-entry re-renders the known-good pack and, unmarked,
         # printed the ordinary "Installed release ... OMH update complete."
         # card -- the owner read that as a downgrade. Only the restoring
         # re-entry carries the marker; the candidate's re-entry does not.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             reentries: list[dict[str, str]] = []
             runner = self._runner(failure="post")
@@ -582,13 +572,11 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 printed = output.getvalue()
                 if restoring:
                     self.assertIn("OMH rollback complete", printed)
-                    self.assertIn("Oh-My-Hermes Rollback", printed)
-                    self.assertIn("Restored release: 2.0.2", printed)
+                    assert_contains(self, printed, "Oh-My-Hermes Rollback", "Restored release: 2.0.2")
                     self.assertNotIn("update complete", printed.lower())
                     self.assertNotIn("Installed release", printed)
                 else:
-                    self.assertIn("OMH update complete.", printed)
-                    self.assertIn("Installed release: 2.0.2", printed)
+                    assert_contains(self, printed, "OMH update complete.", "Installed release: 2.0.2")
                     self.assertNotIn("Rollback", printed)
 
     def _recording_refresh(self, root: Path) -> tuple[list[Path], Callable[..., list[dict[str, str]]]]:
@@ -613,8 +601,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # candidate, which the rollback deletes; the restored generation may
         # predate that refresh, so the outer transaction refreshes after its switch.
         for restore_ok in (True, False):
-            with self.subTest(restore_ok=restore_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(restore_ok=restore_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 aged = self._age_config(root)
@@ -630,8 +617,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 self.assertGreater((root / "hermes" / "config.yaml").stat().st_mtime_ns, aged)
 
     def test_a_successful_update_leaves_the_refresh_to_the_reentered_update(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             with patch.object(self_update, "refresh_skill_dir_caches") as refresh:
                 result = self._run(root, args, plan, self._runner())
@@ -641,8 +627,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_known_good_recovery_refreshes_hermes_skills_after_its_last_switch(self):
         for reentry_ok in (True, False):
-            with self.subTest(reentry_ok=reentry_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(reentry_ok=reentry_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 self.assertTrue(self._run(root, args, plan, self._runner())["ok"])
                 active = (root / "current").resolve()
@@ -665,8 +650,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 self.assertGreater((root / "hermes" / "config.yaml").stat().st_mtime_ns, aged)
 
     def test_lock_is_nonblocking_and_does_not_mutate_the_pair(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             with file_lock(root / "self-update.json", timeout_seconds=1, private=True):
                 with self.assertRaisesRegex(OmhError, "another omh update"):
@@ -675,8 +659,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_interrupted_markers_reconcile_candidate_and_previous_deterministically(self):
         for at_candidate in (True, False):
-            with self.subTest(at_candidate=at_candidate), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(at_candidate=at_candidate), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 candidate = root / "generations" / "interrupted"
@@ -699,8 +682,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_interrupted_rollback_reports_the_recovery_phase(self):
         for restore_ok in (False, True):
-            with self.subTest(restore_ok=restore_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(restore_ok=restore_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = root / "generations" / "bootstrap-legacy"
                 candidate = root / "generations" / "interrupted"
@@ -715,8 +697,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 }
                 atomic_write_json(root / "self-update.json", state, private=True)
                 result = self._run(root, args, plan, self._runner(failure="post", restore_ok=restore_ok))
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "recovery")
+                assert_field_checks(self, result, ok=FALSY, phase="recovery")
                 self.assertTrue(result["rollback"]["performed"])
                 self.assertEqual((root / "current").resolve(), previous.resolve())
                 self._assert_pair(root, previous)
@@ -729,9 +710,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 else:
                     self.assertEqual(result["recovery"]["status"], "required")
                     self.assertEqual(result["recovery"].get("action"), "restore_failed")
-                    self.assertEqual(result["rollback"]["status"], "failed")
-                    self.assertEqual(result["rollback"]["restored"], "")
-                    self.assertEqual(result["rollback"]["reason"], "post failed")
+                    assert_fields(self, result, "rollback", status="failed", restored="", reason="post failed")
                     self.assertTrue(candidate.is_dir())
                     pending = _object(marker, "pending interrupted rollback")
                     self.assertIs(pending["restore_required"], True)
@@ -740,8 +719,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_corrupt_and_newer_state_refuse_without_overwriting(self):
         for contents in ("not json", json.dumps({"schema_version": "self_update_state/v99"})):
-            with self.subTest(contents=contents), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(contents=contents), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 state_path = root / "self-update.json"
                 _ = state_path.write_text(contents)
@@ -756,8 +734,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ("absolute", "{outside}"),
             ("symlink", "{link}"),
         ):
-            with self.subTest(name), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(name), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 outside = root / "outside"
@@ -783,8 +760,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 self.assertIsInstance(error, OmhError, "invalid marker candidate was reconciled instead of refused")
 
     def test_interrupted_current_alias_is_confined_before_identity_comparison(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             legacy, _args, _plan = self._fixture(root, pointer=True)
             previous = (root / "current").resolve()
             candidate = root / "generations" / "candidate"
@@ -836,8 +812,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ),
         )
         for name, mutate in mutations:
-            with self.subTest(name), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(name), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 outside = root / "outside"
                 (outside / "venv" / "bin").mkdir(parents=True)
@@ -878,8 +853,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 self.assertIsInstance(error, OmhError, "invalid persisted generation entry was switched or re-entered")
 
     def test_malformed_marker_refuses_without_overwriting_state(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             state_path = root / "self-update.json"
             state = _read_json_object(state_path)
@@ -891,8 +865,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertEqual(state_path.read_bytes(), before)
 
     def test_gc_refuses_invalid_state_without_deleting_generation_entries(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             outside = root / "outside"
             outside.mkdir()
             stale = root / "generations" / "stale"
@@ -904,8 +877,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertTrue(stale.exists(), "GC deleted an in-root generation from invalid state")
 
     def test_known_good_recovery_is_reentered_idempotent_and_refuses_missing_target(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             self.assertTrue(self._run(root, args, plan, self._runner())["ok"])
             restored = _object(
@@ -928,8 +900,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 _ = self._run(root, args, plan, self._runner())
 
     def test_gc_keeps_active_previous_bootstrap_and_running_generation(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, _args, _plan = self._fixture(root, pointer=True)
             active = root / "generations" / "active"
             previous = root / "generations" / "previous"
@@ -981,8 +952,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertTrue(generations["g3"].exists())
 
     def test_update_keeps_the_generation_a_gateway_started_on_until_it_restarts(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             self.assertTrue(self._run(root, args, plan, self._runner())["ok"])
             state = _read_json_object(root / "self-update.json")
@@ -1005,8 +975,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # recorded the then-active generation with no time. A gateway started
         # on 10-30 still served the 10-27 generation; reading the unstamped row
         # as "before every start" held the 10-31 one and deleted 10-27.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, _args, _plan = self._fixture(root, pointer=True)
             names = {
                 "served": "20261027024653159707-aaaaaaaaaa",
@@ -1058,8 +1027,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         self.assertIn("  note: kept generations created before the Hermes gateway start recorded at 2026-10-29T17:00:50Z", output.getvalue())
 
     def test_gc_keeps_a_generation_an_open_omh_process_holds(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, _args, _plan = self._fixture(root, pointer=True)
             active = root / "generations" / "active"
             tui = root / "generations" / "tui"
@@ -1080,8 +1048,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # Two gateways (two profiles) whose starts no stamped activation
         # precedes: a generation created between them may be the one the later
         # gateway serves, so the later start decides.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, _args, _plan = self._fixture(root, pointer=True)
             names = {
                 "between": "20261029120000000000-aaaaaaaaaa",
@@ -1114,8 +1081,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
     def test_a_hold_retries_past_a_gc_probe_that_has_its_file_locked(self):
         import threading
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             generation, sidecar = self._hold_fixture(root)
             locked = threading.Event()
 
@@ -1140,8 +1106,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         from omh.system import local_store
 
         real_acquire = local_store._acquire_os_file_lock
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             generation, sidecar = self._hold_fixture(root)
             calls = 0
 
@@ -1160,8 +1125,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertEqual(calls, 2)
 
     def test_a_hold_that_cannot_be_taken_says_so(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             generation, _sidecar = self._hold_fixture(root)
             (root / generation_hold.HOLDS_DIRNAME).write_text("not a directory")
             stderr = io.StringIO()
@@ -1171,8 +1135,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertIn(f"could not hold generation {generation.name}", stderr.getvalue())
 
     def test_a_hold_left_by_a_process_that_died_holds_nothing(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             holds = root / generation_hold.HOLDS_DIRNAME
             holds.mkdir()
             stale = holds / ".20261027024653159707-aaaaaaaaaa.4242.lock"
@@ -1207,8 +1170,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_windows_contract_activates_a_pointer_and_rewrites_the_shim(self):
         """The named platform seam must work without changing ``os.name``."""
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             previous = root / "generations" / "previous"
             candidate = root / "generations" / "candidate"
             previous.mkdir(parents=True)
@@ -1271,8 +1233,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertTrue(all(call[1]["timeout"] > 0 for call in calls))
 
     def test_pointer_state_uses_cross_platform_posix_relative_target(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             candidate = root / "generations" / "candidate"
             state: dict[str, object] = {}
 
@@ -1285,8 +1246,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             )
 
     def test_windows_pointer_swap_never_replaces_an_existing_junction_in_place(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             previous = root / "generations" / "previous"
             candidate = root / "generations" / "candidate"
             previous.mkdir(parents=True)
@@ -1328,8 +1288,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertFalse(any(root.glob(".current.*")))
 
     def test_windows_pointer_swap_restores_previous_after_second_rename_failure(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             previous = root / "generations" / "previous"
             candidate = root / "generations" / "candidate"
             previous.mkdir(parents=True)
@@ -1376,8 +1335,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertFalse(any(root.glob(".current.*")))
 
     def test_windows_junction_creation_failure_keeps_the_previous_pointer(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             previous = root / "generations" / "previous"
             candidate = root / "generations" / "candidate"
             previous.mkdir(parents=True)
@@ -1492,8 +1450,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertTrue(Path(targets[0]).is_absolute())
 
     def test_windows_junction_does_not_compute_a_cross_drive_relative_path(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             calls: list[str] = []
 
             def junction_runner(
@@ -1517,8 +1474,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertEqual(calls, [str(root / "target")])
 
     def test_posix_directory_link_keeps_the_relative_payload(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             target = root / "generations" / "candidate"
             target.mkdir(parents=True)
             (target / "sentinel").write_text("candidate", encoding="utf-8")
@@ -1542,8 +1498,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         remove.assert_called_once_with()
 
     def test_windows_post_activation_failure_restores_the_previous_pair(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             legacy, args, plan = self._fixture(root, pointer=True)
             previous = pointer_target(root)
             assert previous is not None
@@ -1596,8 +1551,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_json_and_human_results_never_claim_success_before_post_activation(self):
         for failure in ("venv", "pip", "import", "pack", "post", "timeout"):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 result = self._run(root, args, plan, self._runner(failure=failure))
                 self.assertFalse(result["ok"])
@@ -1621,8 +1575,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # The phase alone sent people to the bug tracker; the line names the cause.
         self.assertIn("reason: error: local modifications detected; rerun with --force", printed)
         self.assertNotIn("Traceback line", printed)
-        self.assertIn("rolled back to generation bootstrap-legacy", printed)
-        self.assertIn("rerun `omh update`", printed)
+        assert_contains(self, printed, "rolled back to generation bootstrap-legacy", "rerun `omh update`")
         self.assertNotIn("update complete", printed.lower())
         bare = io.StringIO()
         with (
@@ -1677,8 +1630,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ("same release wheel", "4.0.6", "$Format:%H$", "4.0.6", "$Format:%H$", "unrecorded", False),
         )
         for label, old_version, old_commit, new_version, new_commit, status, version_changed in cases:
-            with self.subTest(label), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(label), temporary_root() as root:
                 legacy, args, plan = self._fixture(root, pointer=True)
                 self._install_package(legacy, version=old_version, commit=old_commit)
 
@@ -1698,8 +1650,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_a_failed_update_claims_no_identity_change(self):
         for failure in ("pip", "pack", "post"):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 legacy, args, plan = self._fixture(root, pointer=True)
                 self._install_package(legacy, version="4.0.6", commit=COMMIT_A)
                 result = self._run(root, args, plan, self._runner(failure=failure))
@@ -1707,8 +1658,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 self.assertNotIn("identity_change", result)
 
     def test_one_run_channel_override_preserves_the_original_default_on_activation(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             legacy, args, plan = self._fixture(root, pointer=True)
             args.channel = "preview"
             args.version = args.package_url = args.source_ref = ""
@@ -1786,8 +1736,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         return previous, failed
 
     def test_a_bot_profile_failure_keeps_the_activated_generation(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             result = self._run(root, args, plan, self._reentry_codes(candidate=self_update.PROFILE_REPAIR_EXIT_CODE))
             self.assertTrue(result["ok"])
@@ -1797,8 +1746,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertIsNone(_read_json_object(root / "self-update.json")["activation_in_progress"])
 
     def test_any_other_reentry_failure_still_rolls_back_and_names_the_exit(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             result = self._run(root, args, plan, self._reentry_codes(candidate=1))
             self.assertFalse(result["ok"])
@@ -1810,8 +1758,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # Before the fix every run took the recovery branch, retried the restore
         # and returned, so an open marker meant no update ever staged again.
         for restore in (0, self_update.PROFILE_REPAIR_EXIT_CODE):
-            with self.subTest(restore=restore), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(restore=restore), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous, failed = self._pending_restore(root)
                 result = self._run(root, args, plan, self._reentry_codes(restore=restore))
@@ -1824,8 +1771,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 self.assertIsNone(_read_json_object(root / "self-update.json")["activation_in_progress"])
 
     def test_a_pending_restore_that_still_fails_stays_required_and_stages_nothing(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             previous, failed = self._pending_restore(root)
             result = self._run(root, args, plan, self._reentry_codes(restore=1))
@@ -1847,8 +1793,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertIn("reason: the re-entered `omh update` exited 1; its warnings are printed above", printed)
 
     def test_human_and_exit_code_for_a_profile_only_failure_and_a_rollback(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             legacy, args, plan = self._fixture(root, pointer=True)
             self._install_package(legacy, version="4.0.5", commit=COMMIT_A)
             rolled_back = self._run(root, args, plan, self._reentry_codes(candidate=1))
@@ -1873,8 +1818,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             self.assertIn(expected_line, output.getvalue())
 
     def test_a_rollback_names_the_generation_it_restored_and_its_commit(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             legacy, _args, _plan = self._fixture(root, pointer=True)
             self._install_package(legacy, version="4.0.5", commit=COMMIT_A)
             lines = setup_commands._self_update_stop_lines(
@@ -1888,8 +1832,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # the candidate into a new generation and then judging it by that
         # manifest turned every catalog change since the last install into a
         # "local modification" and rolled the update back (reported on 2.0.1).
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             home = OmhPaths(omh_home=root / "omh", hermes_home=root / "hermes")
             _ = _install_skill_pack(home)
             manifest_path = root / "omh" / "manifest.json"
@@ -1961,8 +1904,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # pack into its generation, and the re-entered `omh update` against the
         # real home must accept that pack even though the home manifest still
         # carries the hashes of the pack the active generation was installed from.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             manifest_path = self._older_pack_home(root)
             argv = ["omh", "--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), "update", "--no-interactive"]
@@ -1981,8 +1923,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # checkout judged the fresh candidate, refused it, rolled back, and
         # stamped the manifest with its own version. `-P` keeps the smoke and
         # both re-entries on the generation's own package.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             commands: list[list[str]] = []
             fake = self._runner(version="1.0.7\n")
@@ -2037,8 +1978,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # A candidate SKILL.md that already holds the incoming render is no
         # longer a local modification (#2300), so the candidate's copy here
         # differs from BOTH the home manifest's old record and the render.
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             _legacy, args, plan = self._fixture(root, pointer=True)
             manifest_path = self._older_pack_home(root)
             first_skill = _object(
@@ -2079,8 +2019,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ):
                 result = self._run(root, args, plan, run)
             self.assertEqual(len(diverged), 1)
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["phase"], "post_activation")
+            assert_field_checks(self, result, ok=FALSY, phase="post_activation")
             self.assertIn("local modifications detected", result["post_activation"].get("reason", ""))
             self.assertIn(first_rel, result["post_activation"].get("reason", ""))
             self.assertTrue(result["rollback"]["performed"])
@@ -2100,8 +2039,7 @@ class ManagedWorkflowRegistrationTests(unittest.TestCase):
         )
 
     def test_pre_migration_apply_registers_the_existing_legacy_skills_dir(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             legacy_skills = root / "omh" / "skills"
             legacy_skills.mkdir(parents=True)
             current_skills = root / "current" / "skills"
@@ -2121,8 +2059,7 @@ class ManagedWorkflowRegistrationTests(unittest.TestCase):
             self.assertNotIn(current_skills.as_posix(), registered)
 
     def test_migrated_profile_sync_recognizes_the_current_pointer_registration(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             current_skills = PureWindowsPath(r"C:\omh\current\skills")
             profile = root / "hermes" / "profiles" / "bot"
             (profile / "plugins" / "omh").mkdir(parents=True)
@@ -2190,8 +2127,7 @@ class ManagedWorkflowRegistrationTests(unittest.TestCase):
             self.assertEqual([bool(profile_args.dry_run) for profile_args in applied], [True, False])
 
     def test_migrated_uninstall_removes_current_registration_from_primary_and_profiles(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             current_skills = root / "current" / "skills"
             current_skills.mkdir(parents=True)
             profile = root / "hermes" / "profiles" / "bot"
@@ -2201,10 +2137,7 @@ class ManagedWorkflowRegistrationTests(unittest.TestCase):
                     f"skills:\n  external_dirs:\n  - {current_skills}\n"
                 )
             base = [
-                "--omh-home",
-                str(root / "omh"),
-                "--hermes-home",
-                str(root / "hermes"),
+                *cli_homes(root / "omh", root / "hermes"),
                 "uninstall",
                 "--registration-only",
             ]

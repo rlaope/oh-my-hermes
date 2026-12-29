@@ -22,9 +22,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
@@ -196,8 +194,7 @@ class WithoutCriteriaTests(unittest.TestCase):
         self.assertNotIn("criteria", json.loads(seen["record"]))
 
     def test_define_without_criteria_lints_on_the_reply_only(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             bare = call(action="define", run="feat", nodes=NODES)
             stored = record_of(home)
             given = call(action="define", run="other", nodes=NODES, criteria=CRITERIA)
@@ -209,8 +206,7 @@ class WithoutCriteriaTests(unittest.TestCase):
 
 class DefineTests(unittest.TestCase):
     def test_define_stores_the_criteria_and_counts_them_in_every_view(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             defined = call(action="define", run="feat", nodes=NODES, criteria=[
                 {"id": "api", "text": "  The export API   returns CSV "}, CRITERIA[1]])
             stored = record_of(home)
@@ -237,8 +233,7 @@ class DefineTests(unittest.TestCase):
             "not an object": ["api"],
         }
         for label, criteria in cases.items():
-            with self.subTest(label), homes() as home:
-                slots_table(home)
+            with self.subTest(label), homes(with_slots=True) as home:
                 refused = call(action="define", run="feat", nodes=NODES, criteria=criteria)
                 self.assertEqual((refused["status"], refused["reason"]), ("refused", "invalid_criteria"), refused)
                 self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat").exists())
@@ -286,8 +281,7 @@ class DefineTests(unittest.TestCase):
     def test_a_goal_over_the_limit_is_told_to_move_its_conditions_into_criteria(self) -> None:
         """Measured on main: the model packed the request's conditions into `goal`, was refused, and shortened them
         into a weaker one ("confirm it works on staging" became "staging check reported")."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             refused = call(action="define", run="feat", nodes=NODES, goal="x" * (dag_run.MAX_GOAL_CHARS + 1))
             self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat").exists())
         self.assertEqual((refused["status"], refused["reason"]), ("refused", "invalid_goal"), refused)
@@ -302,8 +296,7 @@ class DefineTests(unittest.TestCase):
         """Mutation: leave criteria out of the digest, so other criteria reuse the run."""
         self.assertEqual(dag_run.definition_digest(NODES), dag_run.definition_digest(NODES, ()))
         self.assertNotEqual(dag_run.definition_digest(NODES), dag_run.definition_digest(NODES, CRITERIA))
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=NODES, criteria=CRITERIA)
             again = call(action="define", run="feat", nodes=NODES, criteria=CRITERIA)
             other = call(action="define", run="feat", nodes=NODES, criteria=CRITERIA[:1])
@@ -318,8 +311,7 @@ class DefineTests(unittest.TestCase):
 
 class TaskTests(unittest.TestCase):
     def test_only_the_verify_node_is_told_the_criteria_and_the_line_format(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             first = call(action="define", run="feat", nodes=NODES, criteria=CRITERIA)
             handoff(home, "feat", "build")
             second = call(action="settle", run="feat", node="build", outcome="accepted")
@@ -498,8 +490,7 @@ class SettleTests(unittest.TestCase):
         self.assertIn(f"Goal criteria: {total - 1}/{total} criteria met; could not be checked: staging.", blocked["say"])
 
     def test_a_failed_producer_says_no_criteria_count_before_any_check(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=NODES, criteria=CRITERIA)
             failed = call(action="settle", run="feat", node="build", outcome="failed")
         self.assertEqual(failed["state"], "needs_repair")
@@ -889,8 +880,7 @@ class AttemptTests(unittest.TestCase):
 
     def test_the_unmet_say_names_what_checks_again(self) -> None:
         """Review probe 4: a verify node inside another node's repair group is superseded, never run again."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=NODES, criteria=CRITERIA)
             call(action="settle", run="feat", node="build", outcome="failed")
             call(action="repair", run="feat", node="build",
@@ -901,8 +891,7 @@ class AttemptTests(unittest.TestCase):
             grouped = call(action="settle", run="feat", node="reverify", outcome="accepted")
         self.assertEqual(grouped["reason"], "criteria_unmet", grouped)
         self.assertIn("part of build's repair group and does not run again; check checks the work", grouped["say"])
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("build", scope=("src/api.py",))], criteria=CRITERIA)
             call(action="settle", run="feat", node="build", outcome="failed")
             call(action="repair", run="feat", node="build",
@@ -945,8 +934,7 @@ class ViewAgreementTests(unittest.TestCase):
 
     def test_a_superseded_check_counts_for_nothing(self) -> None:
         """Mutation: drop the superseded skip, so a replaced repair group's check still shows its read."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=NODES, criteria=CRITERIA)
             call(action="settle", run="feat", node="build", outcome="failed")
             call(action="repair", run="feat", node="build",
@@ -1095,8 +1083,7 @@ class FencedEscalateTests(unittest.TestCase):
         for example in ("```text\n- ```\nESCALATE: literal?\n```\n",
                         "- 1. ```text\n     ESCALATE: nested?\n     ```\n",
                         "~~~path~v2\nESCALATE: example?\n~~~\n"):
-            with self.subTest(example=example), homes() as home:
-                slots_table(home)
+            with self.subTest(example=example), homes(with_slots=True) as home:
                 call(action="define", run="feat", nodes=NODES)
                 handoff(home, "feat", "build", example)
                 settled = call(action="settle", run="feat", node="build", outcome="accepted")

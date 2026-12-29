@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes
 from _local_package import load_local_package
 from _module_patch import patch_modules
 from _platform_support import requires_secure_dir_io, requires_symlinks
@@ -104,8 +105,7 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertNotIn("Before editing", self.read("fees.py", source))
         self.backend._terminal_env_type_for_task = lambda task: "local"
         note = self.read("fees.py", "1|def cost(x):\n2|    return x + 1")
-        self.assertIn("client.py:1 import", note)
-        self.assertIn("client.py:2 use", note)
+        assert_contains(self, note, "client.py:1 import", "client.py:2 use")
         self.assertNotIn("Before editing", self.read("fees.py", source))
         self.assertEqual(self.stop(["fees.py"]), "")
         self.start(request)
@@ -152,8 +152,7 @@ class LocalEditGuardTests(unittest.TestCase):
         for name in "abcd":
             self.write(name + ".py", "x = 1")
         tail = self.next_request()
-        self.assertIn(".changes.json", tail)
-        self.assertIn('["a.py", "b.py", "c.py", "d.py"]', tail)
+        assert_contains(self, tail, ".changes.json", '["a.py", "b.py", "c.py", "d.py"]')
         for name in "ef":
             self.write(name + ".py", "x = 1")
             self.assertIn(name + ".py", self.next_request())
@@ -260,13 +259,11 @@ class LocalEditGuardTests(unittest.TestCase):
         report = '{"changed_paths":["fees.py"],"note":"internal summary"}'
         self.write("report.json", report)
         hint = self.write("caller.py", "from fees import price")
-        self.assertIn("call write_file again", hint)
-        self.assertIn('{"changed_paths": ["caller.py", "fees.py"]}', hint)
+        assert_contains(self, hint, "call write_file again", '{"changed_paths": ["caller.py", "fees.py"]}')
         self.assertNotIn("internal summary", hint)
         self.assertEqual((self.root / "report.json").read_text(), report)
         sensitive = self.write("sk-abcdefgh.py", "x = 1")
-        self.assertNotIn("sk-abcdefgh", sensitive)
-        self.assertNotIn('{"changed_paths":', sensitive)
+        assert_excludes(self, sensitive, "sk-abcdefgh", '{"changed_paths":')
 
     def test_unobserved_claim_is_not_treated_as_a_previous_matching_report(self):
         self.start(_REPORT)
@@ -347,11 +344,8 @@ class LocalEditGuardTests(unittest.TestCase):
         with patch("omh.plugin_bundle.omh.local_deliverable.inspect_deliverable") as inspect:
             self.assertIn("scaling lookup", self.write("fees.py", old.replace(" * rates[unit]", "")))
             hint = self.write("fees.py", old)
-            self.assertIn("original bytes", hint)
-            self.assertIn("regression test", hint)
-            self.assertIn("JSON", hint)
-            self.assertNotIn("fees.py", hint)
-            self.assertNotIn("rates", hint)
+            assert_contains(self, hint, "original bytes", "regression test", "JSON")
+            assert_excludes(self, hint, "fees.py", "rates")
             self.assertNotIn("original bytes", self.write("fees.py", old))
             inspect.assert_not_called()
         self.assertFalse((self.root / "report.json").exists())
@@ -365,8 +359,7 @@ class LocalEditGuardTests(unittest.TestCase):
         (self.root / "other.py").write_bytes(b"")
         self.assertNotIn("original bytes", self.write("other.py", ""))
         hint = self.write("fees.py", old)
-        self.assertIn("original bytes", hint)
-        self.assertIn("changed_paths = []", hint)
+        assert_contains(self, hint, "original bytes", "changed_paths = []")
         self.assertNotIn("original bytes", self.write("fees.py", old))
 
     def leave_stale_caller(self):
@@ -381,10 +374,8 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertIn("caller.py:2", self.write("report.json", report))
         self.assertNotIn("caller.py", self.write("report.json", report))
         note = self.stop(["fees.py", "report.json"])
-        self.assertIn("caller.py:2", note)
-        self.assertIn("call write_file again as your last tool action", note)
-        self.assertNotIn("report.json", note)
-        self.assertNotIn('["fees.py"]', note)
+        assert_contains(self, note, "caller.py:2", "call write_file again as your last tool action")
+        assert_excludes(self, note, "report.json", '["fees.py"]')
         consistency_trigger.discard_snapshots(self.ids["session_id"])
         self.write("caller.py", "from fees import price\ncharge = price()\n")
         self.assertEqual((self.root / "report.json").read_text(), report)
@@ -397,8 +388,7 @@ class LocalEditGuardTests(unittest.TestCase):
         self.leave_stale_caller()
         self.write("report.json", '{"changed_paths":["external.py"]}')
         note = self.stop(["fees.py", "report.json"])
-        self.assertIn("caller.py:2", note)
-        self.assertIn("List every file you changed", note)
+        assert_contains(self, note, "caller.py:2", "List every file you changed")
         self.assertNotIn("call write_file again", note)
 
     def test_ordinary_report_does_not_spend_an_early_reference_scan(self):

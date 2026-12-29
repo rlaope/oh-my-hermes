@@ -8,6 +8,7 @@ previously licensed unbounded questioning is gone.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 from pathlib import Path
 import unittest
 
@@ -88,8 +89,7 @@ class DeepInterviewProtocolTest(unittest.TestCase):
     def test_korean_header_and_dimension_names_are_specified(self) -> None:
         body = _skill_body()
         self.assertIn(f"라운드 {{n}}/{DEEP_INTERVIEW_MAX_ROUNDS}", body)
-        self.assertIn("명확도", body)
-        self.assertIn("확인 중", body)
+        assert_contains(self, body, "명확도", "확인 중")
         for korean in ("목표", "제약과 비목표", "성공 기준"):
             self.assertIn(korean, body)
 
@@ -120,8 +120,7 @@ class DeepInterviewProtocolTest(unittest.TestCase):
         self.assertIn("Give every question two to four real candidates, the one you recommend first:", unwrapped)
         self.assertIn("a short numbered list of the candidates, then one final free-input entry", unwrapped)
         # English is the canonical rendering; Korean is the localized illustration.
-        self.assertIn("Something else — type your answer", body)
-        self.assertIn("기타 — 직접 입력", body)
+        assert_contains(self, body, "Something else — type your answer", "기타 — 직접 입력")
         self.assertIn("free text is always accepted, even when it matches no option.", unwrapped)
         self.assertIn("Never re-ask because the reply was not a listed option.", unwrapped)
         # A candidate whose text is a bare number would make a numeric reply undecidable
@@ -218,8 +217,7 @@ class DeepInterviewProtocolTest(unittest.TestCase):
     def test_stop_rules_cover_resolution_explicit_stop_and_budget(self) -> None:
         body = _skill_body()
         self.assertIn("**Stop rules — the first match ends the interview.**", body)
-        self.assertIn("**All three dimensions resolved.**", body)
-        self.assertIn("**The user asks to stop.**", body)
+        assert_contains(self, body, "**All three dimensions resolved.**", "**The user asks to stop.**")
         self.assertIn(f"**Budget reached at Round {DEEP_INTERVIEW_MAX_ROUNDS}.**", body)
 
     def test_explicit_stop_is_honored_at_any_round(self) -> None:
@@ -325,8 +323,7 @@ class DeepInterviewBoundaryGuardTest(unittest.TestCase):
 
         payload = build_chat_interaction_payload("deep-interview: our onboarding wording feels vague")
         serialized = str(payload)
-        self.assertNotIn("Interview Round Protocol", serialized)
-        self.assertNotIn("the header is instrumentation", serialized)
+        assert_excludes(self, serialized, "Interview Round Protocol", "the header is instrumentation")
 
     def test_clarification_ack_survives_messenger_safe_body_unchanged(self) -> None:
         from omh.wrapper.contract import _messenger_safe_body, build_chat_interaction_payload

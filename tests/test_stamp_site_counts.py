@@ -9,6 +9,7 @@ the token never reaches the output.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 import contextlib
 import email.message
 import importlib.util
@@ -88,8 +89,7 @@ class StampSiteCountsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('<b data-stars="5311">5.3k</b>', page)
         self.assertIn('<span class="n" data-star-count="5311" hidden>5.3k</span>', page)
-        self.assertIn('<b data-stars="5311" class="k">5.3k</b>', page)
-        self.assertIn("<b data-stars-note>keep me</b>", page)
+        assert_contains(self, page, '<b data-stars="5311" class="k">5.3k</b>', "<b data-stars-note>keep me</b>")
         self.assertNotIn("4.9k", page)
         self.assertIn("5311 (5.3k) stamped into 3 placeholder(s) in 1 file(s)", out)
         self.assertNotIn(TOKEN, out)
@@ -145,8 +145,7 @@ class StampSiteCountsTests(unittest.TestCase):
 
     def test_pages_workflow_bakes_and_refreshes_the_count(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
-        self.assertIn("cron: '17 */6 * * *'", workflow)
-        self.assertIn("run: python tools/stamp_site_counts.py _site", workflow)
+        assert_contains(self, workflow, "cron: '17 */6 * * *'", "run: python tools/stamp_site_counts.py _site")
         self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", workflow)
         self.assertLess(workflow.index("cp -R site/. _site/"), workflow.index("stamp_site_counts.py _site"))
         self.assertLess(workflow.index("stamp_site_counts.py _site"), workflow.index("upload-pages-artifact"))
@@ -155,8 +154,7 @@ class StampSiteCountsTests(unittest.TestCase):
     def test_home_page_has_one_star_code_path(self) -> None:
         page = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
         self.assertRegex(page, r'<b data-stars="\d+">[^<]+</b>')
-        self.assertNotIn("stargazers_count", page)
-        self.assertNotIn("api.github.com/repos/rlaope/oh-my-hermes')", page)
+        assert_excludes(self, page, "stargazers_count", "api.github.com/repos/rlaope/oh-my-hermes')")
 
 
 if __name__ == "__main__":

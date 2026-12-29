@@ -10,11 +10,13 @@ quarantine stays serial whatever N says.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_test_sharding import AGGREGATE_PY, PLAN_PY, RUN_PY, make_quarantine, run_tool, write_json
 
@@ -83,9 +85,44 @@ def without_durations(payload: dict[str, object]) -> dict[str, object]:
 
 class WorkerMergeTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_worker_queue_keeps_plan_priorities_without_reordering_serial_runs(self) -> None:
+        from tools.test_sharding import ShardingError
+        from tools.test_sharding.aggregate import load_plan
+        from tools.test_sharding.run import load_plan_ids, load_suite, plan_units
+
+        write_modules(self.root, {
+            "test_fast_module": _PASSING.format(name="Fast"),
+            "test_slow_module": _PASSING.format(name="Slow"),
+            "test_solo_module": _PASSING.format(name="Solo"),
+        })
+        path = plan(self.root, quarantine_match="test_solo_module")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        fast, slow = payload["shards"]["0"][:2], payload["shards"]["0"][2:]
+        payload["shards"]["0"] = slow + fast
+        write_json(path, payload)
+        self.addCleanup(sys.path.__setitem__, slice(None), sys.path.copy())
+        for name in ("test_fast_module", "test_slow_module"):
+            self.addCleanup(sys.modules.pop, name, None)
+        _, planned = load_plan_ids(path, 0, parallel=True)
+        # Load each plain module through unittest once, then resolve its other
+        # methods relative to that module. Missing cases must still fail closed.
+        resolve = unittest.TestLoader.loadTestsFromName
+        with patch.object(unittest.TestLoader, "loadTestsFromName", autospec=True, side_effect=resolve) as load:
+            self.assertEqual(plan_units(load_suite(planned, self.root)), [tuple(slow), tuple(fast)])
+        self.assertEqual(
+            [call.args[1:] for call in load.call_args_list],
+            [
+                (slow[0],), (slow[1].split(".", 1)[1], sys.modules["test_slow_module"]),
+                (fast[0],), (fast[1].split(".", 1)[1], sys.modules["test_fast_module"]),
+            ],
+        )
+        with self.assertRaisesRegex(ShardingError, "planned tests failed to load"):
+            load_suite([*planned, "test_fast_module.TestFast.test_missing"], self.root)
+        self.assertEqual(load_plan_ids(path, 0), ("shard", fast + slow))
+        self.assertEqual(load_plan(path)[0], tuple(fast + slow))
+        self.assertEqual(load_plan_ids(path, None, parallel=True), load_plan_ids(path, None))
 
     def test_parallel_result_matches_serial_result(self) -> None:
         write_modules(self.root, {
@@ -103,7 +140,9 @@ class WorkerMergeTests(unittest.TestCase):
         })
         plan_path = plan(self.root)
         serial = run_shard(self.root, plan_path, self.root / "serial.json", "--shard", "0")
-        parallel = run_shard(self.root, plan_path, self.root / "parallel.json", "--shard", "0", workers=3)
+        with patch.dict(os.environ, PYTHONWARNINGS="always::ResourceWarning"):
+            parallel = run_shard(self.root, plan_path, self.root / "parallel.json", "--shard", "0", workers=3)
+        self.assertNotIn("ResourceWarning: unclosed file", parallel.stderr)
         self.assertEqual(serial.returncode, 0, serial.stderr)
         self.assertEqual(parallel.returncode, 0, parallel.stderr)
         self.assertIn("from 3 workers", parallel.stderr)
@@ -225,9 +264,7 @@ class WorkerDeathTests(unittest.TestCase):
     """A dead worker's unreported tests are errors, recorded exactly once."""
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def _run(self, workers: int) -> tuple[subprocess.CompletedProcess[str], dict[str, list[str]]]:
         plan_path = plan(self.root)

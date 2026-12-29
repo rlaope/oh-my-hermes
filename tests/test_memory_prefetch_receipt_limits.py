@@ -7,9 +7,7 @@ from tempfile import TemporaryDirectory
 from typing import TypeAlias
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_prefetch_receipt import (
     prefetch_receipt_path, read_prefetch_receipt, validate_prefetch_receipt,
 )

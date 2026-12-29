@@ -29,6 +29,7 @@ from src.quality.cross_harness_adapters import (
     run_adapter,
 )
 
+from _test_temp_root import temporary_root
 from _platform_support import requires_secure_dir_io
 
 
@@ -151,8 +152,7 @@ class _RunnerMixin(unittest.TestCase):
 @requires_secure_dir_io
 class FailClosedAdapterRunnerTests(_RunnerMixin):
     def test_atomic_json_write_does_not_follow_predictable_temp_symlink(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             target = root / "receipt.json"
             victim = root / "victim"
             victim.write_text("unchanged", encoding="utf-8")
@@ -241,8 +241,7 @@ namespace["_abort"]()
         self.assertEqual(self._assert_descendant_is_killed("timeout").reason_code, "process_timeout")
 
     def test_exact_receipt_and_replayable_evidence_are_persisted(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             request, spec = _spec(root / "allocator", "passing")
             (root / "allocator").mkdir()
             receipt = self._run_fake_adapter(request, spec, _output(root))
@@ -256,15 +255,13 @@ namespace["_abort"]()
             self.assertNotIn("stdout_sample", persisted)
 
     def test_unavailable_persists_receipt_without_evidence(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             argv = ("definitely-missing-adapter",)
             receipt = self._run_fake_adapter(_request(argv, executable_version="missing"), ExecutionSpec(argv, (FIXTURES,), root, "sandbox-exec"), _output(root))
             self.assertEqual((receipt.status, (root / "receipt.json").is_file(), (root / "evidence.json").exists()), ("unavailable", True, False))
 
     def test_cleanup_and_spawn_identity_are_observed(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             existing = root / "existing"
             existing.mkdir()
             self.assertFalse(runner._roots_absent((existing,)))
@@ -281,8 +278,7 @@ namespace["_abort"]()
             self.assertEqual((receipt.cleanup_verified, canary.read_text(encoding="utf-8"), tuple(allocator.iterdir())), (True, "unchanged", (canary,)))
             self.assertEqual((len(receipt.version_spawn_digest), len(receipt.repetitions[0].spawn_digest)), (64, 64))
     def test_missing_executable_and_backend_never_launch(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             argv = ("definitely-missing-adapter",)
             outcome = self._run_fake_adapter(_request(argv, executable_version="missing"), ExecutionSpec(argv, (FIXTURES,), root, "sandbox-exec"), _output(root))
             self.assertEqual((outcome.status, outcome.reason_code), ("unavailable", "executable_not_found"))
@@ -293,8 +289,7 @@ namespace["_abort"]()
             self.assertFalse((root / "launched").exists())
 
     def test_preflight_failure_never_launches_adapter(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             allocator = root / "allocator"
             allocator.mkdir()
             sentinel = root / "launch-sentinel"
@@ -339,8 +334,7 @@ namespace["_abort"]()
 
     def test_interrupt_always_cleans_scratch_and_propagates(self) -> None:
         for _attempt in range(3):
-            with TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with temporary_root() as root:
                 request, spec = _spec(root, "passing")
                 with patch("src.quality.cross_harness_adapters._sandbox_command", _passthrough_backend), patch(
                     "src.quality.cross_harness_adapters._preflight", return_value=(True, "test-backend")

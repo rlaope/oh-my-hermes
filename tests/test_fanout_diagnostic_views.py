@@ -9,11 +9,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.coding.fanout_failure_diagnostics import (
     FailureDiagnostic, build_failure_diagnostic, is_object_list, is_string_map,
 )
@@ -279,8 +277,7 @@ class DiagnosticViewTests(unittest.TestCase):
             self.assertIn("stderr", render_fanout_status_text(result))
             # Journal knows a new attempt; the still-old summary cannot override it.
             _ = append(paths, event("worker_dispatch", status="observed", attempt="new-invocation"))
-            code, out, err = run_cli(base + ["coding", "fanout", "brief", FANOUT, "--json"])
-            self.assertEqual(code, 0, err)
+            out = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "brief", FANOUT, "--json"]))
             self.assertNotIn("failure_diagnostic", rows(mapping(decode(out))["units"])[0])
         self.assertFalse(Path(tmp).exists())
 

@@ -14,6 +14,8 @@ between ``hermes`` and ``omh`` are the ones OMH owns.
 
 from __future__ import annotations
 
+from process_options import TEXT_CAPTURE
+
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import json
@@ -393,11 +395,7 @@ def resolve_route(
             omh_executable, "coding", "model-route", "--executor", "hermes",
             "--model", model, "--effort", effort, "--role", "implementation", "--json",
         ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=timeout,
     )
     if completed.returncode:
@@ -420,11 +418,7 @@ def resolve_delegation(
     completed = subprocess.run(
         [omh_executable, "coding", "delegate", "--executor", "hermes", "--stdin"],
         input=task_text,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        **TEXT_CAPTURE,
         timeout=timeout,
     )
     if completed.returncode:
@@ -555,11 +549,7 @@ def run_hermes(
                 ),
                 cwd=workspace,
                 env=_child_environment(workspace),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
+                **TEXT_CAPTURE,
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired:
@@ -643,11 +633,7 @@ def run_verification(
                 argv,
                 cwd=workspace,
                 env=environment,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
+                **TEXT_CAPTURE,
                 timeout=timeout,
             )
         except (OSError, subprocess.TimeoutExpired):

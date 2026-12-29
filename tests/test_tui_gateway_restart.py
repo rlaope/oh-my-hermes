@@ -27,7 +27,7 @@ import unittest
 from unittest.mock import patch
 
 from test_hermes_gateway_health import iso, write_home
-from test_tui_modes import SID, drawn, make_app, notices, type_text
+from test_tui_modes import SID, drawn, make_app, notices, submit_text, type_text
 from test_tui_respawn import ENVIRON, RESUMED, STORED, RespawnClient, Spawner, crashing
 from omh.tui import bot_board, gateway_restart, slash
 from omh.tui.app import (
@@ -126,8 +126,7 @@ def restart_app(*, busy: bool = False, impact: RestartImpact | None = None, spaw
 
 
 def ask(app: App, now: list[float]) -> None:
-    type_text(app, "/gateway restart")
-    app._on_input(Key(ENTER))
+    submit_text(app, "/gateway restart")
     now[0] += SLOT_ARM_SECONDS
 
 
@@ -214,8 +213,7 @@ class ConfirmTests(unittest.TestCase):
 
     def test_bare_gateway_goes_to_hermes_as_typed(self) -> None:
         app, client = make_app()
-        type_text(app, "/gateway")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/gateway")
         self.assertEqual(client.named("slash.exec"), [{"command": "gateway", "session_id": SID}])
         self.assertIsNone(app.slot)
 
@@ -224,8 +222,7 @@ class ConfirmTests(unittest.TestCase):
         command = slash.parse_slash("/gateway restart")
         self.assertEqual((command.command.name, command.command.route, command.arg), ("gateway", slash.LOCAL, "restart"))
         app, _client = make_app()
-        type_text(app, "/help")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/help")
         self.assertTrue(any("/gateway" in said and "Restart Hermes' gateway" in said for said in notices(app)))
 
 
@@ -357,8 +354,7 @@ class ReattachTests(unittest.TestCase):
     def test_a_prompt_sent_while_it_restarts_stays_in_the_composer(self) -> None:
         app, old, _spawner, _started, now = restart_app()
         confirm(app, now)
-        type_text(app, "hello")
-        app._on_input(Key(ENTER))
+        submit_text(app, "hello")
         self.assertEqual(old.named("prompt.submit"), [])
         self.assertEqual(app.composer.text, "hello")
         self.assertIn(GATEWAY_RESTART_HELD_NOTICE, notices(app, NOTICE_WARN))
@@ -367,8 +363,7 @@ class ReattachTests(unittest.TestCase):
     def test_stop_goes_while_it_restarts(self) -> None:
         app, old, _spawner, _started, now = restart_app(busy=True)
         confirm(app, now)
-        type_text(app, "/stop")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/stop")
         self.assertEqual(old.named("slash.exec"), [{"command": "stop", "session_id": SID}])
         self.assertNotIn(GATEWAY_RESTART_HELD_NOTICE, notices(app, NOTICE_WARN))
 
@@ -379,15 +374,13 @@ class ReattachTests(unittest.TestCase):
                 app, old, _spawner, _started, now = restart_app()
                 confirm(app, now)
                 calls = list(old.calls)
-                type_text(app, line)
-                app._on_input(Key(ENTER))
+                submit_text(app, line)
                 self.assertEqual(old.calls, calls)
                 self.assertEqual(app.composer.text, line)
                 self.assertIn(GATEWAY_RESTART_HELD_NOTICE, notices(app, NOTICE_WARN))
         app, old, _spawner, _started, now = restart_app()
         confirm(app, now)
-        type_text(app, "/details")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/details")
         self.assertNotIn(GATEWAY_RESTART_HELD_NOTICE, notices(app, NOTICE_WARN))
 
     def test_a_resume_refused_or_unanswered_is_tried_again(self) -> None:

@@ -3,33 +3,38 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli, turn_omh_on
+from _assertions import IS_NONE, TRUTHY, assert_field_checks
+from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
+from _installed_home import InstalledHomeTests
 from omh.install.plugin_pack import PLUGIN_MANAGED_MANIFEST
 
 
-class ProtectedUpdatePlanTests(unittest.TestCase):
+class ProtectedUpdatePlanTests(InstalledHomeTests):
     def setUp(self):
-        temporary = TemporaryDirectory(prefix="protected-update-")
-        self.addCleanup(temporary.cleanup)
         # The CLI resolves home paths; derive fault targets from that same
         # identity before patching stat (temporary paths may use aliases).
-        self.root = Path(temporary.name).resolve()
+        self.root = self.enterContext(self.fresh_root())
         self.hermes = self.root / "hermes"
         self.store = self.root / "store"
         self.plugin = self.hermes / "plugins" / "omh"
         self.manifest = self.plugin / PLUGIN_MANAGED_MANIFEST
         self.base = ["--hermes-home", str(self.hermes), "--omh-home", str(self.store)]
-        code, _, stderr = run_cli([*self.base, "setup", "--core", "--yes", "--no-interactive", "--no-menubar"])
-        self.assertEqual(code, 0, stderr)
+        self.restore_install(self._install)
+
+    def _install(self):
+        args = [*self.base, "setup", "--core", "--yes", "--no-interactive", "--no-menubar"]
+        assert_cli_ok(self, run_cli(args))
 
     def tree(self):
         return {p.relative_to(self.root).as_posix():
                 ("file", p.read_bytes()) if p.is_file() else ("dir", None)
                 for p in self.root.rglob("*")}
+
+    def plugin_bytes(self):
+        return {p.relative_to(self.plugin): p.read_bytes() for p in self.plugin.rglob("*") if p.is_file()}
 
     def update(self, *flags):
         code, stdout, stderr = run_cli([*self.base, "update", *flags, "--json"])
@@ -96,9 +101,7 @@ class ProtectedUpdatePlanTests(unittest.TestCase):
                     code, payload, stderr = self.update("--dry-run")
                 self.assertTrue(reads, "metadata fault must actually fire")
                 self.assertEqual(code, 1, (payload, stderr))
-                self.assertEqual(payload["status"], "partial")
-                self.assertTrue(payload["failures"])
-                self.assertIsNone(payload["plugin_bundle"])
+                assert_field_checks(self, payload, status="partial", failures=TRUTHY, plugin_bundle=IS_NONE)
                 self.assertIn(str(error), stderr)
                 self.assertEqual(self.tree(), before)
 
@@ -115,12 +118,12 @@ class ProtectedUpdatePlanTests(unittest.TestCase):
     def test_actual_protection_refusal_is_partial_and_preserves_all_plugin_bytes(self):
         marker = self.plugin / "__init__.py"
         marker.write_bytes(b"# edited\r\n")
-        before = {p.relative_to(self.plugin): p.read_bytes() for p in self.plugin.rglob("*") if p.is_file()}
+        before = self.plugin_bytes()
         code, payload, stderr = self.update()
         self.assertEqual(code, 1, (payload, stderr))
         self.assertEqual(payload["status"], "partial")
         self.assertEqual(payload["failures"][0]["phase"], "plugin_bundle")
-        self.assertEqual({p.relative_to(self.plugin): p.read_bytes() for p in self.plugin.rglob("*") if p.is_file()}, before)
+        self.assertEqual(self.plugin_bytes(), before)
 
     def test_real_directory_inspection_error_is_not_a_protected_plan(self):
         real = Path.iterdir
@@ -139,8 +142,7 @@ class ProtectedUpdatePlanTests(unittest.TestCase):
             code, payload, stderr = self.update("--dry-run")
         self.assertTrue(reads)
         self.assertEqual(code, 1, (payload, stderr))
-        self.assertEqual(payload["status"], "partial")
-        self.assertIsNone(payload["plugin_bundle"])
+        assert_field_checks(self, payload, status="partial", plugin_bundle=IS_NONE)
         self.assertIn("CI_TYPED_INSPECTION_DENIED", stderr)
         self.assertEqual(self.tree(), before)
 
@@ -183,21 +185,20 @@ class ProtectedUpdatePlanTests(unittest.TestCase):
         metadata.write_bytes(json.dumps({"omh": {"revision": "host-pin", "source": "host"}}).encode())
         private = self.plugin / "private.txt"
         private.write_bytes(b"host-owned\r\n")
-        before = {p.relative_to(self.plugin): p.read_bytes() for p in self.plugin.rglob("*") if p.is_file()}
+        before = self.plugin_bytes()
         for flags in (("--dry-run",), ("--dry-run", "--force"), ("--force",)):
             with self.subTest(flags=flags):
                 code, payload, stderr = self.update(*flags)
                 self.assertEqual(code, 0, (payload, stderr))
                 self.assertEqual(payload["plugin_bundle"]["status"], "host_managed")
-                self.assertEqual({p.relative_to(self.plugin): p.read_bytes() for p in self.plugin.rglob("*") if p.is_file()}, before)
+                self.assertEqual(self.plugin_bytes(), before)
 
     def test_required_child_refusal_still_fails_a_primary_protected_dry_run(self):
         child = self.hermes / "profiles" / "bot"
         child.mkdir(parents=True)
         # A real named profile has host identity; an empty shell is ignored.
         (child / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
-        code, _, stderr = run_cli([*self.base, "setup", "--core", "--yes", "--no-interactive", "--no-menubar"])
-        self.assertEqual(code, 0, stderr)
+        self._install()
         turn_omh_on(self.base)
         (self.plugin / "private.txt").write_bytes(b"primary private\r\n")
         (child / "plugins" / "omh" / "private.txt").write_bytes(b"child private\r\n")

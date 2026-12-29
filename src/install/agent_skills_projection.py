@@ -32,6 +32,7 @@ CLAIM_BOUNDARY = (
 # The two directories any installer writes. Cursor and opencode load both, so
 # a pack in each is every skill twice (docs/AGENT-SKILLS.md#duplicate-copies).
 PACK_ROOTS = (".agents/skills", ".claude/skills")
+_AGENT_SKILL_PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
 
 def sibling_pack_root(root: str) -> str:
@@ -181,12 +182,16 @@ def agent_skills_targets(scope: str, *, host: str | None = None) -> tuple[Path, 
     return root / ".agents/skills", root / ".claude/skills"
 
 
+def valid_agent_skill_path(relative: str) -> bool:
+    """The shared path grammar of the Python installer and generated clone installers."""
+    return _AGENT_SKILL_PATH.fullmatch(relative) is not None and not any(
+        part in (".", "..") for part in relative.split("/")
+    )
+
+
 def _checked_path(root: Path, relative: str) -> Path:
     path = PurePosixPath(relative)
-    if (path.is_absolute() or "\\" in relative or ":" in relative
-            or any(part in ("", ".", "..") for part in relative.split("/"))):
-        raise ValueError(f"Unsafe Agent Skills manifest path: {relative!r}")
-    if any(not re.fullmatch(r"[A-Za-z0-9._-]+", part) for part in relative.split("/")):
+    if not valid_agent_skill_path(relative):
         raise ValueError(f"Unsafe Agent Skills manifest path: {relative!r}")
     if "/toolkit/" in relative:
         from ..skills.support_files import validate_support_path
@@ -197,7 +202,7 @@ def _checked_path(root: Path, relative: str) -> Path:
         raise ValueError(f"Agent Skills manifest target is not a regular file: {candidate}")
     # .agents/.claude and every destination component must be real directories
     # or files; a pre-existing symlink may not redirect an authorized install.
-    for item in (root.parent, root, *candidate.relative_to(root).parents):
+    for item in (root.parent, root, *path.parents):
         checked = item if item.is_absolute() else root / item
         if checked.is_symlink():
             raise ValueError(f"Agent Skills refuses symlink destination: {checked}")
@@ -253,31 +258,23 @@ def agent_skills_status(target: Path, *, mirror: Path | None = None) -> dict[str
         # carries the Claude listing change, an `.agents/skills` copy does not.
         files = pack_files_for_root(root)
         expected = agent_skills_manifest(files, roots=roots)
-        portable_expected = agent_skills_manifest(files)
         revisions.append(expected["catalog_revision"])
         manifest = _read_manifest(root)
         installed_revisions.append(manifest["catalog_revision"] if manifest else "")
         if manifest is None:
             states.append("missing")
             continue
-        disk_hashes: dict[str, str | None] = {}
+        clean = True
         for relative, digest in manifest["files"].items():
             path = _checked_path(root, relative)
             actual = sha256_file(path) if path.is_file() else None
-            disk_hashes[relative] = actual
             if actual != digest:
+                clean = False
                 modified.append(relative if index == 0 else f"mirror:{relative}")
         # A host-selected receipt stays portable even when status also probes
         # the sibling root used by an unselected install.
-        matches = manifest in (expected, portable_expected) and all(
-            (
-                disk_hashes[relative]
-                if relative in disk_hashes
-                else (sha256_file(path) if (path := _checked_path(root, relative)).is_file() else None)
-            )
-            == digest
-            for relative, digest in expected["files"].items()
-        )
+        # Equal receipts cover the same file hashes we just checked on disk.
+        matches = clean and manifest in (expected, {**expected, "target_dirs": ["."]})
         states.append("fresh" if matches else "stale")
     projection = (
         states[0] if len(states) == 2 and states[1] == "missing"

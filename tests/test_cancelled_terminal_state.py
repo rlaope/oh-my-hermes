@@ -15,9 +15,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks, assert_fields
+from _test_temp_root import temporary_project_from_name
+import _load_local_omh  # noqa: F401
 from omh.coding.executor_progress import (  # noqa: E402
     CLOSING_EVENT_TYPES,
     PROGRESS_EVENT_TYPES,
@@ -143,17 +143,14 @@ class CancelledLifecycleTests(unittest.TestCase):
         return run_id
 
     def test_a_cancelled_result_records_without_being_relabelled(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             run_id = self._cancelled_run(paths)
 
             delegation = json.loads((paths.runtime_runs_dir / run_id / "delegation.json").read_text())
-            self.assertEqual(delegation["result"], "cancelled")
-            self.assertTrue(delegation["observed"])
+            assert_field_checks(self, delegation, result="cancelled", observed=TRUTHY)
 
     def test_the_status_surfaces_cancellation_apart_from_a_blocker(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             run_id = self._cancelled_run(paths)
 
             status = summarize_delegated_coding_status(paths, run_id)
@@ -163,33 +160,28 @@ class CancelledLifecycleTests(unittest.TestCase):
             self.assertNotIn("blocked", status["safe_summary"])
 
             reported = report_codex_delegation_lifecycle(paths, run_id)
-            self.assertEqual(reported["lifecycle_status"], "cancelled")
-            self.assertFalse(reported["can_report_completion"])
+            assert_field_checks(self, reported, lifecycle_status="cancelled", can_report_completion=FALSY)
             self.assertIn("re-dispatched or resumed", reported["blocking_reason"])
 
     def test_a_cancelled_run_cannot_record_verification(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             run_id = self._cancelled_run(paths)
 
             with self.assertRaises(CodingLifecycleError):
                 record_codex_verification(paths, run_id)
 
     def test_the_lifecycle_projection_says_cancelled_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             run_id = self._cancelled_run(paths)
 
             lifecycle = show_run(paths, run_id)["lifecycle"]
             self.assertTrue(lifecycle["cancelled"])
-            self.assertFalse(lifecycle["blocked"])
-            self.assertFalse(lifecycle["failed"])
-            self.assertFalse(lifecycle["verification_observed"])
-            self.assertFalse(lifecycle["merge_observed"])
+            assert_each_field(self.assertFalse, lifecycle,
+                "blocked", "failed", "verification_observed", "merge_observed",
+            )
 
     def test_cancellation_satisfies_no_evidence_gate_above_dispatch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             run_id = self._cancelled_run(paths)
 
             allowed = allowed_runtime_claims(summarize_delegated_coding_status(paths, run_id), validation_failed=False)
@@ -207,8 +199,7 @@ class CancelledLifecycleTests(unittest.TestCase):
 
     def test_a_blocked_result_still_reaches_the_execution_rung(self) -> None:
         """The negative above is about cancellation, not a new rule for every non-success."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
             run_id = started["run"]["run_id"]
             record_codex_dispatch(paths, run_id)
@@ -265,8 +256,7 @@ class CancelledProgressEventTests(unittest.TestCase):
         self.assertNotEqual(infer_progress_event_type(signal), "executor_cancelled")
 
     def test_the_event_closes_the_binding_so_it_is_never_stale_afterwards(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             binding = self._binding(paths)
             signal = build_safe_progress_signal(executor_profile="codex", process_status="cancelled")
 
@@ -313,8 +303,7 @@ class CancelledWrapperSessionTests(unittest.TestCase):
                 self.assertEqual(recorded["executor_session"]["status"], "cancelled")
 
     def test_the_cancellation_closes_the_progress_binding_and_names_its_own_event(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             session_id = self._session(paths, "codex")
 
             recorded = record_executor_session_result(
@@ -339,8 +328,7 @@ class CancelledWrapperSessionTests(unittest.TestCase):
         )
 
     def test_an_unsupported_result_word_is_still_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             session_id = self._session(paths, "codex")
 
             with self.assertRaises(ExecutorSessionError):
@@ -402,17 +390,14 @@ class CancelledHudProjectionTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(summary["cancelled"], 1)
-        self.assertEqual(summary["blocked"], 1)
-        self.assertEqual(summary["running"], 0)
+        assert_fields(self, summary, cancelled=1, blocked=1, running=0)
         states = {row["task_id"]: row["state"] for row in summary["rows"]}
         self.assertEqual(sorted(states.values()), ["blocked", "cancelled"])
 
 
 class CancelledExportTests(unittest.TestCase):
     def test_a_redacted_export_carries_the_cancellation_as_allowlisted_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             started = start_codex_delegation_lifecycle(paths, "diagnose installation health")
             run_id = started["run"]["run_id"]
             record_codex_dispatch(paths, run_id)

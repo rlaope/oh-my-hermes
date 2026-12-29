@@ -19,9 +19,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import consistency_trigger as ct  # noqa: E402
 from omh.plugin_bundle.omh import test_expectation_check as tc  # noqa: E402
@@ -104,9 +103,7 @@ class NamesWhatTheShellEditBroke(_ShellTurn):
              "src/benchapp/api.py": 'from .quota import allocate_quota\n\n__all__ = ["compute_quota"]\n',
              "src/benchapp/service.py": RENAME["src/benchapp/service.py"].replace("compute_quota", "allocate_quota")})
         note = self.note(carried)
-        self.assertIn("OMH export check", note)
-        self.assertIn("src/benchapp/api.py:3", note)
-        self.assertIn("compute_quota", note)
+        assert_contains(self, note, "OMH export check", "src/benchapp/api.py:3", "compute_quota")
         payload = json.loads(str(carried))
         self.assertEqual(payload["output"], "4 passed in 0.01s")  # the host's fields are kept
 
@@ -116,8 +113,7 @@ class NamesWhatTheShellEditBroke(_ShellTurn):
         new = "def compute_fee(amount_cents: int, rate_bp: int, minimum_cents: int) -> int:"
         note = self.note(self.command("sed -i '' 's/rate_bp: int)/rate_bp: int, minimum_cents: int)/' "
                                       "src/benchapp/pricing.py", {"src/benchapp/pricing.py": PRICING.replace(old, new)}))
-        self.assertIn("OMH caller check", note)
-        self.assertIn("src/benchapp/cli.py:5", note)
+        assert_contains(self, note, "OMH caller check", "src/benchapp/cli.py:5")
 
     def test_a_file_the_command_did_not_name_still_counts_as_changed(self):
         # `cd src/benchapp; python3 - <<E ... open('api.py','w')`: no path the snapshot can resolve. The
@@ -322,16 +318,14 @@ class EachCheckSpeaksOncePerTurn(_ShellTurn):
         renamed = CLIENT.replace("timeout: float", "timeout_s: float").replace('"timeout": timeout', '"timeout": timeout_s')
         caller = self.note(self.command("sed -i '' ... src/benchapp/http_client.py",
                                         {"src/benchapp/http_client.py": renamed}))
-        self.assertIn("OMH caller check", caller)
-        self.assertIn("src/benchapp/sync.py:5", caller)
+        assert_contains(self, caller, "OMH caller check", "src/benchapp/sync.py:5")
         self.assertIsNone(self.command("sed -i '' 's/timeout=/timeout_s=/' src/benchapp/sync.py", {
             "src/benchapp/sync.py": FETCH_FIXTURE["src/benchapp/sync.py"].replace("timeout=", "timeout_s=")}))
         test = self.note(self.command(
             "sed -i '' ... src/benchapp/http_client.py tests/test_http_client.py",
             {"src/benchapp/http_client.py": renamed.replace('"timeout": timeout_s', '"timeout_s": timeout_s'),
              "tests/test_http_client.py": FETCH_FIXTURE["tests/test_http_client.py"].replace('"timeout"', '"timeout_s"')}))
-        self.assertIn("OMH test check", test)
-        self.assertIn("tests/test_http_client.py:5", test)
+        assert_contains(self, test, "OMH test check", "tests/test_http_client.py:5")
         self.assertNotIn("caller check", test)
 
     def test_a_check_that_spoke_does_not_speak_again(self):
@@ -348,8 +342,7 @@ class EachCheckSpeaksOncePerTurn(_ShellTurn):
         rewritten = FETCH_FIXTURE["tests/test_http_client.py"].replace('"timeout"', '"timeout_s"')
         both = self.note(self.command("sed -i '' ... src/benchapp/http_client.py tests/test_http_client.py",
                                       {"src/benchapp/http_client.py": renamed, "tests/test_http_client.py": rewritten}))
-        self.assertIn("OMH caller check", both)
-        self.assertIn("OMH test check", both)
+        assert_contains(self, both, "OMH caller check", "OMH test check")
         # Both lines are still broken, and a Python file changed again: neither check repeats itself.
         self.assertIsNone(self.command("echo >> src/benchapp/http_client.py",
                                        {"src/benchapp/http_client.py": renamed + "\n"}))
