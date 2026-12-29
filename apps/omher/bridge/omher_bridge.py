@@ -2253,7 +2253,9 @@ def _read_untracked_preview(
         return missing
     try:
         st = os.fstat(fd)
-        if stamp(st) != stamp(before) or not stat.S_ISREG(st.st_mode):
+        # fstat is compared with fstat and lstat with lstat: on Windows with Python 3.12+ the two can give one unchanged
+        # file different ctimes.
+        if not os.path.samestat(st, before) or not stat.S_ISREG(st.st_mode):
             return missing
         chunks = []
         left = DIFF_EXT_UNTRACKED_PREVIEW_BYTES + 1
@@ -2264,7 +2266,7 @@ def _read_untracked_preview(
             chunks.append(chunk)
             left -= len(chunk)
         raw = b"".join(chunks)
-        if stamp(os.fstat(fd)) != stamp(st) or stamp(target.lstat()) != stamp(st):
+        if stamp(os.fstat(fd)) != stamp(st) or stamp(target.lstat()) != stamp(before):
             return missing
     except OSError:
         return missing
@@ -3456,8 +3458,9 @@ def _files_snapshot_windows(parent_dir: Path, name: str, offset: int | None = No
                 if not part:
                     raise BridgeError("changed", "file shortened while reading")
                 buf.extend(part)
-            after = os.lstat(file_path)
-            if _files_version(st) != _files_version(after):
+            # fstat with fstat, lstat with lstat: with Python 3.12+ the two can give one unchanged file different ctimes
+            if (_files_version(os.fstat(fd)) != _files_version(st)
+                    or _files_version(os.lstat(file_path)) != _files_version(slot)):
                 raise BridgeError("changed", "file changed while reading")
             return st, bytes(buf), None
         finally:
@@ -18101,6 +18104,7 @@ PEER_SESSION_OPS = frozenset({
 })
 # Ops that need this computer: refused for a peer's bot, with the reason the person reads.
 PEER_REFUSED = {
+    "omh.delegated_fast": "Set delegated speed on {label} directly.",
     "folder.open": "Folder chats run in a folder on this computer; {label}'s bots run on another one.",
     "folder.close": "Folder chats run in a folder on this computer; {label}'s bots run on another one.",
     "folder.resume": "Folder chats run in a folder on this computer; {label}'s bots run on another one.",
@@ -21171,6 +21175,7 @@ class Bridge:
             "subagents.list": self.op_subagents_list, "subagents.tail": self.op_subagents_tail,
             "subagents.steer": self.op_subagents_steer, "subagents.interrupt": self.op_subagents_interrupt,
             "subagents.roster": self.op_subagents_roster,
+            "omh.delegated_fast": self.op_delegated_fast,
             "delegation.status": self.op_delegation_status, "delegation.pause": self.op_delegation_pause,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
             "clarify.save": self.op_clarify_save,
@@ -24524,6 +24529,37 @@ class Bridge:
                 "active_processes": max(0, procs_n),
             })
         return {"supported": True, "sessions": sessions_out}
+
+    async def op_delegated_fast(self, p) -> dict:
+        """Local desktop only. Never create a gateway connection or attach a chat."""
+        scope, choice = p.get("scope"), p.get("choice")
+        if scope not in ("global", "bot", "session") or choice not in (None, "on", "off", "inherit"):
+            raise BridgeError("bad_request", "invalid delegated speed")
+        if not self.local_desktop or self.read_only or p.get("phone") or (scope == "global" and choice == "inherit"):
+            raise BridgeError("forbidden", "delegated speed is unavailable")
+        profile, sid = None, ""
+        if scope != "global":
+            bot = p.get("bot")
+            if not isinstance(bot, str) or bot == "her" or ":" in bot:
+                raise BridgeError("forbidden", "local bot required")
+            profile = Path(self._profile_bot(p)["path"])
+        if scope == "session":
+            conn = self.conns.get(bot)
+            if not conn or not conn.connected:
+                raise BridgeError("changed", "Reopen the chat")
+            thread = p.get("session")
+            if thread is None:
+                sid = conn.main_stored if conn.main_id else None
+            else:
+                chat = conn.folders.get(thread) if isinstance(thread, str) else None
+                sid = chat.stored_id if chat and chat.kind == "thread" and chat.runtime_id else None
+            if not sid or p.get("expected") != (thread if thread is not None else conn.main_id):
+                raise BridgeError("changed", "Reopen the chat")
+        try:
+            from omh.plugin_bundle.omh.fast_preferences import preference
+            return preference(self.home, profile, sid, choice)
+        except (ImportError, OSError, ValueError, RecursionError, NotImplementedError) as exc:
+            raise BridgeError("bad_request", "Invalid delegated speed preference") from exc
 
     async def op_delegation_status(self, p) -> dict:
         """Profile-wide live subagent tree & spawn pause flag via Hermes `delegation.status` (rule 91)."""

@@ -23,8 +23,10 @@ class CodegraphLanguageCoverageTests(unittest.TestCase):
             (root / "app.ts").write_text("export const x = 1;\n", encoding="utf-8")
             (root / "page.tsx").write_text("export const Page = () => <main/>", encoding="utf-8")
             (root / "main.go").write_text("package main\n", encoding="utf-8")
+            (root / "readme.txt").write_text("package main\n", encoding="utf-8")
             stats = build_codegraph(root)["stats"]
-        self.assertEqual(stats["file_count"], 2)
+        self.assertEqual(stats["file_count"], 3)
+        self.assertEqual(stats["go_file_count"], 1)
         self.assertEqual(stats["python_file_count"], 0)
         self.assertEqual(stats["typescript_file_count"], 2)
 
@@ -32,8 +34,8 @@ class CodegraphLanguageCoverageTests(unittest.TestCase):
         for skill in ("omh-codebase-uml", "omh-codegraph-refresh"):
             with self.subTest(skill=skill):
                 content = _text(skill).casefold()
-                for language in ("python", "typescript", "tsx"):
-                    self.assertIn(language, content)
+                for language in ("python", "typescript", "tsx", "javascript", "rust", "go"):
+                    self.assertRegex(content, rf"\b{language}\b")
                 self.assertRegex(content, r"static[^.\n]{0,80}relative[^.\n]{0,80}import")
                 self.assertIn("re-export", content)
 

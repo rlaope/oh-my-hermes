@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -35,7 +36,7 @@ INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yol
 READS = rpc.SESSION_READS | {
     "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
-    "model.context", "session.window",
+    "model.context", "session.window", "providers.usage", "providers.spend",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
 # Do not pass through unrelated launcher, approval, config or shell actions.
@@ -47,6 +48,7 @@ class Connection:
 
     def __init__(self, client, env, details, emit):
         self.client, self.env, self.details, self.emit = client, env, details, emit
+        self._usage_key = secrets.token_bytes(32)
         self.media = Media(env["HERMES_HOME"])
         self.hints = PromptHints(env.get("OMH_HOME"), emit)
         self.sessions = {}
@@ -120,6 +122,23 @@ class Connection:
         return {**cached, **rpc.failed_inflight(result), "history": rpc.history(result, self.media, sid), "tasks": tasks}
 
     def read(self, method, p):
+        if method == "providers.spend":
+            from provider_spend import provider_spend
+
+            if p:
+                raise ValueError("Spend is scoped to the connected profile.")
+            return provider_spend(Path(self.env["HERMES_HOME"]))
+        if method == "providers.usage":
+            from provider_usage import provider_usage
+
+            if set(p) - {"session_id", "refresh"}:
+                raise ValueError("Usage is scoped to the connected profile.")
+            sid = self._live(p) if "session_id" in p else ""
+
+            def usage_call(name, params):
+                return self.client.call(name, params, timeout=10)
+
+            return provider_usage(usage_call, sid, refresh=p.get("refresh") is True, slot_key=self._usage_key)
         if method == "session.defaults":
             # Expose only the two control values, never a whole provider config.
             defaults = {}
@@ -422,7 +441,7 @@ class Connection:
             return self._slash(sid, p)
         if method == "prompt.submit":
             return rpc.send(self.call, sid, p.get("text"), p.get("queued") is True,
-                            p.get("attachments", []), self.media)
+                            p.get("attachments", []), self.media, display_name=p.get("display_name"))
         raise ValueError("Unsupported desktop action.")
 
     def poll(self):
@@ -452,6 +471,8 @@ class Connection:
                     for key in item.payload.get("request_ids") or [item.payload.get("id")]:
                         self.pending.pop(key, None)
                 payload = {**item.payload, "session_id": sid}
+                if item.type == "session.title" and "title" in payload:
+                    payload["title"] = rpc.session_label(payload["title"])
                 if item.type == "message.reaction":
                     if (reaction := rpc.reaction_event(payload)) is not None:
                         self.emit(item.type, reaction)

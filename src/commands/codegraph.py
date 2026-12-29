@@ -28,13 +28,13 @@ from ..codegraph.uml import (
     render_plantuml,
     render_uml_text,
 )
-from .common import _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group, command_errors
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_codegraph_build(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
-        graph = build_codegraph(args.repo, force=args.force)
-        if args.write:
+        graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home, force=args.force)
+        if args.write and not any(w.startswith("cache_guard:") for w in graph["warnings"]):
             artifact_path = codegraph_artifact_path(Path(graph["repo_root"]))
             graph["artifact_path"] = str(artifact_path)
             write_codegraph_artifact(graph)
@@ -45,7 +45,7 @@ def cmd_codegraph_build(args: argparse.Namespace) -> int:
 
 def cmd_codegraph_summary(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
-        graph = build_codegraph(args.repo)
+        graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home)
     summary = summarize_codegraph(graph)
     if not _print_requested_json(args, summary):
         print(render_summary_text(summary))
@@ -54,7 +54,7 @@ def cmd_codegraph_summary(args: argparse.Namespace) -> int:
 
 def cmd_codegraph_handoff(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
-        graph = build_codegraph(args.repo)
+        graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home)
         repo_root = Path(graph["repo_root"])
         changed = [str(_resolve_changed_path(repo_root, raw)["resolved_path"]) for raw in args.changed or ()]
         context = build_handoff_context(graph, task=args.task, changed_paths=changed)
@@ -65,7 +65,7 @@ def cmd_codegraph_handoff(args: argparse.Namespace) -> int:
 
 def cmd_codegraph_tests(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
-        graph = build_codegraph(args.repo)
+        graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home)
         payload = select_tests_for_changes(graph, list(args.changed))
     if not _print_requested_json(args, payload):
         print(render_test_selection_text(payload))
@@ -74,7 +74,7 @@ def cmd_codegraph_tests(args: argparse.Namespace) -> int:
 
 def cmd_codegraph_uml(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
-        graph = build_codegraph(args.repo)
+        graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home)
         model = build_uml_model(
             graph,
             level=args.level,
@@ -111,13 +111,13 @@ def cmd_codegraph_uml(args: argparse.Namespace) -> int:
 def _add_codegraph_commands(sub) -> None:
     codegraph_sub = add_group(sub, "codegraph", help="Build static local codegraph artifacts for prepared coding context.")
 
-    build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Build a local Python AST and static TypeScript/TSX codegraph.")
+    build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Index Python, TypeScript, JavaScript, Rust and Go locally.")
     build.add_argument("--repo", default=".", help="Repository root to scan.")
     add_flag(build, "--write", "Write .omh/codegraph/codegraph.json.")
     add_flag(
         build, "--force",
         "Re-parse every file and replace the machine-local per-file cache even when the scan "
-        "looks truncated (fewer than 20%% of the cached files).",
+        "looks truncated (fewer than 20%% of the cached files or symbols).",
     )
     add_flag(build, "--json", "Print the full codegraph artifact as JSON.")
 

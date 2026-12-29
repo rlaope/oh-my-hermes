@@ -1360,7 +1360,9 @@ function listThreads(p) {
   return { threads };
 }
 
+const delegatedSpeed = new Map();
 function reset() {
+  delegatedSpeed.clear();
   kanbanReset();
   memoryReset();
   v1AdoptionReset();
@@ -2787,6 +2789,16 @@ const OPS = {
     const active = list.filter((s) => !s.disabled && s.status !== "failed").map((s) => s.name);
     const unavail = list.filter((s) => s.status === "failed").map((s) => s.name);
     return { supported: true, status: "reloaded", message: null, unavailable: unavail, session_servers: active };
+  },
+  "omh.delegated_fast": ({ scope, bot, session, choice }) => {
+    const scopes = ["global", "bot", "session"];
+    const keys = ["global", `bot:${bot}`, `session:${bot}:${session}`];
+    const index = scopes.indexOf(scope);
+    if (choice === "inherit") delegatedSpeed.delete(keys[index]);
+    else if (choice) delegatedSpeed.set(keys[index], choice);
+    const source = keys.findLastIndex((key, i) => i <= index && delegatedSpeed.has(key));
+    return { choice: delegatedSpeed.get(keys[index]) ?? (index ? "inherit" : "off"),
+      source: scopes[source] ?? "default", enabled: delegatedSpeed.get(keys[source]) === "on" };
   },
   "subagents.list": () => ({ subagents: [] }),
   "subagents.roster": () => {

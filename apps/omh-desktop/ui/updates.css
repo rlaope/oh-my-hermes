@@ -46,23 +46,23 @@
   .versionsPane .versionRow .space { min-width: 115px; }
   .versionsPane .versionRow .soft { margin-left: auto; }
 }
-.sidebarUpdate {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  margin: 6px 10px 0;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--pink) 16%, transparent);
-  border-radius: 6px;
-  color: var(--pink);
-  background: color-mix(in srgb, var(--pink) 5%, transparent);
-  font-size: 12px;
-  text-align: left;
+.sidebarUpdate { position: relative; }
+.sidebarUpdate .updateDot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--pink);
+  pointer-events: none;
 }
-.sidebarUpdate:hover { background: color-mix(in srgb, var(--pink) 10%, transparent); }
-.sidebarUpdate .i { width: 14px; height: 14px; flex-shrink: 0; }
-.sidebarUpdate > .i:last-child { width: 12px; opacity: .65; }
+.updateRelease { gap: 7px; padding: 10px 0; color: var(--dim); border-bottom: 1px solid var(--line); }
+.updateRelease .i { width: 13px; height: 13px; }
+.updateRelease strong { color: var(--pink); font-weight: 600; }
+.dialog .updateAdvice { white-space: pre-line; line-height: 1.5; margin: 14px 0 18px; }
+.dialog.updateDialog { width: min(100%, 420px); }
+.updateDialog .updateProgress { border: 0; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .newVersion { color: var(--pink); margin-left: 5px; font-size: 11px; }
 .updateProgress { margin-top: 14px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 6px; }
 .updateProgress > .row { font-size: 12px; color: var(--dim); gap: 8px; }

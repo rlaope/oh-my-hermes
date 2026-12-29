@@ -54,7 +54,7 @@ def owner_mock() -> dict:
         [
             root(),
             lane("a", "Refresh HUD docs", "writing", "claude-opus-5-5", "medium", "running", elapsed=130, order=1),
-            lane("b", "Polish HUD CLI", "quick", "glm-5.3-flash", "low", "done", elapsed=62, order=2),
+            lane("b", "Polish HUD CLI", "quick", "gemini-helium", "low", "done", elapsed=62, order=2),
             lane("c", "Update HUD tests", "deep", "claude-opus-5-5", "high", "running", elapsed=128, order=3),
             lane("v", "Integration verify", "inherit", "claude-opus-5-5", "", "waiting", order=4, waits=3),
         ],
@@ -65,7 +65,7 @@ def owner_mock() -> dict:
 
 
 def parallel(count: int) -> dict:
-    lanes = [lane(f"l{index}", f"Lane {index} migrate", "quick", "glm-5.3-flash", "low", "running",
+    lanes = [lane(f"l{index}", f"Lane {index} migrate", "quick", "gemini-helium", "low", "running",
                   elapsed=60 + index, order=index + 1) for index in range(count)]
     return graph([root(), *lanes], [("root", item["id"], "dispatch") for item in lanes])
 
@@ -96,10 +96,10 @@ def export_run(states: dict[str, str] | None = None, *, staged: bool = False) ->
     stage = (lambda number: f"stage {number}") if staged else (lambda number: "")
     nodes = [
         root(),
-        lane("api", "Export API", "quick", "glm-5.3-flash", "low", states["api"], elapsed=12, order=1, group=stage(1)),
+        lane("api", "Export API", "quick", "gemini-helium", "low", states["api"], elapsed=12, order=1, group=stage(1)),
         lane("ui", "Export button", "quick", "glm-5.3", "low", states["ui"], elapsed=9, order=2, group=stage(2)),
         lane("docs", "Export docs", "writing", "claude-opus-5-5", "medium", states["docs"], order=3, group=stage(2)),
-        lane("cli", "Export CLI flag", "quick", "glm-5.3-flash", "low", states["cli"], order=4, group=stage(2)),
+        lane("cli", "Export CLI flag", "quick", "gemini-helium", "low", states["cli"], order=4, group=stage(2)),
         lane("verify", "Verify export", "deep", "claude-opus-5-5", "high", states["verify"], order=5, group=stage(3),
              waits=3),
     ]
@@ -123,12 +123,12 @@ def dag_export_run() -> dict:
     return graph(
         [
             root(),
-            node("api", "Export API", "quick", "glm-5.3-flash", "low", "done", "accepted", 1, layer=1,
+            node("api", "Export API", "quick", "gemini-helium", "low", "done", "accepted", 1, layer=1,
                  elapsed_seconds=12, session_tail="3f0a9c1d"),
             node("button", "Export button", "unspecified-high", "glm-5.3", "low", "running", "running", 2, layer=2,
                  elapsed_seconds=21, session_tail="7c41e9a2"),
             node("docs", "Export docs", "writing", "?", "", "dispatched", "handed out", 3, layer=2),
-            node("cli", "Export CLI flag", "quick", "glm-5.3-flash", "low", "failed", "failed", 4, layer=2,
+            node("cli", "Export CLI flag", "quick", "gemini-helium", "low", "failed", "failed", 4, layer=2,
                  elapsed_seconds=8, session_tail="b84d2e07"),
             node("verify", "Verify export", "unspecified-high", "?", "", "waiting", "waiting", 5, layer=3, waits_on=3),
         ],
@@ -164,9 +164,9 @@ def dag_export_repair_run() -> dict:
     for node in run["nodes"][1:]:
         node.update(state="done", status="accepted", elapsed_seconds=node.get("elapsed_seconds") or 9, waits_on=0)
     run["nodes"] += [
-        {**lane("d:r1:csv", "CSV export", "quick", "glm-5.3-flash", "low", "failed", status="failed", order=6,
+        {**lane("d:r1:csv", "CSV export", "quick", "gemini-helium", "low", "failed", status="failed", order=6,
                 group="extend 1"), "elapsed_seconds": 6, "session_tail": "51be07c4"},
-        {**lane("d:r1:csv-fix", "CSV export, with the header row", "quick", "glm-5.3-flash", "low", "running",
+        {**lane("d:r1:csv-fix", "CSV export, with the header row", "quick", "gemini-helium", "low", "running",
                 status="running", order=7, group="repair 1"), "elapsed_seconds": 18, "session_tail": "9d2e6f30",
          "cycle": 1},
     ]

@@ -1,5 +1,6 @@
 const $ = (x) => document.querySelector(x)
 const paths = {
+  share: "M12 15V3m-5 5 5-5 5 5M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6",
   pencil: "M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM14 5l5 5M4 15l5 5",
   bolt: "M14 2 4 14h7l-1 8 10-12h-7z",
   verified: "M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6zM8 12l3 3 5-6",
@@ -23,6 +24,7 @@ const paths = {
   upvote: "M7 10H3v11h4zM7 10l4-5 1-3c2 0 3 1 3 3l-1 4h5a2 2 0 0 1 2 2l-2 8q-.5 2-2.5 2H7",
   downvote: "M7 14H3V3h4zM7 14l4 5 1 3c2 0 3-1 3-3l-1-4h5a2 2 0 0 0 2-2l-2-8q-.5-2-2.5-2H7",
   arrow: "M12 20V4m-7 7 7-7 7 7",
+  download: "M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4",
   paperclip: "M20 11 11 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.8 8.7a2 2 0 0 1-2.8-2.8L14 5.7",
   photo: "M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
   mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4",

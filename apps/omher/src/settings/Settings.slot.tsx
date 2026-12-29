@@ -39,6 +39,7 @@ import { ComputerPage } from "./computer/ComputerPage";
 import { MemoryPage } from "./memory/MemoryPage";
 import { UsagePage } from "./UsagePage";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
+import { DelegatedFast } from "./DelegatedFast";
 import { BotSections } from "./BotSections";
 import { BackupModel } from "./BackupModel";
 import { WaitTime } from "./WaitTime";
@@ -448,6 +449,7 @@ function BotPage({ bot }: { bot: Bot }) {
         <Row title={t("set.askBefore")} hint={t("set.askBeforeHint")}>
           <Value>{t("set.inHermes")}</Value>
         </Row>
+        {!bot.host && <DelegatedFast key={bot.name} scope="bot" bot={bot.name} />}
         <WaitTime key={bot.name} bot={bot} />
         <Row title={t("set.useComputer")} hint={t("set.useComputerHint")}>
           <button type="button" className="st-btn" onClick={() => s.openSettings("computer")} data-testid="bot-computer">
@@ -504,6 +506,7 @@ function BotsPage() {
           />
         </div>
       </div>
+      <div className="st-grp"><DelegatedFast scope="global" /></div>
       <div className="bots-grid" data-testid="bots-grid">
         {bots.map((b) => (
           <BotCard key={b.name} bot={b} />

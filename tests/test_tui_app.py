@@ -1783,7 +1783,7 @@ class ModelChainPickerTests(unittest.TestCase):
         self.assertIn("! deep: xhigh is not on gemini-4-argon's list; −/+ or d", written[-2])
         self.assertTrue(message.startswith("Saved 2 categories"), message)
         categories = json.loads((root / "omh" / "routing" / "model-chains.json").read_text(encoding="utf-8"))["categories"]
-        self.assertEqual(categories["ultrabrain"][0], {"model": "claude-fable-5-2", "reasoning_effort": "max"})
+        self.assertEqual(categories["ultrabrain"][0], {"model": "gpt-6.3-astra", "reasoning_effort": "max"})
         self.assertEqual(categories["deep"][0], {"model": "gemini-4-argon", "reasoning_effort": "high"})
 
 
@@ -2713,7 +2713,7 @@ class SessionSwitchTests(AppTestCase):
         self.assertEqual((startup["params"], listing["params"]), ({"limit": 3}, {"limit": SESSION_LIST_LIMIT}))
         picker = "\n".join(terminal.captures["picker"])
         self.assertIn("Sessions · All local profiles (2)", picker)
-        self.assertRegex(picker, r"Title / preview\s+Source\s+Last active")
+        self.assertRegex(picker, r"Title / preview\s+Project\s+Source\s+Last active")
         self.assertRegex(picker, r"default  2 sessions\n.*● Reply with ok\s+tui")  # the bot's block heading
         self.assertRegex(picker, r"Refactor the router\s+cli")
         methods = [frame.get("method") for frame in run.frames]

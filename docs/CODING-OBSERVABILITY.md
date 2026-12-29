@@ -155,7 +155,7 @@ Running · Done 1/5 · 1 failed
 
                                   ┌──────────────────────────────┐
                                   │ Export API                   │
-                                  │ quick · glm-5.3-flash:low    │
+                                  │ quick · deepseek-flash:low   │
                                   │ ✓ Accepted 12s               │
                                   │ Start node                   │
                                   └──────────────────────────────┘
@@ -164,7 +164,7 @@ Running · Done 1/5 · 1 failed
                 ▼                                 ▼                                 ▼
 ┌──────────────────────────────┐  ┌──────────────────────────────┐  ┌──────────────────────────────┐
 │ Export button                │  │ Export docs                  │  │ Export CLI flag              │
-│ unspecified-high · glm-5.3:… │  │ writing                      │  │ quick · glm-5.3-flash:low    │
+│ unspecified-high · glm-5.3:… │  │ writing                      │  │ quick · deepseek-flash:low   │
 │ ● Running 21s                │  │ ◌ Handed out                 │  │ ✗ Failed 8s                  │
 │ ← Export API                 │  │ ← Export API                 │  │ ← Export API                 │
 └──────────────────────────────┘  └──────────────────────────────┘  └──────────────────────────────┘

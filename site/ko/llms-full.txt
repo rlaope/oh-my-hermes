@@ -1,39 +1,65 @@
 # 한국어 전체 본문
 
-> Oh My Hermes(OMH)는 Nous Research의 Hermes Agent를 위한 독립 오픈소스 플러그인입니다. 원하는 결과를 평소 말투로 설명하면 OMH가 Hermes의 스킬 선택, 작업 분담과 결과 검증을 돕습니다. omher는 macOS, Windows, Linux에서 Hermes 봇과 대화할 수 있는 데스크톱 앱입니다.
+> Oh My Hermes(OMH)는 Nous Research의 Hermes Agent를 위한 독립 오픈소스 플러그인입니다. 원하는 결과를 평소 말투로 설명하면 OMH가 Hermes의 스킬 선택, 작업 분담과 결과 검증을 돕습니다. OMH Desktop에서는 로컬 대화와 병렬 작업을 확인할 수 있습니다. omher는 macOS, Windows, Linux에서 Hermes 봇과 대화할 수 있는 데스크톱 앱입니다.
 
 Oh My Hermes는 독립 오픈소스 프로젝트입니다. 이 자료는 한국어로 번역한 핵심 페이지를 다루며, 보조 기술 문서는 영문 참고 자료로 안내합니다.
 
 ---
 
-# Oh-My-Hermes: Hermes Agent용 omher, OMH Desktop, OMH
+# Oh-My-Hermes: Hermes Agent용 OMH Desktop, omher, OMH
 
 URL: https://omher.app/ko/
 
-# omher
+# OMH Desktop
 
-Hermes 봇과 코딩 에이전트를 한 창에서.
+내 컴퓨터의 Hermes 대화와 모델, 프로젝트를 한 창에서 관리하세요.
 
-Mac용 다운로드
-Windows
-Linux
+### macOS
+
+Apple silicon
+Intel
+
+### Windows x64
+
+설치 파일 (.exe)
+
+### Linux x64
+
+.deb
+AppImage
+
+Windows와 Linux에서는 먼저 Hermes Agent와 OMH를 설치하세요. OMH 설치 방법
+
+Mac 앱은 임시 서명(ad hoc)을 사용합니다. Windows 설치 파일은 서명되지 않았습니다. SHA-256 체크섬
+
+### 프로젝트별 정리
+
+대화마다 폴더를 고르면 그 자리에서 다시 찾을 수 있습니다.
+
+### 놓치는 대화가 없습니다
+
+답을 기다리는 대화, 작업 중인 대화, 새 소식이 있는 대화가 보입니다.
+
+### 쓰던 설정 그대로
+
+이미 설치한 Hermes와 OMH를 엽니다.
 
 ## 나에게 맞는 제품은 무엇일까요?
 
-omher와 OMH Desktop은 서로 다른 컴퓨터용 앱입니다. OMH는 Hermes Agent에 스킬을 더하는 플러그인입니다. 모바일 앱도 준비하고 있습니다.
-
-### omher
-
-모든 에이전트를 위한 앱
-
-Hermes 봇을 여러 개 쓰거나, 봇을 Claude Code, Codex, 터미널과 나란히 두고 싶을 때 고르세요.
-다운로드
+OMH Desktop과 omher는 서로 다른 컴퓨터용 앱입니다. OMH는 Hermes Agent에 스킬을 더하는 플러그인입니다. 모바일 앱도 준비하고 있습니다.
 
 ### OMH Desktop
 
 OMH 대화를 위한 앱
 
 Hermes 대화를 이어가고 모델을 선택하세요. 병렬 작업의 진행 상황은 실시간 그래프로 볼 수 있습니다.
+다운로드
+
+### omher
+
+모든 에이전트를 위한 앱
+
+Hermes 봇을 여러 개 쓰거나, 봇을 Claude Code, Codex, 터미널과 나란히 두고 싶을 때 고르세요.
 다운로드
 
 ### OMH
@@ -49,6 +75,14 @@ Hermes가 더 많은 일을 하길 원할 때 고르세요. 목표를 여러 에
 
 자리를 비운 동안 봇에게 묻거나 봇의 질문에 답하고 싶을 때 쓰는 앱입니다.
 곧 나옵니다
+
+## omher
+
+Hermes 봇과 코딩 에이전트를 한 창에서.
+
+Mac용 다운로드
+Windows
+Linux
 
 ## 모든 에이전트를 나란히.
 
@@ -88,40 +122,6 @@ omher에서 설정 › 터미널을 열고 고르세요: Moonlit Ridge
 
 여덟 개 모두 크게 보기 (영문 문서)
 
-## OMH Desktop
-
-내 컴퓨터의 Hermes 대화와 모델, 프로젝트를 한 창에서 관리하세요.
-
-### macOS
-
-Apple silicon
-Intel
-
-### Windows x64
-
-설치 파일 (.exe)
-
-### Linux x64
-
-.deb
-AppImage
-
-Windows와 Linux에서는 먼저 Hermes Agent와 OMH를 설치하세요. OMH 설치 방법
-
-Mac 앱은 임시 서명(ad hoc)을 사용합니다. Windows 설치 파일은 서명되지 않았습니다. SHA-256 체크섬
-
-### 프로젝트별 정리
-
-대화마다 폴더를 고르면 그 자리에서 다시 찾을 수 있습니다.
-
-### 놓치는 대화가 없습니다
-
-답을 기다리는 대화, 작업 중인 대화, 새 소식이 있는 대화가 보입니다.
-
-### 쓰던 설정 그대로
-
-이미 설치한 Hermes와 OMH를 엽니다.
-
 ## 목표는 하나.
 에이전트는 한 팀.
 
@@ -130,7 +130,7 @@ OMH는 Hermes Agent용 무료 플러그인입니다. 일을 계획하고, 나누
 curl -fsSL https://omher.app/install | sh
 omh setup
 
-Hermes Agent 전용 · v7.0.0
+Hermes Agent 전용 · v7.0.2
 
 ### 계획 · 실행 전
 
@@ -156,9 +156,9 @@ OMH는 첫 번째 모델로 시작합니다. 그 모델이 거부하면 다음 �
 
 가장 깊은 추론
 
-- Claude Fable 5.2
-
 - GPT-6.3 Astra
+
+- Claude Fable 5.2
 
 - Gemini 4 Carbon
 
@@ -166,19 +166,19 @@ OMH는 첫 번째 모델로 시작합니다. 그 모델이 거부하면 다음 �
 
 프런트엔드와 비주얼
 
-- Claude Fable 5.2
-
-- Gemini 4 Hydrogen
-
 - Claude Opus 5.6
+
+- Gemini 4 Neon
+
+- GPT-6.3 Astra
 
 ### 글쓰기
 
 산문과 문서
 
-- Claude Opus 5.6
+- Gemini 4 Neon
 
-- Claude Sonnet 5.6
+- Claude Opus 5.6
 
 - Kimi K3.1 Pro
 
@@ -186,11 +186,11 @@ OMH는 첫 번째 모델로 시작합니다. 그 모델이 거부하면 다음 �
 
 짧은 작업
 
-- GLM 5.3 Flash
+- DeepSeek V4.1 Flash
 
-- Gemini 3.5 Flash-Lite
+- Claude Sonnet 5.6
 
-- GPT-6 Luna
+- Gemini Helium
 
 기본 제공 chain과 순서
 
@@ -199,7 +199,7 @@ category
 기본 순서
 reasoning effort
 
-ultrabrain 가장 깊은 추론 Claude Fable 5.2 GPT-6.3 Astra Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
+ultrabrain 가장 깊은 추론 GPT-6.3 Astra Claude Fable 5.2 Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
 
 deep 강력한 기본 등급 Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.6 GPT-6.2 Sol Kimi K3.1 Pro high
 
@@ -209,11 +209,11 @@ unspecified-high 기본 작업 model GPT-6.2 Sol Gemini 4 Hydrogen Claude Opus 5
 
 unspecified-low 더 저렴한 대안 GLM 5.3 Gemini 3.5 Flash-Lite DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.6 low
 
-quick 짧은 작업 GLM 5.3 Flash Gemini 3.5 Flash-Lite GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+quick 짧은 작업 DeepSeek V4.1 Flash Claude Sonnet 5.6 Gemini Helium low
 
-writing 산문과 문서 Claude Opus 5.6 Claude Sonnet 5.6 Kimi K3.1 Pro Gemini 4 Argon medium
+writing 산문과 문서 Gemini 4 Neon Claude Opus 5.6 Kimi K3.1 Pro medium
 
-visual-engineering 프런트엔드와 비주얼 Claude Fable 5.2 Gemini 4 Hydrogen Claude Opus 5.6 Kimi K3.1 Pro high
+visual-engineering 프런트엔드와 비주얼 Claude Opus 5.6 Gemini 4 Neon GPT-6.3 Astra high
 
 artistry 관습을 벗어난 작업 Gemini 4 Neon Claude Opus 5.6 Claude Fable 5.2 Kimi K3.1 Pro high
 
@@ -229,7 +229,7 @@ x-search X 실시간 검색 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
 review-deep 다른 model이 diff를 깨뜨려 보는 검토 GPT-6.2 Sol Claude Opus 5.6 xhigh
 
-swarm 여러 병렬 작업자가 각자 나눈 조각을 처리 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
+swarm 여러 병렬 작업자가 각자 나눈 조각을 처리 DeepSeek V4.1 Flash GPT-6 Luna low
 
 forensics 실제 증상이나 수집한 trace의 근본 원인 추적 GPT-6.3 Astra Claude Opus 5.6 Kimi K3.1 Pro xhigh
 
@@ -495,15 +495,11 @@ category는 일의 종류입니다. category마다 model 순서가 정해져 있
 
 quick짧은 일
 
-- 1GLM 5.3 Flashlow
+- 1DeepSeek V4.1 Flashlow
 
-- 2Gemini 3.5 Flash-Litelow
+- 2Claude Sonnet 5.6low
 
-- 3GPT-6 Lunalow
-
-- 4Claude Haiku 5.5low
-
-- 5Kimi K3.1 Prolow
+- 3Gemini Heliumlow
 
 deep기본 주력
 
@@ -519,13 +515,11 @@ deep기본 주력
 
 visual-engineering화면·프론트엔드
 
-- 1Claude Fable 5.2high
+- 1Claude Opus 5.6high
 
-- 2Gemini 4 Hydrogenhigh
+- 2Gemini 4 Neonhigh
 
-- 3Claude Opus 5.6high
-
-- 4Kimi K3.1 Prohigh
+- 3GPT-6.3 Astrahigh
 
 deep
 

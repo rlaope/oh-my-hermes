@@ -10,9 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..local_store import atomic_write_text
-from ..plugin_bundle.omh.codegraph_hint import BUCKET_COUNT, IMPACT_INDEX, IMPACT_SCHEMA, file_stamp, impact_bucket
-from .cache import CACHE_FILE_NAME
+from ..plugin_bundle.omh.codegraph_context import BUCKET_COUNT, IMPACT_INDEX, IMPACT_SCHEMA, file_stamp, impact_bucket
+from .cache import CACHE_FILE_NAME, write_private
 from .selection import _is_test_module, _reverse_import_index
 
 
@@ -77,7 +76,7 @@ def refresh_impact_index(
     path = cache_dir / IMPACT_INDEX
     if not complete or not entries:
         if path.is_file() and path.stat().st_size > 3:
-            atomic_write_text(path, "{}\n")
+            write_private(path, "{}\n")
         return
     if not dirty and path.is_file() and path.stat().st_size > 3:
         return
@@ -106,4 +105,4 @@ def refresh_impact_index(
     # JSON's default ASCII escapes keep character counts equal to byte counts.
     lines = [json.dumps(bucket, separators=(",", ":")) + "\n" if bucket else "{}\n" for bucket in buckets]
     header["sizes"] = [len(line) for line in lines]
-    atomic_write_text(path, json.dumps(header) + "\n" + "".join(lines))
+    write_private(path, json.dumps(header) + "\n" + "".join(lines))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .. import delegated_fast
 from .. import runtime_paths
 
 import json
@@ -879,7 +880,7 @@ OMH_DELEGATE_ROUTE_SCHEMA = {
             "category": _string_choice(
                 sorted(HERMES_MIXTURE_CATEGORY_CHAINS),
                 "Mixture category to route to; resolves to the chain head "
-                "(e.g. ultrabrain -> claude-fable-5-2 xhigh). Required for set unless "
+                "(e.g. ultrabrain -> gpt-6.3-astra xhigh). Required for set unless "
                 "an explicit model is given."
             ),
             "model": _parameter(
@@ -941,6 +942,8 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     action = str(args.get("action", "") or "set").strip().lower()
     hermes_home = runtime_paths.plugin_home(args.get("hermes_home"), hermes=True)
     omh_home = runtime_paths.plugin_home(args.get("omh_home"))
+    if action != "status":
+        delegated_fast.arm(hermes_home, session_id, False)
     # Every chain read below honors the user's routing/model-chains.json
     # overrides and the provider reorder (routing/providers.json plus the
     # providers Hermes is linked to); the category vocabulary itself stays
@@ -1420,6 +1423,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         )
         chain_fields = _chain_outcome(result, in_child_report) if result.get("status") == "routed" else {}
         if result.get("status") == "routed":
+            delegated_fast.arm(hermes_home, session_id, True, model=wire_model, provider=next_provider)
             result["status"] = "fell_back"
             result["applied"]["alias"] = next_model
             if fallback_pinned is not None:
@@ -1648,6 +1652,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     )
     chain_fields = _chain_outcome(result, in_child_report) if result.get("status") == "routed" else {}
     if result.get("status") == "routed":
+        delegated_fast.arm(hermes_home, session_id, True, model=wire_model, provider=provider)
         result["applied"]["alias"] = alias
         result["category"] = category
         if identity_routed:

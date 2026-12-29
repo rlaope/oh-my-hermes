@@ -56,7 +56,10 @@ class TestRouting(unittest.TestCase):
     def test_promote_fallback_keep_other_categories_and_reset(self):
         initial = self.load()
         first = row(initial)["chain"]
-        chosen = first[1]["model"]
+        # This profile already runs the first Anthropic fallback. Selecting
+        # it edits effort in place. Pick a different fallback to test promotion.
+        active = row(initial)["effective"][0]["model"]
+        chosen = next(entry["model"] for entry in first[1:] if entry["model"] != active)
         levels = next(m["efforts"] for m in initial["models"] if m["model"] == chosen)
         effort = levels[0]
         other = self.edit(initial, category="quick", model=chosen, effort=effort)

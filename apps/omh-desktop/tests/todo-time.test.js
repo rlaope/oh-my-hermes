@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { refreshClocks, todoTime } from "../ui/activityClock.js"
+import { icon, spin } from "../ui/art.js"
 import { taskView } from "../ui/render.js"
 
 const view = (todos, flags) => taskView({ tasks: { todos }, running: true, ...flags })
@@ -34,8 +35,12 @@ test("Todo clocks use a shared refresh and never make a restored or disconnected
   const node = { dataset: { todoStart: "60000" } }
   refreshClocks({ querySelectorAll: selector => selector.includes("[data-todo-start]") ? [node] : [] })
   assert.equal(node.textContent, "1m 3s")
-  for (const flags of [{ gap: true }, { readOnly: true }, { running: false }])
-    assert.doesNotMatch(view(rows, flags), /data-todo-start/)
+  for (const flags of [{ gap: true }, { readOnly: true }, { running: false }]) {
+    const restored = view(rows, flags)
+    assert.doesNotMatch(restored, /data-todo-start/)
+    assert.match(restored, /stationary/)
+    assert.match(restored, />In progress</)
+  }
 })
 
 test("Missing or invalid times leave the status intact without an invented duration", () => {
@@ -46,4 +51,26 @@ test("Missing or invalid times leave the status intact without an invented durat
   for (const [a,b] of [[0,10], [1,0], [1,NaN], [100,99], [1,111], ["4",5], [Infinity,3]])
     assert.equal(todoTime(a, b, false, 110000), "")
   assert.equal(todoTime(201, null, true, 200000), "")
+})
+
+test("Todo distinguishes completed, active and pending tasks without hiding elapsed statuses", t => {
+  t.mock.method(Date, "now", () => 123000)
+  const html = view([
+    { ...done(10, 20), content: "Read <notes>" },
+    { content: "Write", status: "in_progress", started_at: 80, parent: "a" },
+    { content: "Verify", status: "pending" },
+  ])
+  const [, completed, current, pending] = html.split('role="listitem"')
+  assert.ok(completed.includes(icon("done")))
+  assert.match(completed, /Read &lt;notes&gt;/)
+  assert.match(completed, /Done\s*<\/span>.*>10s<\/time>/)
+  assert.doesNotMatch(completed, /<(?:s|del|strike)>|class="orbit"/)
+  assert.ok(current.includes(spin))
+  assert.equal(current.match(/<i><\/i>/g).length, 4)
+  assert.match(current, /nested/)
+  assert.doesNotMatch(current, /stationary/)
+  assert.match(current, /In progress\s*<\/span>.*>43s<\/time>/)
+  assert.match(pending, /emptytick/)
+  assert.match(pending, />Pending</)
+  assert.doesNotMatch(pending, /class="orbit"|<time/)
 })

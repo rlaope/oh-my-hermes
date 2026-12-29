@@ -125,6 +125,26 @@ for argv in ([], ["-h"], ["--help"], ["help"], ["--version"], ["-V"]):
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_codegraph_build_does_not_load_interactive_edit_routing(self) -> None:
+        from tempfile import TemporaryDirectory
+
+        probe = """
+import sys
+from omh.cli import main
+if main(['codegraph', 'build', '--repo', sys.argv[1]]):
+    raise SystemExit('build failed')
+for name in ('omh.plugin_bundle.omh.codegraph_hint', 'omh.plugin_bundle.omh.reference_regions',
+             'omh.plugin_bundle.omh.turn_budget', 'omh.commands.main'):
+    if name in sys.modules:
+        raise SystemExit(f'codegraph build loaded {name}')
+"""
+        with TemporaryDirectory() as repo, TemporaryDirectory() as home:
+            done = subprocess.run(
+                [sys.executable, "-P", "-c", probe, repo], capture_output=True, text=True, timeout=120,
+                env={**os.environ, "OMH_HOME": home, "HERMES_HOME": os.path.join(home, "hermes")},
+            )
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_a_subcommand_does_not_import_the_full_command_tree(self) -> None:
         probe = (
             "import sys, contextlib, io\nfrom omh.cli import main\nbuf = io.StringIO()\n"

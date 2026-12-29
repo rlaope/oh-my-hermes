@@ -1,8 +1,12 @@
+import { expireUsage, loadUsage, usagePopup } from "./providerUsage.js"
+import { setupSidebarResize } from "./sidebarResize.js"
+import { readName, saveName, editName, nameSetting } from "./displayName.js"
+import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
 import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
-import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
+import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
 import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
@@ -15,6 +19,7 @@ import { windowPicker } from "./windowPicker.js"
 import { builtins, catalogFor, commandCatalog, highlight, insertSuggestion, invocation, suggestions } from "./invocations.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
+import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
 import { attentionPanel, attentionItems } from "./attention.js"
@@ -32,7 +37,7 @@ import { conversation, observe, textOf } from "./state.js"
 import { refreshClocks } from "./activityClock.js"
 import { reactToReply } from "./replyActions.js"
 import { rpc, listen, pick, disconnect } from "./rpc.js"
-import { autoAccept, levels, pickedModel } from "./controls.js"
+import { autoAccept, levels, navigateModels, pickedModel } from "./controls.js"
 import { dictating, syncDictation, dictationAction } from "./dictation.js"
 import { filterMemory, memoryAction } from "./memory.js"
 import { filePrompt, imagePath, pastedImages, releaseFiles } from "./uploads.js"
@@ -49,6 +54,7 @@ import { addressBar, linkMenu, visitLink } from "./links.js"
 
 const modelCache = createModelCache()
 const app = $("#app")
+const syncSidebarResize = setupSidebarResize(app, localStorage, fit)
 let announceRelease = releaseNotice(localStorage)
 const s = {
   env: null,
@@ -139,13 +145,18 @@ function modal(title, content, options = {}) {
   return s.modal
 }
 function close() {
+  if (s.modal?.naming && s.modal.first && !s.displayName) {
+    try { saveName(s.profileKey, "", localStorage) } catch (error) { notify(error.message) }
+  }
+  const returnToUsage = s.modal?.accountPanel
   const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
   const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
-  const focus = { grouping: "grouping", models: "models", projects: "project" }[s.menu]
+  const focus = { grouping: "grouping", models: "models", projects: "add" }[s.menu]
   s.menu = ""
   s.modal = null
   render()
-  if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
+  if (returnToUsage) $('[data-action="accountUsage"]')?.focus({ preventScroll:true })
+  else if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
   else if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
   else if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
   else $("#draft")?.focus()
@@ -163,13 +174,17 @@ function confirmAction(title, text, accept, fn) {
   )
 }
 function dialog() {
+  if (s.updating && s.page !== "versions")
+    return '<div class="shade"><section role="dialog" aria-modal="true" aria-label="Updating" class="dialog updateDialog">' +
+      updateProgress(s) + "</section></div>"
   const m = s.modal
   if (!m) return ""
+  if (m.accountPanel) return usagePopup(s)
   return (
     '<div class="shade"><section role="dialog" aria-modal="true" aria-label="' +
     esc(m.title) +
     '" class="dialog scroll ' +
-    (m.inspectDag ? "dagInspector" : m.wide ? "palette" : "") +
+    (m.inspectDag ? "dagInspector" : m.sharing ? "shareDialog" : m.wide ? "palette" : "") +
     '"><div class="row dialogTitle"><h2 class="clip">' +
     esc(m.title) +
     "</h2>" +
@@ -212,6 +227,8 @@ function render() {
   const el = document.activeElement,
     id = el?.id
   const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
+  const usageFocus = s.modal?.accountPanel && el?.closest?.(".usagePopup") && (el.id || el.dataset.action)
+  const shareFocus = s.modal?.sharing && el?.closest?.(".shareDialog") && el.dataset.action
   const notesFocus = s.modal?.releaseNotes && el?.closest?.(".dialog")
   const closedDefault = painted === s.c && s.modal && [...document.querySelectorAll(
     '.dialog details[data-default-open][data-row]:not([open])',
@@ -219,7 +236,6 @@ function render() {
   const pickerFocus = el?.closest?.(".modelPicker") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
-  const hadTabs = !!$(".chatTabs")
   const old = $(".content")
   const bottom = painted !== s.c || !old || old.scrollHeight - old.clientHeight - old.scrollTop < 72
   const toolFocus = painted === s.c && el?.matches?.(".toolFlow summary") ? el.parentElement.dataset.row : ""
@@ -233,17 +249,18 @@ function render() {
       : []
   const scroll = [
     "nav .scroll",
-    ".chatTabs",
     "#draft",
     ".content",
     ".pop",
     ".modelRows",
+    ".levelChoices",
     ".todoitems",
     ".layerList",
     ".graphlayer .graphScroll",
     ".dagInspector .graphScroll",
     ".dagInspector .dagInfo",
     ".dialog",
+    ".sharePreview",
     ".historyList",
     "aside",
     ".newpanel",
@@ -255,7 +272,7 @@ function render() {
     ".routingCategories",
     ".routingDetails",
   ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
-  const fields = ["modelQuery", "query", "draft", "routePresetName"].map((k) => [k, $("#" + k)?.value])
+  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName"].map((k) => [k, $("#" + k)?.value])
   const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
   const wall = $(".stage > .wall-layer")
@@ -268,6 +285,8 @@ function render() {
     app.innerHTML = navigation + '<div id="mainView">' + content + "</div>"
     paintedNav = navigation
   }
+  syncSidebarResize()
+  rowMenu.sync()
   if (canvas && $(".art canvas")) $(".art canvas").replaceWith(canvas)
   const nextWall = $(".stage > .wall-layer")
   if (wall && nextWall && wall.className === nextWall.className) nextWall.replaceWith(wall)
@@ -327,6 +346,10 @@ function render() {
     }
   }
   if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
+  if (usageFocus && s.modal?.accountPanel)
+    $(usageFocus === "usageAccount" ? "#usageAccount" : '.usagePopup [data-action="' + usageFocus + '"]')?.focus({preventScroll:true})
+  if (shareFocus && s.modal?.sharing)
+    $('.shareDialog [data-action="' + shareFocus + '"]')?.focus({ preventScroll: true })
   if (notesFocus) $(el.matches("summary") ? ".releaseNotes summary" :
     el.closest(".releaseNotes") ? ".releaseNotes button" : ".dialog button")?.focus({ preventScroll: true })
   if (pickerFocus && s.menu === "models")
@@ -336,8 +359,8 @@ function render() {
       b instanceof HTMLButtonElement && b.dataset.action === dagFocus)
     if (button instanceof HTMLButtonElement) button.focus({ preventScroll: true })
   }
-  if (painted !== s.c || !hadTabs)
-    $(".chatTab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  if (painted !== s.c && !s.page)
+    $("nav .thread.sel")?.scrollIntoView?.({ block: "nearest" })
   painted = s.c
   if (bottom && $(".content")) $(".content").scrollTop = $(".content").scrollHeight
   mountMedia(s.connected ? s.c : null, s.modal?.image)
@@ -515,7 +538,9 @@ async function connect(offline = false) {
     s.offline = !!current.offline
     s.defaults = { model: current.model, provider: current.provider }
     const profile = s.env.profiles.find((p) => p.name === s.profile)
+    s.billing = null
     s.profileKey = profile?.home || s.profile
+    s.displayName = readName(s.profileKey, localStorage)
     s.updateChecked = 0
     s.updateAvailable = null
     s.updateChecking = false
@@ -570,6 +595,9 @@ async function connect(offline = false) {
     s.busy = ""
     render()
     if (announceRelease && showRelease(s, localStorage, modal, true)) announceRelease = false
+    else if (!announceRelease && s.connected && !s.offline && !s.restoring && !s.error && !s.page && !s.modal &&
+        !s.menu && !s.open.length && !s.c.draft && !s.c.decisions.length && !s.sessions.some(row => row.needs_you) &&
+        s.displayName === null) editName(s, modal, true)
     else if (!s.modal) $("#draft")?.focus()
   }
 }
@@ -587,6 +615,7 @@ async function resetProfile(profile, keep = []) {
     await leave()
   }
   s.epoch++
+  s.billing = null
   modelCache.clear()
   clearTimeout(retryTimer)
   clearTimeout(launchTimer)
@@ -621,7 +650,7 @@ async function switchProfile(profile) {
 
 function openProjects() {
   if (s.offline || !s.connected || s.c.pending) return
-  if (s.page) return modal("Project", projectMenu(s))
+  if (s.page || s.c.readOnly) return modal("Project", projectMenu(s))
   s.menu = "projects"
   s.modal = null
   render()
@@ -691,8 +720,19 @@ async function moveTo(next, append = false, session = null, closing = -1) {
 }
 
 function activate(session, append = false) {
+  if (session && !s.page && ref(s, session) === s.c && s.inbox?.unread(session.id)) s.inbox.read(session.id)
   if (session) return moveTo(ref(s, session), append, session)
 }
+
+const sidebarBlocked = () => !s.connected || s.restoring || s.updating || s.restarting || s.busy || loading
+const forkConversation = (session, source) => requestFork(s, session, {
+  title, ref, confirmAction, activate, call, laterRefresh, notify, blocked: sidebarBlocked,
+}, source)
+const rowMenu = conversationMenu(s, {
+  title, ref, render, notify, action, blocked: sidebarBlocked,
+  share: (session, copyOnly) => shareConversation(s, session, { modal, render, rpc, notify, copyOnly }),
+  fork: forkConversation,
+})
 
 function closeTab(index = s.tabs.indexOf(s.c)) {
   if (!s.connected || s.tabs.length <= 1) {
@@ -749,6 +789,7 @@ async function ensure(c) {
 let retryTimer, reconnecting, retries = 0, lastProbe = Date.now(), probing = false
 function suspend() {
   s.epoch++
+  s.billing = null
   s.restoring = true
   s.menu = ""
   s.modal = null
@@ -811,6 +852,7 @@ function recover(restart = false) {
       retries = 0
       lastProbe = Date.now()
       syncSessions(s.sessions)
+      if (s.page === "providerUsage") void loadUsage(s, {rpc, render})
       if (s.page === "shop") action(() => shopAction("shop", s, render, notify))
       if (!s.offline) {
         loadCatalog()
@@ -1024,6 +1066,9 @@ function revealSelection() {
   const row = $(".modelRows .choice.sel:not([hidden])")
   const list = $(".modelRows")
   if (row && list) list.scrollTop = row.offsetTop - list.offsetTop - 4
+  const effort = $('.levelChoices [aria-pressed="true"]')
+  const levels = $(".levelChoices")
+  if (effort && levels) levels.scrollTop = effort.offsetTop - levels.offsetTop - (levels.clientHeight - effort.offsetHeight) / 2
 }
 async function models(refresh = false) {
   const c = s.c
@@ -1149,6 +1194,8 @@ async function submit(override, confirmed = false) {
       : slash || steering
         ? { text }
         : { text, attachments }
+  if (method === "prompt.submit" && !override && s.displayName && c.nameSent !== s.displayName)
+    params.display_name = s.displayName
   s.menu = ""
   c.pending = true
   const entry = {
@@ -1213,6 +1260,10 @@ async function submit(override, confirmed = false) {
           }
         }),
       )
+    }
+    if (params.display_name && result.name_context) {
+      c.nameSent = params.display_name
+      entry.context = result.name_context
     }
     admitPrompt(c, ticket, result, method)
     if (compress) {
@@ -1329,11 +1380,13 @@ function palette(onlyCommands = false) {
   const actions = rows
     .map(([key, i, n, shortcut]) => item(key, i, n, "", shortcut ? "<kbd>" + shortcut + "</kbd>" : ""))
     .join("")
-  const sessions = s.sessions
-    .map((t, i) =>
-      item("session:" + i, "chat", title(t), t.project === "none" ? "No project" : t.cwd || t.source),
-    )
-    .join("")
+  const shelf = conversationShelf(s)
+  const sessions = s.sessions.map((t, i) => {
+    const { alias, section, archived } = shelf.get(t.id)
+    const folder = t.project === "none" ? "No project" : t.cwd || t.source
+    const meta = [archived && "Archived", section, alias && title(t), folder].filter(Boolean).join(" · ")
+    return item("session:" + i, "chat", alias || title(t), meta)
+  }).join("")
   const commandsList = catalogFor(s).list.map(({ name, description, skill }) => item("insert:" + name, skill ? "spark" : "term", "/" + name, description)).join("")
   if (s.offline) return finder("Search local history", [["Conversations", sessions]])
   finder(onlyCommands ? "Find a command" : "Search conversations and actions", [
@@ -1491,17 +1544,31 @@ async function act(element) {
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
       "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
-      "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "shop", "mic"].includes(key)
+      "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
   if (key === "close") return close()
+  if (m?.naming && (key === "saveName" || key === "clearName")) {
+    const value = key === "clearName" ? "" : $("#displayName").value
+    if (key === "saveName" && !value.trim()) return $("#displayName").focus()
+    s.displayName = saveName(s.profileKey, value, localStorage)
+    close()
+    $('[data-action="editName"]')?.focus()
+    return
+  }
+  if (key === "refreshUsage" && (m?.accountPanel || s.page === "providerUsage"))
+    return loadUsage(s, {rpc, render}, true)
   if (key === "restartGateway") return toggleRestartGateway(s, render)
   if (key === "confirm" && m?.confirm) {
     close()
     return m.confirm()
   }
   if (s.busy || loading) return
+  if (key === "share" && c.id && !m)
+    return shareConversation(s, { id: c.stored || c.id, title: title(c) }, { modal, render, rpc, notify })
+  if (m?.sharing && ["shareToggle", "shareLink", "shareMarkdown", "shareTitle"].includes(key))
+    return shareAction(s, key, idx, { render, notify })
   if (key === "computerStage" && !m) return computerStageAction(c, idx, render)
   if (key === "recallPrompt" || key === "copyHistory") {
     const entry = m?.historyItems?.[Number(idx)]
@@ -1596,6 +1663,8 @@ async function act(element) {
       return selectProject(c, { project: "none" })
     case "recentProject":
       return selectProject(c, { project: "folder", cwd: s.recents[idx] })
+    case "editName":
+      return editName(s, modal)
     case "profiles":
       return modal(
         "Hermes profiles",
@@ -1609,7 +1678,7 @@ async function act(element) {
               p.name === s.profile ? icon("tick", "pink") : "",
             ),
           )
-          .join(""),
+          .join("") + nameSetting(s),
       )
     case "profile": {
       const profile = s.env.profiles[idx].name
@@ -1621,6 +1690,7 @@ async function act(element) {
     case "toggleSnow":
     case "linkTarget":
     case "promptHints":
+    case "compactUpdates":
     case "followAgents":
       setPreference(s, key === "toggleSnow" ? "snow" : key, idx, notify)
       render()
@@ -1645,7 +1715,26 @@ async function act(element) {
     case "toggleRecovery":
       toggleRecovery(s, localStorage)
       return render()
+    case "usageView":
+      if (s.page !== "providerUsage") return
+      s.usageView = idx
+      render()
+      $('.usageViews [aria-pressed="true"]')?.focus({preventScroll:true})
+      return
+    case "accountUsage": {
+      if (s.offline) return
+      const request = loadUsage(s, {rpc, render})
+      modal("Usage and limits", "", {accountPanel:true})
+      return request
+    }
+    case "showUpdatePrompt": {
+      const epoch = s.epoch
+      if (!s.offline) await refresh()
+      if (epoch !== s.epoch || s.modal) return
+      return showUpdatePrompt(s, { modal, render, notify, invoke: window.__TAURI__.core.invoke, recover, restartPrompt })
+    }
     case "desktopDownloads":
+      if (m?.updatePrompt) render()
       return openLink("https://omher.app/#desktop", "system")
     case "installGuide":
       return openLink("https://omher.app/#install", "system")
@@ -1665,6 +1754,7 @@ async function act(element) {
     case "restartShared":
       if (!s.offline) await refresh()
       return restartPrompt(key === "restartShared")
+    case "providerUsage":
     case "versions":
     case "settings":
     case "general":
@@ -1672,9 +1762,14 @@ async function act(element) {
     case "agentWork":
     case "memory":
       if (!s.page) await leave()
+      if (key === "providerUsage") s.usageView = "accounts"
       s.page = key === "versions" || key === "appearance" ? key : s.offline ? "general" : key === "settings" ? "memory" : key
       s.drawer = false
       render()
+      if (s.page === "providerUsage") {
+        $('[data-action="providerUsage"]')?.scrollIntoView?.({block:"nearest",inline:"nearest"})
+        return loadUsage(s, {rpc, render})
+      }
       if (s.page === "versions") void checkForUpdates()
       if (s.page === "general" && !s.offline && s.connection?.suggestion_mode) {
         const connection = s.connection
@@ -1745,7 +1840,7 @@ async function act(element) {
     case "closeTab":
       return closeTab(idx === undefined ? undefined : Number(idx))
     case "reopenTab":
-      if (!s.closedTabs.length) return notify("No recently closed tabs.")
+      if (!s.closedTabs.length) return notify("No recently closed conversations.")
       return moveTo(s.closedTabs.at(-1), true)
     case "tabNumber":
     case "tab": {
@@ -1880,7 +1975,8 @@ async function act(element) {
       s.modelPick = preferredVariant(s.profileKey, model)
       windows.inspect()
       render()
-      $('.levelChoices [aria-pressed="true"]:not(:disabled),.levelChoices button:not(:disabled)')?.focus({ preventScroll: true })
+      const level = $('.effortChoice[aria-pressed="true"]:enabled') || $(".effortChoice:enabled") || $(".useModel")
+      level?.focus()
       return
     }
     case "useModel":
@@ -1901,14 +1997,7 @@ async function act(element) {
       break
     }
     case "fork":
-      if (!c.id || c.running || c.readOnly) throw Error("Open an idle local conversation to fork it.")
-      return confirmAction("Fork this conversation?", title(c), "Fork", async () => {
-        const result = await call(c, "session.fork")
-        if (result.branched_session_id)
-          await activate({ id: result.branched_session_id, title: "Fork · " + title(c) })
-        else notify(result.output || "Check your sessions for the new branch.")
-        laterRefresh()
-      })
+      return forkConversation({ id:c.stored || c.id, title:title(c) }, c)
     case "review":
     case "terminal":
     case "browser":
@@ -2022,6 +2111,7 @@ app.addEventListener("pointerover", e => {
   if (e.target.closest('[data-action="models"]')) prefetchModels(s.c)
 })
 app.addEventListener("contextmenu", (e) => {
+  if (rowMenu.context(e)) return
   const link = e.target.closest('button[data-action="url"]')
   if (!link || s.restoring || s.updating || s.restarting) return
   e.preventDefault()
@@ -2029,6 +2119,8 @@ app.addEventListener("contextmenu", (e) => {
 })
 app.addEventListener("click", (e) => {
   const el = e.target.closest("button[data-action]")
+  if (el?.dataset.action === "threadArchive") return rowMenu.quickArchive(el.dataset, e.detail === 0)
+  if (el?.dataset.action.startsWith("threadMenu:")) return rowMenu.open(e, el.dataset.action.split(":")[1])
   if (el && (e.metaKey || e.ctrlKey) && el.dataset.action.startsWith("session:") && !s.offline) {
     const target = el.dataset.action.replace("session:", "sessionTab:")
     return action(() => act({ dataset: { action: target } }))
@@ -2037,6 +2129,10 @@ app.addEventListener("click", (e) => {
   else if (e.target.matches(".shade") || (s.menu && !e.target.closest(".pop"))) close()
 })
 app.addEventListener("change", (e) => {
+  if (e.target.id === "usageAccount" && s.modal?.accountPanel) {
+    s.billing.choice = s.billing.usage.accounts[Number(e.target.value)]
+    return render()
+  }
   if (e.target.id === "contextWindow") return action(() => windows.choose(Number(e.target.value)))
   if (s.page !== "appearance") return
   const input = e.target
@@ -2122,6 +2218,10 @@ app.addEventListener("compositionend", () => {
   }
 })
 function dispatchShortcut(name) {
+  if (rowMenu.active()) {
+    rowMenu.dismiss()
+    if (name === "closeTab") return
+  }
   if (gatewayOpen()) return gatewayShortcut(name)
   if (viewing()) {
     if (name === "closeTab") closeViewer()
@@ -2134,6 +2234,7 @@ function dispatchShortcut(name) {
 }
 
 document.addEventListener("keydown", (e) => {
+  if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && rowMenu.context(e)) return
   if (gatewayOpen()) {
     const key = shortcutFor(e)
     if (key) { e.preventDefault(); gatewayShortcut(key) }
@@ -2170,6 +2271,10 @@ document.addEventListener("keydown", (e) => {
   }
   if (!s.connected || s.busy) return
   const popup = { grouping: ".groupOptions", models: ".modelPicker", projects: ".projectPop" }[s.menu]
+  if (s.menu === "models" && !command && !e.altKey && !e.shiftKey && navigateModels(e.target, key)) {
+    e.preventDefault()
+    return
+  }
   if (popup && e.target instanceof HTMLButtonElement && e.target.closest(popup)) {
     const options = Array.from(document.querySelectorAll(popup + " button," + popup + " select"))
       .filter(el => !el.disabled && !el.hidden)
@@ -2212,6 +2317,11 @@ document.addEventListener("keydown", (e) => {
   if (e.target.id === "webAddress" && key === "enter" && s.modal?.browser) {
     e.preventDefault()
     if (!e.repeat) $('[data-action="openAddress"]')?.click()
+    return
+  }
+  if (e.target.id === "displayName" && s.modal?.naming && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="saveName"]')?.click()
     return
   }
   if (e.target.id === "routePresetName" && key === "enter") {
@@ -2284,7 +2394,8 @@ window.setInterval?.(() => {
 }, 15000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
-  if (!document.hidden && s.page === "versions" && (s.updating || s.restoring) && s.updateStarted) render()
+  if (!document.hidden) expireUsage(s, render)
+  if (!document.hidden && (s.updating || (s.page === "versions" && s.restoring)) && s.updateStarted) render()
 }, 1000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && !document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)

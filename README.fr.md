@@ -113,7 +113,7 @@ Choisissez un modèle pour la conversation et ouvrez le DAG pour voir les tâche
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="D’une nouvelle conversation dans OMH Desktop à la vérification d’un DAG de huit nœuds avec quatre modèles" width="100%"></a>
 
-[Télécharger pour macOS, Windows ou Linux →](https://omher.app/#desktop) · [Guide de l’application](apps/omh-desktop/DESKTOP.md) · [Voir la démo (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[Télécharger pour macOS, Windows ou Linux →](https://omher.app/#desktop) · [Guide de l’application](apps/omh-desktop/DESKTOP.md) · [Voir la démo (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

@@ -706,8 +706,12 @@ class HandedOver(SplitChatCase):
             await said(s)
             c.push("message.start")
             c.push("message.complete", {"text": text, "status": "complete"})
-            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3
-                          and sum(e["event"] == "thread.split_failed" for e in ev) == 2)
+            # The three create-and-send pairs run serially. Give each the normal progress
+            # deadline rather than timing the whole batch as a single gateway call.
+            for count in (1, 2, 3):
+                await s.until(lambda ev, n=count: sum(e["event"] == "thread.split" for e in ev) >= n)
+            await s.until(lambda ev: sum(e["event"] == "thread.split_failed" for e in ev) == 2)
+            self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 3)
             failed = [e for e in s.events if e["event"] == "thread.split_failed"]
             self.assertEqual([(e["title"], e["stage"]) for e in failed], [("part 3", "limit"), ("part 4", "limit")])
             self.assertEqual(len([x for x in c.find("session.create") if x["title"].startswith(ob.THREAD_PREFIX)]), 3)

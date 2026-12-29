@@ -144,8 +144,8 @@ def _homes(environ: Mapping[str, str]) -> Iterator[tuple[str, Path]]:
 
 
 @contextmanager
-def _store(home: Path) -> Iterator[tuple[sqlite3.Connection, tuple[int, int]]]:
-    path = home / "state.db"
+def _store(home: Path, *, filename: str = "state.db") -> Iterator[tuple[sqlite3.Connection, tuple[int, int]]]:
+    path = home / filename
     info = path.lstat()
     if home.is_symlink() or not stat.S_ISREG(info.st_mode):
         raise OSError("not a regular session store")
