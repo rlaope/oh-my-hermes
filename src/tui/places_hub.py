@@ -194,6 +194,7 @@ def _artifact_item(entry: ArtifactEntry) -> _Item:
 
 
 _URGENT_FIRST = "✗!◆○●·"
+_NEEDS_KEYS = ("q close", "Enter open", "j/k move", "1–5 place", "r refresh")
 
 
 def _card_glyph(card: InitiativeCard) -> str:
@@ -312,6 +313,9 @@ class PlacesHub(Pager):
         self._open_jobs: set[str] = set()
         self._said = ""  # what the last key or answer came to, until the next key
         self._pointer_x = 0  # column of the last mouse report
+        self.needs = _Pane(banner="")  # the cross-tab "Needs you" rows; an overlay on a tab, not a sixth one
+        self.in_needs = False
+        self._open_landed = False
         self._query, self._typing = "", False
         self._dimensions: tuple[int, int] | None = None
         self._scope: tuple[str, str, str] | None = None
@@ -351,6 +355,8 @@ class PlacesHub(Pager):
         self.disarm()
         self.clear_selection()
         self.place = place
+        if self._landing is not None and self._landing[0] != place:
+            self._landing, self._open_landed = None, False  # the person went elsewhere
         # Retain anchors but conceal cached content until the new read passes its fence.
         self._pane.loading = True
         if self.on_place is not None:
@@ -371,6 +377,7 @@ class PlacesHub(Pager):
             self._bot_panes = {self.bot_view: _Pane()}
             self._landing = None
             self._runs, self._open_jobs = (), set()
+            self.needs, self.in_needs = _Pane(banner=""), False
             self.visited, self.looked = {}, set()
         self._scope = scope
         self._scope_ok = snapshot.inspection.ok
@@ -383,6 +390,7 @@ class PlacesHub(Pager):
         }.get(snapshot.status, "")
         if not snapshot.inspection.ok:
             self.disarm()
+            self.needs, self.in_needs = _Pane(banner=""), False
             pane.replace(())
             pane.loading = False
             pane.notice = ""
@@ -426,15 +434,75 @@ class PlacesHub(Pager):
         pane = self._pane
         pane.loading = False
         pane.replace(items)
-        self.looked.add(self.place)
         if self._landing is not None and self._landing[0] == self.place and items:
             _, target_id = self._landing
             pane.index = next((i for i, row in enumerate(items)
                                if target_id in (row.id, getattr(row.target, "id", None))), pane.index)
             self._landing = None
+            if self._open_landed:  # chosen from Needs you: one key reaches what it says
+                self._open_landed = False
+                self._open_row()
         if self._confirmation is not None and not self._still_selected(self._confirmation[1]):
             self.disarm()
             self.say(ITEM_CHANGED)
+
+    def take_needs(self, inbox: PlacesSnapshot, signals: PlacesSnapshot) -> None:
+        """What failed or waits, worst and newest first, then each job with an unread run."""
+        tiers = (int(UrgencyTier.FAILURE_OR_WATCH), int(UrgencyTier.WAITING_OR_REVIEW))
+        cards = [row for row in _signal_items(signals) if isinstance(row.target, InitiativeCard)
+                 and row.target.status == "active" and row.target.urgency in tiers]
+        cards.sort(key=lambda row: (row.target.urgency, -row.at, row.id))
+        runs = inbox.inbox.items if inbox.inbox is not None else ()
+        unread = [row for row in _inbox_items(runs, set()) if row.glyph == "◆"]
+        self.needs.replace((*cards, *sorted(unread, key=lambda row: -row.at)))
+
+    def show_needs(self) -> None:
+        if self.needs.items:
+            self.disarm()
+            self.clear_selection()
+            self.in_needs, self._query, self._typing = True, "", False
+
+    def _open_row(self) -> None:
+        row = self._pane.selected
+        if row is None:
+            return
+        self._pane.detail = True
+        if row.messages:
+            self._pane.detail_top = 10**6
+        if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
+            self.on_inbox_detail(row.target)
+
+    def _needs_key(self, event: Key, rows: int) -> bool | None:
+        """Keys on Needs you; None hands a place key on to the tabs."""
+        char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
+        pane = self.needs
+        if char == "q" or event.name == ESCAPE:
+            return False
+        if char and char in "12345[]":
+            self.in_needs = False
+            return None
+        if event.name in (ENTER, RIGHT) or char == "l":
+            row = pane.selected
+            if row is not None:
+                place: PlaceName = "inbox" if isinstance(row.target, InboxEntry) else "signals"
+                self.in_needs, self._open_landed = False, True
+                self._landing = (place, row.target.id if place == "inbox" else row.id)
+                if place != self.place:
+                    self.select_place(place)
+                elif not self._pane.loading:
+                    self._replace(self._pane.items)
+        elif char == "r" and self.on_refresh is not None:
+            self.on_refresh("inbox")
+            self.on_refresh("signals")
+        elif char == "?":
+            pane.help = not pane.help
+        elif pane.items:
+            step = list_nav_step(event) or {"j": 1, "k": -1, " ": self._room(rows), "b": -self._room(rows)}.get(char, 0)
+            end, start = event.name == END or char == "G", event.name == HOME or char == "g"
+            if step or end or start:
+                index = len(pane.items) - 1 if end else 0 if start else pane.index + step
+                pane.index = max(0, min(index, len(pane.items) - 1))
+        return True
 
     def _still_selected(self, asked: _Item | None) -> bool:
         """Whether the item a question was asked about is still the selected one, unchanged. A transcript that
@@ -506,6 +574,10 @@ class PlacesHub(Pager):
             return True
         if event.name != "focus-out":
             self.say("")
+        if self.in_needs:
+            handled = self._needs_key(event, rows)
+            if handled is not None:
+                return handled
         char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
         if self._typing:  # every printable key is part of the search, q and the digits included
             if event.name == ESCAPE:
@@ -515,6 +587,9 @@ class PlacesHub(Pager):
             elif event.name == BACKSPACE or char:
                 self._query = self._query[:-1] if event.name == BACKSPACE else self._query + char
                 self._seek(0)
+            return True
+        if char == "0" and self.needs.items and not self._typing:
+            self.show_needs()
             return True
         if char == "/" and self._pane.items and not self._pane.loading:
             self.disarm()
@@ -575,11 +650,7 @@ class PlacesHub(Pager):
                 if row.next_view is not None and (pane.detail or split):
                     self._show_bots(row.next_view)
                 else:
-                    pane.detail = True
-                    if row.messages:
-                        pane.detail_top = 10**6
-                    if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
-                        self.on_inbox_detail(row.target)
+                    self._open_row()
         elif char == "?":
             self._pane.help = not self._pane.help
         elif char == "c" and self.on_copy is not None:
@@ -660,6 +731,9 @@ class PlacesHub(Pager):
     def _scroll(self, step: int, rows: int) -> None:
         # Pager delegates wheel input here. Split view scrolls the pane under the pointer.
         pane = self._pane
+        if self.in_needs:
+            self.needs.index = min(max(self.needs.index + step, 0), max(0, len(self.needs.items) - 1))
+            return
         if pane.loading:
             return
         self.disarm()
@@ -689,10 +763,19 @@ class PlacesHub(Pager):
             else:
                 label = f"[{number}]{name.title() if name == self.place else _SHORT_TABS[name]} "
             tabs.append(Span(label,
-                             theme.menu_current if name == self.place else theme.menu))
+                             theme.menu_current if name == self.place and not self.in_needs else theme.menu))
         header = [tuple(tabs), (Span("─" * cols, theme.rule),)]
+        if self.in_needs:
+            room = self._room(rows)
+            if self.needs.help:
+                listed = [wrap_line((Span(key, theme.text),), cols)[0]
+                          for key in (*_NEEDS_KEYS, "0 back here from a tab", "? close this")]
+                return header + listed[:room], ""
+            title = (Span(f"Needs you · {len(self.needs.items)}", theme.heading),)
+            return header + [title, *self._master(cols, room - 1, theme, self.needs)], ""
         if pane.loading:
             return header + [(Span("Reading…", theme.muted),)], ""
+        self.looked.add(self.place)  # only what was on screen; Needs you covering a tab does not count
         room = self._room(rows)
         if pane.help:
             keys = ["q close", "Esc/h back", "1-5 [ ] change place", "j/k g/G PgUp/PgDn move", "Enter/l open", "r refresh",
@@ -713,11 +796,12 @@ class PlacesHub(Pager):
                     for a, b in zip_longest(master, detail, fillvalue=())]
         return header + combined, ""
 
-    def _master(self, cols: int, room: int, theme: Theme) -> list[Line]:
-        pane = self._pane
+    def _master(self, cols: int, room: int, theme: Theme, needs: _Pane | None = None) -> list[Line]:
+        pane = needs or self._pane
         lead = [(Span(sanitize_inline(pane.banner), theme.muted),)] if pane.banner else []
         if not pane.items:
-            return lead or [(Span(line, theme.muted),) for line in wrap(_EMPTY[self.place], cols)]
+            empty = "Nothing needs you." if needs else _EMPTY[self.place]
+            return lead or [(Span(line, theme.muted),) for line in wrap(empty, cols)]
         visible = max(1, room - len(lead))
         pane.top = min(pane.top, max(0, len(pane.items) - visible))
         pane.top = min(max(pane.top, pane.index - visible + 1), pane.index)
@@ -731,7 +815,8 @@ class PlacesHub(Pager):
                     Span(sanitize_inline(item.title), theme.menu_current if current else theme.text))
             # A long title gives way to the state: the state keeps STATE_COLS, or whatever a short title leaves it.
             state = sanitize_inline(item.state).replace("_", " ")
-            seen = self.visited.get(self.place)
+            seen = self.visited.get(("inbox" if isinstance(item.target, InboxEntry) else "signals")
+                                    if needs else self.place)
             if seen is not None and item.at > seen:  # a word, so it reads without colour
                 state = f"new · {state}" if len(state) <= STATE_COLS - 6 else f"new {state}"
             state = truncate(state, max(STATE_COLS, cols - line_width(head) - 2))
@@ -821,6 +906,12 @@ class PlacesHub(Pager):
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
         pane = self._pane
+        if self.in_needs:
+            named = list(_NEEDS_KEYS)
+            cols = self._dimensions[0] if self._dimensions else 80
+            while len(named) > 1 and len(" · ".join((*named, "? more"))) + 1 > cols:
+                named.pop()
+            return [(), (Span(f" {' · '.join((*named, '? more'))}", theme.status),)]
         if self._confirmation is not None:
             hint = " [y/Esc]"
             notice = sanitize_inline(self._confirmation[2])

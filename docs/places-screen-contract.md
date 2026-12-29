@@ -40,10 +40,17 @@ marks anything read. The first visit marks nothing.
 Exactly one pane is focused and looks focused. The other keeps a dim pointer.
 One pane below 100 columns, two from 100, one notice below 40x10.
 
+## Needs you
+
+Bare `/places` and Ctrl+S open this list over the tab the urgency ranking picks. It is not a sixth tab. It holds
+failed signals, then waiting ones, then each job with an unread run, newest first. `Enter` goes to the item on its
+tab and opens it. `0` comes back. With nothing to show, the tab opens as usual.
+
 ## Keys
 
 | Key | Does |
 | --- | --- |
+| `0` | back to Needs you |
 | `q` | close |
 | `Esc`, `h`, Left | back one level; `Esc` on the top level closes |
 | `1`-`5`, `[`, `]` | change place |

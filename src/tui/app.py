@@ -13068,10 +13068,18 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             active = reader.current_fence()
             if active is None or replace(active, view=snap.view) != snap.fence or snap is not reader.take(snap.view):
                 return
-            if rank_pending and snap.view in ("inbox", "signals"):
+            if snap.view in ("inbox", "signals"):
+                first = False
                 rank_reads[snap.view] = snap
                 if len(rank_reads) == 2:
-                    rank_pending = False
+                    first, rank_pending = rank_pending, False
+                    # Both reads must be of the same profile and connection: rows never cross a scope change.
+                    scopes = {(read.fence.profile, read.fence.principal, read.fence.connection_epoch)
+                              for read in rank_reads.values()}
+                    if len(scopes) == 1 and all(read.inspection.ok for read in rank_reads.values()):
+                        hub.take_needs(rank_reads["inbox"], rank_reads["signals"])
+                        self.dirty = True
+                if first:
                     inbox, signals = rank_reads["inbox"], rank_reads["signals"]
                     if signals.inspection.ok:
                         old_signals = self._places_cache.get("signals")
@@ -13085,6 +13093,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                         hub._landing = (decision.place, decision.target_id)
                     if decision.place != hub.place:
                         hub.select_place(decision.place)
+                    hub.show_needs()
             if not current(snap):
                 return
             old = self._places_cache.get(snap.view)
@@ -13211,7 +13220,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             nonlocal rank_pending
             rank_pending = False
 
-        hub = PlacesHub(selected, on_place=select, on_refresh=lambda _name: reader.refresh(), on_bot_view=bot_view,
+        hub = PlacesHub(selected, on_place=select, on_refresh=lambda name: reader.refresh(name), on_bot_view=bot_view,
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
                         prepare_action=prepare, on_confirm=confirm,
                         on_copy=lambda text: self._copy_selection(text).text,

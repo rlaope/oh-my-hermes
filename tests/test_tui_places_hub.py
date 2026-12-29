@@ -661,6 +661,27 @@ class PlacesHubTests(unittest.TestCase):
             path.write_text("{half", encoding="utf-8")
             self.assertEqual(read_visits(path), {})
 
+    def test_needs_you_lists_both_tabs_and_enter_opens_the_row(self) -> None:
+        card = InitiativeCard(id="card", incident_key="card", source="cron_incident", place="signals", urgency=1,
+                              title="Backup failed", summary="disk full", attribution="cron")
+        hub = PlacesHub("signals")
+        hub.take_needs(snapshot(inbox=inbox(RUN)), snapshot("signals", initiatives=(card,)))
+        hub.show_needs()
+        screen = draw(hub, 80, 24)
+        self.assertLess(screen.index("Backup failed"), screen.index("Morning report"))  # failure before unread
+        assert_contains(self, screen, "Needs you · 2", "Enter open", "q close")
+        assert_excludes(self, screen, "Reading…")
+        press(hub, "j")
+        hub.handle_key(Key(ENTER, ""), 24)
+        self.assertEqual(hub.place, "inbox")
+        hub.take(snapshot(inbox=inbox(RUN)))
+        self.assertTrue(hub._pane.detail)
+        self.assertEqual(hub._pane.selected.target, RUN)
+        press(hub, "0")
+        assert_contains(self, draw(hub, 40, 10), "Needs you", "q close")
+        press(hub, "3")
+        assert_excludes(self, draw(hub, 80, 24), "Needs you")
+
     def test_a_dismissed_signal_can_be_brought_back(self) -> None:
         store = InitiativePreferenceStore()
         store.dismiss("key", 5.0)

@@ -124,6 +124,19 @@ class PlacesAppTests(unittest.TestCase):
         self.key("q")
         self.assertEqual((self.app._draft_version(), self.app.composer.caret, tuple(self.app.queued), self.app.slot), before)
 
+    def test_ctrl_s_opens_needs_you_and_enter_opens_the_run(self):
+        self.key("s", ctrl=True)
+        row = {"session_id": "run-1", "job_name": "Morning report", "unread": True}
+        self.until(lambda: len(sent(self.client, "inbox.list")) == 1)
+        answer_call(self.app, self.client, "inbox.list", {"items": [row], "unread_count": 1})
+        self.until(lambda: self.app.pager.in_needs)
+        self.app._render()
+        screen = "\n".join(self.app.terminal.screen.lines())
+        assert_contains(self, screen, "Needs you · 1", "Morning report", "Enter open")
+        self.app._on_input(Key(ENTER, ""))
+        self.assertFalse(self.app.pager.in_needs)
+        self.assertEqual(self.app.pager.place, "inbox")
+
     def test_bare_places_lands_by_urgency_like_ctrl_s(self):
         self.app._places_last = "board"
         send(self.app, "/places")
