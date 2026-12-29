@@ -356,8 +356,8 @@ class PlacesHubTests(unittest.TestCase):
                               status="active", structured_diagnosis=True)
         hub = PlacesHub("signals")
         hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
-        self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket"))
-        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move"))
+        self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket · ? more"))
+        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move · ? more"))
         hub.ticket_board_ok = False
         self.assertNotIn("p ticket", draw(hub, 120, 40))
 
@@ -504,3 +504,16 @@ class PlacesHubTests(unittest.TestCase):
         self.assertIn("match 1/10", draw(hub))
         self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
         self.assertNotIn("match", draw(hub))
+
+    def test_the_footer_keeps_more_and_question_mark_lists_every_key(self) -> None:
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(RUN)))
+        footer = draw(hub, 40, 10).splitlines()[-1]
+        self.assertIn("q close", draw(hub, 40, 10))
+        self.assertIn("? more", footer)
+        press(hub, "?", 10)
+        screen = draw(hub, 40, 10)
+        for key in ("m read", "n new chat", "s stage", "r refresh"):
+            self.assertIn(key, screen)
+        press(hub, "?", 10)
+        self.assertIn("Morning report", draw(hub, 40, 10))
