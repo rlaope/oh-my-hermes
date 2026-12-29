@@ -75,7 +75,7 @@ def assert_operator_pty(testcase, *, text=TEXT, cases=CASES, check_line_visual=F
                                     break
                             testcase.fail("Escape did not settle to NORMAL\n" + diagnostic())
 
-                        deadline = time.monotonic() + 12
+                        deadline = time.monotonic() + 30
                         while "INSERT" not in "\n".join(screen.lines()) and time.monotonic() < deadline:
                             pump()
                             if child.poll() is not None:

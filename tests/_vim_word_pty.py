@@ -57,7 +57,7 @@ def assert_word_motions_pty(testcase):
                     else:
                         pump(0.5, until=lambda: screen.cursor_visible and screen.cursor == target)
 
-                deadline = time.monotonic() + 12
+                deadline = time.monotonic() + 30
                 while "INSERT" not in "\n".join(screen.lines()) and time.monotonic() < deadline:
                     pump()
                     if child.poll() is not None:

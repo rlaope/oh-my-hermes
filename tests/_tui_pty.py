@@ -60,8 +60,8 @@ class Terminal:
             self.screen.feed(self.decoder.decode(chunk))
 
 
-def start_session(env, slave, *, submit=True):
-    command = [sys.executable, "-B", "-c", MAIN] if submit else [sys.executable, "-c", MAIN]
+def start_session(env, slave, *, submit=True, main=MAIN):
+    command = [sys.executable, "-B", "-c", main] if submit else [sys.executable, "-c", main]
     return subprocess.Popen(command, cwd=REPO, env=env, stdin=slave, stdout=slave, stderr=slave,
                             start_new_session=True)
 
@@ -78,7 +78,7 @@ def terminate_group(child, *, allow_missing_on_kill=False):
 
 
 @contextmanager
-def terminal_session(env, width, height, *, submit=True):
+def terminal_session(env, width, height, *, submit=True, main=MAIN):
     import pty
     import termios
 
@@ -86,7 +86,7 @@ def terminal_session(env, width, height, *, submit=True):
     try:
         termios.tcsetwinsize(slave, (height, width))
         terminal = Terminal(master, width, height)
-        child = start_session(env, slave, submit=submit)
+        child = start_session(env, slave, submit=submit, main=main)
         try:
             os.close(slave)
             slave = None

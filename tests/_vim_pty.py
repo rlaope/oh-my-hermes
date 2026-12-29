@@ -5,7 +5,10 @@ from contextlib import contextmanager
 import os
 
 from _tui_gateway_replay import Scenario, materialize, recorded_answer, replay_env, spans
-from _tui_pty import REPO, terminal_session
+from _tui_pty import MAIN, REPO, terminal_session
+
+# The replay names no skills. Settle the launch card before comparing Vim frames.
+VIM_MAIN = "import omh.tui.app as app; app.SKILLS_WAIT_SECONDS = 0; " + MAIN
 
 
 def vim_profile(root, *, submit=True, clipboard=None):
@@ -41,5 +44,5 @@ def vim_profile(root, *, submit=True, clipboard=None):
 @contextmanager
 def vim_terminal(root, width, height, *, submit=True):
     env = vim_profile(root, submit=submit)
-    with terminal_session(env, width, height, submit=submit) as session:
+    with terminal_session(env, width, height, submit=submit, main=VIM_MAIN) as session:
         yield session

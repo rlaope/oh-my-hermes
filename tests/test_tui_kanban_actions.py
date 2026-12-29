@@ -557,6 +557,9 @@ class RealHermesKanbanTests(unittest.TestCase):
                if not key.startswith(("HERMES_", "OMH_")) and key not in {"PYTHONPATH", "VIRTUAL_ENV"}}
         # Pin only HERMES_KANBAN_HOME so Hermes uses the already-prepared default install environment.
         env["HERMES_KANBAN_HOME"] = tmp.name
+        # That default home also holds the developer's plugins, which every CLI call would load: seconds each,
+        # enough on a loaded machine to pass the timeout. Safe mode skips them and keeps the prepared environment.
+        env["HERMES_SAFE_MODE"] = "1"
 
         def cli(*args):
             out = subprocess.run([binary, "kanban", *args], env=env, capture_output=True, text=True, timeout=30)

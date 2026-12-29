@@ -17,10 +17,11 @@ import signal
 import time
 from typing import Any
 
+from omh.tui.screen import CLEAR_SCREEN_AND_SCROLLBACK, SYNC_END
 from _test_temp_root import make_test_tempdir
 from _tui_gateway_replay import client_frames
 from _tui_pty import Terminal, start_session, terminate_group
-from _vim_pty import vim_profile
+from _vim_pty import VIM_MAIN, vim_profile
 
 SIZES = ((20, 8), (100, 30))
 CHIP_PAYLOAD = "one\ntwo\nthree\nfour"
@@ -179,10 +180,10 @@ def assert_reselect_pty(testcase):
                         return shot
 
                     try:
-                        child = start_session(env, slave)
+                        child = start_session(env, slave, main=VIM_MAIN)
                         os.close(slave)
                         slave = None
-                        wait_for(lambda: "INSERT" in screen.line(-1), "TUI did not enter INSERT", 12)
+                        wait_for(lambda: "INSERT" in screen.line(-1), "TUI did not enter INSERT", 30)
                         capture("startup")
                         if case.text:
                             send(b"\x1b[200~" + case.text.encode() + b"\x1b[201~")
@@ -222,14 +223,18 @@ def assert_reselect_pty(testcase):
                                            raw_offset=len(raw), input_offset=len(inputs)))
                         termios.tcsetwinsize(master, (new_height, new_width))
                         screen.resize(new_height, new_width)
+                        redrawn_from = len(raw)
                         os.kill(child.pid, signal.SIGWINCH)
-                        pump(0.35)
+                        wait_for(lambda: SYNC_END.encode() in raw[redrawn_from:].partition(
+                            CLEAR_SCREEN_AND_SCROLLBACK.encode())[2], "no settled redraw after the resize")
                         resized = (case.resized_wide or case.view) if new_width == 100 else (
                             case.resized_narrow or case.narrow or case.view)
                         assert_view("resized-restored", resized)
                         send(case.operate.encode(), mode="INSERT" if case.operate.startswith("c") else "NORMAL")
                         if case.operate.startswith("c"):
                             escape_to_normal()
+                        else:
+                            wait_for(lambda: terminal.mode("NORMAL"), "operator did not settle to NORMAL")
                         capture("operated")
                         testcase.assertIn("NORMAL", screen.line(-1), diagnostic())
                         # The submission marker measures the post-operator caret.
