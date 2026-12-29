@@ -1,0 +1,22 @@
+.genui-task-card {
+  background: var(--bg);
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.genui-task-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 14px;
+}
+
+.genui-task-heading span,
+.genui-task-card li > span,
+.genui-task-card li > div {
+  opacity: .76;
+}

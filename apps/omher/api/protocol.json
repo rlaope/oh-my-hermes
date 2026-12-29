@@ -3207,6 +3207,19 @@
       },
       "result": "FolderResumeResult"
     },
+    "genui.component": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ card: GenuiTaskCard | null }"
+    },
     "hello": {
       "params": {},
       "result": "HelloResult"

@@ -1874,7 +1874,8 @@ class DocPins(unittest.TestCase):
         # 128: picker speed reads the session offer and sets one listed tier only for that chat.
         # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
         numbers = [int(n) for n in rules]
-        self.assertEqual(numbers, [n for n in range(1, 129) if n != 125 or 125 in numbers])
+        self.assertEqual(numbers, [n for n in range(1, 130) if n != 125 or 125 in numbers])
+        self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
