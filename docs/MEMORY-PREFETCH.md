@@ -4,6 +4,55 @@ People ask Hermes to remember a preference or explain why it wasn't followed.
 They don't need to run a recall command. This page is the agent, wrapper, and
 operator reference for the OMH memory provider and its local evidence.
 
+## Bounded replay for an active owner
+
+The reader tries packed pages when either the row count or the decoded
+byte size exceeds the decoded window. Retained pages still share the
+24 MiB limit and the existing packed input ceiling. If either packed
+limit is exceeded, the entire snapshot is served without retention.
+Both record and review fingerprints must still match on reuse, including
+in-place edits. No recency check on a directory replaces the file checks.
+
+On 64-bit macOS both the fingerprint reader and the SQLite index scan
+can collect per-file metadata for a large directory in batches with
+`getattrlistbulk`. The reader checks the returned fields,
+rejects links and keeps the content check for coarse timestamps. If the
+system cannot supply a complete batch, the portable reader starts over
+on its own directory descriptor. Other platforms use that same portable
+reader. On 64-bit macOS, a temporary worker scans reviews while the caller
+scans records for windows with at least 2,048 rows. Before the first read,
+the records directory's link count can suggest that the store is large.
+After loading and on reuse, the reader uses the actual row count to choose
+whether to run both scans together. Only the full file checks determine
+whether to retain or reuse a window. Both scans finish before the reader
+continues. If the host cannot start a worker, the caller checks the
+directories in sequence.
+An open-question reminder still requires a current eligible
+record. When no record has an open marker, the provider skips the
+reminder ledger and the extra pass through the pack's eligibility results.
+
+On first recall, the safety check walks the keys and values of a plain
+JSON record without building field paths. A clean record needs no paths.
+Any other result triggers the ordered scan so the recorded reason still
+names the correct field. Short identifiers are checked for credential
+patterns even when phrase rules cannot match. The provider rechecks
+edited content, including changes to nested keys. No safety verdict is
+read from the on-disk index.
+
+An eligible record and review pair can reuse its checked identifier in
+the first ranking pass and in later selections that reuse the same
+evaluation. This internal label stays out of public packs. Delivered
+records undergo the ordinary redaction pass. Tied ranking projections
+are cached for one selection only, with a separate mutable ranking for
+each record. Within one selection, matching summaries can share the same
+read-only query projection only when the token count, exact match flag and
+matching fields agree. Misses share only their length and absence of matches.
+The next query starts with empty projection caches.
+
+When a query matches every term in an identical projection
+across all candidates, no term can be suppressed as store-common. Partial
+matches still require the distinct-summary count.
+
 ## One selector, different callers
 
 With `memory.provider: omh`, `OmhMemoryProvider.render_pack` calls

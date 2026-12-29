@@ -71,8 +71,6 @@ from .memory_recall_support import (
     _memory_query_split,
     _memory_relevance,
     _normalize_evaluator_timestamps,
-    _ranking_field,
-    _ranking_flag,
     _normalize_tags,
     _redact_admitted_text,
     _recall_exclusion,
@@ -317,6 +315,13 @@ def _current_subject_holders(pool: list[dict[str, Any]]) -> dict[tuple[str, str,
 _Candidate = tuple[dict[str, Any], dict[str, object], dict[str, object], str, bool]
 
 
+def _rank_label(record: dict, evaluation: dict) -> str:
+    """Reuse only the private memo's checked label. Public items redact again."""
+    if "_checked_label" in evaluation:
+        return evaluation["_checked_label"]
+    return _redacted_metadata_label(record.get("record_id", ""))
+
+
 def _rank_item(index: int, candidate: _Candidate, score: int) -> dict[str, Any]:
     """Only fields used before the budget cut. Never return this internal row."""
     record, evaluation, _, tier, _ = candidate
@@ -331,7 +336,7 @@ def _rank_item(index: int, candidate: _Candidate, score: int) -> dict[str, Any]:
     )
     return {
         "index": index,
-        "record_id": _redacted_metadata_label(record.get("record_id", "")),
+        "record_id": _rank_label(record, evaluation),
         "summary": ranked_summary,
         "approved_at": _redact_admitted_text(str(record.get("approved_at", ""))),
         "admission_mode": evaluation.get("admission_mode", ""),
@@ -341,7 +346,8 @@ def _rank_item(index: int, candidate: _Candidate, score: int) -> dict[str, Any]:
 
 
 def _collapse_duplicate_summaries(
-    included: list[dict[str, Any]], candidates: list[_Candidate], *, pins: set[str]
+    included: list[dict[str, Any]], candidates: list[_Candidate], *, pins: set[str],
+    index_terms: LiveTerms | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, object]]]:
     """One pack slot per normalized summary; the others are named, not dropped.
 
@@ -352,15 +358,21 @@ def _collapse_duplicate_summaries(
     then the smaller record id. The match is exact after normalization --
     never similarity -- so two facts that merely look alike both stay.
     """
-    groups: dict[str, list[dict[str, object]]] = {}
+    # In the common case each summary occurs exactly once. Allocate a
+    # group only on a second occurrence and keep the original item order.
+    first: dict[str, dict[str, Any]] = {}
+    groups: dict[str, list[dict[str, Any]]] = {}
+    summary_key = index_terms.summary_key if index_terms else normalized_summary_key
     for item in included:
-        key = normalized_summary_key(str(item.get("summary", "")))
+        key = summary_key(item["summary"])
         if key:
-            groups.setdefault(key, []).append(item)
+            previous = first.setdefault(key, item)
+            if previous is not item:
+                groups.setdefault(key, [previous]).append(item)
+    if not groups:
+        return included, []
     keep_by_id: dict[str, str] = {}
     for group in groups.values():
-        if len(group) < 2:
-            continue
         # max() returns the first maximal element, so sorting by record id
         # first makes the smaller id win an equal (pinned, approved_at) pair.
         kept = max(
@@ -603,6 +615,11 @@ class LiveReplayMemo:
         except (ValueError, OverflowError, RecursionError):
             return None
 
+    def _restore_pair(self, key: bytes) -> tuple[dict, dict] | None:
+        # Only our own in-process serialization, never external bytes.
+        data = self.packed_entries.get(key)
+        return marshal.loads(data) if data is not None else None
+
     def lookup(self, record: dict, review: dict | None) -> tuple[dict, dict] | None:
         if review is None:
             return None
@@ -610,15 +627,13 @@ class LiveReplayMemo:
             if not self.packed_entries:
                 return None
             key = self._pair_key(record, review)
-            data = self.packed_entries.get(key) if key is not None else None
-            # Only our own in-process serialization, never external bytes.
-            return marshal.loads(data) if data is not None else None
+            return self._restore_pair(key) if key is not None else None
         entry = self.entries.get(record["record_id"])
         if entry is not None and entry[0] is record and entry[1] is review:
             return entry[2], entry[3]
         return None
 
-    def remember(self, record: dict, review: dict, evaluation: dict, freshness: dict) -> None:
+    def remember(self, record: dict, review: dict, evaluation: dict, freshness: dict) -> bytes | None:
         if not evaluation.get("eligible") or freshness.get("state") != "fresh" or freshness.get("reason"):
             return
         if record.get("operation_id") or record.get("source_evidence") or freshness.get("resolution"):
@@ -628,14 +643,24 @@ class LiveReplayMemo:
             value = record.get(key)
             if value and (not isinstance(value, dict) or value.get(name)):
                 return
+        # The credential scanner's small process cache turns over on a large
+        # store. Retain only its projected label alongside the exact pair that
+        # justified it. Annotate this selection's private evaluation too, so
+        # the first ranking pass does not rescan the entire set of IDs.
+        # Packed entries charge these bytes to the same limit.
+        label = record.get("record_id")
+        if type(label) is str and len(label) <= 256:
+            evaluation["_checked_label"] = _redacted_metadata_label(label)
         if self.packed:
             # Never retain hydrated rows via memo entries. Bound both keys
             # and values independently of the size of the source window.
             if self.remaining <= 0 or len(self.packed_entries) >= 131_072:
                 return
             key = self._pair_key(record, review)
-            if key is None or key in self.packed_entries:
+            if key is None:
                 return
+            if key in self.packed_entries:
+                return key
             try:
                 data = marshal.dumps((evaluation, freshness), 4)
             except (ValueError, OverflowError, RecursionError):
@@ -643,6 +668,7 @@ class LiveReplayMemo:
             if len(key) + len(data) <= self.remaining:
                 self.remaining -= len(key) + len(data)
                 self.packed_entries[key] = data
+                return key
             return
         self.entries[record["record_id"]] = (record, review, evaluation, freshness)
 
@@ -658,7 +684,7 @@ def _live_exclusion(
     if evaluation.get("eligible") is not True or staleness.get("state") != "fresh":
         return _recall_exclusion(record, evaluation, staleness=staleness, reason=reason)
     return {
-        "record_id": _redacted_metadata_label(record.get("record_id", "")),
+        "record_id": _rank_label(record, evaluation),
         "reason": reason or str(evaluation["reason_code"]),
         "eligibility_reason": str(evaluation["reason_code"]),
     }
@@ -702,6 +728,8 @@ def select_memory_recall(
     subject_guards: Sequence[dict[str, Any]] = (),
     _live_receipt: bool = False,
     _replay_memo: LiveReplayMemo | None = None,
+    _packed_pair_keys: list[bytes | None] | None = None,
+    _decoded_slots: tuple[tuple[str, str], ...] | None = None,
 ) -> MemoryRecallSelection:
     """One read-only eligibility/ranking/budget contract for every recall surface.
 
@@ -810,8 +838,10 @@ def select_memory_recall(
     # decides lens, tier and eligibility and holds each record's outcome as a
     # step; the second pass resolves the steps in store order, which keeps the
     # order of `excluded_records` exactly what one pass produced.
-    steps: list[tuple[str, Any]] = []
+    # Store exclusions directly and refer to eligible records by index.
+    steps: list[dict[str, object] | int] = []
     candidates: list[_Candidate] = []
+    subject_indexes: list[int] = []
     # Every lens-admitted record that declares a subject, whatever its tier or
     # eligibility: the subject collapse decides "current" over all of them.
     subject_pool: list[dict[str, Any]] = []
@@ -822,7 +852,11 @@ def select_memory_recall(
         _replay_memo = None
     evaluated_at = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if _replay_memo is not None else ""
     due_days = _cadence_value(policy, "due_soon_days")
-    for record in records:
+    if _replay_memo is None or not _replay_memo.entries or attention_override or not review_resolver:
+        _decoded_slots = None
+    # Count the original positions before applying any lens or policy.
+    # An admitted subset may change on every render of the same pages.
+    for position, record in enumerate(records):
         identity_decision = principal_recall_decision(record, parsed_principal, shared_surface=shared_surface, channel_scopes=channel_scopes)
         reason_code = str(identity_decision["reason_code"])
         principal_counts[reason_code] += 1
@@ -834,6 +868,17 @@ def select_memory_recall(
         if (scopes or not inspection) and record.get("scope") not in scopes:
             hidden_exclusions["scope_mismatch"] += 1
             continue
+        # The owner read window can precompute review IDs and tiers for
+        # records with no perspective or subject. Check the principal and
+        # scope above on every turn, then require the same two objects as
+        # normal replay. A clock, operation or changed review is a miss.
+        if _decoded_slots is not None:
+            review_id, tier = _decoded_slots[position]
+            pair = _replay_memo.lookup(record, review_resolver.get(review_id))
+            if pair is not None:
+                steps.append(len(candidates))
+                candidates.append((record, {**pair[0], "evaluated_at": evaluated_at}, pair[1], tier, False))
+                continue
         # Perspective mismatch skips silently, exactly like scope mismatch:
         # the record belongs to another actor's lens, not to this pack.
         if not _record_perspective_matches(record, observer=observer, observed=observed):
@@ -849,16 +894,11 @@ def select_memory_recall(
             # with include_archived -- but it leaves the default working
             # context NAMED, never silently, so the operator can always see
             # what the archive is holding back.
-            steps.append(
-                (
-                    "excluded",
-                    {
-                        "record_id": _redacted_metadata_label(record.get("record_id", "")),
-                        "reason": "archived_tier",
-                        "staleness": {"state": "not_checked"},
-                    },
-                )
-            )
+            steps.append({
+                "record_id": _redacted_metadata_label(record.get("record_id", "")),
+                "reason": "archived_tier",
+                "staleness": {"state": "not_checked"},
+            })
             archived_excluded += 1
             continue
         memoized = None
@@ -868,7 +908,10 @@ def select_memory_recall(
             review_id = admission.get("review_id") if isinstance(admission, dict) else None
             if isinstance(review_id, str):
                 review = review_resolver.get(review_id)
-                memoized = _replay_memo.lookup(record, review)
+                if _packed_pair_keys is None:
+                    memoized = _replay_memo.lookup(record, review)
+                elif review is not None and (key := _packed_pair_keys[position]) is not None:
+                    memoized = _replay_memo._restore_pair(key)
         if memoized is not None:
             evaluation = {**memoized[0], "evaluated_at": evaluated_at}
             staleness = memoized[1]
@@ -884,7 +927,9 @@ def select_memory_recall(
             )
             staleness = _record_staleness(record, now=now, due_soon_days=due_days)
             if _replay_memo is not None and review is not None:
-                _replay_memo.remember(record, review, evaluation, staleness)
+                key = _replay_memo.remember(record, review, evaluation, staleness)
+                if key is not None and _packed_pair_keys is not None:
+                    _packed_pair_keys[position] = key
         # An eligible replay has already verified the review and digest.
         # Expired and stale replacements still hold their subject, but
         # an unreviewed artifact cannot suppress an approved neighbor.
@@ -916,14 +961,13 @@ def select_memory_recall(
             # ineligible replay evidence so the pack cannot be attached to a
             # handoff. Expired and otherwise-ineligible records stay excluded
             # regardless.
-            if include_stale and str(evaluation.get("reason_code", "")) in _INSPECTABLE_STALE_REASONS:
-                steps.append(("candidate", len(candidates)))
-                candidates.append((record, evaluation, staleness, attention_tier, True))
+            if not include_stale or str(evaluation.get("reason_code", "")) not in _INSPECTABLE_STALE_REASONS:
+                steps.append(exclusion_row(record, evaluation, staleness=staleness))
                 continue
-            steps.append(("excluded", exclusion_row(record, evaluation, staleness=staleness)))
-            continue
-        steps.append(("candidate", len(candidates)))
-        candidates.append((record, evaluation, staleness, attention_tier, False))
+        if subject:
+            subject_indexes.append(len(candidates))
+        steps.append(len(candidates))
+        candidates.append((record, evaluation, staleness, attention_tier, not evaluation["eligible"]))
     # A review that was verified in this store and has since disappeared
     # can only withhold earlier values in the same lens. Its ID and text
     # must never enter the candidate set, receipt or score transfer.
@@ -946,7 +990,8 @@ def select_memory_recall(
     holders = _current_subject_holders(subject_pool)
     replaced_by: dict[int, str] = {}
     group_members: dict[tuple[str, str, str], list[int]] = {}
-    for index, candidate in enumerate(candidates):
+    for index in subject_indexes:
+        candidate = candidates[index]
         group = _subject_group(candidate[0])
         if group is None:
             continue
@@ -1065,8 +1110,8 @@ def select_memory_recall(
     unqueried = raw_unqueried and not any_semantic_match and not any_graph_match
     graph_rescued_ids: set[str] = set()
 
-    for kind, value in steps:
-        if kind == "excluded":
+    for value in steps:
+        if isinstance(value, dict):
             ordered_exclusions.append(value)
             continue
         record, evaluation, staleness, attention_tier, inspection_only = candidates[value]
@@ -1162,7 +1207,9 @@ def select_memory_recall(
         elif not fallback_served:
             record, evaluation, staleness, _, _ = candidates[entry]
             excluded.append(exclusion_row(record, evaluation, staleness=staleness, reason="no_query_overlap"))
-    included, duplicates = _collapse_duplicate_summaries(included, candidates, pins=pins)
+    included, duplicates = _collapse_duplicate_summaries(
+        included, candidates, pins=pins, index_terms=_replay_memo.terms if _replay_memo is not None else None,
+    )
     excluded.extend(duplicates)
     # A pack the query did not answer (the active-tier fallback, or no query
     # terms at all) is one a live turn withholds rather than shows; the
@@ -1240,20 +1287,17 @@ def select_memory_recall(
     # limit-1 pinned slots lead the pack (minimum one), and further pins
     # compete as normal records, so a fully-used pin budget cannot blank
     # query-driven recall.
-    ranked_key = lambda item: (  # noqa: E731 - shared by both sort passes below
-        int(_ranking_field(item, "attention_rank")),
-        int(_ranking_field(item, "relevance_rank")),
-        -int(_ranking_field(item, "decayed_score_micro")),
-        str(item.get("record_id", "")),
-    )
-    privileged_pins = {
-        str(item.get("record_id", ""))
-        for item in sorted(
-            (item for item in included if _ranking_flag(item, "pinned")),
-            key=ranked_key,
-        )[: max(max(limit, 0) - 1, 1)]
-    }
-    included.sort(key=lambda item: (0 if str(item.get("record_id", "")) in privileged_pins else 1, *ranked_key(item)))
+    def ranked_key(item: dict[str, Any]) -> tuple[int, int, int, str]:
+        # Every item here has the typed ranking just produced above.
+        rank = item["ranking"]
+        return rank["attention_rank"], rank["relevance_rank"], -rank["decayed_score_micro"], item["record_id"]
+
+    if pins:
+        pinned = sorted((item for item in included if item["ranking"]["pinned"]), key=ranked_key)
+        privileged_pins = {item["record_id"] for item in pinned[:max(limit - 1, 1)]}
+        included.sort(key=lambda item: (item["record_id"] not in privileged_pins, *ranked_key(item)))
+    else:
+        included.sort(key=ranked_key)
     # Budget cut follows the priority ladder above: once either budget is
     # crossed, everything after that point is cut, so a lower-priority record
     # never displaces a higher-priority one. Cut records are recorded as

@@ -86,6 +86,38 @@ class CodegraphCacheTests(unittest.TestCase):
             payload = json.loads((cache_dir / CACHE_FILE_NAME).read_text(encoding="utf-8"))
             self.assertEqual(sorted(payload["entries"]), ["pkg/core.py", "pkg/util.py"])
 
+    def test_combined_visitor_preserves_nested_definitions_and_imports_in_all_suites(self) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            _write(repo / "pkg" / "flow.py", """
+class Service:
+    async def work(self, item):
+        try:
+            import sys as system
+        except* ValueError:
+            from .core import run as launch
+            def recover(): pass
+        else:
+            match item:
+                case "active":
+                    import live
+                    class Local: pass
+        finally:
+            import cleanup
+""")
+            uncached = build_codegraph(repo, generated_at="fixed", use_cache=False)
+            self.assertEqual(uncached["warnings"], [])
+            self.assertEqual([item["qualified_name"] for item in uncached["symbols"]], [
+                "pkg.flow.Service", "pkg.flow.Service.work",
+                "pkg.flow.Service.work.recover", "pkg.flow.Service.work.Local",
+            ])
+            imports = uncached["files"][0]["imports"]
+            self.assertEqual([item["module"] for item in imports], ["sys", "pkg.core", "live", "cleanup"])
+            self.assertEqual(imports[0]["alias"], "system")
+            self.assertEqual((imports[1]["level"], imports[1]["name"], imports[1]["alias"]), (1, "run", "launch"))
+            for _ in range(2):
+                self.assertEqual(build_codegraph(repo, generated_at="fixed"), uncached)
+
     def test_a_corrupt_cache_file_is_a_miss_not_a_failure(self) -> None:
         with TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve()

@@ -662,7 +662,11 @@ substitution), attempt-bound criteria (declared stored criterion outcomes shown
 only when the actual latest attempt has a valid attempt number and token,
 without backfilling from earlier attempts), structured receipts (a checked
 criterion shows as observed only with its own accepted attempt's stored
-passing summary, and prose remains self-reported. Without such a summary
+passing summary, and prose remains self-reported. Runs with a paired symptom
+and control show open criteria first. “Reproduced → fixed at settle” describes
+that attempt only. The pager runs no probes. A separate explicit
+`omh_gather_evidence` behavior status call checks workspace freshness.
+Without such a summary
 the receipts section shows `Unavailable / Not emitted · Unverified`), and the bounded local
 node-level mutable handoff preview (explicitly labeled as not bound to an
 attempt and possibly from an earlier attempt). For a saved run, the owner

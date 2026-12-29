@@ -146,6 +146,26 @@ class PreLlmCallTests(unittest.TestCase):
         # Another session gets its own.
         self.assertIn(HEAD, self.context(FIX_REQUESTS[1], first=False, session="another-session"))
 
+    @mock.patch.dict("os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean", OMH_LOCAL_MIDDLEWARE="auto")
+    def test_lean_file_only_debugging_uses_inspection_without_suggesting_execution(self) -> None:
+        files = ["read_file", "search_files", "write_file", "patch"]
+        message = "Fix the parser bug in config.py with no dependencies, shell commands, or new files."
+        context = self.context(message, tool_names=files)
+        self.assertEqual(context.count(HEAD), 1)
+        self.assertNotIn("omh-terminal", context)
+        method = context[context.index(HEAD):].split("\n", 1)[0]
+        self.assertLess(len(method), 260)
+        for word in ("scope", "Trace", "variants", "boundaries", "execution"):
+            self.assertIn(word, method)
+        self.assertNotIn("omh_gather_evidence", context)
+        self.assertNotIn("Run impacted tests", context)
+        self.assertNotIn(HEAD, self.context(message, first=False, tool_names=files))
+        for index, tools in enumerate((None, [], files + ["terminal"], files + ["unknown"])):
+            with self.subTest(tools=tools):
+                self.assertIn(METHOD_BLOCK, self.context(message, tool_names=tools, session=f"full-{index}"))
+        with mock.patch.dict("os.environ", OMH_LOCAL_MIDDLEWARE="off"):
+            self.assertIn(METHOD_BLOCK, self.context(message, tool_names=files, session="inactive"))
+
     def test_every_other_request_gets_no_block(self) -> None:
         for message in NOT_FIX_REQUESTS:
             with self.subTest(message=message):

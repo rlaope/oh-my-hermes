@@ -51,6 +51,7 @@ class StepEvidence:
     handoff_checked: bool | None
     handoff_unread: str
     observed_ids: tuple[str, ...] = field(default=(), kw_only=True)
+    behavior_ids: tuple[str, ...] = field(default=(), kw_only=True)
     declared_criteria: tuple[DeclaredCriterion, ...]
     attempt_criteria: tuple[tuple[str, str], ...]
     receipt_status: str
@@ -231,6 +232,10 @@ def read_step_evidence(
                         attempt_criteria.append((cid, cstatus))
 
     observed = tuple(cid for cid, status in attempt_criteria if cid in checks and status == "met")
+    behavior = tuple(cid for cid, item in checks.items() if item.get("control"))
+    if behavior:
+        statuses = dict(attempt_criteria)
+        declared.sort(key=lambda item: statuses.get(item.id) == "met")
     handoff = _read_regular_handoff(root, target, run, node)
     return StepEvidence(
         owner_session_id=target,
@@ -248,6 +253,7 @@ def read_step_evidence(
         attempt_criteria=tuple(attempt_criteria),
         receipt_status="observed" if observed else "not_emitted",
         observed_ids=observed,
+        behavior_ids=behavior,
         handoff=handoff,
     )
 
@@ -340,7 +346,10 @@ def evidence(
                 ctext = _safe_field(crit.text, 240)
                 if cid in crit_map:
                     label = ""
-                    if step.observed_ids:
+                    if cid in step.behavior_ids:
+                        label = (" · reproduced → fixed at settle · control passed"
+                                 if cid in step.observed_ids else " · behavior unverified")
+                    elif step.observed_ids:
                         label = " observed" if cid in step.observed_ids else " reported"
                     sections.append(f"- {cid}: {crit_map[cid]}{label} ({token_label}) — {ctext}")
                 else:

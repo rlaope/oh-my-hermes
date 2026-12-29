@@ -13,8 +13,11 @@ import json
 import re
 from typing import Any
 
-from .local_deliverable import instruction_lines
-from .local_linked_edits import linked_edit, may_link, missing_edits, nested_scope, scope_hint
+from .local_deliverable import instruction_lines, safe_hint_path
+from .local_edit_checks import patch_risk
+from .local_linked_edits import (
+    linked_edit, may_link, missing_edits, nested_scope, repair_hint, scope_hint, single_repair_target,
+)
 
 
 def _tool(name: str, description: str, required: list[str], properties: dict) -> dict:
@@ -338,10 +341,27 @@ _READ = (
     "[OMH] Call read_file directly on the named targets together, then patch. "
     "Omit default arguments. No narration between calls."
 )
+_MIXED_READ = (
+    "[OMH] Follow the requested file operations and order. Otherwise call read_file directly on "
+    "the named target. Send tool calls without narration."
+)
+_MIXED_EDIT = (
+    "[OMH] Follow the requested operations and order. When ready to edit, call patch directly "
+    "with a short unique old_string. Omit line numbers. No narration."
+)
 _EDIT = (
     "[OMH] Call patch without narration. Use the shortest unique exact old_string. "
     "Include context for repeated text. Skip unchanged blocks and default arguments. "
     "Preserve unrelated code."
+)
+_PRESERVE_INPUT = _EDIT + " Omit the displayed line numbers. Keep caller-owned inputs unchanged."
+_REPAIR_INPUT = (
+    "[OMH] First design a simple algorithm that satisfies every requirement, including the last. "
+    "Replace faulty logic as a coherent block. Preserve the signature unless the request requires a change. "
+    "Preserve everything outside scope. "
+    "Call patch without narration. Use an exact unique old_string. Strip LINE_NUM| prefixes from both strings. "
+    "In new_string, never repeat initialization or return lines left outside old_string."
+    " Keep caller-owned inputs unchanged."
 )
 _CHECK_DIFF = "[OMH] Check every requested change against the diff. Never claim unrun tests. "
 _CHECK = _CHECK_DIFF + "If complete, summarize the change in 8 words or fewer unless more was requested."
@@ -368,16 +388,114 @@ _NAMED_CHANGE = re.compile(
 )
 _REVIEW = re.compile(
     r"[?？]|\b(?:read[- ]?only|dry[- ]?run|explain|review|plan only|without (?:editing|changing)|"
-    r"(?:do not|don't|never|no)\s+(?:edit|write|patch|modify|apply|change))"
+    r"(?:do not|don['’]t|never|no)\s+(?:edit|write|patch|modify|apply|change|touch))"
+    r"|\b(?:(?:do not|don['’]t|never)\s+(?:use|call|invoke)|without(?:\s+(?:using|calling|invoking))?|no)"
+    r"\s+(?:any\s+)?(?:external\s+|file\s+)?tools?\b"
+    r"|\b(?:(?:do not|don['’]t|never)\s+(?:access|read|open)|without\s+(?:accessing|reading|opening|touching|modifying))"
+    r"\s+(?:(?:any|the)\s+)?(?:(?:local|project)\s+)?(?:files?|workspace|repo(?:sitory)?|disk)\b"
+    r"|\b(?:no file access|(?:use only|using only|work only from|rely only on) "
+    r"(?:this |(?:the )?(?:provided|supplied|pasted|inline) )(?:source|code|snippet|text))\b"
     r"|\b(?:ask(?: me)?|confirm) +(?:first|before)\b|\b(?:approval|permission|confirmation) +(?:first|required)\b"
     r"|\b(?:ask for|wait for|after|until|without|require|get|obtain|with) +"
     r"(?:my |user |explicit |prior )*(?:approval|confirmation|permission|OK)\b"
     r"|\b(?:after|until|unless) +I +(?:approve|confirm)\b"
-    r"|(?:읽기 전용|검토만|설명만|하지\s*마|지\s*말|승인\s*받|승인\s*후|먼저\s*물어)", re.I,
+    r"|(?:읽기 전용|검토만|설명만|하지\s*마|지\s*말|승인\s*받|승인\s*후|먼저\s*물어)"
+    r"|(?:도구|툴|파일\s*접근)\s*(?:사용\s*)?(?:없이|금지)", re.I,
+)
+_OTHER_FILES = re.compile(
+    r"(?:^|(?<=[.!]) )(?:do not|don['’]t|never) (?:edit|change|modify|touch) "
+    r"(?:any )?other files[.!](?= |$)", re.I,
+)
+_INPUT_COLLECTION = re.compile(
+    r"(?:^|(?<=[.!]) )(?:do not|don['’]t|never) (?:modify|change) the input "
+    r"(?:list|array|sequence|dictionary|mapping|set)(?=[.!](?: |$))", re.I,
+)
+_FUNCTION_EDIT = re.compile(
+    r"^(?:please )?(?:fix|correct|update|edit|modify|implement|refactor) "
+    r"(`?)(?P<name>[a-z_]\w*)\((?P<params>[a-z_]\w*(?:, *[a-z_]\w*)*)\)\1 in "
+    r"(`?)(?P<path>[\w./-]{1,140}\.py)\4(?=[.!](?: |$)|$)", re.I,
+)
+_SOURCE = re.compile(r"(?<![\w./~\\:-])([\w./-]{1,140}\.(?:pyi?|json))(?=[` ,!]|\.(?: |$)|$)", re.I)
+_READ_THEN_EDIT = re.compile(r"^(?:please )?read [\w./-]+ and (?:fix|repair|edit|update) ", re.I)
+
+
+def _named_edit(text: str) -> bool:
+    """Require a named target in the imperative itself, not in a later example."""
+    for clause in re.split(r"[.!] +", text):
+        if prefix := _READ_THEN_EDIT.match(clause):
+            clause = clause[prefix.end():]
+        elif not (_CHANGE.match(clause) or _NAMED_CHANGE.match(clause)):
+            continue
+        if any(safe_hint_path(path) for path in _SOURCE.findall(clause)):
+            return True
+    return False
+
+
+_PATCH_EXISTING = re.compile(
+    r"^(?:please +)?(?:in +[`\w./-]+,? +)?(?:fix|repair|correct|edit|update|modify|refactor|change)\b", re.I,
+)
+_OTHER_OPERATION = re.compile(
+    r"\b(?:search_files|write_file|search|find|grep|locate|discover|scan|overwrite|create|generate|rename|"
+    r"move|delete|write|add|save|copy|emit|export|persist|duplicate|store|produce|make|print|"
+    r"look +(?:up|for)|list +files|replace +the +(?:entire|whole) +file)\b", re.I,
+)
+_INDIRECT_EDIT = re.compile(
+    r"\b(?:hypothetical|suppose|imagine|sample (?:task|request|prompt)|"
+    r"(?:do not|don['’]t|never|without|no) +(?:repair|repairs|repairing))\b", re.I,
 )
 
 
-def _edit_request(messages: list, *, other_file_excluded: bool = False) -> str:
+def _focused_targets(text: str) -> list[str]:
+    """Bind each path to the same imperative, including one after a symptom description."""
+    paths = _SOURCE.findall(text)
+    if (not 1 <= len(paths) <= 4 or not all(map(safe_hint_path, paths))
+            or len(paths) > 1 and (len(set(paths)) != len(paths) or not all(p.endswith(".py") for p in paths))
+            or re.findall(r"(?<![\w./-])[\w./-]+\.[a-z][a-z0-9]{0,11}\b", text, re.I) != paths
+            or _INDIRECT_EDIT.search(text)
+            or re.search(r"\b(?:do not|don['’]t|never) +(?:access|read|open)\b", text, re.I)):
+        return []
+    for clause in re.split(r"[.!] +", text):
+        # An example can specify expected behavior after a direct command.
+        # An example that introduces the command cannot establish intent.
+        if re.search(r"\bexamples?\b", clause, re.I):
+            return []
+        if _PATCH_EXISTING.match(clause) and _SOURCE.findall(clause) == paths:
+            if len(paths) > 1:
+                listed = _SOURCE.sub("@", clause.rstrip(".!")).replace("`", "")
+                if (not re.fullmatch(r"(?:please +)?(?:fix|repair|correct) +[^.!?@]*@(?:, +@)*,? +and +@",
+                                     listed, re.I)
+                        or re.search(r"\b(?:except|exclude|ignore|skip|reference|preserve|leave|keep)\b", listed, re.I)):
+                    return []
+            return paths
+    return []
+
+
+def _focused_target(text: str) -> str:
+    """Only single-target edits may change the visible tool inventory."""
+    paths = _focused_targets(text)
+    return paths[0] if len(paths) == 1 else ""
+
+
+def _keep_file_operations(instruction: str) -> bool:
+    # A verb in the target path is a filename. A verb elsewhere might
+    # request another operation. Preserve the entire inventory in that case.
+    return bool(_OTHER_OPERATION.search(_SOURCE.sub(" ", instruction)))
+
+
+def focused_edit_tools(compact: list[dict], messages: list) -> list[dict] | None:
+    """Opt-in projection after file_step_hint has validated the stock declarations.
+
+    Only offer the two existing-file operations on a direct, named repair.
+    A user turn asking for discovery or creation keeps the full inventory.
+    """
+    instruction = _edit_request(messages, focused=True)
+    if not _focused_target(instruction) or _keep_file_operations(instruction):
+        return None
+    selected = [tool for tool in compact if tool["function"]["name"] in {"read_file", "patch"}]
+    return selected if len(selected) == 2 and len(compact) > 2 else None
+
+
+def _edit_request(messages: list, *, other_file_excluded: bool = False, focused: bool = False) -> str:
     # Bound the backwards walk and avoid treating tool output or a previous
     # user's turn as the task. No stored prompt or session state.
     for row in reversed(messages[-24:]):
@@ -404,7 +522,23 @@ def _edit_request(messages: list, *, other_file_excluded: bool = False) -> str:
                 return ""
         edit = _CHANGE.search(text) or (re.search(r"\b[\w-]+\.[a-z]{1,10}\b", text, re.I)
                                         and _NAMED_CHANGE.search(text))
-        return text if edit and not _REVIEW.search(text) else ""
+        # Keep all review and authorization vetoes below, even when a
+        # focused repair follows an introductory sentence.
+        named = focused and bool(_focused_targets(text))
+        if not named and not edit and not (_READ_THEN_EDIT.match(text) and _named_edit(text)):
+            return ""
+        # "Do not edit other files." scopes an explicit named edit. Keep
+        # the original instruction intact, including every other veto.
+        review = text
+        if (not other_file_excluded and (_OTHER_FILES.search(text) or _INPUT_COLLECTION.search(text))
+                and not re.search(r"\b(?:do not|don['’]t|never) +(access|read|open)\b", text, re.I)):
+            # Only a direct Python function edit with arguments can make
+            # a standalone input-collection constraint about runtime data.
+            if (function := _FUNCTION_EDIT.match(text)) and safe_hint_path(function["path"]):
+                review = _INPUT_COLLECTION.sub(" ", review)
+            if named or _named_edit(text):
+                review = _OTHER_FILES.sub(" ", review)
+        return text if not _REVIEW.search(review) else ""
     return ""
 
 
@@ -484,7 +618,7 @@ def _complete_batch(messages: list, items: list[tuple[object, dict]]) -> str:
     return name
 
 
-def file_step_hint(request: dict, compact: list, messages: list) -> str:
+def file_step_hint(request: dict, compact: list, messages: list, *, focused: bool = False) -> str:
     """Guide only a file-only turn. Never infer permission from a tool result."""
     if not messages or not isinstance(messages[-1], dict) or len(compact) > len(_STOCK):
         return ""
@@ -507,29 +641,59 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
         return ""
     tail = messages[-1]
     text = tail.get("content")
-    if not isinstance(text, str) or not text or text.endswith((_READ, _EDIT, _CHECK, _CHECK_REPORT)):
+    if not isinstance(text, str) or not text or text.endswith((_READ, _EDIT, _MIXED_READ, _MIXED_EDIT, _CHECK, _CHECK_REPORT)):
         return ""
-    instruction = _edit_request(messages)
+    instruction = _edit_request(messages, focused=focused)
     if not instruction:
         if tail.get("role") == "tool" and (task := _edit_request(messages, other_file_excluded=True)):
             observed: list[tuple[object, dict]] = []
             if _complete_batch(messages, observed) == "read_file" and (hint := nested_scope(task, observed)):
                 return "[OMH] Respect the file exclusion. " + hint
         return ""
+    # A named repair may mention other operations. Keep guidance separate
+    # from tool selection so the model can act without a long prose preface.
+    mixed = focused and _focused_target(instruction) and _keep_file_operations(instruction)
     if tail.get("role") == "user":
-        return _READ
+        return _MIXED_READ if mixed else _READ
     if tail.get("role") != "tool":
         return ""
     items: list[tuple[object, dict]] = []
     batch = _complete_batch(messages, items)
     if batch == "read_file":
+        if mixed:
+            # Keep discovery and creation available. A verb with more than
+            # one meaning should not suppress warnings about code already read.
+            risk = repair_hint(instruction, items, focused=True)
+            return _MIXED_EDIT + (" " + risk if risk else "")
         link = linked_edit(instruction, items)
         hint = link.hint if link else scope_hint(instruction, items)
-        return "[OMH] " + hint if hint else _EDIT
+        if hint:
+            return "[OMH] " + hint
+        if _INPUT_COLLECTION.search(instruction):
+            if (re.match(r"^(?:please )?(?:fix|correct) ", instruction, re.I)
+                    and not re.search(r"\b(?:signature|parameters?|arguments?|rename)\b", instruction, re.I)
+                    and (target := _FUNCTION_EDIT.match(instruction))
+                    and single_repair_target(instruction, items, target)):
+                return _REPAIR_INPUT
+            return _PRESERVE_INPUT
+        if risk := repair_hint(instruction, items, focused=focused):
+            if focused:
+                if len(items) > 1 and len(items) == len(_focused_targets(instruction)):
+                    return ("[OMH] " + risk + " Check each requested function separately. Patch each bug with "
+                            "unique context and changed logic. Skip identical replacements. No narration.")
+                return ("[OMH] " + risk + " Derive the algorithm from the requirements. "
+                        "Call patch directly. Use concise code and replace only faulty logic with unique context.")
+            return ("[OMH] " + risk + " Implement every requirement in the simplest correct code. "
+                    "Call patch now. Only the differing lines with unique context. No narration.")
+        if focused and _focused_target(instruction).endswith(".py"):
+            return ("[OMH] Check the requirements and restrictions. Trace an edge case. "
+                    "Use patch with unique exact old_string, no line numbers or narration. Preserve unrelated code.")
+        return _EDIT
     if batch != "patch":
         return ""
     check = _CHECK_REPORT if _REPORT.search(instruction) else _CHECK
-    if not may_link(instruction):
+    linked = may_link(instruction)
+    if not focused and not linked:
         return check
     # Reconcile only a first patch following complete reads. A diff is
     # evidence for its own hunks, never for the rest of the workspace.
@@ -537,7 +701,9 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
     reads: list[tuple[object, dict]] = []
     if (_complete_batch(before, reads) == "read_file" and len(before) >= len(reads) + 2
             and isinstance(before[-len(reads) - 2], dict) and before[-len(reads) - 2].get("role") == "user"):
-        link = linked_edit(instruction, reads)
+        if focused and (issue := patch_risk(instruction, reads, items, targets=_focused_targets(instruction))):
+            return "[OMH] " + issue + " Check the corrected diff. Never claim unrun tests."
+        link = linked_edit(instruction, reads) if linked else None
         if link:
             missing = missing_edits(link, items)
             if missing:

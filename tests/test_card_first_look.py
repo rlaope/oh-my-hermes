@@ -42,6 +42,9 @@ class FirstLookTests(CardBoard):
         self.assertEqual((self.status(), _git(self.repo, "status", "--porcelain")), ("running", ""))
 
     def test_a_check_that_fails_or_cannot_run_yet_gets_no_line(self) -> None:
+        # The shared fixture includes a passing test_app.py. Make the failing
+        # pytest control deterministic even when the runner is installed.
+        _commit_file(self.repo, "test_regression.py", "def test_regression(): assert 1 == 2\n", "red control")
         for run, check in enumerate((CHECK, "python3 -m unittest test_new.py", "python3 check.py", "pytest -q", "python3 -m unittest discover -s empty"), 1):
             with self.subTest(check=check):
                 self.card(check, run=run)
