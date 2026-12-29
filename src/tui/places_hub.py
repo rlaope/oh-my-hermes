@@ -12,7 +12,7 @@ from .kanban_actions import Ticket
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
 from .pager import Pager
-from .places_initiatives import InitiativeCard, mute_rule_key
+from .places_initiatives import InitiativeCard, cron_job_names, cron_title, mute_rule_key
 from .places_reader import PlacesSnapshot
 from .places_store import PLACES_ORDER, ArtifactEntry, InboxEntry, PlaceName, sanitize_inline
 from .session_picker import pointer
@@ -108,13 +108,17 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
             muted.setdefault(mute_rule_key(card), card)
     signals = snapshot.signals
     if signals is not None:
+        names = cron_job_names(signals)
         rows.extend(_Item(f"watch:{row.id}", row.job_name, row.health, "!", row.summary)
                     for row in signals.watches if ("watch", f"watch:{row.job_id}") not in covered)
-        rows.extend(_Item(f"incident:{row.id}", row.job_id, row.state, "✗", row.error, row.failure_type)
+        rows.extend(_Item(f"incident:{row.id}", cron_title(names, row.profile, row.job_id,
+                          row.last_seen_at or row.first_seen_at, row.error),
+                          row.state, "✗", row.error, f"{row.failure_type} · {row.job_id}")
                     for row in signals.incidents
                     if ("cron_incident", f"incident:{row.job_id}:{row.error_sig}") not in covered)
-        rows.extend(_Item(f"execution:{row.execution_id}", row.job_id, row.status,
-                          "✗" if row.error else "·", row.error, row.delivery_outcome or row.source)
+        rows.extend(_Item(f"execution:{row.execution_id}", cron_title(names, row.profile, row.job_id,
+                          row.ended_at or row.started_at, row.error), row.status,
+                          "✗" if row.error else "·", row.error, f"{row.delivery_outcome or row.source} · {row.job_id}")
                     for row in signals.executions
                     if ("cron_execution", f"exec:{row.job_id}:{row.execution_id}") not in covered)
         rows.extend(_Item(f"suggestion:{row.id}", row.title, row.status, "+", row.description, row.source)

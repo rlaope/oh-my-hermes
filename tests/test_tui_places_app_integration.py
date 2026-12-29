@@ -560,8 +560,8 @@ class PlacesAppTests(unittest.TestCase):
         wait_on(app, lambda: app._places_cache.get("signals") is not None and len(app._places_cache["signals"].initiatives) == 2)
         self.assertEqual(app._places_signals, 2)
         before = screen_text(app)
-        self.assertIn("Cron incident (runtime): nightly-backup", before)
-        assert_contains(self, before, "Pending suggestion: Add weekly digest", "daily-report")
+        self.assertIn("Backup disk full", before)
+        assert_contains(self, before, "Pending suggestion: Add weekly digest", "Unnamed cron job · ")
 
         def resize_terminal() -> None:
             app.terminal.screen.resize(40, 120)
@@ -587,7 +587,7 @@ class PlacesAppTests(unittest.TestCase):
         press_on(app, "d")
         press_on(app, "y")
         after_dismiss = screen_text(app)
-        self.assertNotIn("nightly-backup", after_dismiss)
+        self.assertNotIn("Backup disk full", after_dismiss)
         self.assertIn("Pending suggestion: Add weekly digest", after_dismiss)
         self.assertEqual(app._places_signals, 1)
 
@@ -626,8 +626,8 @@ class PlacesAppTests(unittest.TestCase):
         send(app2, "/signals")
         wait_on(app2, lambda: app2._places_cache.get("signals") is not None)
         restarted_screen = screen_text(app2)
-        self.assertNotIn("nightly-backup", restarted_screen)
-        assert_contains(self, restarted_screen, "Muted: Pending suggestion: Add weekly", "daily-report")
+        self.assertNotIn("Backup disk full", restarted_screen)
+        assert_contains(self, restarted_screen, "Muted: Pending suggestion: Add weekly", "Unnamed cron job · ")
         self.assertEqual(app2._places_signals, 0)
         # `u` on the muted row takes the mute back, here and on disk; muting it again keeps the rest of this test.
         press_on(app2, "G")
@@ -666,7 +666,7 @@ class PlacesAppTests(unittest.TestCase):
         wait_on(work_app, lambda: work_app._places_cache.get("signals") is not None)
         self.assertEqual(work_app._places_signals, 2)
         work_screen = screen_text(work_app)
-        assert_contains(self, work_screen, "nightly-backup", "Add weekly digest")
+        assert_contains(self, work_screen, "Backup disk full", "Add weekly digest")
         press_on(work_app, "q")
 
         # Corrupt preference file degrades safely without crashing.

@@ -24,6 +24,7 @@ import re
 import secrets
 import stat
 import threading
+import time
 from typing import Literal
 
 from ..system.local_store import file_lock
@@ -321,6 +322,18 @@ def durable_card_key(card: InitiativeCard) -> str:
     return f"{card.profile}|{card.canonical_lineage}|{card.source}|{card.incident_key}"
 
 
+def cron_job_names(signals: SignalsProjection) -> dict[tuple[str, str], str]:
+    """``(profile, job_id)`` to the job's name, for the jobs that have one."""
+    return {(w.profile, w.job_id): w.job_name for w in signals.watches if w.job_name != w.job_id}
+
+
+def cron_title(names: Mapping[tuple[str, str], str], profile: str, job_id: str, at: float | None, error: str) -> str:
+    """Job name, time, first error line. The time leads: many runs of a job share that line."""
+    when = time.strftime("%m-%d %H:%M", time.localtime(at)) if at else ""
+    line = sanitize_inline(error.strip().partition("\n")[0], max_chars=80)
+    return " · ".join(filter(None, (names.get((profile, job_id), "Unnamed cron job"), when, line)))
+
+
 def mute_rule_key(card: InitiativeCard) -> str:
     """Build a profile-scoped rule mute key for an initiative card."""
     clean_profile = card.profile.strip() or "default"
@@ -576,6 +589,7 @@ def project_initiatives(
             by_id[incoming.id] = _merge_in_place(existing, incoming)
 
     if signals is not None:
+        names = cron_job_names(signals)
         # 1. Watch alerts (`needs_action`) -> UrgencyTier.FAILURE_OR_WATCH
         for watch in signals.watches:
             if watch.health != "needs_action":
@@ -631,7 +645,7 @@ def project_initiatives(
                     source="cron_incident",
                     place="signals",
                     urgency=int(UrgencyTier.FAILURE_OR_WATCH),
-                    title=f"Cron incident ({inc.failure_type}): {inc.job_id}",
+                    title=cron_title(names, inc.profile, inc.job_id, inc.last_seen_at or inc.first_seen_at, inc.error),
                     summary=inc.error or f"Incident {inc.state} for {inc.job_id}",
                     attribution=f"cron_incidents/{i_profile}/{inc.job_id}/{inc.id}",
                     profile=i_profile,
@@ -670,7 +684,7 @@ def project_initiatives(
                     source="cron_execution",
                     place="signals",
                     urgency=int(UrgencyTier.FAILURE_OR_WATCH),
-                    title=f"Cron execution {exe.status}: {exe.job_id}",
+                    title=cron_title(names, exe.profile, exe.job_id, seen_ts, exe.error),
                     summary=summary,
                     attribution=f"cron_executions/{e_profile}/{exe.job_id}/{exe.execution_id}",
                     profile=e_profile,
