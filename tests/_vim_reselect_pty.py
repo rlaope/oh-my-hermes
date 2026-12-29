@@ -21,6 +21,7 @@ import sys
 import time
 from typing import Any
 
+from omh.tui.screen import CLEAR_SCREEN_AND_SCROLLBACK, SYNC_END
 from _test_temp_root import make_test_tempdir
 from _tui_gateway_replay import (
     Scenario, client_frames, materialize, recorded_answer, replay_env, spans,
@@ -265,8 +266,11 @@ def assert_reselect_pty(testcase):
                                            raw_offset=len(raw), input_offset=len(inputs)))
                         termios.tcsetwinsize(master, (new_height, new_width))
                         screen.resize(new_height, new_width)
+                        redrawn_from = len(raw)
                         os.kill(child.pid, signal.SIGWINCH)
-                        pump(0.35)
+                        # The app redraws once the size settles; a loaded machine takes longer than a fixed sleep.
+                        wait_for(lambda: SYNC_END.encode() in raw[redrawn_from:].partition(
+                            CLEAR_SCREEN_AND_SCROLLBACK.encode())[2], "no settled redraw after the resize")
                         resized = (case.resized_wide or case.view) if new_width == 100 else (
                             case.resized_narrow or case.narrow or case.view)
                         assert_view("resized-restored", resized)
