@@ -117,6 +117,54 @@ AGENTS = Workflow(
             ("/use-cases/coding/", "From coding handoff to verification"),
         ),
         Question(
+            "repo-map", "Starting in a new repo",
+            "How can an AI coding agent find the right files in an unfamiliar repository?",
+            "Start at the failing test and follow one request to the component that owns the decision. "
+            "For checkout, trace the retry from the HTTP handler to the payment adapter. Check each "
+            "link against the current revision. An import diagram can reveal dependencies, but you "
+            "still need a trace or test to tell which branch ran.",
+            "Map a timed-out checkout request through this repository. Show me the entry point, "
+            "the retry decision and the nearest test. Flag any stale code map before proposing edits.",
+            ("omh-codebase-onboarding", "omh-codegraph-refresh", "omh-codebase-uml"),
+            ("/use-cases/coding/#examples", "Example requests for coding and review"),
+        ),
+        Question(
+            "worktree-ownership", "Parallel worktrees",
+            "How do I resume parallel coding sessions without mixing up branches?",
+            "Match each session to its repository, worktree, branch and last observed commit. Check "
+            "uncommitted files before resuming a writer. If two sessions point to the same checkout, "
+            "pause edits until you identify the owner of the patch. A second terminal can still be "
+            "working in the first agent’s directory.",
+            "Compare my open coding sessions with the local worktrees. Identify the checkout fix "
+            "and the review session, flag overlapping edits and leave both branches untouched.",
+            ("omh-harness-session-inventory", "omh-running-work-board", "omh-git-workflow"),
+            ("/faq/#resume-work", "Resuming work in the right session"),
+        ),
+        Question(
+            "issue-intake", "From ticket to fix",
+            "How can Hermes turn a bug report into a coding task without duplicating work?",
+            "Read the approved ticket or supplied report and check for a linked issue or open pull "
+            "request. Match the affected version and reproduction steps. If the fix is already under "
+            "review, draft a note about the new failing case for the reviewer. Otherwise prepare "
+            "one task with a reproducible failure and a clear acceptance test.",
+            "Compare this checkout ticket with the linked GitHub issue and pull request. Draft the "
+            "missing test case or a new work item as appropriate. Leave the tracker unchanged.",
+            ("omh-app-work-intake", "omh-github-issue-intake", "omh-github-event-ops"),
+            ("/docs/executor-handoff/", "Selecting the owner of a coding task"),
+        ),
+        Question(
+            "agent-instructions", "Lessons from reviews",
+            "When should a repeated AI code review finding become an AGENTS.md rule?",
+            "Use a repository rule when the same mistake recurs across tasks and the code alone "
+            "doesn’t explain the constraint. For example, the retry test might require a worker "
+            "that the normal test command leaves off. Verify the command on a clean checkout and "
+            "show where the rule applies. Keep a single incident in the review record.",
+            "Compare the last three checkout reviews. Propose one scoped instruction for the recurring "
+            "test setup mistake, cite the reviews and show how to check the command before editing.",
+            ("omh-rules-distill", "omh-agent-instructions", "omh-workflow-learning"),
+            ("/docs/memory/#selection", "Choosing what belongs in project memory"),
+        ),
+        Question(
             "skill-updates", "Keeping skills current",
             "How do I check whether my Hermes Agent skills are up to date?",
             "Compare your installed OMH version and profile with the published release for your channel. "
@@ -212,6 +260,54 @@ APPS = Workflow(
             ("/faq/#safe-report", "Choosing what to share in a report"),
         ),
         Question(
+            "pdf-tables", "PDF tables and footnotes",
+            "How do I check whether a PDF table survived document extraction for RAG?",
+            "Pick a row whose meaning depends on a column header or footnote. Compare the original "
+            "page, extracted text and retrieved passage. A return window of 30 days might apply only "
+            "to unopened items. Keep the condition with the value and cite the table and page so a "
+            "reader can check the answer against the PDF.",
+            "Trace the return window for opened headphones from this PDF to the indexed passage. "
+            "Show the column heading, exception and page number. Flag anything the extraction lost.",
+            ("omh-long-document-reading", "omh-media-input", "omh-data-pipelines"),
+            ("/use-cases/research/#examples", "Example requests for reading long documents"),
+        ),
+        Question(
+            "incremental-indexing", "Updating an index",
+            "How do I update a RAG index when a policy changes or disappears?",
+            "Give each source a stable ID and record the revision behind every passage. Test a replacement "
+            "with fewer sections than the original. Confirm that obsolete passages disappear from active "
+            "search and that processing the same update twice leaves one copy. Test a withdrawn document "
+            "separately so old answers cannot survive through a cache.",
+            "Design a small replay test for a revised policy, a deleted clause and a withdrawn PDF. "
+            "List the expected passage IDs after each update and a way to undo a failed refresh.",
+            ("omh-data-pipelines", "omh-llm-app-dev", "omh-backend"),
+            ("/use-cases/llm-apps/#retrieval", "Diagnosing the passage returned by search"),
+        ),
+        Question(
+            "voice-evidence", "Audio and transcripts",
+            "How should an AI assistant handle a voice note that contradicts a support transcript?",
+            "Find the disputed phrase in the recording and cite its timestamp. Keep the transcript "
+            "and the listener’s interpretation separate. If the audio could mean either fifteen or "
+            "fifty days, ask the speaker to confirm. Check the written policy independently before "
+            "promising a deadline to the customer.",
+            "Review this approved call excerpt alongside the transcript. Mark the uncertain phrase "
+            "with its timestamp and draft one clarification question. Leave the case open.",
+            ("omh-media-input", "omh-voice-input", "omh-support-operations"),
+            ("/faq/#safe-report", "Sharing a useful report without exposing private details"),
+        ),
+        Question(
+            "feedback-to-evals", "Learning from complaints",
+            "How can customer complaints become regression tests for an AI assistant?",
+            "Group reports by the decision that went wrong. Link duplicate complaints about one "
+            "order, then remove personal details and preserve the facts that change the outcome. "
+            "For each pattern, write a test with the expected decision and a supporting passage. "
+            "Send unclear policy language to the policy owner before setting an expected answer.",
+            "Group these redacted complaints about holiday returns. Draft test questions for recurring "
+            "errors and a short knowledge base correction for review. Keep unresolved cases separate.",
+            ("omh-feedback-triage", "omh-wiki", "omh-content-operator"),
+            ("/use-cases/llm-apps/#prompt-evals", "Using support cases to evaluate changes"),
+        ),
+        Question(
             "accessible-citations", "Accessible citations",
             "How do I test an AI answer with long citations on mobile?",
             "Render the reply with a long translated policy title and several source links. Check that "
@@ -305,6 +401,56 @@ LOCAL = Workflow(
             "notes. Cite the benchmark table and identify what I need to reproduce on one GPU.",
             ("omh-web-research", "omh-paper-learning", "omh-repro-audit"),
             ("/docs/local-models/#boundary", "Interpreting results from a specific benchmark"),
+        ),
+        Question(
+            "provider-migration", "Switching providers",
+            "How can I compare Gemini, GPT and Claude with a local model before migrating?",
+            "List the exact model IDs configured in your Hermes profile. Verify each required feature "
+            "against current provider documentation. In an approved trial, use the same synthetic ticket for every "
+            "candidate and test the output schema, tool call and failure handling separately. "
+            "Record the actual model that answered. A fallback can make a missing capability look "
+            "like a successful migration.",
+            "Prepare a migration trial for our classifier. Compare available Gemini, GPT, Claude and "
+            "local options on one synthetic ticket. Flag missing access, keep the current default "
+            "and show how to restore it after a trial.",
+            ("omh-provider-profile-posture", "omh-decision-prototype", "omh-model-optimization"),
+            ("/docs/model-routing/#setup", "What setup records about available models"),
+        ),
+        Question(
+            "literature-screening", "Screening model papers",
+            "Which AI research papers belong in a comparison of small language models?",
+            "Define the decision first. For a single GPU classifier, specify the hardware limit, "
+            "task and required measurements before screening. Deduplicate preprints and published "
+            "versions, then give two reviewers the same criteria and separate answer files. Record "
+            "shared model use, conflicting decisions and missing data before ranking the evidence.",
+            "Draft inclusion rules for papers on single GPU ticket classification. Separate related "
+            "versions of the same study from independent replications. Wait for my review of the rules.",
+            ("omh-systematic-review", "omh-paper-learning", "omh-source-finder"),
+            ("/use-cases/research/", "Building a review from source evidence"),
+        ),
+        Question(
+            "release-monitor", "Release alerts",
+            "How do I automate AI release alerts without getting the same news every day?",
+            "Choose a short list of release feeds and identify updates by model ID and revision. "
+            "Save the last successful check for each source. Report a changed license, runtime "
+            "requirement or tool interface once, and distinguish an unreachable feed from a quiet "
+            "day. Test a repeated entry and a failed fetch before enabling delivery.",
+            "Draft a weekday release monitor in my time zone for these model cards and runtime notes. "
+            "Remain quiet on unchanged days, flag failed checks and show a preview before scheduling.",
+            ("omh-automation-blueprint", "omh-websearch-setup", "omh-research-department"),
+            ("/use-cases/company-ops/#examples", "Example requests for weekly operations reviews"),
+        ),
+        Question(
+            "load-regressions", "Peak traffic",
+            "Why does a local model pass a benchmark but miss deadlines under real traffic?",
+            "Break response time into queue wait and model execution. Check when long requests "
+            "arrive together, how often callers retry and how many requests time out before the "
+            "first token. Include abandoned requests when assessing the service target. Fast results "
+            "from the surviving requests can hide a growing queue.",
+            "Compare this peak hour with a quiet hour using the supplied serving logs. Separate "
+            "waiting time from generation, count timeouts and identify which measurements are missing.",
+            ("omh-ops-observability-card", "omh-reliability-review", "omh-inference-serving"),
+            ("/docs/local-models/#serving", "Runtime settings to check before another trial"),
         ),
         Question(
             "model-decision-report", "Weekly model report",

@@ -1500,7 +1500,20 @@ def verify_outputs(site, output):
     paths = sitemap_paths(output['sitemap.xml'])
     expected_locales = {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
     actual_locales = {p for p in paths if p.split('/')[1] in TRANSLATIONS}
-    require(len(paths) == ENGLISH_PAGE_COUNT + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
+    # The GEO pass runs after locale rendering. Only its final output includes
+    # the skill guide and one reference URL per public card.
+    references = {p for p in paths if p.startswith('/docs/skills/reference/')}
+    if 'docs/skills/index.html' in output:
+        guide = Document(output['docs/skills/index.html'])
+        cards = guide.select('details.skill-card')
+        expected = {f"/docs/skills/reference/{card.attrs['id']}/" for card in cards}
+        require(cards and len(cards) == len(expected) and references == expected, 'skill reference sitemap mismatch')
+        for card in cards:
+            require(f'href="/docs/skills/reference/{card.attrs["id"]}/"' in guide.contents(card),
+                    'skill card missing its reference link')
+    else:
+        require(not references, 'skill references without a guide')
+    require(len(paths) - len(references) == ENGLISH_PAGE_COUNT + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
     require(not any('graph-engineering' in p for p in paths), 'unsupported alias URL')
     xml = ET.fromstring(output['sitemap.xml'])
     for node in xml:

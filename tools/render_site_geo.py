@@ -17,7 +17,7 @@ skill never needs a site edit.
   sitemap page) and `llms-full.txt` (the same pages as plain text) for AI
   agents and answer engines;
 - adds `<lastmod>` to every sitemap entry from the page's last git commit;
-- links each public skill to the latest mainline change to its instructions or examples;
+- publishes a reference page for each public skill, dated from its source history;
 - adds a `BreadcrumbList` JSON-LD block to every indexable page below the
   home page that does not already carry one.
 """
@@ -77,10 +77,11 @@ SECTIONS = (
     ("Skills", ("/docs/skills/",)),
     ("Docs", ("/docs/",)),
 )
-# Pages whose full text would only repeat another page in llms-full.txt.
-FULL_TEXT_SKIP = re.compile(r"^/docs/skills/[^/]+/$")
-# Keep one line per skill and link to the corresponding card in its lane.
+# Keep a single cited example per skill in the full text. Lane and reference
+# pages share their examples with the guide, even when their checklists differ.
+FULL_TEXT_SKIP = re.compile(r"^/docs/skills/(?:reference/)?[^/]+/$")
 SKILL_GUIDE = "/docs/skills/"
+REFERENCE_PREFIX = SKILL_GUIDE + "reference/"
 
 
 # ---------------------------------------------------------------- skill count
@@ -104,7 +105,9 @@ def skill_summary(record: dict) -> str:
     example = f' Example: “{record["prompt"]}”' if record["prompt"] else ""
     if not example and record["triggers"]:
         example = " Trigger phrases: " + ", ".join(record["triggers"]) + "."
-    changed = f' Source updated {record["revision"][0]}.' if "revision" in record else ""
+    changed = ""
+    if "revision" in record:
+        changed = f' Reference: <{ORIGIN}{skills.detail_path(record)}>. Source updated {record["revision"][0]}.'
     return f'- {record["name"]}: {description}{example}{changed} <{ORIGIN}{skills.skill_path(record)}>'
 
 
@@ -321,14 +324,21 @@ def render_llms(site: Path, records: list[dict] | None = None) -> str:
     for key in TRANSLATIONS:
         label = "简体中文" if key == "zh" else LOCALES[key][2]
         sections[key] = label + (" (FAQ)" if key in FAQ_ONLY else f" ({counts[key]} pages)")
+    references = {ORIGIN + skills.detail_path(r): r for r in records or []}
     for url in urls:
+        if url in references:
+            rec = references[url]
+            grouped.setdefault("Skill reference", []).append(
+                f'- [{rec["name"]}]({url}): {rec["hook"]} (updated {rec["revision"][0]})'
+            )
+            continue
         page = parse(local(site, url))
         description = " ".join(page.meta.get("description", "").split())
         line = f"- [{short_title(page)}]({url}): {description}".rstrip(": ")
         locale = locale_for(url_path(url))
         section = sections[locale] if locale else section_for(url_path(url))
         grouped.setdefault(section, []).append(line)
-    order = [name for name, _ in SECTIONS] + ["More", *sections.values()]
+    order = [name for name, _ in SECTIONS] + ["More", *sections.values(), "Skill reference"]
     parts = ["# Oh My Hermes (OMH) and omher", "", f"> {DEFINITION}", ""]
     parts += [
         "OMH is an independent, unofficial project on top of Hermes Agent; it does not patch "
@@ -407,10 +417,19 @@ def skill_revisions(root: Path) -> dict[str, tuple[str, str]]:
 def publish_skill_dates(site: Path, root: Path) -> list[dict]:
     records = skills.records(root / "skills")
     revisions = skill_revisions(root)
+    seen = set()
     for record in records:
-        if record["name"] not in revisions:
-            raise ValueError(f"Missing skill source history for {record['name']}")
-        record["revision"] = revisions[record["name"]]
+        name = record["name"]
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or name in seen:
+            raise ValueError(f"Invalid or duplicate skill identifier: {name}")
+        seen.add(name)
+        if name not in revisions:
+            raise ValueError(f"Missing skill source history for {name}")
+        record["revision"] = revisions[name]
+    for record in records:
+        target = local(site, ORIGIN + skills.detail_path(record))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(skills.detail_page(record, records), encoding="utf-8")
     for source, body in skills.pages(records).items():
         (site / source.relative_to(skills.ROOT / "site")).write_text(body, encoding="utf-8")
     return records
@@ -428,11 +447,20 @@ def last_commit_date(source: Path, root: Path = ROOT) -> str | None:
     return date if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else None
 
 
-def add_lastmod(text: str, date_for) -> str:
+def add_lastmod(text: str, date_for, *, reference_urls: tuple[str, ...] = ()) -> str:
     namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", namespace)
     ET.register_namespace("xhtml", "http://www.w3.org/1999/xhtml")
     tree = ET.fromstring(text)
+    # Only this subtree belongs to the build. Refresh it on repeat builds
+    # without changing the hand-authored URLs or their locale alternates.
+    if reference_urls:
+        for node in tree.findall(f"{{{namespace}}}url"):
+            if node.findtext(f"{{{namespace}}}loc", "").startswith(ORIGIN + REFERENCE_PREFIX):
+                tree.remove(node)
+        for url in reference_urls:
+            node = ET.SubElement(tree, f"{{{namespace}}}url")
+            ET.SubElement(node, f"{{{namespace}}}loc").text = url
     for node in tree.findall("{" + namespace + "}url"):
         url = node.findtext("{" + namespace + "}loc")
         date = date_for(url)
@@ -487,9 +515,10 @@ def add_breadcrumbs(site: Path) -> int:
     added = 0
     for url in sitemap_urls(site):
         path = local(site, url)
-        page = parse(path)
+        if has_breadcrumbs(parse(path)):
+            continue
         data = breadcrumbs(site, url)
-        if data is None or has_breadcrumbs(page):
+        if data is None:
             continue
         block = (
             '    <script type="application/ld+json">'
@@ -509,12 +538,15 @@ def add_breadcrumbs(site: Path) -> int:
 
 def build(site: Path, root: Path = ROOT) -> None:
     records = publish_skill_dates(site, root) if ORIGIN + SKILL_GUIDE in sitemap_urls(site) else []
+    references = {ORIGIN + skills.detail_path(r): r["revision"][0] for r in records}
     source_dates: dict[str, str] = {}
     for record in records:
         for path in (SKILL_GUIDE, skills.lane_path(skills.lane_key(record))):
             source_dates[path] = max(source_dates.get(path, ""), record["revision"][0])
 
     def date_for(url: str) -> str | None:
+        if url in references:
+            return references[url]
         # Locale lastmod is already the max of real English/catalog/partial
         # commits. Never query a nonexistent generated locale git path.
         if locale_for(url_path(url)):
@@ -524,7 +556,8 @@ def build(site: Path, root: Path = ROOT) -> None:
         return max(page_date or "", source_dates.get(url_path(url), "")) or None
 
     sitemap = site / "sitemap.xml"
-    sitemap.write_text(add_lastmod(sitemap.read_text(encoding="utf-8"), date_for), encoding="utf-8")
+    xml = add_lastmod(sitemap.read_text(encoding="utf-8"), date_for, reference_urls=tuple(references))
+    sitemap.write_text(xml, encoding="utf-8")
     crumbs = add_breadcrumbs(site)
     (site / "llms.txt").write_text(render_llms(site, records), encoding="utf-8")
     (site / "llms-full.txt").write_text(render_llms_full(site, records), encoding="utf-8")

@@ -128,6 +128,77 @@ class SiteSkillGuideTests(unittest.TestCase):
                     self.assertEqual(path, self.mod.skill_path(records[neighbor]))
                     self.assertIn(f'href="{path}">{neighbor}</a>', card)
 
+    def test_published_references_link_their_lane_revision_and_related_skills(self) -> None:
+        self.assertNotIn("/docs/skills/reference/", self.page)
+        date, commit = "2026-01-02", "a" * 40
+        for rec in self.records:
+            name = rec["name"]
+            with self.subTest(skill=name):
+                page = self.mod.detail_page(dict(rec, revision=(date, commit)), self.records)
+                path = f"/docs/skills/reference/{name}/"
+                self.assertEqual(self.mod.detail_path(rec), path)
+                blocks = [json.loads(b) for b in re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S)]
+                [article] = [b for b in blocks if b["@type"] == "TechArticle"]
+                [crumbs] = [b["itemListElement"] for b in blocks if b["@type"] == "BreadcrumbList"]
+                self.assertIn(f'<title>{html.escape(rec["hook"], quote=False)} | {name} · {self.mod.SITE_NAME}</title>', page)
+                self.assertIn(f'<link rel="canonical" href="{self.mod.ORIGIN}{path}">', page)
+                self.assertEqual(article["url"], self.mod.ORIGIN + path)
+                self.assertEqual(article["dateModified"], date)
+                self.assertIn(f'<h1>{html.escape(article["headline"])}</h1>', page)
+                self.assertIn(f'/commit/{commit}">Source updated <time datetime="{date}">{date}</time>', page)
+                self.assertIn(f'/blob/{commit}/skills/{name}/SKILL.md', page)
+                self.assertEqual(crumbs[-2]["item"], self.mod.ORIGIN + self.mod.lane_path(self.mod.lane_key(rec)))
+                self.assertIn(f'href="{self.mod.skill_path(rec)}"', page)
+                for other, _ in rec["related_links"]:
+                    self.assertIn(f'href="/docs/skills/reference/{other}/"', page)
+                if rec["prompt"]:
+                    for label, key in (("prompt", "prompt"), ("result", "expected")):
+                        [value] = re.findall(rf'<p class="skill-example__{label}">(.*?)</p>', page)
+                        self.assertEqual(html.unescape(re.sub(r"<[^>]+>", "", value)), rec[key].replace("`", ""))
+                else:
+                    self.assertEqual(name, "omh-docs")
+                    [query] = re.findall(r'<p class="skill-example__prompt">([^<]+)\?</p>', page)
+                    self.assertIn(html.unescape(query).casefold(), [t.casefold() for t in rec["triggers"]])
+                    self.assertNotIn('class="skill-example__result"', page)
+
+    def test_reference_lists_preserve_the_source_contract(self) -> None:
+        for rec in self.records:
+            name = rec["name"]
+            with self.subTest(skill=name):
+                source = ROOT / "skills" / name
+                contract = source / "references/full-contract.md"
+                text = (contract if contract.is_file() else source / "SKILL.md").read_text(encoding="utf-8")
+                page = self.mod.detail_page(dict(rec, revision=("2026-01-02", "a" * 40)), self.records)
+                if name in {"omh-docs", "omh-routing"}:
+                    sections = self.mod._sections(text)
+                    if name == "omh-routing":
+                        checks = {"routing": [self.mod._paragraph(sections["Routing Contract"])]}
+                    else:
+                        checks = {
+                            "answer": self.mod._bullets(sections["Answer Contract"]),
+                            "sources": self.mod._bullets(sections["Public Product vs Local Install"]),
+                        }
+                    for anchor, lines in checks.items():
+                        self.assertTrue(lines)
+                        section = page.split(f'id="{anchor}">', 1)[1].split("</section>", 1)[0]
+                        actual = [html.unescape(re.sub(r"<[^>]+>", "", item)) for item in re.findall(r"<li>(.*?)</li>", section)]
+                        self.assertEqual(actual, [line.replace("`", "") for line in lines])
+                else:
+                    for anchor, label in (("inputs", "Required inputs:"), ("outputs", "Expected outputs:")):
+                        source_lines = text.split(label + "\n", 1)[1].strip().split("\n\n", 1)[0].splitlines()
+                        section = page.split(f'id="{anchor}">', 1)[1].split("</section>", 1)[0]
+                        actual = [html.unescape(re.sub(r"<[^>]+>", "", item)) for item in re.findall(r"<li>(.*?)</li>", section)]
+                        expected = [
+                            re.sub(r"`([^`]+)`", lambda m: self.mod.workflow_title(m[1]) if self.mod.excluded(m[1]) else m[1],
+                                   line.removeprefix("- "))
+                            for line in source_lines
+                        ]
+                        self.assertEqual(actual, expected)
+                if "## Do Not Use When" in text:
+                    self.assertIn('id="boundaries"', page)
+                if contract.is_file():
+                    self.assertIn(f'/skills/{name}/references/full-contract.md', page)
+
     def test_shared_rail_lines_do_not_repeat_across_cards(self) -> None:
         counts: dict[str, int] = {}
         for rec in self.records:

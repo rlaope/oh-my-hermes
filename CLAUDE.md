@@ -88,7 +88,11 @@ changed source.
 
 - The Pages GEO build adds skill dates and commit links from first-parent
   changes to `SKILL.md` and `references/full-contract.md`. It requires full
-  history. Scheduled builds alone never advance those dates.
+  history. Scheduled builds alone never advance those dates. The same build
+  writes `_site/docs/skills/reference/<skill>/index.html` for each public
+  skill, adds its URL to the built sitemap and links both text exports to it.
+  Keep those pages out of the committed site. The locale verification step
+  compares the final reference URLs with the public cards.
 - Static locale catalogs are all-or-nothing: missing/invalid inputs are errors,
   and block publication. Keep all nine catalogs in sync with the published
   language registry. Never publish fixture translations. `--root` and

@@ -60,7 +60,7 @@
         "@context": "https://schema.org",
         "@type": "ItemList",
         "name": "Local LLMs, fine-tuning and inference with Hermes Agent",
-        "numberOfItems": 7,
+        "numberOfItems": 11,
         "itemListElement": [
           {
             "@type": "ListItem",
@@ -101,6 +101,30 @@
           {
             "@type": "ListItem",
             "position": 7,
+            "name": "How can I compare Gemini, GPT and Claude with a local model before migrating?",
+            "url": "https://omher.app/use-cases/local-llms/#provider-migration"
+          },
+          {
+            "@type": "ListItem",
+            "position": 8,
+            "name": "Which AI research papers belong in a comparison of small language models?",
+            "url": "https://omher.app/use-cases/local-llms/#literature-screening"
+          },
+          {
+            "@type": "ListItem",
+            "position": 9,
+            "name": "How do I automate AI release alerts without getting the same news every day?",
+            "url": "https://omher.app/use-cases/local-llms/#release-monitor"
+          },
+          {
+            "@type": "ListItem",
+            "position": 10,
+            "name": "Why does a local model pass a benchmark but miss deadlines under real traffic?",
+            "url": "https://omher.app/use-cases/local-llms/#load-regressions"
+          },
+          {
+            "@type": "ListItem",
+            "position": 11,
             "name": "How do I turn weekly AI updates into a model adoption decision?",
             "url": "https://omher.app/use-cases/local-llms/#model-decision-report"
           }
@@ -133,6 +157,10 @@
         <a href="#inference">Serving benchmarks</a>
         <a href="#model-releases">New model releases</a>
         <a href="#research-updates">Checking AI research</a>
+        <a href="#provider-migration">Switching providers</a>
+        <a href="#literature-screening">Screening model papers</a>
+        <a href="#release-monitor">Release alerts</a>
+        <a href="#load-regressions">Peak traffic</a>
         <a href="#model-decision-report">Weekly model report</a>
       </aside>
 
@@ -149,6 +177,10 @@
         <a href="#inference">Serving benchmarks</a>
         <a href="#model-releases">New model releases</a>
         <a href="#research-updates">Checking AI research</a>
+        <a href="#provider-migration">Switching providers</a>
+        <a href="#literature-screening">Screening model papers</a>
+        <a href="#release-monitor">Release alerts</a>
+        <a href="#load-regressions">Peak traffic</a>
         <a href="#model-decision-report">Weekly model report</a>
         </nav>
 
@@ -210,6 +242,46 @@
           </blockquote>
           <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-web-research"><code>omh-web-research</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-paper-learning"><code>omh-paper-learning</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-repro-audit"><code>omh-repro-audit</code></a></p>
           <a class="text-link" href="/docs/local-models/#boundary">Interpreting results from a specific benchmark</a>
+        </section>
+
+        <section class="docs-section ai-question" id="provider-migration">
+          <h2>How can I compare Gemini, GPT and Claude with a local model before migrating?</h2>
+          <p>List the exact model IDs configured in your Hermes profile. Verify each required feature against current provider documentation. In an approved trial, use the same synthetic ticket for every candidate and test the output schema, tool call and failure handling separately. Record the actual model that answered. A fallback can make a missing capability look like a successful migration.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Prepare a migration trial for our classifier. Compare available Gemini, GPT, Claude and local options on one synthetic ticket. Flag missing access, keep the current default and show how to restore it after a trial.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-provider-profile-posture"><code>omh-provider-profile-posture</code></a> · <a href="/docs/skills/intent-to-plan/#omh-decision-prototype"><code>omh-decision-prototype</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-model-optimization"><code>omh-model-optimization</code></a></p>
+          <a class="text-link" href="/docs/model-routing/#setup">What setup records about available models</a>
+        </section>
+
+        <section class="docs-section ai-question" id="literature-screening">
+          <h2>Which AI research papers belong in a comparison of small language models?</h2>
+          <p>Define the decision first. For a single GPU classifier, specify the hardware limit, task and required measurements before screening. Deduplicate preprints and published versions, then give two reviewers the same criteria and separate answer files. Record shared model use, conflicting decisions and missing data before ranking the evidence.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Draft inclusion rules for papers on single GPU ticket classification. Separate related versions of the same study from independent replications. Wait for my review of the rules.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-systematic-review"><code>omh-systematic-review</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-paper-learning"><code>omh-paper-learning</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-source-finder"><code>omh-source-finder</code></a></p>
+          <a class="text-link" href="/use-cases/research/">Building a review from source evidence</a>
+        </section>
+
+        <section class="docs-section ai-question" id="release-monitor">
+          <h2>How do I automate AI release alerts without getting the same news every day?</h2>
+          <p>Choose a short list of release feeds and identify updates by model ID and revision. Save the last successful check for each source. Report a changed license, runtime requirement or tool interface once, and distinguish an unreachable feed from a quiet day. Test a repeated entry and a failed fetch before enabling delivery.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Draft a weekday release monitor in my time zone for these model cards and runtime notes. Remain quiet on unchanged days, flag failed checks and show a preview before scheduling.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-automation-blueprint"><code>omh-automation-blueprint</code></a> · <a href="/docs/skills/automation-and-status/#omh-websearch-setup"><code>omh-websearch-setup</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-research-department"><code>omh-research-department</code></a></p>
+          <a class="text-link" href="/use-cases/company-ops/#examples">Example requests for weekly operations reviews</a>
+        </section>
+
+        <section class="docs-section ai-question" id="load-regressions">
+          <h2>Why does a local model pass a benchmark but miss deadlines under real traffic?</h2>
+          <p>Break response time into queue wait and model execution. Check when long requests arrive together, how often callers retry and how many requests time out before the first token. Include abandoned requests when assessing the service target. Fast results from the surviving requests can hide a growing queue.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Compare this peak hour with a quiet hour using the supplied serving logs. Separate waiting time from generation, count timeouts and identify which measurements are missing.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/automation-and-status/#omh-ops-observability-card"><code>omh-ops-observability-card</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-reliability-review"><code>omh-reliability-review</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-inference-serving"><code>omh-inference-serving</code></a></p>
+          <a class="text-link" href="/docs/local-models/#serving">Runtime settings to check before another trial</a>
         </section>
 
         <section class="docs-section ai-question" id="model-decision-report">

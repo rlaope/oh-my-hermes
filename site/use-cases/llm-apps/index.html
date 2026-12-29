@@ -60,7 +60,7 @@
         "@context": "https://schema.org",
         "@type": "ItemList",
         "name": "Building and evaluating RAG apps with Hermes Agent",
-        "numberOfItems": 7,
+        "numberOfItems": 11,
         "itemListElement": [
           {
             "@type": "ListItem",
@@ -101,6 +101,30 @@
           {
             "@type": "ListItem",
             "position": 7,
+            "name": "How do I check whether a PDF table survived document extraction for RAG?",
+            "url": "https://omher.app/use-cases/llm-apps/#pdf-tables"
+          },
+          {
+            "@type": "ListItem",
+            "position": 8,
+            "name": "How do I update a RAG index when a policy changes or disappears?",
+            "url": "https://omher.app/use-cases/llm-apps/#incremental-indexing"
+          },
+          {
+            "@type": "ListItem",
+            "position": 9,
+            "name": "How should an AI assistant handle a voice note that contradicts a support transcript?",
+            "url": "https://omher.app/use-cases/llm-apps/#voice-evidence"
+          },
+          {
+            "@type": "ListItem",
+            "position": 10,
+            "name": "How can customer complaints become regression tests for an AI assistant?",
+            "url": "https://omher.app/use-cases/llm-apps/#feedback-to-evals"
+          },
+          {
+            "@type": "ListItem",
+            "position": 11,
             "name": "How do I test an AI answer with long citations on mobile?",
             "url": "https://omher.app/use-cases/llm-apps/#accessible-citations"
           }
@@ -133,6 +157,10 @@
         <a href="#mcp-and-skills">MCP and Agent Skills</a>
         <a href="#skill-compatibility">Skill compatibility</a>
         <a href="#multimodal-inputs">Receipts and screenshots</a>
+        <a href="#pdf-tables">PDF tables and footnotes</a>
+        <a href="#incremental-indexing">Updating an index</a>
+        <a href="#voice-evidence">Audio and transcripts</a>
+        <a href="#feedback-to-evals">Learning from complaints</a>
         <a href="#accessible-citations">Accessible citations</a>
       </aside>
 
@@ -149,6 +177,10 @@
         <a href="#mcp-and-skills">MCP and Agent Skills</a>
         <a href="#skill-compatibility">Skill compatibility</a>
         <a href="#multimodal-inputs">Receipts and screenshots</a>
+        <a href="#pdf-tables">PDF tables and footnotes</a>
+        <a href="#incremental-indexing">Updating an index</a>
+        <a href="#voice-evidence">Audio and transcripts</a>
+        <a href="#feedback-to-evals">Learning from complaints</a>
         <a href="#accessible-citations">Accessible citations</a>
         </nav>
 
@@ -210,6 +242,46 @@
           </blockquote>
           <p class="ai-skills">Related skills · <a href="/docs/skills/materials-and-visuals/#omh-media-input"><code>omh-media-input</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-data-share-review"><code>omh-data-share-review</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-support-operations"><code>omh-support-operations</code></a></p>
           <a class="text-link" href="/faq/#safe-report">Choosing what to share in a report</a>
+        </section>
+
+        <section class="docs-section ai-question" id="pdf-tables">
+          <h2>How do I check whether a PDF table survived document extraction for RAG?</h2>
+          <p>Pick a row whose meaning depends on a column header or footnote. Compare the original page, extracted text and retrieved passage. A return window of 30 days might apply only to unopened items. Keep the condition with the value and cite the table and page so a reader can check the answer against the PDF.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Trace the return window for opened headphones from this PDF to the indexed passage. Show the column heading, exception and page number. Flag anything the extraction lost.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-long-document-reading"><code>omh-long-document-reading</code></a> · <a href="/docs/skills/materials-and-visuals/#omh-media-input"><code>omh-media-input</code></a> · <a href="/docs/skills/coding-handoff/#omh-data-pipelines"><code>omh-data-pipelines</code></a></p>
+          <a class="text-link" href="/use-cases/research/#examples">Example requests for reading long documents</a>
+        </section>
+
+        <section class="docs-section ai-question" id="incremental-indexing">
+          <h2>How do I update a RAG index when a policy changes or disappears?</h2>
+          <p>Give each source a stable ID and record the revision behind every passage. Test a replacement with fewer sections than the original. Confirm that obsolete passages disappear from active search and that processing the same update twice leaves one copy. Test a withdrawn document separately so old answers cannot survive through a cache.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Design a small replay test for a revised policy, a deleted clause and a withdrawn PDF. List the expected passage IDs after each update and a way to undo a failed refresh.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/coding-handoff/#omh-data-pipelines"><code>omh-data-pipelines</code></a> · <a href="/docs/skills/coding-handoff/#omh-llm-app-dev"><code>omh-llm-app-dev</code></a> · <a href="/docs/skills/coding-handoff/#omh-backend"><code>omh-backend</code></a></p>
+          <a class="text-link" href="/use-cases/llm-apps/#retrieval">Diagnosing the passage returned by search</a>
+        </section>
+
+        <section class="docs-section ai-question" id="voice-evidence">
+          <h2>How should an AI assistant handle a voice note that contradicts a support transcript?</h2>
+          <p>Find the disputed phrase in the recording and cite its timestamp. Keep the transcript and the listener’s interpretation separate. If the audio could mean either fifteen or fifty days, ask the speaker to confirm. Check the written policy independently before promising a deadline to the customer.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Review this approved call excerpt alongside the transcript. Mark the uncertain phrase with its timestamp and draft one clarification question. Leave the case open.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/materials-and-visuals/#omh-media-input"><code>omh-media-input</code></a> · <a href="/docs/skills/automation-and-status/#omh-voice-input"><code>omh-voice-input</code></a> · <a href="/docs/skills/research-and-company-ops/#omh-support-operations"><code>omh-support-operations</code></a></p>
+          <a class="text-link" href="/faq/#safe-report">Sharing a useful report without exposing private details</a>
+        </section>
+
+        <section class="docs-section ai-question" id="feedback-to-evals">
+          <h2>How can customer complaints become regression tests for an AI assistant?</h2>
+          <p>Group reports by the decision that went wrong. Link duplicate complaints about one order, then remove personal details and preserve the facts that change the outcome. For each pattern, write a test with the expected decision and a supporting passage. Send unclear policy language to the policy owner before setting an expected answer.</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>Group these redacted complaints about holiday returns. Draft test questions for recurring errors and a short knowledge base correction for review. Keep unresolved cases separate.</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · <a href="/docs/skills/research-and-company-ops/#omh-feedback-triage"><code>omh-feedback-triage</code></a> · <a href="/docs/skills/retained-knowledge/#omh-wiki"><code>omh-wiki</code></a> · <a href="/docs/skills/materials-and-visuals/#omh-content-operator"><code>omh-content-operator</code></a></p>
+          <a class="text-link" href="/use-cases/llm-apps/#prompt-evals">Using support cases to evaluate changes</a>
         </section>
 
         <section class="docs-section ai-question" id="accessible-citations">
