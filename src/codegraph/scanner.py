@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import codecs
 import json
 import os
 import stat
@@ -21,7 +22,7 @@ from .cache import (
     safe_cache_directory,
     write_private,
 )
-from .sources import BinarySource, MAX_SOURCE_BYTES, ignored, ignore_rules, read_source, sensitive
+from .sources import BinarySource, MAX_SOURCE_BYTES, ignored, ignore_rules, read_source, read_source_bytes, sensitive
 from .impact import refresh_impact_index
 from .native import go_packages, resolve_go, resolve_rust, scan_native_file
 from .typescript import JS_SUFFIXES, TS_SUFFIXES, is_typescript_source, resolve_typescript_import, scan_typescript_file
@@ -134,6 +135,9 @@ def build_codegraph(
                 )
             except BinarySource:
                 continue
+            except RecursionError as exc:
+                # A deep source can exhaust a parser or a visitor; keep indexing its neighbors.
+                imports, file_symbols, error_message = [], [], f"RecursionError: {exc}"
         if error_message:
             parse_error_count += 1
             record["parse_error"] = error_message
@@ -286,8 +290,12 @@ def _scan_python_file(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     """Parse one file into `(imports, symbols, error)`; the error is empty on success."""
     try:
-        source = read_source(path)
-        tree = ast.parse(source, filename=rel_path)
+        data = read_source_bytes(path)
+        # Preserve the decode warning for a truncated BOM. For complete files
+        # let Python interpret its own encoding declaration and BOM together.
+        if 0 < len(data) < len(codecs.BOM_UTF8) and codecs.BOM_UTF8.startswith(data):
+            data.decode("utf-8")
+        tree = ast.parse(data, filename=rel_path)
     except (OSError, SyntaxError, UnicodeDecodeError) as exc:
         return [], [], f"{type(exc).__name__}: {exc}"
     visitor = _SourceVisitor(rel_path=rel_path, module_name=primary_module)

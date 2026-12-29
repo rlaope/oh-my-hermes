@@ -28,7 +28,7 @@ from ..codegraph.uml import (
     render_plantuml,
     render_uml_text,
 )
-from ..installer import OmhError
+from ..core.errors import OmhError
 from .common import _paths, _print_json, _wants_json
 
 

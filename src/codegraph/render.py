@@ -5,8 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..plugin_bundle.omh.codegraph_context import HEADER, safe_module
-from ..plugin_bundle.omh.turn_budget import CODEGRAPH_CONTEXT_CHAR_LIMIT
+from ..plugin_bundle.omh.codegraph_context import CODEGRAPH_CONTEXT_CHAR_LIMIT, HEADER, safe_module
 from .schema import (
     CLAIM_BOUNDARY,
     CODEGRAPH_CONTEXT_SCHEMA_VERSION,

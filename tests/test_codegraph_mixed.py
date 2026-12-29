@@ -21,6 +21,23 @@ class MixedGraphTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"OMH_HOME": str(self.home), "HERMES_HOME": str(tmp / "hermes")}))
         self.cache = codegraph_cache_dir(self.root)
 
+    def test_python_encoding_and_parser_errors_are_local(self):
+        (self.root / "legacy.py").write_bytes(b"# coding: latin-1\ndef ol\xe9(): pass\n")
+        self.write("noisy.py", "value = 1")
+        parse = scanner.ast.parse
+
+        def limited(data, *, filename):
+            if filename == "noisy.py":
+                raise RecursionError("nesting limit")
+            return parse(data, filename=filename)
+
+        with patch.object(scanner.ast, "parse", limited):
+            result = build_codegraph(self.root, use_cache=False)
+        by_path = {row["path"]: row for row in result["files"]}
+        self.assertIn("legacy.olé", by_path["legacy.py"]["defines"])
+        self.assertIn("RecursionError", by_path["noisy.py"]["parse_error"])
+        self.assertEqual(result["stats"]["parse_error_count"], 1)
+
     def write(self, name, content):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)

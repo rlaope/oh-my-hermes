@@ -20,6 +20,10 @@ class BinarySource(ValueError):
 
 
 def read_source(path: Path) -> str:
+    return read_source_bytes(path).decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_source_bytes(path: Path) -> bytes:
     # The scanner starts at a canonical root. Refuse even an in-tree link,
     # including a redirected directory or a Windows junction.
     try:
@@ -34,7 +38,7 @@ def read_source(path: Path) -> str:
         data = stream.read(MAX_SOURCE_BYTES + 1)
     if len(data) > MAX_SOURCE_BYTES or b"\0" in data:
         raise BinarySource("not bounded text")
-    return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    return data
 
 
 # (base depth, directory only, negated, segments). Bare names match at

@@ -24,6 +24,7 @@ This module imports nothing from `omh` (`tests/test_plugin_bundle_standalone.py`
 from __future__ import annotations
 
 from .awareness import awareness_primer_context, awareness_primer_markdown
+from .codegraph_context import CODEGRAPH_CONTEXT_CHAR_LIMIT
 
 # 900 -> 1050 and 3210 -> 3400: the primers gain one line about the reply
 # itself -- written in the user's words and the host's own voice, with these
@@ -185,9 +186,6 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4137
 
 # An optional sub-budget of pre_llm_call, never extra headroom. Even on a
 # fallback turn it may only spend what's left of the smaller normal limit.
-CODEGRAPH_CONTEXT_CHAR_LIMIT = 900
-
-
 def codegraph_fits(note: str, fenced_context: str) -> bool:
     return (0 < len(note) <= CODEGRAPH_CONTEXT_CHAR_LIMIT
             and len(fenced_context) <= PRE_LLM_CALL_CONTEXT_CHAR_LIMIT)

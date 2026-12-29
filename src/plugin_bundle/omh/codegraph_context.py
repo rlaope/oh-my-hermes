@@ -9,9 +9,10 @@ import re
 import stat
 import time
 
-from . import runtime_paths, turn_budget
+from . import runtime_paths
 from .codegraph_hint import file_stamp
 
+CODEGRAPH_CONTEXT_CHAR_LIMIT = 900
 SUMMARY_NAME = "summary.json"
 # Private cache envelope only; the public graph and summary schemas stay unchanged.
 SUMMARY_FORMAT_VERSION = 1
@@ -53,7 +54,7 @@ def cached_summary(omh_home: str | Path) -> str:
                 or record.get("cache_stamp") != file_stamp(cache / "entries.json")):
             return ""
         text = record.get("text")
-        if (isinstance(text, str) and len(text) <= turn_budget.CODEGRAPH_CONTEXT_CHAR_LIMIT
+        if (isinstance(text, str) and len(text) <= CODEGRAPH_CONTEXT_CHAR_LIMIT
                 and text.startswith(HEADER) and all(safe_module(p) for p in text[len(HEADER):].split(", "))):
             return text
     except (OSError, RuntimeError, ValueError, OverflowError, runtime_paths.RuntimeBindingError):
