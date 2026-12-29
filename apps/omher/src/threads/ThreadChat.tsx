@@ -14,6 +14,7 @@ import { latestAnswer } from "../chat/computer/needsScreen";
 import { Avatar } from "../ui";
 import { slots } from "../features";
 import { t } from "../i18n";
+import { useHandover } from "./ThreadHandover";
 import { threadKey } from "./types";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
@@ -59,6 +60,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   ), [cards, remote, busy, prs, bot, thread, latest, running]);
   // the thread's own model control: it starts on the bot's model, and a pick here changes this thread only
   const Picker = slots.modelPicker;
+  const handover = useHandover(bot.name, thread, row?.cwd ?? "", !remote && !serverMode);
   return (
     <>
       <header className="head th-head" data-testid="thread-header">
@@ -97,7 +99,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           }
         />
         <LostTurnBlock bot={bot.name} session={thread} name={bot.display_name} chat={chat} offline={bot.status === "offline"} />
+        {handover.receipts}
         <Composer
+          onHandover={handover.send}
           key={key}
           bot={as}
           voice={bot}

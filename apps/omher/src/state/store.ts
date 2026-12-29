@@ -4636,6 +4636,7 @@ export interface Actions {
    *  the thread in that Space's folder. */
   newThread(bot: string, opts?: { cwd?: string; title?: string; projectId?: string }): Promise<string | null>;
   /** Re-home an existing recorded thread to `cwd` through Hermes' own `session.mutate` (`workspace`). */
+  threadHandover(params: ThreadOps["thread.handover"]["params"]): Promise<ThreadOps["thread.handover"]["result"]>;
   moveThread(bot: string, thread: string, cwd: string): Promise<void>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. */
@@ -7293,6 +7294,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       newThreads.set(dedupeKey, made);
       return made;
     },
+    threadHandover: (params) => threadReq("thread.handover", params),
     async moveThread(bot, thread, cwd) {
       const res = await threadReq("thread.move", { bot, thread, cwd });
       const known = (state.threads[bot] ?? []).find((r) => r.thread === thread);

@@ -2420,11 +2420,14 @@ class ReadOnlyRule(BridgeCase):
             self.assertGreaterEqual(seen, 7)
             self.assertEqual(len(c.find("prompt.submit")), 1)
 
-    def test_source_has_exactly_one_submit_call_site(self):
+    def test_one_gateway_submit_for_chat_or_bound_thread_ticket(self):
         src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")
         self.assertEqual(len(re.findall(r"prompt\.submit", src)), 1)
         sites = re.findall(r"self\._submit\(([^)]*)\)", src)
-        self.assertEqual(sites, ["conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts"])
+        self.assertEqual(sites, [
+            "conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts",
+            "conn, main, relay.PREFIX + ticket, ticket, queued=True",
+        ])
 
     def test_bridge_makes_no_model_or_http_call(self):
         src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")

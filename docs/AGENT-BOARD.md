@@ -312,6 +312,28 @@ check that needs more than 20 seconds rests on the worker's `verify-task`), and 
 file that is untracked or outside the repository counts as it is, without a
 commit. A changed file that git tracks still has to be committed.
 
+#### Hand over a plan from a Space thread
+
+In the local desktop app, type `/handover` at the start of a new thread message,
+then your instruction. For example: `/handover Use the agreed save behavior and add a reload test. Leave the layout alone.`
+The command menu can fill the name. Send plain text directly, not a restored
+draft, quote or attachment. No need to leave the thread or rewrite the plan.
+
+The same bot’s Bot Chat needs Handover enabled, an available worker and a
+registered project. The local receipt needs private file locks and no-follow
+directory access. A busy Bot Chat queues the request separately. Keep chatting:
+later messages cannot change the submitted snapshot. The new instruction wins;
+earlier excerpts are references, not approvals. A request to verify only must
+not become an implementation task. If the thread is too long or a decision
+is missing, supply the missing scope in a new command. No new right to publish,
+merge or deploy comes with the command.
+
+**Check receipt** looks up the same request, including after reconnect. If the
+result is uncertain, check Kanban before sending again: deliberately sending
+the same words creates a new request. Select the confirmed task to open it.
+A queued request is not a card, a ready card is not a running worker, and only
+`done` reports completion. Manage the task in Bot Chat or Kanban.
+
 #### Where to work on a Handover card
 
 Name a Hermes Project by ID or slug to work from outside its folders, even
@@ -319,6 +341,8 @@ from another project. The chat sees the registered Git roots of one candidate,
 not the project list. OMH looks for literal IDs and slugs in the current
 profile. Multiple matches or an archived match stop the handover. Without
 a match, Hermes looks up the chat directory, not the last active project.
+For a direct thread handover only, the revalidated source Space replaces
+Bot Chat’s directory. A conflicting project or changed registration stops it.
 Ordinary single-folder chats keep their existing handover.
 
 Hermes decides what the person wants changed. A fix and its regression

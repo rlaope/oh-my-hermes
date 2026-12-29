@@ -577,3 +577,8 @@
 .th-time.done.bad b {
   font-weight: 700;
 }
+
+.thread-receipts { max-height: 7em; overflow: auto; padding: 4px 12px; color: var(--quiet); font-size: 13px; }
+.thread-receipts > div { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.thread-receipts button { color: var(--ink); padding: 4px; text-align: left; overflow-wrap: anywhere; }
+.thread-receipts button:hover { text-decoration: underline; }

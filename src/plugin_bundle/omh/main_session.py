@@ -25,6 +25,7 @@ from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENI
 from .memory_state_files import state_file_lock, write_text_atomic
 from .omher_surface import omher_turn
 from .sqlite_readonly import connect_readonly
+from . import thread_handover
 from .turn_authorship import host_synthesized_turn, turn_opened_by_person
 
 _LOG = logging.getLogger("omh.main_session")
@@ -135,6 +136,7 @@ class _Turn:
     created: set[str] = field(default_factory=set)  # tool calls in this turn that created a new card (`kanban_create`)
     baselines: dict[str, dict[str, Any]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
     repositories: handover_repository.Project | None = None
+    relay: thread_handover.Request | None = None
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
@@ -238,6 +240,8 @@ def _nobody(home: Path) -> str:
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
     """`pre_llm_call`: the whole answer to board news, or a note for this turn's context (`alone`: and no other note)."""
     opened = _safe(_open, kwargs, failed=_UNKNOWN)
+    if (opened is None or opened == _UNKNOWN) and str(kwargs.get("user_message") or "").startswith(thread_handover.PREFIX):
+        return _refuse("Thread handover unavailable. Check the original thread before sending another request.")
     return _safe(_hold, kwargs) if opened == _UNKNOWN else opened
 
 
@@ -347,15 +351,31 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     profile = profile or current_profile_name("default")
     origin = turn_origin()
     persons, order, words, bot = _who(kwargs, chat[0], origin)
-    repositories = _repositories(home, profile, words, discover=True) if persons and not order else None
+    relay = None
+    if message.startswith(thread_handover.PREFIX):
+        if not persons or order or bot or chat[0] != "local" or origin:
+            return None
+        relay = thread_handover.take(message, home, profile, kwargs.get("session_id"))
+        if not relay:
+            return None
+        if _nobody(home):
+            relay.binding.transition("reviewing", "disabled")
+            return None
+        words, repositories = relay.words, relay.project
+    else:
+        repositories = _repositories(home, profile, words, discover=True) if persons and not order else None
     turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), origin, repositories=repositories)
     turn.persons, turn.bot = persons, bot
-    if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
+    if not relay and turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
         return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
     _turns[str(kwargs["turn_id"])] = turn
     while len(_turns) > 500:
         del _turns[next(iter(_turns))]
+    if relay:
+        turn.words, turn.relay = words, relay
+        # Hook context can spill to disk. Keep the snapshot for the outbound request only.
+        return {"context": "Thread receipt. Without the matching request and board tool do nothing.", "alone": True}
     if turn.origin == "kanban_wake":
         return _news(turn, message)
     if turn.persons:
@@ -504,6 +524,9 @@ def ended(kwargs: Mapping[str, Any]) -> None:
     """The turn is over, also when it failed or was broken off: it tells nothing any more."""
     if turn := _turns.get(str(kwargs.get("turn_id"))):
         turn.marks = {}
+        if turn.relay:
+            _safe(turn.relay.binding.transition, "reviewing", "clarify" if turn.narrowed else "disabled")
+            _turns.pop(str(kwargs.get("turn_id")), None)
 
 
 def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
@@ -577,6 +600,9 @@ def _speaks(joined: str, messaging: bool, answers: list[str]) -> bool:
 
 
 def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
+    if turn and turn.relay:
+        turn.narrowed = False
+        request = turn.relay.outbound(request)
     tools = request.get("tools") if turn else None
     if not tools:
         return None
@@ -598,6 +624,8 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     if any(map(_BOTS_NOTE.search, joined)):
         turn.persons = False
     kept = [tool for tool, name in zip(tools, names) if name.startswith(wire) and not _WORK.fullmatch(name[len(wire):])]
+    if turn.relay:
+        kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _READS | {_CREATE}]
     if not turn.persons:  # not offered, and refused by `before_tool` too; a request keeps a tool in any case
         kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _ONLY_READS] or kept
     for at, tool in enumerate(kept):
@@ -618,9 +646,16 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     return {**request, "tools": kept}
 
 
+def relay_create(kwargs: Mapping[str, Any]) -> bool:
+    turn = _turns.get(str(kwargs.get("turn_id")))
+    return bool(turn and turn.relay and kwargs.get("tool_name") == _CREATE)
+
+
 def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
     """The refusal of a tool that sends or changes something in a turn no person started, whatever else fails."""
     turn = _turns.get(str(kwargs.get("turn_id")))
+    if turn and turn.relay and (not turn.narrowed or kwargs.get("tool_name") not in _READS | {_CREATE}):
+        return _refuse("This handover can only inspect files and file one task.")
     if turn is None or turn.persons or turn.narrowed is False or kwargs.get("tool_name") in _ONLY_READS and not turn.results:
         return None
     if turn.origin == _UNKNOWN:
@@ -655,6 +690,8 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
     if name in (_NOTE, _CREATE):
         call, head = str(kwargs.get("tool_call_id")), chat_card.head(args.get("body"))
+        if turn.relay:
+            return _safe(_relay_card, turn, args, call, head, failed=_refuse("Check the original thread. Do not retry."))
         said = _card(turn, name, args, call, *head)
         if not said or said["action"] != "block":
             turn.replies[call] = head[0]
@@ -665,6 +702,26 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if name in _LOOKUPS and turn.looks > _LOOKS:
         return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
+
+
+def _relay_card(turn, args, call, head):
+    request = turn.relay
+    b = request.binding
+    if (args.keys() - {*_CARD_FIELDS, "project"} or args.get("parents") or not head[0]
+            or not turn.persons or args.get("assignee") != card_contract.worker(turn.home)
+            or not card_contract.enabled(turn.home, args.get("assignee")) or _nobody(turn.home)
+            or _title(turn.home, b.main) != "Bot Chat"):
+        return _refuse("Check the configured worker, Bot Chat and task fields.")
+    result = _card(turn, _CREATE, args, call, *head)
+    if not result or result["action"] != "modify":
+        return result or _refuse("Confirm the target project.")
+    changed = result["args"]
+    if not changed.get("board") or not b.transition("reviewing", "checking", board=changed["board"]):
+        return _refuse("Check the first request. Do not resubmit.")
+    changed["idempotency_key"] = b.identity
+    turn.created.add(call)
+    turn.replies[call] = head[0]
+    return result
 
 
 def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str, title: str, card: str) -> dict[str, Any] | None:
@@ -678,11 +735,15 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
     if project:
         if turn.created:
             return _refuse("One task per request. Check the first card instead of filing another.")
-        if project != _repositories(turn.home, turn.profile, turn.words, args.get("project")) or not (root := _safe(project.select, turn.words, args, card)):
+        current = turn.relay.current(args.get("project")) if turn.relay else _repositories(turn.home, turn.profile, turn.words, args.get("project"))
+        if project != current or not (root := _safe(project.select, turn.words, args, card)):
             return _refuse("No card created. Confirm one registered repository for the whole job. If unclear or several need changes, "
                            "ask the person to narrow the scope; never default to the primary or file a partial task.")
         # The scope citation is for this turn only, not worker instructions.
         card = changed["body"] = card.partition("\n")[2]
+        if turn.relay:
+            source = json.dumps({"thread": turn.relay.binding.source, "latest": turn.words}, ensure_ascii=False)
+            card = changed["body"] = card.rstrip() + "\nThread request (latest controls scope, no added permissions): " + source
         folder = changed["workspace_path"] = str(root)
         changed["project"] = project.identity
         if project.board:
