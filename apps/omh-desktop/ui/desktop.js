@@ -2119,6 +2119,7 @@ app.addEventListener("contextmenu", (e) => {
 })
 app.addEventListener("click", (e) => {
   const el = e.target.closest("button[data-action]")
+  if (el?.dataset.action === "threadArchive") return rowMenu.quickArchive(el.dataset, e.detail === 0)
   if (el?.dataset.action.startsWith("threadMenu:")) return rowMenu.open(e, el.dataset.action.split(":")[1])
   if (el && (e.metaKey || e.ctrlKey) && el.dataset.action.startsWith("session:") && !s.offline) {
     const target = el.dataset.action.replace("session:", "sessionTab:")

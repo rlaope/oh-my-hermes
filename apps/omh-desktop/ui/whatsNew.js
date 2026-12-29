@@ -1,9 +1,10 @@
 import { btn, esc, icon } from "./art.js"
+import { menuIcon } from "./conversationMenu.js"
 import { keys } from "./shortcuts.js"
 import { isNewer } from "./updates.js"
 
 // Shipped with the UI. A remote update check must never announce an uninstalled build.
-export const desktopRelease = "0.1.23"
+export const desktopRelease = "0.1.24"
 const seenKey = "omh.desktop.lastRelease"
 
 export function releaseNotice(storage) {
@@ -33,6 +34,12 @@ export function showRelease(s, storage, modal, automatic = false) {
       s.tabs.some(c => c.running || c.pending || c.gap || c.interruption || c.checkpoint || c.decisions.length) ||
       s.sessions.some(row => row.needs_you))) return false
   const highlights = [
+    ["archive", "Archive in one click",
+      "Hover over an idle conversation in the sidebar or focus it with Tab, then select Archive. Running conversations stay in place."],
+    ["refresh", "Restore a conversation",
+      "Expand Archived and use Restore to sidebar next to the conversation."],
+  ]
+  const sidebar = [
     ["side", "Resize the sidebar",
       "Drag the right edge to fit longer titles or make room for chat. Desktop remembers the width after a restart."],
     ["usage", "Check limits and costs",
@@ -72,7 +79,7 @@ export function showRelease(s, storage, modal, automatic = false) {
   ]
   if (s.setupAvailable) prior.push(["palette", "Adjust window transparency",
     "Use the Window transparency slider in Appearance to see your Mac desktop behind the chat."])
-  const list = items => "<ul>" + items.map(([symbol, title, detail]) => '<li>' + icon(symbol) +
+  const list = items => "<ul>" + items.map(([symbol, title, detail]) => '<li>' + menuIcon(symbol) +
     '<div><b>' + esc(title) + '</b><p>' + esc(detail) + '</p></div></li>').join("") + "</ul>"
   let last
   try { last = storage.getItem(seenKey) } catch { /* Reading the notes still works. */ }
@@ -83,7 +90,8 @@ export function showRelease(s, storage, modal, automatic = false) {
   }
   modal("What’s new", '<div class="releaseNotes"><div class="releaseBadge">' + icon("spark") +
     'OMH Desktop ' + desktopRelease + '</div>' + list(highlights) +
-    earlier("0.1.22", conversations) + earlier("0.1.21", edits) + earlier("0.1.20", prior) +
+    earlier("0.1.23", sidebar) + earlier("0.1.22", conversations) +
+    earlier("0.1.21", edits) + earlier("0.1.20", prior) +
     '<div class="row">' + btn("close", "Got it", "primary end") +
     '</div></div>', { releaseNotes: true })
   try {
