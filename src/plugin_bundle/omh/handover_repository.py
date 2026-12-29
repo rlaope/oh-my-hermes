@@ -124,7 +124,7 @@ class Project:
 UNAVAILABLE = Project("", None, ())
 
 
-def current(home: Path, profile: str, cwd: Path | None, words: str = "", supplied: str | None = None, discover: bool = False) -> Project | None:
+def current(home: Path, profile: str, cwd: Path | None, words: str = "", supplied: str | None = None, discover: bool = False, *, space: str = "") -> Project | None:
     """Offer a candidate, never interpret a mention as permission to use it."""
     store = kanban_board_reader.hermes_root(home) / "projects.db"
     if store.is_symlink():
@@ -154,8 +154,12 @@ def current(home: Path, profile: str, cwd: Path | None, words: str = "", supplie
                 return UNAVAILABLE
         else:
             project = projects_db.project_for_path(conn, str(cwd), profile=profile) if cwd else None
-            if not project or len(project.folders) < 2:
+            if not project or (not space and len(project.folders) < 2):
                 return UNAVAILABLE if supplied is not None else None
+        if space:
+            owner = projects_db.project_for_path(conn, str(cwd), profile=profile) if cwd else None
+            if not owner or owner.id != space or project.id != space or project.archived:
+                return UNAVAILABLE
         # A tool argument confirms a decision; it cannot introduce a project.
         if supplied is not None:
             if not isinstance(supplied, str):
@@ -184,6 +188,8 @@ def current(home: Path, profile: str, cwd: Path | None, words: str = "", supplie
             code, output = kanban_lifecycle._git_read(root, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "rev-parse", "--show-toplevel"])
             if code == 0 and Path(output.strip()) == root:
                 roots.append(root)
+        if space and len(roots) != len(project.folders):
+            return UNAVAILABLE
         return Project(project.id, board, tuple(sorted(roots)), project.slug)
 
 

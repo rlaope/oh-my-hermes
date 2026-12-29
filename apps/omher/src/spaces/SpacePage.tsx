@@ -24,7 +24,10 @@ import { buildSpaces, canMoveThread, defaultSpaceBot, newThreadBots, spaceThread
 import "../pages/pages.css";
 import "./spaces.css";
 
-export function SpacePage({ spaceId }: { spaceId: string }) {
+export function SpacePage({ spaceId, onOpenThread }: {
+  spaceId: string;
+  onOpenThread?: (bot: string, thread: string) => void;
+}) {
   const s = useStore();
   const ss = useSessions();
   const folders = useFolderPrefs();
@@ -80,7 +83,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") s.closeSettings();
+      if (!onOpenThread && !e.defaultPrevented && e.key === "Escape") s.closeSettings();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -139,7 +142,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
         <button
           type="button"
           className="sp-card-open"
-          onClick={() => void s.openThread(entry.bot.name, entry.row.thread)}
+          onClick={() => void (onOpenThread ?? s.openThread)(entry.bot.name, entry.row.thread)}
         >
           <Avatar bot={entry.bot.name} size={18} />
           <StatusGlyph status={entry.status} />
@@ -224,7 +227,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
                       <button
                         type="button"
                         className="sp-wait-link"
-                        onClick={() => void s.openThread(entry.bot.name, entry.row.thread)}
+                        onClick={() => void (onOpenThread ?? s.openThread)(entry.bot.name, entry.row.thread)}
                       >
                         <Avatar bot={entry.bot.name} size={18} />
                         <span className="sp-wait-title">{title}</span>
@@ -240,7 +243,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
                         <button
                           type="button"
                           className="sp-card-open"
-                          onClick={() => void s.openThread(entry.bot.name, entry.row.thread)}
+                          onClick={() => void (onOpenThread ?? s.openThread)(entry.bot.name, entry.row.thread)}
                         >
                           <span className="sp-card-detail">{entry.previewText || t("threads.ov.pendingAsk")}</span>
                         </button>

@@ -90,6 +90,7 @@ export function Composer({
   offline,
   onSend,
   onDirectSend,
+  onHandover,
   onQueue,
   onSendFiles,
   onStop,
@@ -131,6 +132,7 @@ export function Composer({
   offline: boolean;
   onSend: (text: string) => void | Promise<string | null>;
   /** Only manual, unadorned submissions are eligible for local controls. */
+  onHandover?: ((text: string) => boolean) | null;
   onDirectSend?: (text: string) => Promise<boolean> | undefined;
   /** Queue the follow-up for after the running turn instead of steering it (Ctrl+Enter while a turn runs). */
   onQueue?: (text: string) => void;
@@ -200,6 +202,7 @@ export function Composer({
   const [text, setText] = useState(() => getDraft(bot.name));
   // A restored draft, suggestion, transcript or app-provided draft cannot enable a loop by itself.
   const prefilledText = useRef(text);
+  const direct = useRef("");
   const textRevision = useRef(0);
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
   useEffect(
@@ -208,6 +211,7 @@ export function Composer({
         const external = getDraft(bot.name);
         if (recall.current?.draft === external) return;
         recall.current = null;
+        if (external !== direct.current) direct.current = "";
         setText(external);
       }),
     [bot.name],
@@ -262,7 +266,8 @@ export function Composer({
   useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
-  const edit = (next: string) => {
+  const edit = (next: string, human = false) => {
+    direct.current = human ? next : "";
     textRevision.current++;
     recall.current = null;
     setErr(null); // a refusal shown under the box (a skill or ./thread with a file) is about the old text
@@ -381,9 +386,13 @@ export function Composer({
   const localChat = !!onDirectSend;
   const menu = useMemo(() => {
     if (commands) return commands;
+    if (onHandover) {
+      const local: AgentCommand = { name: "handover", kind: "command", description: t("handoff.menu"), hint: "", prefix: "/" };
+      return [local, ...(slash ?? []).filter((cmd) => cmd.name !== local.name)];
+    }
     if (localChat && slash) return workflowMenu(slash, names, store.ui.lang);
     return slash?.length ? slash : undefined;
-  }, [commands, localChat, slash, names, store.ui.lang]);
+  }, [commands, localChat, slash, names, store.ui.lang, onHandover]);
 
   // an agent's own commands: `/` or `$` at the start of the box opens them; typing narrows the list
   const cq = menu?.length ? commandQuery(text) : null;
@@ -408,7 +417,7 @@ export function Composer({
     }
     const next = pickText(c);
     placeCaret.current = next.length;
-    edit(next);
+    edit(next, c.name === "handover");
     setCmdDismissed(`${c.prefix}${c.name} `);
   };
 
@@ -416,6 +425,7 @@ export function Composer({
    *  so the next arrow keeps walking. */
   const showRecalled = (el: HTMLTextAreaElement, step: Step) => {
     textRevision.current++;
+    direct.current = "";
     recall.current = step.recall;
     const next = step.text;
     const f = fragmentAt(next, next.length);
@@ -591,6 +601,7 @@ export function Composer({
     const end = el ? el.selectionEnd : cur.length;
     const put = insertTranscript(cur, start, end, words);
     prefilledText.current = put.text;
+    direct.current = "";
     if (el && !el.readOnly) {
       el.focus();
       el.setSelectionRange(start, end);
@@ -671,6 +682,14 @@ export function Composer({
       } catch {
         setErr(t("mr.invalid"));
       }
+      return;
+    }
+    if (onHandover !== undefined && /^\s*\/handover(?:\s|$)/.test(text)) {
+      if (!onHandover) return setErr(t("handoff.session"));
+      if (!/^\/handover\s+\S/.test(text) || direct.current !== text || forceQueue || reply || chips.length || designElements.length || recall.current) {
+        return setErr(t("handoff.direct"));
+      }
+      if (onHandover(text)) edit("");
       return;
     }
     const btwQuestion = onBtw && good.length === 0 ? parseBtwCommand(text) : null;
@@ -957,7 +976,7 @@ export function Composer({
               data-testid="composer"
               onChange={(e) => {
                 if (suggestion) dropSuggestion(bot.name); // any typing (an IME's too) drops the suggestion
-                edit(e.target.value);
+                edit(e.target.value, e.nativeEvent.isTrusted && e.target.value !== prefilledText.current && (!text || direct.current === text));
                 trackCaret(e.target);
                 setTypePulse((n) => n + 1);
               }}

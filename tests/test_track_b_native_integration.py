@@ -236,7 +236,7 @@ class EcosystemHooksAndRpcTests(unittest.TestCase):
         registered = register_omh_rpc_surface(ctx)
         self.assertEqual(
             registered,
-            ["plugin.omh.status", "plugin.omh.dag_state", "plugin.omh.work_board", "plugin.omh.hooks_status"],
+            ["plugin.omh.status", "plugin.omh.dag_state", "plugin.omh.work_board", "plugin.omh.hooks_status", "plugin.omh.stage_thread_handover"],
         )
 
         with TemporaryDirectory() as tmp:

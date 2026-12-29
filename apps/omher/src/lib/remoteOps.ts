@@ -265,6 +265,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "thread.project": { send: "without", field: "cwd", key: FOLDER, why: "only the server resolves the project id" },
   "thread.list": ok("bot name only"),
   "thread.open": ok("a thread id the server listed"),
+  "thread.handover": { send: "never", key: HERE, why: "local desktop thread composer only" },
   "thread.move": { send: "never", key: FOLDER, why: "cwd is a folder path; moving a thread's workspace stays on the computer hosting the bot" },
   "projects.list": ok("bot name only"),
   "thread.remove": ok("a thread id the server listed"),

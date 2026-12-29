@@ -14,6 +14,7 @@ import { latestAnswer } from "../chat/computer/needsScreen";
 import { Avatar } from "../ui";
 import { slots } from "../features";
 import { t } from "../i18n";
+import { useHandover } from "./ThreadHandover";
 import { threadKey } from "./types";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
@@ -23,7 +24,7 @@ import { phonePage, useServerMode } from "../app/remote";
 import { MoveToProjectButton } from "../spaces/MoveToProjectMenu";
 import { canMoveThread } from "../spaces/spaceModel";
 
-export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
+export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; peek?: boolean }) {
   const s = useStore();
   // on a server (rule 47) a file of this computer is never sent: no +, drop or paste, as in the main chat
   const serverMode = useServerMode().mode === "remote";
@@ -59,6 +60,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   ), [cards, remote, busy, prs, bot, thread, latest, running]);
   // the thread's own model control: it starts on the bot's model, and a pick here changes this thread only
   const Picker = slots.modelPicker;
+  const handover = useHandover(bot.name, thread, row?.cwd ?? "", !remote && !serverMode && !phonePage());
   return (
     <>
       <header className="head th-head" data-testid="thread-header">
@@ -98,9 +100,11 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           }
         />
         <LostTurnBlock bot={bot.name} session={thread} name={bot.display_name} chat={chat} offline={bot.status === "offline"} />
+        {handover.receipts}
         <Composer
+          onHandover={handover.send}
           key={key}
-          bot={as}
+          bot={peek ? { ...as, display_name: `@${bot.name} · ${title}` } : as}
           voice={bot}
           running={!!chat?.turn}
           asking={askingIn(s, key)}

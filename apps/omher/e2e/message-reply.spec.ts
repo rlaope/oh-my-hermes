@@ -71,6 +71,37 @@ for (const first of [true, false]) test(`reply to A across B: select first ${fir
   await expect(page.getByTestId("sent-reply")).toContainText("저장 화면 개선");
 });
 
+test("a pending Bot Chat reply stays separate from a direct thread handover", async ({ page }) => {
+  const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Plan", cwd: "/work/demo" }] });
+  await mock("mock.projects", { bot: "kami", projects: [{ id: "demo", name: "Demo", path: "/work/demo", folders: ["/work/demo"] }], session_projects: { [id]: "demo" } });
+  await running(page);
+  await answer("101", "Use the existing file format?");
+  await page.getByTestId("message-reply").first().click();
+  const command = "/handover Test the save flow";
+  await say(page, command);
+  await expect(page.getByTestId("attach-error")).toBeVisible();
+  await expect(page.getByTestId("reply-tag")).toBeVisible();
+  await expect(page.getByTestId("composer")).toHaveValue(command);
+  expect(await calls("thread.handover")).toHaveLength(0);
+
+  await page.getByTestId(`thread-row-${id}`).click();
+  const thread = page.getByTestId("thread-chat");
+  await expect(thread.getByTestId("reply-tag")).toHaveCount(0);
+  await thread.getByTestId("composer").fill(command);
+  await thread.getByTestId("composer").press("Enter");
+  await expect(thread.getByTestId("handover-receipt").first()).toBeVisible();
+  expect((await calls("thread.handover")).filter(c => c.params.text).map(c => c.params.text)).toEqual([command]);
+
+  await page.getByTestId("thread-back").click();
+  await expect(page.getByTestId("reply-tag")).toBeVisible();
+  await expect(page.getByTestId("composer")).toHaveValue(command);
+  await say(page, "Keep it");
+  await endTurn();
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Keep it"]);
+  expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
+  expect(await calls("chat.steer")).toHaveLength(0);
+});
+
 for (const theme of ["dark", "light"]) test(`reply keys, files and preview in ${theme}`, async ({ page }) => {
   await page.addInitScript(t => {
     localStorage.setItem("omher.theme", t);

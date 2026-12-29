@@ -25,6 +25,7 @@ from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENI
 from .memory_state_files import state_file_lock, write_text_atomic
 from .omher_surface import omher_turn
 from .sqlite_readonly import connect_readonly
+from . import thread_handover
 from .turn_authorship import host_synthesized_turn, turn_opened_by_person
 
 _LOG = logging.getLogger("omh.main_session")
@@ -135,10 +136,22 @@ class _Turn:
     created: set[str] = field(default_factory=set)  # tool calls in this turn that created a new card (`kanban_create`)
     baselines: dict[str, dict[str, Any]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
     repositories: handover_repository.Project | None = None
+    relay: thread_handover.Request | None = None
     words: str = ""  # what the person just wrote
+    session: str = ""
+    sender: frozenset[str] = frozenset()
+    answer: str = ""  # separate from the opening words used for project selection
+    drain: str | None = None  # observed by Hermes, not yet carried by a request
+    frames: Counter[str] = field(default_factory=Counter)
+    questions: dict[str, tuple[str, str]] = field(default_factory=dict)
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
-    before: _Turn | None = None  # the person's turn before it, when a question waited then and got no answer
+    before: _Turn | None = None  # one preceding unanswered turn, never a chain
+    closed: bool = False
+
+    @property
+    def conversation(self) -> tuple[str, ...]:
+        return (*self.chat, self.key, self.session, str(self.home), self.profile, *sorted(self.sender))
 
 
 _turns: dict[str, _Turn] = {}
@@ -238,6 +251,11 @@ def _nobody(home: Path) -> str:
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
     """`pre_llm_call`: the whole answer to board news, or a note for this turn's context (`alone`: and no other note)."""
     opened = _safe(_open, kwargs, failed=_UNKNOWN)
+    if opened is None or opened == _UNKNOWN:
+        message = kwargs.get("user_message")
+        text = message if isinstance(message, str) else _safe(_flatten, message, failed=("", True))[0]
+        if text.startswith(thread_handover.PREFIX):
+            return _refuse("Thread handover unavailable. Check the original thread before sending another request.")
     return _safe(_hold, kwargs) if opened == _UNKNOWN else opened
 
 
@@ -347,38 +365,64 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     profile = profile or current_profile_name("default")
     origin = turn_origin()
     persons, order, words, bot = _who(kwargs, chat[0], origin)
-    repositories = _repositories(home, profile, words, discover=True) if persons and not order else None
+    relay = None
+    if message.startswith(thread_handover.PREFIX):
+        if not persons or order or bot or chat[0] != "local" or origin:
+            return None
+        relay = thread_handover.take(message, home, profile, kwargs.get("session_id"))
+        if not relay:
+            return None
+        if _nobody(home):
+            relay.binding.transition("reviewing", "disabled")
+            return None
+        words, repositories = relay.words, relay.project
+    else:
+        repositories = _repositories(home, profile, words, discover=True) if persons and not order else None
     turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), origin, repositories=repositories)
     turn.persons, turn.bot = persons, bot
-    if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
+    if not relay and turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
         return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
     _turns[str(kwargs["turn_id"])] = turn
     while len(_turns) > 500:
         del _turns[next(iter(_turns))]
+    if relay:
+        turn.words, turn.relay = words, relay
+        # Hook context can spill to disk. Keep the snapshot for the outbound request only.
+        return {"context": "Thread receipt. Without the matching request and board tool do nothing.", "alone": True}
     if turn.origin == "kanban_wake":
         return _news(turn, message)
     if turn.persons:
         _safe(open_goals.person_wrote, home)
     if order or not turn.persons:
         return None
-    turn.words = words
-    turn.before, told, lines = _earlier.pop((*chat, turn.key), None), _told(), []
+    turn.session = str(kwargs.get("session_id") or "")
+    turn.sender = _ids(chat[0], user, other)
+    turn.words = turn.answer = words
+    turn.before, told, lines = _earlier.pop(turn.conversation, None), _told(), []
+    if turn.before:
+        turn.before.before = None
     telling = {key for other in _turns.values() for key in other.marks}
     for (board, task), rows in _events(turn, "t.status != 'archived'").items():
         last, key = rows[-1], _key(turn, board, task)
         mark, asks = told.get(key, 0), last["kind"] in _QUESTIONS and last["status"] in ("blocked", "triage") and _text(last) and not _over(last)
         if asks and mark != -last["id"] and max(mark, last["ping"]) >= last["id"]:
+            if task in turn.questions:  # the same id on two boards cannot identify a question
+                turn.waiting.pop(task, None)
+                continue
+            turn.questions[task] = last["title"], _text(last)
             turn.waiting[task] = (board, last["id"])
             lines.append(f"- {task} \"{last['title']}\": {_text(last)[:1500]}{_PROPOSAL if _proposal(last) else ''}")
         elif last["id"] > max(abs(mark), last["ping"]) and key not in telling and (asks or mark == last["id"] - _BEGUN):
             _safe(_bring_again, turn, board, last)
     if not lines:
         return None
-    _earlier[(*chat, turn.key)] = replace(turn, before=None)  # the same `waiting`: what this turn answers leaves both
+    _earlier[turn.conversation] = turn
+    while len(_earlier) > 500:
+        del _earlier[next(iter(_earlier))]
     return {"context": "[OMH main session] Workers wait for the person's answer:\n" + "\n".join(lines) + "\nIf this message answers "
                        f"one, call {_ANSWER} with its task_id: the worker gets the person's own words. If it could mean more than "
-                       f"one, or may not be an answer, ask which one is meant. If it changes what a card asks for, call {_NOTE}. Never answer in the "
+                       f"one, or may not be an answer, ask for the card ID and answer together. If it changes what a card asks for, call {_NOTE}. Never answer in the "
                        "person's place."}
 
 
@@ -504,6 +548,10 @@ def ended(kwargs: Mapping[str, Any]) -> None:
     """The turn is over, also when it failed or was broken off: it tells nothing any more."""
     if turn := _turns.get(str(kwargs.get("turn_id"))):
         turn.marks = {}
+        turn.closed = True
+        if turn.relay:
+            _safe(turn.relay.binding.transition, "reviewing", "clarify" if turn.narrowed else "disabled")
+            _turns.pop(str(kwargs.get("turn_id")), None)
 
 
 def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
@@ -576,7 +624,38 @@ def _speaks(joined: str, messaging: bool, answers: list[str]) -> bool:
     return bool(_own_words(f"{text}\n\n", messaging).strip())
 
 
+def steer_drained(**kwargs: Any) -> None:
+    """A drain supersedes the opening answer, even when we cannot safely use it."""
+    turn = _turns.get(str(kwargs.get("turn_id")))
+    if not turn or turn.closed or not turn.waiting or not turn.session or kwargs.get("session_id") != turn.session:
+        return
+    turn.answer, turn.before = "", None
+    text = kwargs.get("text")
+    # A messenger drain has no sender id. A newline can separate two submissions.
+    valid = (turn.drain is None and turn.chat[0] == "local" and turn.persons and not turn.origin and not turn.bot
+             and kwargs.get("platform") in ("local", "cli", "tui", "gui") and kwargs.get("stage") in ("before_request", "after_tools")
+             and isinstance(text, str) and len(text.splitlines()) == 1 and turn_opened_by_person(text, "")
+             and not host_command_turn(text) and _own_words(text, False).strip() == text.strip())
+    turn.drain = text if valid else ""
+
+
+def _bind_request(turn: _Turn, framed: Counter[str]) -> None:
+    fresh = framed - turn.frames
+    turn.frames = framed
+    if not fresh and turn.drain is None:
+        return
+    turn.answer, turn.before = "", None
+    text, turn.drain = turn.drain, None
+    if text and fresh.total() == 1:
+        from agent.prompt_builder import format_steer_marker
+        if fresh[format_steer_marker(text).lstrip()]:
+            turn.answer = text
+
+
 def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
+    if turn and turn.relay:
+        turn.narrowed = False
+        request = turn.relay.outbound(request)
     tools = request.get("tools") if turn else None
     if not tools:
         return None
@@ -589,6 +668,11 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
 
     rows = [row for row in request.get("messages") or request.get("input") or () if isinstance(row, Mapping)]
     framed = Counter(text for row in rows if row.get("role") == "user" and (text := _flatten(row.get("content"))[0]).startswith(_JOINED))
+    if turn.waiting and not turn.closed:
+        if turn.earlier is None and turn.drain is None:
+            turn.frames = framed  # history, not a new submission
+        else:
+            _bind_request(turn, framed)
     turn.earlier = framed if turn.earlier is None else turn.earlier
     joined = framed - turn.earlier
     if joined and not (turn.persons or turn.bot) and turn_origin() is None:
@@ -598,6 +682,8 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     if any(map(_BOTS_NOTE.search, joined)):
         turn.persons = False
     kept = [tool for tool, name in zip(tools, names) if name.startswith(wire) and not _WORK.fullmatch(name[len(wire):])]
+    if turn.relay:
+        kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _READS | {_CREATE}]
     if not turn.persons:  # not offered, and refused by `before_tool` too; a request keeps a tool in any case
         kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _ONLY_READS] or kept
     for at, tool in enumerate(kept):
@@ -618,9 +704,17 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     return {**request, "tools": kept}
 
 
+def relay_create(kwargs: Mapping[str, Any]) -> bool:
+    turn = _turns.get(str(kwargs.get("turn_id")))
+    return bool(turn and turn.relay and kwargs.get("tool_name") == _CREATE)
+
+
 def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
     """The refusal of a tool that sends or changes something in a turn no person started, whatever else fails."""
     turn = _turns.get(str(kwargs.get("turn_id")))
+    if turn and turn.relay and (not turn.narrowed or kwargs.get("session_id") != turn.relay.binding.main
+                                or kwargs.get("tool_name") not in _READS | {_CREATE}):
+        return _refuse("This handover can only inspect files and file one task.")
     if turn is None or turn.persons or turn.narrowed is False or kwargs.get("tool_name") in _ONLY_READS and not turn.results:
         return None
     if turn.origin == _UNKNOWN:
@@ -652,9 +746,13 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if name == "cronjob_manage" and args.get("job_id") and _safe(open_goals._loop, args["job_id"]):
         return _refuse(f"This schedule moves every open goal. To stop one, call {_STOP} with the task_id of its card (kanban_list).")
     if name == _ANSWER:
+        if turn.session and (kwargs.get("session_id") != turn.session or not _safe(_same_writer, turn)):
+            return _refuse("Only the person answers a worker. Ask them again in the original chat.")
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
     if name in (_NOTE, _CREATE):
         call, head = str(kwargs.get("tool_call_id")), chat_card.head(args.get("body"))
+        if turn.relay:
+            return _safe(_relay_card, turn, args, call, head, failed=_refuse("Check the original thread. Do not retry."))
         said = _card(turn, name, args, call, *head)
         if not said or said["action"] != "block":
             turn.replies[call] = head[0]
@@ -665,6 +763,26 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if name in _LOOKUPS and turn.looks > _LOOKS:
         return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
+
+
+def _relay_card(turn, args, call, head):
+    request = turn.relay
+    b = request.binding
+    if (args.keys() - {*_CARD_FIELDS, "project"} or args.get("parents") or not head[0]
+            or not turn.persons or args.get("assignee") != card_contract.worker(turn.home)
+            or not card_contract.enabled(turn.home, args.get("assignee")) or _nobody(turn.home)
+            or _title(turn.home, b.main) != "Bot Chat"):
+        return _refuse("Check the configured worker, Bot Chat and task fields.")
+    result = _card(turn, _CREATE, args, call, *head)
+    if not result or result["action"] != "modify":
+        return result or _refuse("Confirm the target project.")
+    changed = result["args"]
+    if not changed.get("board") or not b.transition("reviewing", "checking", board=changed["board"]):
+        return _refuse("Check the first request. Do not resubmit.")
+    changed["idempotency_key"] = b.identity
+    turn.created.add(call)
+    turn.replies[call] = head[0]
+    return result
 
 
 def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str, title: str, card: str) -> dict[str, Any] | None:
@@ -678,11 +796,15 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
     if project:
         if turn.created:
             return _refuse("One task per request. Check the first card instead of filing another.")
-        if project != _repositories(turn.home, turn.profile, turn.words, args.get("project")) or not (root := _safe(project.select, turn.words, args, card)):
+        current = turn.relay.current(args.get("project")) if turn.relay else _repositories(turn.home, turn.profile, turn.words, args.get("project"))
+        if project != current or not (root := _safe(project.select, turn.words, args, card)):
             return _refuse("No card created. Confirm one registered repository for the whole job. If unclear or several need changes, "
                            "ask the person to narrow the scope; never default to the primary or file a partial task.")
         # The scope citation is for this turn only, not worker instructions.
         card = changed["body"] = card.partition("\n")[2]
+        if turn.relay:
+            source = json.dumps({"thread": turn.relay.binding.source, "latest": turn.words}, ensure_ascii=False)
+            card = changed["body"] = card.rstrip() + "\nThread request (latest controls scope, no added permissions): " + source
         folder = changed["workspace_path"] = str(root)
         changed["project"] = project.identity
         if project.board:
@@ -764,29 +886,94 @@ def _change(turn: _Turn, args: Mapping[str, Any], title: str, card: str) -> dict
     return {"action": "modify", "args": {"body": chat_card.comment(turn.words)}}
 
 
+def _same_writer(turn: _Turn) -> bool:
+    from gateway.session_context import bound_session_env
+
+    key, user, alt, profile = (bound_session_env(f"HERMES_SESSION_{name}") for name in ("KEY", "USER_ID", "USER_ID_ALT", "PROFILE"))
+    return (bool(key) and key == turn.key and (not profile or profile == turn.profile)
+            and _ids(turn.chat[0], user, alt) == turn.sender)
+
+
+def _choice(words: str, question: str) -> bool:
+    """Legacy short alternatives, only as a whole answer, never searched inside prose."""
+    choice = words.rstrip(".!").casefold()
+    parts = re.split(r" or |[/|]", question.rstrip("?？").casefold())
+    return len(parts) > 1 and bool(re.fullmatch(r"[\w-]+", choice)) and any(choice == part.strip() for part in parts)
+
+
+def _direct_words(turn: _Turn, task: str, *, require_target: bool = False) -> str:
+    words = turn.answer
+    if (not turn.persons or not words or words.endswith(("?", "？")) or any(mark in words for mark in _JOINED)
+            or words.startswith((">", "[System note:", "[Quoted message]", "[kanban]", "```", "[Replying to"))):
+        return ""
+    ids = re.findall(r"(?<!\w)t_\w+", words, re.IGNORECASE)
+    named = {tid for tid, (title, _) in turn.questions.items() if title and re.search(
+        rf"(?<!\w){re.escape(title)}(?!\w)", words, re.IGNORECASE)}
+    if named or ids:
+        # Every destination must identify the same question. Never fall back from a stale ID to a lone wait.
+        if (ids and ids != [task]) or named - {task}:
+            return ""
+        label = task if ids else turn.questions[task][0]
+        match = re.match(rf"{re.escape(label)}\s*[:：]\s*(\w.*)", words, re.IGNORECASE | re.DOTALL)
+        if not match or match[1].casefold() == turn.questions[task][0].casefold():
+            return ""
+    elif re.match(r"[\w -]+[:：]", words):
+        return ""  # a destination outside this turn's questions
+    elif require_target or len(turn.questions) > 1:
+        choices = {tid for tid, (_, question) in turn.questions.items() if _choice(words, question)}
+        if choices != {task}:
+            return ""
+    return words
+
+
+def _bound_words(turn: _Turn, task: str) -> str:
+    if not turn.session or turn.closed or not turn.persons or _earlier.get(turn.conversation) is not turn:
+        return ""
+    # Only a bare destination can refer back. Never append history to a new answer.
+    titles = {tid for tid, (title, _) in turn.questions.items() if title and title.casefold() == turn.answer.casefold()}
+    if turn.answer in turn.questions or re.fullmatch(r"t_\w+", turn.answer, re.IGNORECASE):
+        if turn.answer != task or titles - {task}:
+            return ""
+    elif titles != {task}:
+        return _direct_words(turn, task)
+    before = turn.before
+    if (not before or before.conversation != turn.conversation or task not in before.waiting
+            or before.waiting[task] != turn.waiting.get(task)):
+        return ""
+    return _direct_words(before, task, require_target=True)
+
+
 def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
     task = str(args.get("task_id") or "")
     if task in turn.restarted:
         return _refuse(f"Already done, not an error: {task} has the person's words and runs again.")
-    board, event = turn.waiting.pop(task, ("", 0))
+    board, event = turn.waiting.get(task, ("", 0))
     rows = (found := _events(turn, "t.id = ?", task)).get((board, task))
-    if not turn.words or not rows or rows[-1]["id"] != event:
+    if (not rows or rows[-1]["id"] != event or rows[-1]["status"] not in ("blocked", "triage")
+            or args.get("board") not in (None, "", board) or not (words := _bound_words(turn, task))):
         card = kanban_lifecycle._read_hermes_task_snapshot(turn.home, kanban_lifecycle._board_slug(args.get("board"), turn.home), task) or {}
         if card.get("outcome") and card["status"] in ("done", "archived") or any(_over(rows[-1]) for rows in found.values()):
             return _refuse("This Outcome is closed: it ended, was stopped, or a newer proposal replaced it. Tell the person; if they still want "
                            f"it, propose it with {_CREATE}.")
-        return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them.")
+        return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them to send the card ID and answer together in a new message.")
     from hermes_cli import kanban_db, kanban_db_connect
 
-    if proposal := _proposal(rows[-1]):
+    proposal = _proposal(rows[-1])
+    if proposal:
+        # The tool choice is not the person's consent to an Outcome's target and budget.
+        title = re.escape(turn.questions[task][0])
+        target = rf"(?:(?:{re.escape(task)}|{title})\s*[:：]\s*)?"
+        assent = r"(?:yes|i agree|i approve|네|예|동의합니다|はい|同意|是)"
+        unchanged = r"(?:,? (?:as (?:stated|proposed)|within the (?:stated|proposed) (?:limits?|budget|terms)))?"
+        if not re.fullmatch(target + assent + unchanged + r"[.!。！]?", words, re.IGNORECASE):
+            return _refuse("Only a clear yes to these terms starts an Outcome. Ask for the card ID followed by ': yes'.")
+    turn.waiting.pop(task)
+    if proposal:
         with kanban_db_connect.connect_closing(board=board) as conn:
             if why := outcome_card.agree(conn, task, turn.home, proposal):
                 turn.waiting[task] = (board, event)
                 return _refuse(why)
-    _earlier.pop((*turn.chat, turn.key), None)
-    words, before = turn.words, turn.before
-    if before and before.words and before.waiting.get(task) == (board, event):  # "which one?" was asked in between
-        words += f"\n\n(The person's message before that one: {before.words})"
+    turn.answer, turn.before = "", None
     with kanban_db_connect.connect_closing(board=board) as conn:
         kanban_db.add_comment(conn, task, "user", words)
         if rows[-1]["status"] == "triage" and kanban_db.specify_triage_task(conn, task):

@@ -1342,7 +1342,7 @@ class GroupTests(BoardCase):
         self.person("the ledger", **self.ANA)
         with self.chat(**self.ANA):
             self.assertEqual(self.before("kanban_unblock", {"task_id": asks})["action"], "modify")
-        self.assertEqual(self.state(asks)[1], ["the ledger\n\n(The person's message before that one: wait, which ones are there?)"])
+        self.assertEqual(self.state(asks)[1], ["the ledger"])
 
     def test_a_thread_is_one_conversation(self) -> None:
         ana, bo = ({**who, "thread": "th-1"} for who in (self.ANA, self.BO))
@@ -1722,6 +1722,8 @@ class AnswerTests(BoardCase):
                 self.wake(tid)
                 self.assertIn(tid, self.person(file))
                 self.assertEqual(self.answer(tid)["action"], "modify")
+                with kbc.connect_closing() as conn:
+                    self.assertTrue(kb.unblock_task(conn, tid))  # do not leave a second logo question open
                 [body] = self.state(tid)[1]
                 self.assertIn("/tmp/a.jpg", body)
                 self.assertEqual("this one" in body, "this one" in file)
@@ -1733,11 +1735,10 @@ class AnswerTests(BoardCase):
         self.wake(first)
         self.wake(second)
         self.person("Blue.")
-        self.person("I meant the paint")
+        self.person(first)
         self.assertEqual(self.answer(first)["action"], "modify")
-        [body] = self.state(first)[1]
-        for words in ("Blue.", "I meant the paint"):
-            self.assertIn(words, body)
+        self.assertEqual(self.state(first)[1], ["Blue."])
+        self.assertEqual(self.state(second), ("blocked", []))
         self.person("Left.")
         self.answer(second)
         self.assertEqual(self.state(second)[1], ["Left."], "what went to the first is not for the second")
@@ -1748,9 +1749,9 @@ class AnswerTests(BoardCase):
         self.person("my password is in the drawer")
         self.work(tid, ask="Which table?")
         self.wake(tid)
-        self.person("the ledger")
+        self.person("Refunds: the ledger")
         self.assertEqual(self.answer(tid)["action"], "modify")
-        self.assertEqual(self.state(tid)[1], ["the ledger"])
+        self.assertEqual(self.state(tid)[1], ["Refunds: the ledger"])
 
     def test_nobody_but_the_person_answers(self) -> None:
         tid = self.ask()
@@ -1812,7 +1813,8 @@ class AnswerTests(BoardCase):
         self.assertEqual(self.person("the ledger", platform="discord"), "")
         self.notice(tid, board="ops")
         self.assertIn(tid, self.person("the ledger", platform="discord"))
-        self.assertEqual(self.answer(tid), {"action": "modify", "args": {"board": "ops"}})
+        with self.chat("discord"):
+            self.assertEqual(self.before("kanban_unblock", {"task_id": tid}), {"action": "modify", "args": {"board": "ops"}})
         self.assertEqual(self.state(tid, "ops")[1], ["the ledger"])
 
 

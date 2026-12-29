@@ -7,7 +7,7 @@ import { Seg } from "../chat/model/Seg";
 import { Toggle } from "../pages/kit";
 import { t, tx, type Key } from "../i18n";
 import { setHerPrefs, useHerPrefs } from "../her/prefs";
-import { useLayoutConfig, type LayoutView } from "../layout/layoutConfig";
+import { DEFAULT_LEAD, useLayoutConfig, type LayoutView } from "../layout/layoutConfig";
 import { applyUserZoom, useUiZoom, ZOOM_PRESETS } from "../app/zoom";
 import { guardedButton } from "../ui/actionButton";
 
@@ -39,6 +39,7 @@ const SIZES: { value: TextSize; label: Key }[] = [
 ];
 const LAYOUT_VIEWS: { value: LayoutView; label: Key }[] = [
   { value: "default", label: "layout.viewDefault" },
+  { value: "lead", label: "lead.title" },
   { value: "kanban", label: "layout.viewKanban" },
   { value: "focus-terminals", label: "layout.viewFocus" },
 ];
@@ -49,6 +50,7 @@ export function Appearance() {
   const look = s.ui.look;
   const her = useHerPrefs();
   const layout = useLayoutConfig();
+  const lead = layout.config.lead ?? DEFAULT_LEAD;
   const uiZoom = useUiZoom();
   const effectiveZoom = layout.config.zoom ?? uiZoom;
   const zoomCustom = !(ZOOM_PRESETS as readonly number[]).includes(effectiveZoom);
@@ -265,6 +267,17 @@ export function Appearance() {
             />
           </div>
         </div>
+        {layout.config.view === "lead" && ([
+          ["lead.replace", lead.openTarget === "replace", (on: boolean) => ({ openTarget: on ? "replace" as const : "peek" as const })],
+          ["lead.focus", lead.quietThreadToasts, (on: boolean) => ({ quietThreadToasts: on })],
+          ["lead.scope", lead.multiBotScope === "all-tracked-local", (on: boolean) => ({ multiBotScope: on ? "all-tracked-local" as const : "lead-only" as const })],
+        ] as const).map(([key, value, change]) => key === "lead.scope" && s.bots.filter(b => !b.host).length < 2 ? null : (
+          <div className="st-row" key={key}>
+            <div className="st-k"><b>{t(key)}</b></div>
+            <div className="st-v"><Toggle on={value} label={t(key)} disabled={layoutLocked}
+              onChange={on => void saveLayout({ ...layout.config, lead: { ...lead, ...change(on) } })} /></div>
+          </div>
+        ))}
         <div className="st-row">
           <div className="st-k">
             <b>{t("layout.opsBar")}</b>

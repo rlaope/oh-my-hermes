@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Keep a conversation open while checking other work.** Choose Lead in Appearance to pin a Bot Chat and peek at a thread, Space, board or another bot without losing your draft (#4184).
+- **Send answers to the intended worker.** Ambiguous destinations and unconfirmed approvals stay unsent. Type `/handover` in a local Space thread to pass a plan to the same bot and check its receipt (#4315 and #4319 by @jaehyeokl).
+- **Windows file reads no longer reject unchanged files.** The bridge compares each timestamp with a second read from the same API (#4213 by @Sean-mn).
+
 - **`omh codegraph` now indexes JavaScript, Rust and Go alongside Python and
   TypeScript.** A large drop in symbols keeps the previous cache unless you
   pass `--force`. Enable `plugins.entries.omh.settings.codegraph_context` to

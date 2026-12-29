@@ -5,7 +5,8 @@
 // automation's answer that came in counts here until its bot is opened). Windows has no count, so
 // the shell lays a small dot over the taskbar button instead (src-tauri/src/lib.rs `asks_badge`).
 import { useEffect, useSyncExternalStore } from "react";
-import { selectAsks, selectSidebarBots, selectUnreadTotal, useStore } from "../state/store";
+import { chatTarget, botNames, selectAsks, selectSidebarBots, selectUnreadTotal, useStore } from "../state/store";
+import type { Lead } from "../lead/useLead";
 import { workingBots } from "../state/workStatus";
 import { getHost } from "../sessions/host";
 import { usePendingRequests } from "../sessions/termShare";
@@ -17,7 +18,7 @@ import { getPushBridge } from "../settings/PushSettings";
 /** The number shown: every open ask, at most 99 (the Dock cuts longer labels). */
 export const badgeCount = (asks: number) => Math.min(Math.max(0, asks), 99);
 
-export function useAsksBadge(): void {
+export function useAsksBadge(lead?: Lead | null): void {
   const s = useStore();
   // a bot waiting to type into a terminal waits on the person too
   const bots = usePendingRequests().length;
@@ -25,7 +26,12 @@ export function useAsksBadge(): void {
   const terms = useTermAsks().length;
   // a Kanban task blocked on the person
   const blocked = useBlockedAsks().length;
-  const n = badgeCount(selectAsks(s).length + selectUnreadTotal(s) + bots + terms + blocked);
+  const needs = (lead ? lead.lanes.filter(l => l.status === "needs_you").length : selectAsks(s).length + blocked) + bots + terms;
+  const unread = lead ? Object.entries(s.unread).reduce((sum, [key, n]) => {
+    if (lead.muted.has(key) || lead.prefs.quietThreadToasts && key !== lead.name) return sum;
+    return sum + (lead.tracked.has(chatTarget(key, botNames(s)).bot) ? n : 0);
+  }, 0) : selectUnreadTotal(s);
+  const n = badgeCount(needs + unread);
   useEffect(() => {
     if (typeof document !== "undefined") {
       const baseTitle = "omher";
@@ -75,8 +81,7 @@ export function useAsksBadge(): void {
     };
   }, [s.ui.view, s.selectedBot, activeSessionKey, s.ui.panelOpen]);
   // the tray says how many bots work and how many asks wait (its own line; the Dock count above keeps its meaning)
-  const working = workingBots(s, selectSidebarBots(s).map((b) => b.name), Date.now()).length;
-  const needs = selectAsks(s).length + bots + terms + blocked;
+  const working = lead ? lead.lanes.filter(l => l.status === "running").length : workingBots(s, selectSidebarBots(s).map((b) => b.name), Date.now()).length;
   useEffect(() => {
     void getHost()
       .trayStatus({ working, needs })

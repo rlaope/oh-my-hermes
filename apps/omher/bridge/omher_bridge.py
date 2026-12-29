@@ -16507,6 +16507,35 @@ def read_thread_rows(profile_dir: Path, session_id: str) -> list[dict]:
     return out
 
 
+def handover_references(rows):
+    """Bounded planning excerpts only. Never take a truncated decision for a complete one."""
+    refs = []
+    if len(rows) >= THREAD_ROWS_MAX or any(r["role"] == "user" and not r["content"] for r in rows):
+        return None
+    for row in rows:
+        role = row["role"]
+        if role not in ("user", "assistant") or row.get("display_kind"):
+            continue
+        typed = _typed_ask(row)
+        text = (typed if typed is not None else row["content"]).partition("\n\n[omher] ")[0]
+        if not text or text.startswith((WITHHELD_PROMPT, "[System note:", "/")):
+            continue
+        # Keep prose, never code, quoted documents or attachment bodies.
+        prose = re.sub(r"(?ms)^\s*(```|~~~).*?(?:^\s*\1[^\n]*|\Z)", "", text)
+        for line in prose.splitlines():
+            line = line.strip()
+            if not line or line.startswith((">", "[File", "[Image", "[Attachment", "[Tool")):
+                continue
+            if len(line) > 1200 or mask_secrets(line) != line:
+                return None
+            if role == "assistant" and not re.search(r"[\w/-]+\.\w+|decision|option|because|agreed|criteria|제안|합의|결정|안|이유", line, re.I):
+                continue
+            refs.append(["proposal" if role == "assistant" else "prior user", line])
+            if len(refs) > 32:
+                return None
+    return refs
+
+
 def read_recorded_session_rows(profile_dir: Path, ids: list[str]) -> dict[str, dict]:
     """Per id in ``ids``: the saved session's row (`title`, `started_at`, `message_count`, `cwd`) when the profile's
     state.db holds it and it is neither archived nor hidden (a column the db lacks counts as not set). Read-only;
@@ -21175,6 +21204,7 @@ class Bridge:
             "thread.create": self.op_thread_create, "thread.project": self.op_thread_create,
             "thread.list": self.op_thread_list,
             "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove,
+            "thread.handover": self.op_thread_handover,
             "thread.move": self.op_thread_move, "thread.prs": self.op_thread_prs,
             "projects.list": self.op_projects_list,
             "her.open": self.op_her_open,
@@ -21644,7 +21674,9 @@ class Bridge:
                 raise BridgeError("real_home_guarded", REAL_HOME_REFUSAL.format(op=frame["op"], home=self.home))
             if isinstance(frame.get("bot"), str) and ":" in frame["bot"]:
                 fn = self._peer_op
-            if frame["op"] == "chat.persistent":
+            if frame["op"] == "thread.handover":
+                out = await self.op_thread_handover(frame, ws)
+            elif frame["op"] == "chat.persistent":
                 out = await self.op_chat_persistent(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
                 out = await self.op_runs_node_session_sub(frame, ws)
@@ -26881,6 +26913,91 @@ class Bridge:
         conn = await self._conn(p.get("bot"))
         supported, projects, session_projects = await self._fetch_bot_projects(conn)
         return {"supported": supported, "projects": projects, "session_projects": session_projects}
+
+    async def op_thread_handover(self, p, ws) -> dict:
+        """Local composer only. A lookup cannot submit, even after reconnect."""
+        bot, source = p.get("bot"), p.get("thread")
+        if (not self.local_desktop or self.read_only or ws not in self.clients or p.get("phone")
+                or not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot)):
+            return {"state": "session"}
+        conn = self.conns.get(bot)
+        if not conn or not conn.connected or not self._is_thread(conn, source):
+            return {"state": "session"}
+        chat = conn.folders.get(source)
+        if not chat or chat.stored_id != source or chat.last_reset_target or not chat.cwd or source in conn.archiving_threads:
+            return {"state": "session"}
+        client, cwd, home = conn.client, chat.cwd, Path(conn.bot["path"])
+        ticket, project = p.get("ticket"), p.get("project")
+        if not project or not isinstance(ticket, str) or not re.fullmatch(r"[0-9]{10}-[0-9a-f]{32}", ticket):
+            return {"state": "project"}
+        try:
+            _ensure_omh_importable()
+            from omh.plugin_bundle.omh import thread_handover as relay
+        except ImportError:
+            return {"state": "disabled"}
+        sending = "text" in p
+        if sending:
+            text = p["text"]
+            match = re.fullmatch(r"/handover[ \t\n]+(\S.*)", text, re.S) if isinstance(text, str) else None
+            if not match or len(text) > 8000 or p.get("attachments") or p.get("queued"):
+                return {"state": "context"}
+            rows = await asyncio.to_thread(read_thread_rows, home, source)
+            refs = handover_references(rows)
+            if not refs or mask_secrets(text) != text:
+                return {"state": "context"}
+        if source not in await asyncio.to_thread(thread_record_ids, self.omher_home, bot):
+            return {"state": "session"}
+        if not conn.main_id:
+            await self._ensure_main(conn, existing_only=True)
+        main = conn.main_id
+
+        def attached():
+            return (ws in self.clients and self.conns.get(bot) is conn and conn.client is client
+                    and main and main == conn.main_id == conn.main_stored and not conn.last_reset_target
+                    and conn.connected and conn.folders.get(source) is chat and chat.cwd == cwd
+                    and self._is_thread(conn, source) and source not in conn.archiving_threads
+                    and chat.stored_id == source and not chat.last_reset_target and home == Path(conn.bot["path"])
+                    and not (sending and (conn.persistent or conn.lost_turns)))
+
+        _, projects, mapping = await self._fetch_bot_projects(conn)
+        targets = [row for row in projects if row["id"] == project and not row["is_auto"]]
+        if len(targets) != 1 or mapping.get(source, project) != project:
+            return {"state": "project"}
+        if not attached():
+            return {"state": "session"}
+        params = dict(session_id=main, source=source, project=project, ticket=ticket)
+        if sending:
+            payload = json.dumps({"words": match[1], "references": refs, "folders": targets[0]["folders"]}, ensure_ascii=False)
+            if len(payload) > 32000:
+                return {"state": "context"}
+            binding = relay.Binding(home, bot, source, main, project, ticket)
+            try:
+                if await asyncio.to_thread(binding.issue, payload):
+                    params["payload"] = payload
+            except (OSError, ValueError):
+                return {"state": "session"}
+        if not attached():
+            return {"state": "session"}
+        try:
+            reply = await self._call(conn, "plugin.omh.stage_thread_handover", **params)
+        except Exception as exc:
+            return {"state": "disabled" if _named(exc, "GatewayRPCError") else "checking"}
+        if not attached():
+            return {"state": "checking"}
+        state = reply.get("state")
+        if state == "staged" and "payload" in params:
+            receipt = await self._submit(conn, main, relay.PREFIX + ticket, ticket, queued=True)
+            if not isinstance(receipt, dict) or receipt.get("status") not in ("queued", "started", "streaming"):
+                return {"state": "checking"}
+            # An immediate start can already have advanced the receipt past admission.
+            await asyncio.to_thread(binding.transition, "staged", "queued")
+            return {"state": "queued"}
+        if state == "filed":
+            board, task = reply["board"], reply["task"]
+            row = (await self.op_kanban_show(dict(bot=bot, task=task, board=board)))["task"]
+            return {"state": state, "board": board, "task": task, "title": row["title"],
+                    "project": targets[0]["name"], "status": row["status"]}
+        return {"state": state if state in ("session", "disabled", "project", "clarify", "context", "queued", "reviewing") else "checking"}
 
     async def op_thread_move(self, p) -> dict:
         """Move one recorded thread to another workspace folder through Hermes' own ``session.mutate`` ``workspace``
