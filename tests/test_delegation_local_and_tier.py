@@ -40,7 +40,7 @@ delegation:
       options:
         - name: cloud
           provider: og
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
         - name: lan
           base_url: http://192.168.0.20:8000/v1
@@ -58,7 +58,7 @@ delegation:
       options:
         - name: cloud
           provider: og
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
 """
 
@@ -70,11 +70,11 @@ delegation:
       options:
         - name: flash
           provider: og
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
         - name: flash-fast
           provider: og
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
           service_tier: fast
 """
@@ -142,7 +142,7 @@ class CategoryLocalOptionsTest(unittest.TestCase):
             return read_backend_mode(directory)
 
     def test_only_local_options_in_user_order(self):
-        chains = {"quick": (("glm-5.3-flash", "low"),), "deep": (("claude-opus-5-5", "high"),)}
+        chains = {"quick": (("deepseek-flash", "low"),), "deep": (("claude-opus-5-5", "high"),)}
         local = category_local_options(self.mode(LOCAL_CONFIG), chains)
         self.assertEqual(local, {"quick": ["lan", "studio"], "deep": ["lan", "studio"]})
         # The cloud option still serves the ordinary lane.
@@ -153,7 +153,7 @@ class CategoryLocalOptionsTest(unittest.TestCase):
         self.assertEqual(category_local_options(self.mode(LOCAL_CONFIG), chains)["quick"], ["studio", "lan"])
 
     def test_no_local_option_or_another_backend_gives_none(self):
-        chains = {"quick": (("glm-5.3-flash", "low"),)}
+        chains = {"quick": (("deepseek-flash", "low"),)}
         self.assertEqual(category_local_options(self.mode(CLOUD_ONLY_CONFIG), chains), {"quick": []})
         self.assertEqual(category_local_options({"backend": "default", "status": "read"}, chains), {})
         self.assertEqual(category_local_options({"backend": "model_map", "status": "unreadable"}, chains), {})
@@ -169,7 +169,7 @@ delegation:
         - name: proxy
           provider: cliproxyapi
           base_url: http://127.0.0.1:8317/v1
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
         - name: lan
           base_url: http://192.168.0.20:8000/v1
@@ -178,15 +178,15 @@ delegation:
           provider: lmstudio
           model: gemma-local
 """
-        chains = {"quick": (("glm-5.3-flash", "low"),)}
+        chains = {"quick": (("deepseek-flash", "low"),)}
         mode = self.mode(mixed)
         self.assertEqual(category_local_options(mode, chains), {"quick": ["lan", "studio"]})
         self.assertEqual(category_options(mode, chains)["quick"], ["proxy"])
 
 
 class SpeedTierTest(unittest.TestCase):
-    OPTIONS = [option(name="flash", model="glm-5.3-flash"),
-               option(name="flash-fast", model="glm-5.3-flash", service_tier="fast"),
+    OPTIONS = [option(name="flash", model="deepseek-flash"),
+               option(name="flash-fast", model="deepseek-flash", service_tier="fast"),
                option(name="opus", model="claude-opus-5-5")]
 
     def test_the_tier_categories_are_the_parallel_and_small_ones(self):
@@ -194,7 +194,7 @@ class SpeedTierTest(unittest.TestCase):
         self.assertTrue(FAST_TIER_CATEGORIES <= set(dag_run.CATEGORIES))
 
     def test_fast_leads_where_preferred_and_the_other_tier_follows(self):
-        chain = (("glm-5.3-flash", "low"), ("claude-opus-5-5", "low"))
+        chain = (("deepseek-flash", "low"), ("claude-opus-5-5", "low"))
         fast = [entry["option"] for entry in option_chain(chain, self.OPTIONS, prefer_fast=True)]
         normal = [entry["option"] for entry in option_chain(chain, self.OPTIONS)]
         self.assertEqual(fast, ["flash-fast", "flash", "opus"])
@@ -215,7 +215,7 @@ class SpeedTierTest(unittest.TestCase):
             (Path(directory) / "config.yaml").write_text(TIER_CONFIG, encoding="utf-8")
             mode = read_backend_mode(directory)
         self.assertEqual(mode["options"][1]["service_tier"], "fast")
-        chains = {"quick": (("glm-5.3-flash", "low"),), "unspecified-low": (("glm-5.3-flash", "low"),)}
+        chains = {"quick": (("deepseek-flash", "low"),), "unspecified-low": (("deepseek-flash", "low"),)}
         options = category_options(mode, chains)
         self.assertEqual(options["quick"], ["flash-fast", "flash"])
         self.assertEqual(options["unspecified-low"], ["flash", "flash-fast"])
@@ -308,7 +308,7 @@ delegation:
         - name: proxy
           provider: cliproxyapi
           base_url: http://127.0.0.1:8317/v1
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
 """
         _home, _call, result = self.run_dag(
@@ -332,7 +332,7 @@ delegation:
         - name: proxy
           provider: custom:cliproxyapi-direct
           base_url: http://localhost:8317/v1
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
         - name: lan
           base_url: http://192.168.0.20:8000/v1
@@ -350,7 +350,7 @@ delegation:
         (routing / "identities.json").write_text(json.dumps({
             "schema_version": "omh_identity_profiles/v1",
             "identities": {"qa": {"prompt": "Review the change.", "model_chain": [
-                {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
+                {"model_id": "deepseek-flash", "reasoning_effort": "low"},
                 {"model_id": "qwen-local"},
             ]}},
         }), encoding="utf-8")

@@ -97,6 +97,8 @@ test("The graph disambiguates duplicate display names and keeps profiles without
   const html = gatewayGraph(g)
   assert.match(html, /Research &amp; QA · home<\/option>/)
   assert.match(html, /Research &amp; QA · work<\/option>/)
+  assert.match(html, /class="gw-alias">@home</)
+  assert.match(html, /class="gw-alias">@work</)
   assert.match(html, /data-gw="bot" data-key="home" title="No channel history · Open home"[^]*?2 profile files/)
   assert.match(html, /gw-connected[^>]*><i><\/i>connected/)
   assert.doesNotMatch(html, /data-gw="filter" data-key="discord"/)

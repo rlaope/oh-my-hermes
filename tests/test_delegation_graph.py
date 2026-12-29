@@ -51,7 +51,7 @@ def three_lanes(home, *, routed: bool = True) -> None:
     """Three lanes routed writing / quick / deep, dispatched in one call, as ulw-work does it."""
     home.session(PARENT, "claude-opus-5-5", effort="high")
     lanes = [("Refresh HUD docs", "writing", "claude-opus-5-5", "medium"),
-             ("Polish HUD CLI", "quick", "glm-5.3-flash", "low"),
+             ("Polish HUD CLI", "quick", "deepseek-flash", "low"),
              ("Update HUD tests", "deep", "claude-opus-5-5", "high")]
     for index, (title, category, model, effort) in enumerate(lanes):
         if routed:
@@ -68,7 +68,7 @@ class FieldEvidenceTests(unittest.TestCase):
             self.assertEqual(
                 [(item["title"], item["category"], item["model"], item["effort"]) for item in graph["nodes"][1:]],
                 [("Refresh HUD docs", "writing", "claude-opus-5-5", "medium"),
-                 ("Polish HUD CLI", "quick", "glm-5.3-flash", "low"),
+                 ("Polish HUD CLI", "quick", "deepseek-flash", "low"),
                  ("Update HUD tests", "deep", "claude-opus-5-5", "high")],
             )
             self.assertEqual({item["category_source"] for item in graph["nodes"][1:]}, {"route_provenance"})
@@ -112,7 +112,7 @@ class FieldEvidenceTests(unittest.TestCase):
             start(home, "child-0", "sa-0", "Same model", now=NOW)
             home.session("child-0", "claude-opus-5-5", parent=PARENT)
             start(home, "child-1", "sa-1", "Other model", now=NOW + 1)
-            home.session("child-1", "glm-5.3-flash", parent=PARENT)
+            home.session("child-1", "deepseek-flash", parent=PARENT)
             graph = built(home)
             self.assertEqual(node(graph, "Same model")["category"], "inherit")
             self.assertEqual(node(graph, "Other model")["category"], "?")
@@ -129,8 +129,8 @@ class FieldEvidenceTests(unittest.TestCase):
         with homes() as home:
             start(home, "child-0", "sa-0", "Pinned lane", now=NOW)
             dispatched(home, ["sa-0"], delegation_id="deleg-9", now=NOW + 1)
-            home.delegation("deleg-9", ["Pinned lane"], model="glm-5.3-flash")
-            self.assertEqual(node(built(home), "Pinned lane")["model"], "glm-5.3-flash")
+            home.delegation("deleg-9", ["Pinned lane"], model="deepseek-flash")
+            self.assertEqual(node(built(home), "Pinned lane")["model"], "deepseek-flash")
 
     def test_recap_uses_task_after_long_shared_context_on_resume(self) -> None:
         from omh.plugin_bundle.omh.delegation_snapshot import end_block, lanes_of
@@ -188,7 +188,7 @@ class StateTests(unittest.TestCase):
     def test_states_from_stops_model_calls_and_session_rows(self) -> None:
         with _three_lane_home() as home:
             home.usage("child-0", "claude-opus-5-5", last_seen=NOW + 90)  # running
-            home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
+            home.usage("child-1", "deepseek-flash", last_seen=NOW + 60)
             stop(home, "child-1", now=NOW + 62)  # completed after a model call
             stop(home, "child-2", now=NOW + 70)  # completed with no model call at all
             graph = built(home)
@@ -200,7 +200,7 @@ class StateTests(unittest.TestCase):
 
     def test_an_unread_usage_table_never_turns_a_completed_child_into_a_failure(self) -> None:
         with _three_lane_home() as home:
-            home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
+            home.usage("child-1", "deepseek-flash", last_seen=NOW + 60)
             stop(home, "child-1", now=NOW + 62)
             stop(home, "child-2", now=NOW + 70)  # completed with no model call
             home.execute("ALTER TABLE session_model_usage RENAME TO session_model_usage_gone")
@@ -499,7 +499,7 @@ class RotatingCompactionTests(unittest.TestCase):
     def test_a_rotated_parent_keeps_its_lanes_and_joins_the_stop_filed_under_its_new_segment(self) -> None:
         with _three_lane_home() as home:
             home.usage("child-0", "claude-opus-5-5", last_seen=NOW + 90)
-            home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
+            home.usage("child-1", "deepseek-flash", last_seen=NOW + 60)
             home.rotate(PARENT, LATER, at=NOW + 40)
             stop(home, "child-1", parent=LATER, now=NOW + 62)
             graph = build_delegation_graph(home.omh, home.hermes, LATER, now=NOW + 100)
@@ -535,11 +535,11 @@ class RotatingCompactionTests(unittest.TestCase):
         late = NOW + CHILD_STALE_SECONDS + 100  # the first segment's last call alone would read `no news` by now
         with homes() as home:
             start(home, "child-0", "sa-0", "Long lane", now=NOW)
-            home.session("child-0", "glm-5.3-flash", parent=PARENT, started=NOW)
-            home.usage("child-0", "glm-5.3-flash", last_seen=NOW + 20)
+            home.session("child-0", "deepseek-flash", parent=PARENT, started=NOW)
+            home.usage("child-0", "deepseek-flash", last_seen=NOW + 20)
             home.tokens("child-0", 1_200)
             home.rotate("child-0", "child-0b", at=NOW + 30)
-            home.usage("child-0b", "glm-5.3-flash", last_seen=late - 10)
+            home.usage("child-0b", "deepseek-flash", last_seen=late - 10)
             home.tokens("child-0b", 700)
             running = node(built(home, now=late), "Long lane")
             stop(home, "child-0b", now=late - 5)
@@ -553,19 +553,19 @@ class RotatingCompactionTests(unittest.TestCase):
         # while any of them is.
         with homes() as home:
             start(home, "child-0", "sa-0", "Long lane", now=NOW)
-            home.session("child-0", "glm-5.3-flash", parent=PARENT, started=NOW)
+            home.session("child-0", "deepseek-flash", parent=PARENT, started=NOW)
             home.rotate("child-0", "child-0b", at=NOW + 30)
             home.rotate("child-0", "child-0a", at=NOW + 30)
             home.execute("UPDATE sessions SET ended_at = ?, end_reason = 'ws_orphan_reap' WHERE id = 'child-0a'",
                          (NOW + 31,))
-            home.usage("child-0b", "glm-5.3-flash", last_seen=NOW + 90)
+            home.usage("child-0b", "deepseek-flash", last_seen=NOW + 90)
             lane = node(built(home), "Long lane")
         self.assertEqual((lane["state"], lane["status"]), ("running", "running"))
 
     def test_a_rotated_child_whose_continuation_ended_without_a_stop_is_unknown(self) -> None:
         with homes() as home:
             start(home, "child-0", "sa-0", "Long lane", now=NOW)
-            home.session("child-0", "glm-5.3-flash", parent=PARENT, started=NOW)
+            home.session("child-0", "deepseek-flash", parent=PARENT, started=NOW)
             home.rotate("child-0", "child-0b", at=NOW + 30)
             home.execute("UPDATE sessions SET ended_at = ?, end_reason = 'agent_close' WHERE id = 'child-0b'",
                          (NOW + 60,))
@@ -605,7 +605,7 @@ class OutputTokenTests(unittest.TestCase):
 
     def test_a_finished_lane_keeps_its_childs_final_count(self) -> None:
         with _three_lane_home() as home:
-            home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
+            home.usage("child-1", "deepseek-flash", last_seen=NOW + 60)
             home.tokens("child-1", 4900)
             stop(home, "child-1", now=NOW + 62)
             stop(home, "child-2", "error", now=NOW + 70)
@@ -769,10 +769,10 @@ class UsageTests(unittest.TestCase):
     def test_a_rotated_child_adds_its_segments_and_marks_a_cost_one_segment_lacks_as_a_floor(self) -> None:
         with homes() as home:
             start(home, "child-0", "sa-0", "Long lane", now=NOW)
-            home.session("child-0", "glm-5.3-flash", parent=PARENT, started=NOW)
-            home.usage("child-0", "glm-5.3-flash", last_seen=NOW + 20)
+            home.session("child-0", "deepseek-flash", parent=PARENT, started=NOW)
+            home.usage("child-0", "deepseek-flash", last_seen=NOW + 20)
             home.rotate("child-0", "child-0b", at=NOW + 30)
-            home.usage("child-0b", "glm-5.3-flash", last_seen=NOW + 90)
+            home.usage("child-0b", "deepseek-flash", last_seen=NOW + 90)
             self.with_columns(home)
             self.count(home, "child-0", 100, 1_000, 50, actual=0.25)
             self.count(home, "child-0b", 40, 3_000, 0)
@@ -805,7 +805,7 @@ class SessionUsageTests(unittest.TestCase):
     def test_a_chat_carries_its_own_figures_and_not_its_childrens(self) -> None:
         with homes() as home:
             home.session(PARENT, "gpt-6-luna", started=NOW)
-            home.session("child-0", "glm-5.3-flash", parent=PARENT, started=NOW)
+            home.session("child-0", "deepseek-flash", parent=PARENT, started=NOW)
             UsageTests.with_columns(home)
             home.tokens(PARENT, 630)
             UsageTests.count(home, PARENT, 120, 4_000, 300, actual=0.5)
@@ -929,9 +929,9 @@ class RunUsageTests(unittest.TestCase):
     def test_children_add_up_with_their_segments_and_a_repeated_id_counts_once(self) -> None:
         """Mutation: drop a compacted child's later segment, or count a child named twice twice."""
         with homes() as home:
-            home.session("child-0", "glm-5.3-flash", parent=PARENT, started=NOW)
+            home.session("child-0", "deepseek-flash", parent=PARENT, started=NOW)
             home.rotate("child-0", "child-0b", at=NOW + 30)
-            home.session("child-1", "glm-5.3-flash", parent=PARENT, started=NOW)
+            home.session("child-1", "deepseek-flash", parent=PARENT, started=NOW)
             UsageTests.with_columns(home)
             home.tokens("child-0", 100)
             home.tokens("child-0b", 50)
@@ -948,7 +948,7 @@ class RunUsageTests(unittest.TestCase):
         with homes() as home:
             UsageTests.with_columns(home)
             for child in children:
-                home.session(child, "glm-5.3-flash", parent=PARENT, started=NOW)
+                home.session(child, "deepseek-flash", parent=PARENT, started=NOW)
                 UsageTests.count(home, child, 10, 0, 0, actual=0.01)
             usage = run_usage(home.hermes, children)
         self.assertEqual((usage["children"], usage["children_unread"], usage["priced"]),
@@ -958,7 +958,7 @@ class RunUsageTests(unittest.TestCase):
     def test_no_child_no_count_or_no_database_is_no_usage(self) -> None:
         with homes() as home:
             self.assertIsNone(run_usage(home.hermes, []))
-            home.session("child-0", "glm-5.3-flash", parent=PARENT, started=NOW)
+            home.session("child-0", "deepseek-flash", parent=PARENT, started=NOW)
             self.assertIsNone(run_usage(home.hermes, ["child-0"]))
         self.assertIsNone(run_usage(Path("/nonexistent/hermes"), ["child-0"]))
 
@@ -1036,7 +1036,7 @@ def _tree_graph(parents: int, children: int) -> dict:
 
 
 def _dag_ulw_graph() -> dict:
-    """A dag-ulw run at its 48-node cap, six layers of eight, long titles: the byte limit cuts it."""
+    """A 48-node run with long titles hits the byte limit. Keep the original model for the pinned digest."""
     from omh.plugin_bundle.omh.delegation_graph import _finish
 
     nodes = [{"id": "root", "kind": "root", "title": "main", "state": "running", "order": 0, "group": ""}]

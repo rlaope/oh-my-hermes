@@ -36,7 +36,7 @@ ORIGIN = "https://omher.app"
 # The spelling link previews and page titles use; visible page text keeps "Oh My Hermes".
 SITE_NAME = "Oh-My-Hermes"
 # Services cache a preview picture by its address: raise v when the picture changes.
-SHARE_IMAGE = "https://omher.app/assets/og/omh-share.png?v=2"
+SHARE_IMAGE = "https://omher.app/assets/og/omh-share.png?v=3"
 SHARE_ALT = f"{SITE_NAME}: apps and skills for Hermes Agent."
 # One public page per lane: (url slug, page name, what the lane's skills do,
 # related focused guide (path, label) or None).

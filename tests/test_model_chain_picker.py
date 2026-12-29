@@ -279,6 +279,11 @@ class PickerModelTests(unittest.TestCase):
         # Recognition-only and superseded aliases sit in the price table, not
         # in a shipped chain, and must not be offered as a step.
         assert_excludes(self, joined, "claude-mythos-5-1", "claude-mythos-5-2", "claude-fable-5-1")
+        self.assertIn("gemini-helium", joined)
+        for retired in ("glm-5.3-flash", "glm-5.3-ultrafast", "glm-5.3-flash-ultrafast"):
+            with self.subTest(alias=retired):
+                self.assertNotIn(retired, joined)
+                self.assertIn(retired, known_model_aliases({"quick": ((retired, "low"),)}))
 
     def test_ring_puts_served_aliases_first_and_marks_unserved(self) -> None:
         with temporary_root() as root:
@@ -576,7 +581,7 @@ class PickerNavigationTests(unittest.TestCase):
         default_line = next(line for line in lines if line.startswith("   shipped default   "))
         shown = default_line[len("   shipped default   "):]
         self.assertTrue(shipped.startswith(shown.removesuffix("…")), (shown, shipped))
-        self.assertTrue(shown.startswith("claude-fable-5-2:xhigh, gpt-6.3-astra:xhigh, gemini-4-carbon:high"))
+        self.assertTrue(shown.startswith("gpt-6.3-astra:xhigh, claude-fable-5-2:xhigh, gemini-4-carbon:high"))
         self.assertTrue(lines[0].startswith(" ⚚ OMH · Model chains"))
         self.assertEqual(lines[1], "   providers  none linked to Hermes yet · every model counts as served")
         self.assertIn("CATEGORY", lines[3])
@@ -682,13 +687,13 @@ class PickerNavigationTests(unittest.TestCase):
         payload = _payload(self.root)
         lines = render_frame(payload, _chains(payload), 0, use_color=False, width=200)
         ultrabrain = next(line for line in lines if " ultrabrain " in line)
-        self.assertEqual(payload["categories"][0]["chain"][0]["model"], "claude-fable-5-2")
-        self.assertIn(f"◂ {MODEL_DISPLAY_LABELS['claude-fable-5-2']} ! ▸", ultrabrain)
+        self.assertEqual(payload["categories"][0]["chain"][0]["model"], "gpt-6.3-astra")
+        self.assertIn(f"◂ {MODEL_DISPLAY_LABELS['gpt-6.3-astra']} ! ▸", ultrabrain)
         self.assertEqual(sum("is not served by this machine's providers" in line for line in lines), 1)
         # Off the cursor the mark stays on the row and the explanation goes
         # (row 4, unspecified-low, heads with GLM, which zai does serve).
         lines = render_frame(payload, _chains(payload), 4, use_color=False, width=200)
-        self.assertIn(f"  {MODEL_DISPLAY_LABELS['claude-fable-5-2']} !", next(line for line in lines if " ultrabrain " in line))
+        self.assertIn(f"  {MODEL_DISPLAY_LABELS['gpt-6.3-astra']} !", next(line for line in lines if " ultrabrain " in line))
         self.assertEqual(sum("is not served by" in line for line in lines), 0)
 
 
@@ -803,12 +808,12 @@ class EffortPickerTests(unittest.TestCase):
                 self.assertEqual(result, {"swarm": ((model, landed),)})
                 self.assertEqual(result.effort_edits, frozenset({"swarm"}))
 
-    def test_shipped_heads_with_no_contract_step_from_a_clean_install(self) -> None:
+    def test_shipped_heads_step_on_generic_and_contracted_ladders_from_a_clean_install(self) -> None:
         payload = _payload(self.root)
         result, _ = _drive(payload, _down_to(payload, "unspecified-low") + [KEY_PLUS, KEY_ENTER])
         self.assertEqual(result["unspecified-low"][0], ("glm-5.3", "medium"))
         result, _ = _drive(payload, _down_to(payload, "quick") + [KEY_PLUS, KEY_ENTER])
-        self.assertEqual(result["quick"][0], ("glm-5.3-flash", "medium"))
+        self.assertEqual(result["quick"][0], ("deepseek-flash", "high"))
 
     def test_contracted_grok_and_fable_step_their_own_ladders_unmarked(self) -> None:
         # Grok 4.7's ladder is the shared four, now checked; Fable 5.2 reaches
@@ -1066,8 +1071,8 @@ class EnterStaysOpenTests(unittest.TestCase):
         self.assertEqual(
             result["ultrabrain"],
             (
-                ("claude-fable-5-2", "max"),
-                ("gpt-6.3-astra", "xhigh"),
+                ("gpt-6.3-astra", "max"),
+                ("claude-fable-5-2", "xhigh"),
                 ("gemini-4-carbon", "high"),
                 ("claude-opus-5-6", "xhigh"),
             ),
@@ -1082,8 +1087,8 @@ class EnterStaysOpenTests(unittest.TestCase):
             result,
             {
                 "ultrabrain": (
-                    ("claude-fable-5-2", "max"),
-                    ("gpt-6.3-astra", "xhigh"),
+                    ("gpt-6.3-astra", "max"),
+                    ("claude-fable-5-2", "xhigh"),
                     ("gemini-4-carbon", "high"),
                     ("claude-opus-5-6", "xhigh"),
                 )

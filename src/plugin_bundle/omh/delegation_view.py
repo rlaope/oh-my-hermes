@@ -641,7 +641,7 @@ def _field_role(text: str, role: str) -> str:
 
 
 def _facts(node: Mapping[str, Any], charset: Charset) -> list[Segment]:
-    """``quick · glm-5.3-flash:low``: the category, then the model and its effort; a field with no record yet is
+    """``quick · deepseek-flash:low``: the category, then the model and its effort; a field with no record yet is
     left out (``writing`` for a node no child has taken), and with neither known the line is empty."""
     known = [(text, role) for text, role in ((_category(node), "category"), (_model_text(node, ":"), "model"))
              if text != UNKNOWN_FIELD]

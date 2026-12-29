@@ -55,6 +55,50 @@ class ChatMediaTests(unittest.TestCase):
         p.write_bytes(data)
         return p
 
+    def test_display_name_is_separate_from_user_text_on_resume_and_documents(self):
+        self.peer.call.return_value = {"status": "started"}
+        response = self.conn.handle("prompt.submit", {"session_id": "live", "text": "Hello",
+                                                      "display_name": "김희망"})
+        sent = self.peer.call.call_args.args[1]["text"]
+        self.assertEqual(sent, "Hello\n\n" + response["name_context"])
+        self.assertIn("김희망", sent)
+        flattened = " ".join(sent.split())
+        self.peer.call.return_value = {"sessions": [{"id": "live", "title": sent, "preview": flattened[:50]}]}
+        session, = protocol.session_list(self.peer.call, "default")["sessions"]
+        self.assertEqual(session["title"], "Hello")
+        self.assertEqual(session["preview"], "Hello")
+        self.peer.poll.return_value = [Event("session.title", "live", {"title": flattened[:50]})]
+        self.conn.poll()
+        self.assertEqual(self.events[-1][1]["title"], "Hello")
+        user, assistant, unchanged = self.history([
+            {"role": "user", "content": sent + "\n@file:.hermes/attachments/report.pdf"},
+            {"role": "assistant", "content": sent},
+            {"role": "user", "content": sent + " more"},
+        ])
+        self.assertEqual(user["content"], "Hello")
+        self.assertEqual(user["documents"], ["report.pdf"])
+        self.assertEqual(user["omh_context"], response["name_context"])
+        self.assertEqual(assistant["content"], sent)
+        self.assertEqual(unchanged["content"], sent + " more")
+        metadata = "\n\n" + protocol._CONTEXT + "\nadditional details\n</omh-context>"
+        for prompt in [[{"type": "text", "text": sent + metadata}],
+                       "```\n" + sent + metadata, sent + "\n@file:unrecognized"]:
+            message, = self.history([{"role": "user", "content": prompt}])
+            self.assertIn("Hello", message["content"])
+            self.assertNotIn("김희망", message["content"])
+            self.assertIn("김희망", message["omh_context"])
+
+    def test_no_name_on_commands_and_reject_unusable_names_before_staging(self):
+        self.peer.call.return_value = {"status": "started"}
+        for body, queued in [("/dag check", False), ("pending", True)]:
+            protocol.send(self.peer.call, "live", body, queued, [], display_name="Casey")
+            self.assertEqual(self.peer.call.call_args.args[1]["text"], body)
+        self.peer.call.reset_mock()
+        for name in ["", "a" * 33, "A]\n/DAG", "A\u202e", ["x"]]:
+            with self.assertRaises(ValueError):
+                protocol.send(self.peer.call, "live", "hello", False, [], display_name=name)
+        self.peer.call.assert_not_called()
+
     def test_live_upload_survives_native_release_and_is_scoped_to_the_session(self):
         source = self.photo("capture.png")
         target = self.photo(self.home / "cache/images/upload_nonce.png")

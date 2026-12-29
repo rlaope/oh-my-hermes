@@ -167,8 +167,8 @@ class PortfolioTests(unittest.TestCase):
         retired = {row["canonical_model_id"] for row in rows if row["disposition"] == "excluded_superseded"}
         self.assertEqual(
             retired,
-            {"claude-fable-5", "glm-5.2", "claude-opus-5", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "kimi-k3",
-             "gpt-6-astra"},
+            {"claude-fable-5", "glm-5.2", "glm-5.3-flash", "claude-opus-5", "gpt-5.6-luna", "gpt-5.6-sol",
+             "gpt-5.6-terra", "kimi-k3", "gpt-6-astra"},
         )
         # List-price multipliers alone cannot prove role-specific efficiency.
         tiers = [row for row in rows if row["canonical_model_id"].startswith("gpt-6-astra-")]
@@ -182,6 +182,7 @@ class PortfolioTests(unittest.TestCase):
             "claude-fable-5": ("claude-fable-5-1", "2026-09-11"),
             "glm-5.2": ("glm-5.3", "2026-09-11"),
             "glm-5.2-ultrafast": ("glm-5.3-flash", "2026-09-11"),
+            "glm-5.3-flash": ("deepseek-flash", "2026-12-29"),
             "deepseek-v3.2": ("deepseek-v4.1-flash", "2026-09-11"),
             "claude-opus-5": ("claude-opus-5-5", "2026-09-23"),
             "claude-opus-5-5": ("claude-opus-5-6", "2026-12-22"),
@@ -283,8 +284,8 @@ class PortfolioTests(unittest.TestCase):
         retirees = sorted(model for model, decision in RETIREMENT_DECISIONS.items()
                           if decision["scope"] == "all_shipped_chains")
         assert_contains(self, retirees,
-            "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
-            "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
+            "glm-5.3-flash", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-5.6-luna", "gpt-5.6-sol",
+            "gpt-5.6-terra", "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
         )
         hermes = {candidate["model_alias"].rsplit("/", 1)[-1].casefold()
                   for section in SECTIONS for chain in SHIPPED_MODEL_RECOMMENDATIONS[section].values()

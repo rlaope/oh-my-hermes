@@ -1,39 +1,65 @@
 # 日本語ページの全文
 
-> Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。
+> Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。OMH Desktop ではローカルの会話や並列タスクを確認できます。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。
 
 Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。
 
 ---
 
-# Oh-My-Hermes｜Hermes Agent のための omher・OMH Desktop・OMH
+# Oh-My-Hermes｜Hermes Agent のための OMH Desktop・omher・OMH
 
 URL: https://omher.app/ja/
 
-# omher
+# OMH Desktop
 
-Hermes のボットとコーディングエージェントを、ひとつのウィンドウで。
+このパソコンの Hermes の会話、モデル、プロジェクトを一つのウィンドウで管理できます。
 
-Mac 版をダウンロード
-Windows
-Linux
+### macOS
+
+Apple silicon
+Intel
+
+### Windows x64
+
+インストーラー (.exe)
+
+### Linux x64
+
+.deb
+AppImage
+
+Windows と Linux では、先に Hermes Agent と OMH をインストールしてください。 OMH のセットアップ
+
+Mac 版はアドホック署名です。Windows 版のインストーラーは未署名です。 SHA-256 チェックサム
+
+### プロジェクトごとに整理
+
+チャットごとにフォルダーを選べば、同じ場所でまた見つかります。
+
+### 見失わない
+
+返事待ち、作業中、新しい返答のあるチャットがわかります。
+
+### いまの設定をそのまま使う
+
+すでに入っている Hermes と OMH を開きます。
 
 ## どれが自分に合う？
 
-omher と OMH Desktop は、別々のパソコン用アプリです。OMH は Hermes Agent にスキルを加えるプラグインです。モバイルアプリも準備中です。
-
-### omher
-
-すべてのエージェントのためのアプリ
-
-Hermes のボットを複数使う人、Claude Code や Codex、ターミナルと並べて使いたい人に。
-ダウンロード
+OMH Desktop と omher は、別々のパソコン用アプリです。OMH は Hermes Agent にスキルを加えるプラグインです。モバイルアプリも準備中です。
 
 ### OMH Desktop
 
 OMH のチャット用アプリ
 
 Hermes の会話を再開し、モデルを選んで、並列タスクの進み具合をリアルタイムのグラフで確認できます。
+ダウンロード
+
+### omher
+
+すべてのエージェントのためのアプリ
+
+Hermes のボットを複数使う人、Claude Code や Codex、ターミナルと並べて使いたい人に。
 ダウンロード
 
 ### OMH
@@ -49,6 +75,14 @@ Hermes 自体にもっと任せたい人に。目標を複数のエージェン�
 
 机を離れているときに、ボットへ質問したり、ボットの質問に答えたりしたい人に。
 近日公開
+
+## omher
+
+Hermes のボットとコーディングエージェントを、ひとつのウィンドウで。
+
+Mac 版をダウンロード
+Windows
+Linux
 
 ## すべてのエージェントを、並べて。
 
@@ -88,40 +122,6 @@ omher の「設定 › ターミナル」を開いて選ぶ： Moonlit Ridge
 
 8 つすべてを大きく見る (英語の資料)
 
-## OMH Desktop
-
-このパソコンの Hermes の会話、モデル、プロジェクトを一つのウィンドウで管理できます。
-
-### macOS
-
-Apple silicon
-Intel
-
-### Windows x64
-
-インストーラー (.exe)
-
-### Linux x64
-
-.deb
-AppImage
-
-Windows と Linux では、先に Hermes Agent と OMH をインストールしてください。 OMH のセットアップ
-
-Mac 版はアドホック署名です。Windows 版のインストーラーは未署名です。 SHA-256 チェックサム
-
-### プロジェクトごとに整理
-
-チャットごとにフォルダーを選べば、同じ場所でまた見つかります。
-
-### 見失わない
-
-返事待ち、作業中、新しい返答のあるチャットがわかります。
-
-### いまの設定をそのまま使う
-
-すでに入っている Hermes と OMH を開きます。
-
 ## 目標は一つ。
 エージェントはチームで。
 
@@ -130,7 +130,7 @@ OMH は Hermes Agent 用の無料プラグインです。仕事を計画し、�
 curl -fsSL https://omher.app/install | sh
 omh setup
 
-Hermes Agent のための · v7.0.0
+Hermes Agent のための · v7.0.2
 
 ### 計画 · 未実行
 
@@ -156,9 +156,9 @@ OMH は最初のモデルから始めます。そのモデルが拒否したら�
 
 最も深い推論
 
-- Claude Fable 5.2
-
 - GPT-6.3 Astra
+
+- Claude Fable 5.2
 
 - Gemini 4 Carbon
 
@@ -166,19 +166,19 @@ OMH は最初のモデルから始めます。そのモデルが拒否したら�
 
 フロントエンドとビジュアル
 
-- Claude Fable 5.2
-
-- Gemini 4 Hydrogen
-
 - Claude Opus 5.6
+
+- Gemini 4 Neon
+
+- GPT-6.3 Astra
 
 ### 文章
 
 文章とドキュメント
 
-- Claude Opus 5.6
+- Gemini 4 Neon
 
-- Claude Sonnet 5.6
+- Claude Opus 5.6
 
 - Kimi K3.1 Pro
 
@@ -186,11 +186,11 @@ OMH は最初のモデルから始めます。そのモデルが拒否したら�
 
 短いタスク
 
-- GLM 5.3 Flash
+- DeepSeek V4.1 Flash
 
-- Gemini 3.5 Flash-Lite
+- Claude Sonnet 5.6
 
-- GPT-6 Luna
+- Gemini Helium
 
 同梱のモデルチェーンとその順序
 
@@ -199,7 +199,7 @@ OMH は最初のモデルから始めます。そのモデルが拒否したら�
 同梱の順序
 推論強度
 
-ultrabrain 最も深い推論 Claude Fable 5.2 GPT-6.3 Astra Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
+ultrabrain 最も深い推論 GPT-6.3 Astra Claude Fable 5.2 Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
 
 deep 強力な既定ティア Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.6 GPT-6.2 Sol Kimi K3.1 Pro high
 
@@ -209,11 +209,11 @@ unspecified-high 既定の作業モデル GPT-6.2 Sol Gemini 4 Hydrogen Claude O
 
 unspecified-low より安価なフォールバック GLM 5.3 Gemini 3.5 Flash-Lite DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.6 low
 
-quick 短いタスク GLM 5.3 Flash Gemini 3.5 Flash-Lite GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+quick 短いタスク DeepSeek V4.1 Flash Claude Sonnet 5.6 Gemini Helium low
 
-writing 文章とドキュメント Claude Opus 5.6 Claude Sonnet 5.6 Kimi K3.1 Pro Gemini 4 Argon medium
+writing 文章とドキュメント Gemini 4 Neon Claude Opus 5.6 Kimi K3.1 Pro medium
 
-visual-engineering フロントエンドとビジュアル Claude Fable 5.2 Gemini 4 Hydrogen Claude Opus 5.6 Kimi K3.1 Pro high
+visual-engineering フロントエンドとビジュアル Claude Opus 5.6 Gemini 4 Neon GPT-6.3 Astra high
 
 artistry 型にはまらない作業 Gemini 4 Neon Claude Opus 5.6 Claude Fable 5.2 Kimi K3.1 Pro high
 
@@ -229,7 +229,7 @@ x-search X のリアルタイム検索 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro 
 
 review-deep 別のモデルが diff を壊しにかかるレビュー GPT-6.2 Sol Claude Opus 5.6 xhigh
 
-swarm 多数の並列ワーカーが別々の断片を担当 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
+swarm 多数の並列ワーカーが別々の断片を担当 DeepSeek V4.1 Flash GPT-6 Luna low
 
 forensics 実際の症状や取得した trace の根本原因の特定 GPT-6.3 Astra Claude Opus 5.6 Kimi K3.1 Pro xhigh
 
@@ -495,15 +495,11 @@ $curl -fsSL https://omher.app/omher | sh
 
 quick短い仕事
 
-- 1GLM 5.3 Flashlow
+- 1DeepSeek V4.1 Flashlow
 
-- 2Gemini 3.5 Flash-Litelow
+- 2Claude Sonnet 5.6low
 
-- 3GPT-6 Lunalow
-
-- 4Claude Haiku 5.5low
-
-- 5Kimi K3.1 Prolow
+- 3Gemini Heliumlow
 
 deep主力の標準
 
@@ -519,13 +515,11 @@ deep主力の標準
 
 visual-engineering画面とフロントエンド
 
-- 1Claude Fable 5.2high
+- 1Claude Opus 5.6high
 
-- 2Gemini 4 Hydrogenhigh
+- 2Gemini 4 Neonhigh
 
-- 3Claude Opus 5.6high
-
-- 4Kimi K3.1 Prohigh
+- 3GPT-6.3 Astrahigh
 
 deep
 

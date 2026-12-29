@@ -6049,7 +6049,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const listThreads = async (bot: string) => {
     for (let i = 0; ; i++) {
       try {
-        return await threadReq("thread.list", { bot });
+        // A phone notification can ask before the socket opens. Only the attempt
+        // that actually returns a list owns the response, not an earlier failed send.
+        const connection = state.connectionId;
+        return { connection, result: await threadReq("thread.list", { bot }) };
       } catch (e) {
         if (i >= THREAD_RETRY_MS.length) throw e;
         await new Promise((r) => setTimeout(r, THREAD_RETRY_MS[i]));
@@ -6085,15 +6088,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     void loadProjects(bot);
     try {
       const revision = archiveRevision.get(bot);
-      const connection = state.connectionId;
-      let r: Awaited<ReturnType<typeof listThreads>>;
+      let reply: Awaited<ReturnType<typeof listThreads>>;
       try {
-        r = await listThreads(bot);
+        reply = await listThreads(bot);
       } catch (e) {
         // an offline bot stays quiet: it is read again when it comes online (bot.status)
         if (state.bots.find((b) => b.name === bot)?.status !== "offline") dispatch({ type: "threads.failed", bot, failed: true });
         throw e;
       }
+      const { connection, result: r } = reply;
       if (connection !== state.connectionId || revision !== archiveRevision.get(bot)) return;
       for (const row of r.threads) {
         const key = threadKey(bot, row.thread);

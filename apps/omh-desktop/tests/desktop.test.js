@@ -153,11 +153,12 @@ test("project selection belongs to a new draft, separate from profile selection"
   s.env = { hermes: true, profiles: [{ name: "default", omh: true }] }
   assert.doesNotMatch(body(s), /data-action="project"|Open workspace/)
   s.connected = true
+  assert.doesNotMatch(body(s), /Choose project|class="subject clip"|projectChoice/)
   s.recents = ["/tmp/<script>"]
   s.menu = "projects"
   assert.match(body(s), /Choose project/)
   assert.match(body(s), /data-action="noProject"/)
-  assert.match(body(s), /data-action="send"[^>]*disabled/)
+  assert.doesNotMatch(body(s), /data-action="send"[^>]*disabled/)
   assert.doesNotMatch(body(s), /<script>/)
   s.c = conversation({ session_id: "resumed", info: { project: "none", cwd: "/private/hidden" } })
   assert.match(body(s), /No project/)

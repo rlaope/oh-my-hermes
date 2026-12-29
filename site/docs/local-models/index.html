@@ -11,7 +11,7 @@
     <meta property="og:title" content="Local and open-weight models for Hermes Agent">
     <meta property="og:description" content="Run Hermes Agent reliably on Ollama, llama.cpp, LM Studio, vLLM, SGLang, or MLX with OMH local middleware, hardware memory recipes (16GB to 128GB), and measured results across 12 open-weight models.">
     <meta property="og:url" content="https://omher.app/docs/local-models/">
-    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png?v=2">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png?v=3">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -19,7 +19,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Local and open-weight models for Hermes Agent">
     <meta name="twitter:description" content="Run Hermes Agent reliably on Ollama, llama.cpp, LM Studio, vLLM, SGLang, or MLX with OMH local middleware, hardware memory recipes (16GB to 128GB), and measured results across 12 open-weight models.">
-    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png?v=2">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png?v=3">
     <meta name="twitter:image:alt" content="Oh-My-Hermes: apps and skills for Hermes Agent.">
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
@@ -248,8 +248,8 @@ omh model-chains preset hybrid-saver \
                 <tr>
                   <th scope="row">Multi-GPU / hosted open-weight</th>
                   <td>Server-scale open-weight fanout</td>
-                  <td><code>omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model glm-5.3-flash</code></td>
-                  <td><code>minimax-m3.1-flash</code> 9/9 (fastest median), <code>glm-5.3-flash</code> 11/12 at 49.7K median tokens.</td>
+                  <td><code>omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model deepseek-v4.1-flash</code></td>
+                  <td><code>minimax-m3.1-flash</code> 9/9 (fastest median), <code>deepseek-v4.1-flash</code> 8/9 baseline.</td>
                 </tr>
               </tbody>
             </table>
@@ -344,7 +344,7 @@ omh model-chains preset hybrid-saver \
                   <th scope="row"><code>glm-5.3-flash</code></th>
                   <td>18B / 320B MoE</td>
                   <td>8/12 (66.7%) baseline &rarr; <strong>11/12 (91.7%)</strong> with calibration (<code>invalid_final_json</code> 3 &rarr; 0, 49.7K median tokens)</td>
-                  <td>Ultra-lean token budget fanout lane</td>
+                  <td>Historical result only. This model has left the default chains.</td>
                 </tr>
                 <tr>
                   <td>Tier 3</td>

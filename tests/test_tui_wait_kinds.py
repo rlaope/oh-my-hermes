@@ -211,7 +211,7 @@ class RowTests(unittest.TestCase):
                 self.assertEqual(app._working_rows(), 1)
 
     def test_tests_and_an_agent_beside_ci_are_counted(self) -> None:
-        agent = single("quick", model="glm-5.3-flash")
+        agent = single("quick", model="deepseek-flash")
         expected = {120: "Waiting for CI… (38m 0s · #2975 · +1 test run · 1 agent)",
                     80: "Waiting for CI… (38m 0s · #2975 · +1 test run · 1 agent)",
                     40: "Waiting… (38m 0s · 1 agent · 2 termin…"}
@@ -230,7 +230,7 @@ class RowTests(unittest.TestCase):
             self.assertIn(" · +4 agents)", after_glyph(row))
 
     def test_a_narrow_row_drops_the_kind_words_then_the_detail_then_reads_as_before(self) -> None:
-        agent = single("quick", model="glm-5.3-flash")
+        agent = single("quick", model="deepseek-flash")
         for cols, said in ((70, "Waiting for CI… (38m 0s · #2975 · +1 test run · 1 agent)"),
                            (57, "Waiting for CI… (38m 0s · #2975 · 1 agent · terminal)"),
                            (54, "Waiting for CI… (38m 0s · 1 agent · terminal)"),

@@ -34,7 +34,7 @@ test("release notes match every packaged version and work without an update chec
 })
 
 test("migrate older Desktop installs and announce upgrades once per device, never downgrades", () => {
-  for (const version of [null, "0.1.9", "0.1.19", "0.1.20"]) {
+  for (const version of [null, "0.1.9", "0.1.19", "0.1.20", "0.1.21"]) {
     const storage = device(version)
     storage.setItem("omh.desktop.reopen.v1.another-profile", "unrelated private content")
     assert.equal(releaseNotice(storage), true)
@@ -42,7 +42,9 @@ test("migrate older Desktop installs and announce upgrades once per device, neve
     assert.equal(showRelease(ready, storage, (_, html) => {
       assert.doesNotMatch(html, /unrelated private content/)
       assert.match(html, /Review file edits.*Track work/)
-      assert.equal(html.includes('data-row="release-020" open'), version !== "0.1.20")
+      assert.equal(html.includes('data-row="release-020" open'), !["0.1.20", "0.1.21"].includes(version))
+      assert.equal(html.includes('data-row="release-021" open'), version !== "0.1.21")
+      assert.match(html, /Focus on one conversation.*reasoning level.*bot’s recent work/s)
       opened++
     }, true), true)
     assert.equal(opened, 1)
