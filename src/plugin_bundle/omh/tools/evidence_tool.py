@@ -740,8 +740,10 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
                 env["PYTHONSAFEPATH"] = "1"
             if max_output_bytes is not None:
                 return _bounded_output(tokens, workdir, env, timeout, max_output_bytes)
-            with subprocess.Popen(tokens, cwd=str(workdir), shell=False, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) as proc:
+            # git writes UTF-8 names and the bytes of the files. Korean Windows reads code page 949 by default and lost all of it.
+            encoding, errors = ("utf-8", "surrogateescape") if tokens[0] == "git" else (None, None)
+            with subprocess.Popen(tokens, cwd=str(workdir), shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, encoding=encoding, errors=errors, env=env) as proc:
                 try:
                     stdout, stderr = proc.communicate(timeout=timeout)
                 finally:
