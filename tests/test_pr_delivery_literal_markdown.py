@@ -4,18 +4,29 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_pr_delivery_grant import OPENED, SESSION, URL, _Home, gate, post_tool_call, pr_delivery, session_attendance
+# File-based unittest loads tests as a package without the discovery root on
+# sys.path. Expose sibling harnesses only while importing the existing fixture.
+with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
+    if __package__:
+        from . import test_pr_delivery_grant as fixture
+    else:
+        import test_pr_delivery_grant as fixture
+
+OPENED, SESSION, URL = fixture.OPENED, fixture.SESSION, fixture.URL
+gate, pr_delivery = fixture.gate, fixture.pr_delivery
+post_tool_call, session_attendance = fixture.post_tool_call, fixture.session_attendance
 
 BASE = "gh pr create --draft --head bot/topic --base main --title 'fix: topic' --body "
 BODY = "## Feature Report\n\n### What Changed\n\n- [x] Run `example`\n"
 COMMAND = BASE + "'" + BODY + "'"
 
 
-class LiteralMarkdownTests(_Home):
+class LiteralMarkdownTests(fixture._Home):
     def setUp(self):
         super().setUp()
         session_attendance.note_session_platform(SESSION, "webhook")
