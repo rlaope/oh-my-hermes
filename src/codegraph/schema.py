@@ -44,6 +44,11 @@ def write_codegraph_artifact(graph: dict[str, Any]) -> Path:
     if not repo_root:
         raise ValueError("codegraph artifact is missing repo_root")
     path = codegraph_artifact_path(repo_root)
+    try:
+        if path.resolve() != path:
+            raise ValueError("refusing a linked codegraph artifact path")
+    except RuntimeError as exc:
+        raise ValueError("unresolvable codegraph artifact path") from exc
     # Without this the store is untracked in any repository but this one, so
     # `git add -A` after a codegraph build commits the artifact.
     ensure_project_store_ignored(path.parent)

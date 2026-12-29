@@ -129,8 +129,9 @@ execution, review, CI, merge-readiness, or merge evidence.
 ## OMH's own `omh codegraph` commands
 
 Hermes and maintainers can use the local `omh codegraph` commands below.
-The scanner uses Python's built-in AST and a lexical reader for TypeScript
-and TSX. These commands work independently of the optional Node tool above.
+The scanner uses Python's built-in AST and standard-library lexical readers
+for TypeScript/TSX, JavaScript/JSX, Rust and Go. These commands need neither
+the Node tool above nor a compiler, language server or network access.
 Every subcommand accepts `--repo` (default `.`) and `--json`.
 
 | Command | Output |
@@ -149,10 +150,74 @@ path and validated by `(size, mtime_ns, ctime_ns)`, so unchanged files are not
 re-parsed and the repository itself stays clean. The cache is a speed-up only:
 a missing, corrupt or stale entry costs one parse, the graph's schema and
 content do not depend on it, and a changed `pyproject.toml` `package-dir`
-layout invalidates it. When a scan finds fewer than 20% of the files the
-previous cache indexed, the previous cache is kept and a `cache_guard` warning
-is recorded on the graph; pass `--force` to `omh codegraph build` to re-parse
-every file and accept the new tree.
+layout invalidates it. A refresh walks the tree and relinks imports, even on a
+parse hit. Wall time also includes ranking, index publication and, for the CLI,
+startup and output. This is not a constant-time update. The internal cache
+format changed; rebuild once. Existing `omh_codegraph/v1` project artifacts
+remain readable. Use `omh --omh-home PATH codegraph build` to target a
+specific local store; use the same home in the consuming profile.
+
+The scanner skips symlinks, special files, NUL-containing sources, files over
+512 KiB, `.env*`, common credential/key filenames and dependency/build trees
+(including `node_modules`, `target`, `vendor` and `.venv`). Nested `.gitignore`
+files support anchored paths, directory rules, filename globs, `**` components
+and `!` exceptions inside visited directories. This is not a Git invocation:
+there is no global excludes file, tracked-file exception or full Git escape
+syntax. Do not rely on filename filters alone to identify sensitive content.
+
+If fewer than 20% of either the successfully parsed files or the symbols
+remain, a `cache_guard` warning explains why `entries.json` was kept. The
+command still reports the current scan. Only use `--force` after confirming
+the deletion was intentional: it re-parses every file and accepts the new
+tree. Cache files are replaced atomically (owner-only on POSIX). An incomplete
+scan suppresses the prepared hints until a successful refresh.
+
+### Optional project overview for local chat
+
+An operator can set this in the active Hermes profile's `config.yaml`:
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        codegraph_context: true
+```
+
+Off by default. Run `omh codegraph build` in the project root; `--write` is
+not needed. On an attended local person turn (including `main_session: free`),
+the plugin can use `summary.json` for the same working directory and profile.
+It reads only this bounded projection, checks the parse-cache generation by
+metadata, and never walks the repository, starts a process or refreshes the
+graph. Missing, malformed, mismatched or older-than-24-hour summaries add
+nothing. Edits are **not** detected at prompt time: rebuild after changes.
+Children, background turns, messaging platforms and awareness opt-outs do
+not receive this overview.
+
+The `static_analysis_hint` lists production paths by uniform PageRank with
+alphabetical ties. It excludes test paths, including `e2e/`, `.test.` and
+`.spec.` names. The entire hint is at most 900 characters, not a budget
+increase: it is dropped as a unit if the final fenced context including
+separators and other instructions would exceed 4,137 characters, even on
+fallback turns. It is a navigation aid, never execution, review or test
+evidence. This option does not control the separate pre-edit hint below.
+
+### Language coverage
+
+- The web reader also indexes `.js`, `.jsx`, `.mjs` and `.cjs`, including
+  static relative imports, re-exports and top-level literal `require()` in
+  JavaScript. The TypeScript substitution rules below still apply.
+- Rust (`.rs`): top-level definitions, external `mod` declarations and
+  common `use crate::`, `self::` and `super::` paths, using `.rs` and
+  `mod.rs` conventions. Macros, grouped use trees, build features and custom
+  module locations are not resolved in full.
+- Go (`.go`): functions, methods, types, variables, constants and literal
+  imports, including grouped imports. A local `go.mod` module prefix maps
+  to scanned package files. No dependency download, build-tag evaluation,
+  replacement resolution or inference of implicit same-package calls.
+
+These are static candidates, not compiler results. Unusual syntax, grouped
+bindings and shadowing can hide definitions or produce false positives.
 
 ### Before a local edit
 
@@ -225,7 +290,9 @@ changed path and lists every test module those recorded edges reach, with its
 import distance (1 means the test imports the changed file directly). Python
 tests must match `test*.py` beneath a `tests/` or `test/` directory.
 TypeScript tests must end in `.test.ts`, `.test.tsx`, `.spec.ts` or
-`.spec.tsx`, or live under `__tests__/`. Run a selected path by file
+`.spec.tsx`, or live under `__tests__/`. The same naming rule applies to
+JavaScript with its own extensions. Go `_test.go` files and Rust files
+under `tests/` are candidates too. Run a selected path by file
 because the rule does not check the suite's discovery settings.
 
 Importing a Python submodule runs its package's `__init__.py`. The selector credits

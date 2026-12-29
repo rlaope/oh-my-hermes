@@ -182,6 +182,16 @@ ROLE_CONTEXT_CHAR_LIMIT = 2600
 # lexical candidate out, as main showed its block and this line side by side
 # (+61 on the all-surfaces scenario). Re-derived from the producer.
 PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4137
+
+# An optional sub-budget of pre_llm_call, never extra headroom. Even on a
+# fallback turn it may only spend what's left of the smaller normal limit.
+CODEGRAPH_CONTEXT_CHAR_LIMIT = 900
+
+
+def codegraph_fits(note: str, fenced_context: str) -> bool:
+    return (0 < len(note) <= CODEGRAPH_CONTEXT_CHAR_LIMIT
+            and len(fenced_context) <= PRE_LLM_CALL_CONTEXT_CHAR_LIMIT)
+
 # The same scenario set on the fallback: a session the awareness section did
 # not render for (a restart resume, a legacy id-rotating compaction, a refused
 # section, an older host) still gets the primer in the fenced context, so its
@@ -261,6 +271,8 @@ __all__ = [
     "AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT",
     "AWARENESS_PRIMER_MARKDOWN_CHAR_LIMIT",
     "AWARENESS_WORKFLOW_CONTEXT_CHAR_LIMIT",
+    "CODEGRAPH_CONTEXT_CHAR_LIMIT",
+    "codegraph_fits",
     "PRE_LLM_CALL_CONTEXT_CHAR_LIMIT",
     "PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT",
     "RENDERED_SLOTS",

@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..plugin_bundle.omh.codegraph_context import HEADER, safe_module
+from ..plugin_bundle.omh.turn_budget import CODEGRAPH_CONTEXT_CHAR_LIMIT
 from .schema import (
     CLAIM_BOUNDARY,
     CODEGRAPH_CONTEXT_SCHEMA_VERSION,
@@ -42,7 +44,23 @@ def _is_test_record(record: dict[str, Any]) -> bool:
     parts = Path(str(record.get("path", ""))).parts
     if any(part in TEST_PATH_SEGMENTS for part in parts[:-1]):
         return True
-    return bool(parts) and parts[-1].startswith("test_") and parts[-1].endswith(".py")
+    return bool(parts) and (
+        (parts[-1].startswith("test_") and parts[-1].endswith(".py"))
+        or parts[-1].endswith("_test.go") or ".test." in parts[-1] or ".spec." in parts[-1]
+    )
+
+
+def summary_slice(graph: dict[str, Any], *, limit: int = CODEGRAPH_CONTEXT_CHAR_LIMIT) -> str:
+    """Render only complete, safe production paths. Never include raw source or diagnostics."""
+    records = {f["path"]: f for f in graph["files"] if not _is_test_record(f) and not f.get("parse_error")
+               and safe_module(f["path"])}
+    ranks = personalized_pagerank(sorted(records), _internal_import_edges(records, graph), {})
+    text = ""
+    for path in sorted(records, key=lambda p: (-ranks[p], p)):
+        candidate = (text + ", " if text else HEADER) + path
+        if len(candidate) <= min(limit, CODEGRAPH_CONTEXT_CHAR_LIMIT):
+            text = candidate
+    return text
 
 
 def summarize_codegraph(graph: dict[str, Any]) -> dict[str, Any]:
@@ -106,6 +124,8 @@ def render_summary_text(summary: dict[str, Any]) -> str:
         "Stats",
         f"  Files: {stats['file_count']} ({stats['python_file_count']} Python, "
         f"{stats.get('typescript_file_count', 0)} TypeScript, "
+        f"{stats.get('javascript_file_count', 0)} JavaScript, {stats.get('rust_file_count', 0)} Rust, "
+        f"{stats.get('go_file_count', 0)} Go, "
         f"{stats['parsed_file_count']} parsed, {stats['parse_error_count']} parse errors)",
         f"  Symbols: {stats['symbol_count']}",
         f"  Edges: {stats['edge_count']} ({stats['internal_import_edge_count']} internal imports)",

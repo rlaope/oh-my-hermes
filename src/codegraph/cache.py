@@ -1,8 +1,6 @@
 """Machine-local per-file cache for `omh codegraph` builds (#4185).
 
-`omh codegraph build` parses every scanned source file on every run,
-so a large repository pays the full parse cost each time even when one file
-changed. The cache keeps the parse result per repository-relative path,
+The cache keeps the parse result per repository-relative path,
 validated by `(size, mtime_ns, ctime_ns)`, under `<omh_home>/codegraph/<repo-hash>/`, so
 the repository itself stays clean and unchanged files are not re-parsed.
 
@@ -15,15 +13,18 @@ transient I/O error.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import hashlib
 import json
+import os
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
-from ..local_store import atomic_write_text
 from ..paths import default_omh_home
 
-CODEGRAPH_CACHE_SCHEMA_VERSION = "omh_codegraph_cache/v1"
+CODEGRAPH_CACHE_SCHEMA_VERSION = "omh_codegraph_cache/v2"
 CACHE_FILE_NAME = "entries.json"
 
 # A scan that finds fewer than 20% of the files the previous cache indexed
@@ -42,28 +43,58 @@ def codegraph_cache_dir(repo_root: Path, *, omh_home: Path | None = None) -> Pat
     return root / "codegraph" / digest
 
 
+def safe_cache_directory(directory: Path) -> bool:
+    try:
+        return directory.resolve() == directory.absolute()
+    except (OSError, RuntimeError):
+        return False
+
+
+def write_private(path: Path, text: str) -> None:
+    """Create at 0600 with O_EXCL and O_NOFOLLOW where available, then rename."""
+    if not safe_cache_directory(path.parent) or path.is_symlink():
+        raise OSError("unsafe cache path")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(text.encode("utf-8"))
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+@dataclass
+class ParseCache:
+    entries: dict[str, dict[str, Any]] = field(default_factory=dict)
+    file_count: int = 0
+    symbol_count: int = 0
+
+
 def load_codegraph_cache(
     cache_dir: Path, *, repo_root: Path, package_dirs: dict[str, str]
-) -> dict[str, dict[str, Any]]:
-    """Return the cached per-file entries, or `{}` when there is nothing usable.
-
-    A corrupt file, another schema, or a different pyproject `package-dir`
-    layout (which changes every module's qualified names) is a cache miss, not
-    an error.
-    """
+) -> ParseCache:
+    """Keep the prior drop baseline even when the extractor or package layout changes."""
     path = cache_dir / CACHE_FILE_NAME
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not safe_cache_directory(cache_dir) or not stat.S_ISREG(path.lstat().st_mode):
+            return ParseCache()
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return ParseCache()
+            payload = json.load(stream)
     except (OSError, ValueError, RecursionError):
-        return {}
-    if not isinstance(payload, dict) or payload.get("schema_version") != CODEGRAPH_CACHE_SCHEMA_VERSION:
-        return {}
-    if payload.get("repo_root") != str(repo_root) or payload.get("package_dirs") != package_dirs:
-        return {}
+        return ParseCache()
+    if not isinstance(payload, dict) or payload.get("repo_root") != str(repo_root):
+        return ParseCache()
     entries = payload.get("entries")
     if not isinstance(entries, dict):
-        return {}
-    return {str(key): value for key, value in entries.items() if isinstance(value, dict)}
+        return ParseCache()
+    records = {key: e for key, e in entries.items() if isinstance(e, dict) and isinstance(e.get("symbols"), list)}
+    current = (payload.get("schema_version") == CODEGRAPH_CACHE_SCHEMA_VERSION
+               and payload.get("package_dirs") == package_dirs)
+    return ParseCache(records if current else {}, len(records), sum(len(e["symbols"]) for e in records.values()))
 
 
 def save_codegraph_cache(
@@ -77,7 +108,7 @@ def save_codegraph_cache(
         "entries": entries,
     }
     # The cache is machine-only and read in full even for a one-file change.
-    atomic_write_text(path, json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
+    write_private(path, json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
     return path
 
 
@@ -86,11 +117,12 @@ def cache_entry_matches(
     *,
     size: int,
     mtime_ns: int,
-    primary_module: str | None = None,
+    primary_module: str,
+    rel_path: str,
 ) -> bool:
     if entry.get("size") != size or entry.get("mtime_ns") != mtime_ns:
         return False
-    if primary_module is not None and entry.get("primary_module") != primary_module:
+    if entry.get("primary_module") != primary_module:
         return False
     imports = entry.get("imports")
     defines = entry.get("defines")
@@ -111,10 +143,12 @@ def cache_entry_matches(
         and all(isinstance(name, str) for name in defines)
         and all(
             isinstance(sym, dict)
+            and sym.get("path") == rel_path
             and isinstance(sym.get("line"), int)
             and all(isinstance(sym.get(field), str) for field in ("path", "kind", "name", "qualified_name"))
             for sym in symbols
         )
+        and defines == [sym["qualified_name"] for sym in symbols]
     )
 
 
