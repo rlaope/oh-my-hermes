@@ -60,7 +60,7 @@ PLACES_METHODS = frozenset(_PLACES_PARAMS)
 OPTIONAL_METHODS = PLACES_METHODS | frozenset({
     "commands.catalog", "config.get", "image.render", "model.disconnect", "model.options", "model.save_key",
     "prompt.cancel", "prompt.resolve_unknown",
-    "session.active_list", "session.delete", "session.list", "session.title", "session.transcript", "skills.reload",
+    "session.active_list", "session.delete", "session.list", "session.project", "session.title", "session.transcript", "skills.reload",
 })
 
 # Methods the TUI calls, with the only keys it ever sends. Sending a key outside
@@ -104,6 +104,9 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # Only that child takes `discard_lost_turn`: the lost head and any queued inputs the third Ctrl+D confirmed.
     "session.title": frozenset({"session_id", "title"}),
     "session.delete": frozenset({"session_id", "discard_lost_turn"}),
+    # The picker's Ctrl+E. No Hermes method: only the shared-gateway child takes it, as the owner's
+    # `session.mutate sidebar` (`project_id` "" removes) and, only when `cwd` is sent, `session.mutate workspace`.
+    "session.project": frozenset({"session_id", "project_id", "cwd"}),
     # Bare `/model`: the providers and models Hermes offers this session, for the picker (`refresh` for
     # `/model --refresh`: Hermes asks the providers again; `include_unconfigured` includes unconfigured
     # providers for the explorer sidebar, with fallback if an older Hermes rejects it). The pick goes back

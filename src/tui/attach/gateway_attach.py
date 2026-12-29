@@ -737,6 +737,7 @@ class Adapter:
             "session.active_list": self._active_list,
             "session.title": self._rename,
             "session.delete": self._delete,
+            "session.project": self._project,
             "image.attach": self._attach,
             "image.attach_bytes": self._attach_bytes,
             "image.detach": self._detach_image,
@@ -1078,10 +1079,21 @@ class Adapter:
         return self._metadata_edit(request_id, session_id, "delete", {}, lambda _result: {"deleted": session_id},
                                    discard=discard)
 
+    def _project(self, request_id: object, params: dict[str, Any]) -> list[Action]:
+        """`session.project` is the owner's `session.mutate sidebar` membership edit, which leaves the folder alone.
+        With `cwd` ("move folder too") an idle session is then moved by `session.mutate workspace`, re-read first."""
+        session_id, project_id, cwd = params.get("session_id"), params.get("project_id"), params.get("cwd")
+        if not isinstance(session_id, str) or not session_id.strip() or not isinstance(project_id, str):
+            return [_refuse(request_id, REFUSED, "Project change needs a session and a project")]
+        membership = ({"state": "assigned", "project_id": project_id} if project_id else {"state": "detached"})
+        return self._metadata_edit(request_id, session_id, "sidebar", {"project_membership": membership},
+                                   lambda _result: {"project_id": project_id},
+                                   cwd=cwd if isinstance(cwd, str) and cwd and project_id else None)
+
     def _metadata_edit(self, request_id: object, session_id: object, operation: str, payload: dict[str, Any],
                        answer: Callable[[dict[str, Any]], dict[str, Any]], *,
-                       discard: dict[str, Any] | None = None) -> list[Action]:
-        """A rename or delete of a session the picker lists, which this connection may not view.
+                       discard: dict[str, Any] | None = None, cwd: str | None = None) -> list[Action]:
+        """A rename, delete or project change of a session the picker lists, which this connection may not view.
 
         The `session.resume` that reads the revision (and, for a delete, the
         generation) attaches this connection as a viewer. That attachment is
@@ -1125,7 +1137,7 @@ class Adapter:
             def mutate_at(read: dict[str, Any]) -> list[Action]:
                 mutate = {"session_id": resolved if discard is not None else session_id, "request_id": self.new_id(),
                           "expected_revision": read.get("revision"), "operation": operation, "payload": payload}
-                if operation != "rename":  # a metadata edit carries no generation fence (`mutateCanonical`)
+                if operation not in ("rename", "sidebar"):  # a metadata edit carries no generation fence (`mutateCanonical`)
                     mutate["expected_generation"] = read.get("execution_generation")
 
                 def on_mutated(reply: dict[str, Any]) -> list[Action]:
@@ -1144,11 +1156,34 @@ class Adapter:
                                 **(data if isinstance(data, dict) else {}), "lost_turn": lost,
                             }}}
                     if isinstance(done, dict):
+                        if cwd is not None:
+                            return [self._call("session.resume", {"session_id": session_id}, move)]
                         return finish(_reply(request_id, answer(done)), deleted=operation == "delete")
                     return finish((TO_CLIENT, {**reply, "id": request_id}))
 
                 return [self._call("session.mutate", mutate, on_mutated)]
 
+            def move(snapshot: dict[str, Any]) -> list[Action]:
+                fresh = snapshot.get("result")
+                if not isinstance(fresh, dict) or fresh.get("running") is not False:
+                    return refused("Project set; folder not moved: a turn is running")
+
+                def moved(reply: dict[str, Any]) -> list[Action]:
+                    error = reply.get("error")
+                    if isinstance(error, dict):
+                        return refused(f"Project set; folder not moved ({_reason(error)})")
+                    done = reply.get("result")
+                    if isinstance(done, dict):
+                        self._note_generation(session_id, done.get("execution_generation"))
+                    return finish(_reply(request_id, answer(fresh)))
+
+                return [self._call("session.mutate", {
+                    "session_id": session_id, "request_id": self.new_id(), "expected_revision": fresh.get("revision"),
+                    "expected_generation": fresh.get("execution_generation"), "operation": "workspace",
+                    "payload": {"cwd": cwd}}, moved)]
+
+            if cwd is not None and result.get("running") is not False:  # before anything changes
+                return refused("A turn is running: nothing changed. Move the folder when it ends")
             if operation == "delete" and self.current and self.current in (session_id, resolved):
                 return refused("The session you are in is not deleted from here")
             if discard is None:

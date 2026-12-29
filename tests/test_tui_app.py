@@ -2771,7 +2771,7 @@ class SessionSwitchTests(AppTestCase):
         self.assertEqual((startup["params"], listing["params"]), ({"limit": 3}, {"limit": SESSION_LIST_LIMIT}))
         picker = "\n".join(terminal.captures["picker"])
         self.assertIn("Sessions · All local profiles (2)", picker)
-        self.assertRegex(picker, r"Title / preview\s+Source\s+Last active")
+        self.assertRegex(picker, r"Title / preview\s+Project\s+Source\s+Last active")
         self.assertRegex(picker, r"default  2 sessions\n.*● Reply with ok\s+tui")  # the bot's block heading
         self.assertRegex(picker, r"Refactor the router\s+cli")
         methods = [frame.get("method") for frame in run.frames]

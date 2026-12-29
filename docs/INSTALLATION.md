@@ -1602,7 +1602,14 @@ wake pipe on real Windows pipes.
   cancels) and Ctrl+D deletes it once a second Ctrl+D confirms. If the row
   offers to discard a lost turn, a third Ctrl+D discards it and any queued
   inputs counted on the row, then deletes the session without switching to it.
-  The session you are in is not deleted from there. Hermes' own terminal
+  The session you are in is not deleted from there. Each row also names the
+  session's Hermes project. Ctrl+E lists the projects: Enter puts the session
+  in one or takes it out, and its folder stays where it is. Tab before Enter
+  also moves the folder to the project's primary folder, which Hermes allows
+  only between turns. If the session's folder no longer exists, Hermes moves it
+  along, and the list says so before the Enter. Changing a project needs
+  Hermes' shared gateway.
+  Hermes' own terminal
   entry renames only a session it has open, so there a stored session's rename may be
   refused, and the row says Hermes' reason. The `/` menu offers `/resume` under its
   own name once what you type starts it: `/res` and `/resu` complete to

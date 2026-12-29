@@ -188,7 +188,17 @@ only confirmed `waiting` rows get `needs you` and move first),
 `session.delete` (after a second Ctrl+D, and again on a third press if the row
 asks to discard a lost turn and any counted queued inputs; never the current session) and
 `session.transcript` (after Enter on a row Hermes lists as not resumable, a read
-that writes nothing). Where a row's label and the first
+that writes nothing) and `session.project` (Ctrl+E, then Enter on a project; shared
+gateway only). `session.project` is the gateway child's own call, never
+Hermes': the child sends `session.mutate sidebar` with the project membership,
+and only when the person pressed Tab to move the folder too, `session.mutate
+workspace` to the project's primary folder, refused while a turn runs. One
+exception is stock Hermes': a session whose folder no longer exists is moved by
+the membership change itself, and the chooser says so before the Enter. The
+Project column itself is read from the profile's `state.db` and the host's
+`projects.db`, read-only, with Hermes' own rule: an explicit project first,
+an empty one is none, otherwise the deepest folder match, among the projects
+the session's profile is on. Where a row's label and the first
 Ctrl+D's confirmation do not both fit, the confirmation takes the row. The gateway child sends `session.title` and `session.delete`
 to a shared gateway as the owner's revision-fenced `session.mutate rename` and
 `delete`, reading the revision first with `session.resume`. On a shared gateway,
