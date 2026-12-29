@@ -328,7 +328,7 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
         # process per file signature.
         return runtime_binding_degradation(exc)
     timing.enter("session_observation")
-    _ = observe_plugin_hook_call("pre_tool_call", kwargs)
+    _ = observe_plugin_hook_call("pre_tool_call", kwargs, bound_homes=(omh_root, hermes_root))
     session_id = str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or "")
     # The approval-bypass ledger observes session state, not this call's
     # outcome, so it ticks before the rule gate — a blocked call still sees
@@ -635,7 +635,7 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
         return runtime_binding_degradation(exc)
     persistent_worker.after(hermes_home, omh_home, kwargs, _tool_arguments(kwargs))
     main_session.after_tool(kwargs, _tool_arguments(kwargs))
-    _ = observe_plugin_hook_call("post_tool_call", kwargs)
+    _ = observe_plugin_hook_call("post_tool_call", kwargs, bound_homes=(omh_root, hermes_root))
     observe_engagement_outcome(
         tool_name=kwargs.get("tool_name"), result=kwargs.get("result"),
         args=_tool_arguments(kwargs), session_id=str(kwargs.get("session_id") or ""),

@@ -41,7 +41,10 @@ _DEPENDENCY_FILES: Final = frozenset(
         "yarn.lock",
     }
 )
-_OBSERVATION_KEYS: Final = ("host", "source", "evidence_ref", "evidence_refs", "omh_home", "hermes_home")
+_OBSERVATION_KEYS: Final = (
+    "host", "source", "evidence_ref", "evidence_refs", "omh_home", "hermes_home",
+    "observation", "omh_observation", "task_id",
+)
 # Source files whose edit earns the round-end checklist. Deliberately partial:
 # common source languages only. Docs, data, lock files and anything unlisted get
 # no checklist, which is the cheap direction to be wrong in.

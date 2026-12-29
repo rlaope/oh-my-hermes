@@ -17,6 +17,9 @@ load_local_package()
 from omh.plugin_bundle.omh import host_observation
 from omh.plugin_bundle.omh.host_observation import observe_plugin_hook_call
 from _module_patch import patch_modules
+from test_runtime_binding_review import native_modules
+from omh.plugin_bundle.omh.hooks import verify_hooks
+from omh.plugin_bundle.omh.tools.role_tool import omh_role_handler
 
 
 def _record_standalone_hooks(
@@ -593,6 +596,169 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("requires --hook", stderr)
+
+
+class CallbackObservationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.home, self.store = self.root / "profile", self.root / "store"
+        self.ledger = self.store / "runtime/plugin_host_observations.jsonl"
+        self.enterContext(mock.patch.dict(os.environ, {
+            "HERMES_HOME": str(self.home), "OMH_HOME": str(self.store),
+        }))
+        self.enterContext(patch_modules({"hermes_constants": None}))
+
+    def rows(self):
+        return [json.loads(line) for line in self.ledger.read_text(encoding="utf-8").splitlines()]
+
+    def test_model_cannot_supply_missing_callback_or_poison_native_metadata(self):
+        forged = {"host": "model", "session_id": "model-id", "source": "model-source",
+                  "message": "raw prompt", "evidence_ref": "model-ref", "evidence_refs": ["x" * 300]}
+        args = {**forged, "observation": forged}
+        with patch_modules(native_modules(self.home, self.store)):
+            for missing in ({}, {"session_id": None}, {"session_id": ""}, {"session_id": "  "}):
+                with self.subTest(missing=missing):
+                    self.assertIsNone(host_observation.observe_plugin_tool_call("omh_status", args, missing))
+                    self.assertIsNone(observe_plugin_hook_call("pre_tool_call", {**missing, "observation": forged}))
+            self.assertIsNone(host_observation.observe_plugin_tool_call(
+                "omh_role", {"observation": {"host": "model", "session_id": "fake"}}, {"session_id": None},
+            ))
+            self.assertFalse(self.ledger.exists())
+            record = host_observation.observe_plugin_tool_call("omh_status", args, {"session_id": "actual"})
+            self.assertEqual(record["status"], "observed")
+            hook = observe_plugin_hook_call("pre_tool_call", {
+                "session_id": "actual", "args": args, "omh_observation": forged, "message": "raw prompt",
+            })
+            self.assertEqual(hook["status"], "observed")
+        self.assertEqual(self.rows(), [record, hook])
+        for row in self.rows():
+            self.assertEqual((row["host"], row["session_id"], row["source"]), ("hermes-agent", "actual", "plugin"))
+            self.assertEqual(row["evidence_refs"], [
+                f"plugin:{row['event']}:{row['tool'] or row['hook']}:host=hermes-agent:session=actual"
+            ])
+            self.assertNotIn("model", json.dumps(row))
+
+    def test_task_and_delegated_callbacks_keep_distinct_ids(self):
+        with patch_modules(native_modules(self.home, self.store)):
+            observe_plugin_hook_call("pre_tool_call", {"session_id": "", "task_id": "task-a"})
+            host_observation.observe_plugin_tool_call("omh_role", {}, {"session_id": None, "task_id": "task-b"})
+            observe_plugin_hook_call("post_tool_call", {"session_id": "session", "task_id": "other"})
+            for child in ("first", "second"):
+                observe_plugin_hook_call("subagent_start", {
+                    "parent_session_id": "parent", "child_session_id": child, "child_goal": "raw prompt",
+                })
+            self.assertIsNone(observe_plugin_hook_call("pre_tool_call", {"child_session_id": "other"}))
+        self.assertEqual([row["session_id"] for row in self.rows()], ["task-a", "task-b", "session", "first", "second"])
+        self.assertNotIn("raw prompt", self.ledger.read_text(encoding="utf-8"))
+
+    def test_standalone_session_alone_is_silent_and_verify_keeps_wrapper_identity(self):
+        self.assertIsNone(observe_plugin_hook_call("pre_llm_call", {"session_id": "alone"}))
+        self.assertIsNone(host_observation.observe_plugin_tool_call("omh_status", {}, {"session_id": "alone"}))
+        self.assertFalse(self.ledger.exists())
+        verify_hooks.pre_verify(observation={"host": "wrapper", "session_id": "w", "evidence_ref": "ref"})
+        row, = self.rows()
+        self.assertEqual((row["host"], row["session_id"], row["evidence_refs"]), ("wrapper", "w", ["ref"]))
+
+    def test_native_burst_coalesces_per_store_session_and_target_without_tool_output(self):
+        with patch_modules(native_modules(self.home, self.store)), patch_modules({
+            "omh.paths": None, "omh.plugin_observations": None,
+        }), mock.patch.object(host_observation, "_update_standalone_state",
+                             wraps=host_observation._update_standalone_state) as update:
+            for _ in range(12):
+                for name in ("pre_llm_call", "pre_tool_call", "post_tool_call"):
+                    observe_plugin_hook_call(name, {"session_id": "one"})
+                result = json.loads(omh_role_handler({"action": "list"}, session_id="one"))
+                self.assertNotIn("plugin_host_observation", result)
+            observe_plugin_hook_call("pre_llm_call", {"session_id": "two"})
+            self.assertEqual(update.call_count, 5)
+            self.assertEqual([row["session_id"] for row in self.rows()], ["one"] * 4 + ["two"])
+            other = self.root / "other"
+            with patch_modules(native_modules(self.home, other)):
+                observe_plugin_hook_call("pre_llm_call", {"session_id": "one"})
+            self.assertTrue((other / "runtime" / self.ledger.name).exists())
+
+    def test_failed_writes_retry_and_native_window_expires_and_evicts(self):
+        with (
+            patch_modules(native_modules(self.home, self.store)),
+            patch_modules({"omh.paths": None, "omh.plugin_observations": None}),
+            mock.patch.dict(host_observation._NATIVE_RECENT, clear=True),
+            mock.patch.object(host_observation, "_NATIVE_MAX_KEYS", 2),
+            mock.patch.object(host_observation.time, "monotonic", return_value=10) as clock,
+        ):
+            def call(sid):
+                return observe_plugin_hook_call("pre_llm_call", {"session_id": sid})
+
+            with mock.patch.object(host_observation, "_append_jsonl", side_effect=OSError("unavailable")):
+                self.assertEqual(call("a")["status"], "not_recorded")
+            self.assertEqual(call("a")["status"], "observed")
+            self.assertIsNone(call("a"))
+            clock.return_value += host_observation._NATIVE_WINDOW_SECONDS
+            call("a")
+            call("b")
+            call("c")
+            call("a")
+            self.assertEqual(len(host_observation._NATIVE_RECENT), 2)
+            self.assertEqual([row["session_id"] for row in self.rows()], ["a", "a", "b", "c", "a"])
+
+    def test_valid_long_session_has_a_bounded_reference(self):
+        with patch_modules(native_modules(self.home, self.store)):
+            for suffix in ("a", "b"):
+                row = observe_plugin_hook_call("pre_llm_call", {"session_id": "s" * 159 + suffix})
+                self.assertEqual(row["status"], "observed")
+                self.assertLessEqual(len(row["evidence_refs"][0]), 180)
+        self.assertNotEqual(*[row["evidence_refs"] for row in self.rows()])
+
+    def test_native_hermes_callbacks_use_trusted_host_identity(self) -> None:
+        with patch_modules(native_modules(self.home, self.store)), patch_modules({
+            "omh.paths": None, "omh.plugin_observations": None,
+        }):
+            hook = observe_plugin_hook_call("pre_tool_call", {"session_id": "session-native"})
+            tool = host_observation.observe_plugin_tool_call(
+                "omh_status",
+                {"host": "model-supplied", "session_id": "model-session"},
+                {"session_id": "session-native"},
+            )
+            missing = observe_plugin_hook_call("pre_tool_call", {})
+
+        self.assertIsNotNone(hook)
+        self.assertEqual(hook["host"], "hermes-agent")
+        self.assertEqual(hook["session_id"], "session-native")
+        self.assertEqual(
+            hook["evidence_refs"],
+            ["plugin:hook_call:pre_tool_call:host=hermes-agent:session=session-native"],
+        )
+        self.assertIsNotNone(tool)
+        self.assertEqual(tool["host"], "hermes-agent")
+        self.assertEqual(tool["session_id"], "session-native")
+        self.assertIsNone(missing)
+        rows = self.rows()
+        self.assertEqual(len(rows), 2)
+
+    def test_native_callback_fields_override_nested_model_identity(self) -> None:
+        with patch_modules(native_modules(self.home, self.store)), patch_modules({
+            "omh.paths": None, "omh.plugin_observations": None,
+        }):
+            tool = host_observation.observe_plugin_tool_call(
+                "omh_status",
+                {"observation": {"host": "model-nested", "session_id": "model-nested-session"}},
+                {"host": "trusted-host", "session_id": "trusted-session"},
+            )
+            hook = observe_plugin_hook_call(
+                "pre_tool_call",
+                {
+                    "host": "trusted-host",
+                    "session_id": "trusted-session",
+                    "observation": {"host": "model-hook", "session_id": "model-hook-session"},
+                },
+            )
+        self.assertIsNotNone(tool)
+        self.assertEqual(tool["host"], "trusted-host")
+        self.assertEqual(tool["session_id"], "trusted-session")
+        self.assertIsNotNone(hook)
+        self.assertEqual(hook["host"], "trusted-host")
+        self.assertEqual(hook["session_id"], "trusted-session")
 
 
 if __name__ == "__main__":

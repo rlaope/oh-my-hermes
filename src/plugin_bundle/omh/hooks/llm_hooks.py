@@ -1039,7 +1039,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # five identity ids and nothing else, so this is where the repeat guard
     # learns whether its stage-two escalation would have a reader.
     note_session_platform(kwargs.get("session_id"), kwargs.get("platform"))
-    observe_plugin_hook_call("pre_llm_call", kwargs)
+    observe_plugin_hook_call("pre_llm_call", kwargs, bound_homes=(Path(omh_home), Path(hermes_home)))
     # Turn start is the freshest in-process view of the Shift+Tab yolo flag:
     # a toggle shows on the HUD at the user's next message, not only at the
     # next tool call.
