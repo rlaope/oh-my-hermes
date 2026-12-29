@@ -49,12 +49,12 @@ class Review(unittest.TestCase):
         self.assertEqual(target.read_text(), "unchanged")
 
     def test_refusal_after_server_error_and_native_recovery(self):
-        import sys
+        from _module_patch import patch_modules
         try:
             from agent.fast_mode import fast_mode_unprovisioned  # noqa: F401
         except ImportError:
             # Standalone packaging has no Hermes; the wire probe exercises the real helper.
-            self.enterContext(patch.dict(sys.modules, {"agent.fast_mode": SimpleNamespace(
+            self.enterContext(patch_modules({"agent.fast_mode": SimpleNamespace(
                 fast_mode_unprovisioned=lambda e, req: req["extra_body"].get("speed") == "fast"
                 and e.response.headers.get("anthropic-fast-input-tokens-limit") == "0")}))
         for status in (400, 422, 429):

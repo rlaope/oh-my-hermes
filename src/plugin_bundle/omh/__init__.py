@@ -588,9 +588,9 @@ def register(ctx: _PluginContext) -> None:
     from .main_session import llm_request_middleware
 
     _register_optional_middleware(ctx, "llm_request", llm_request_middleware)
+    _register_optional_middleware(ctx, "llm_execution", execute)
     _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
     _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
-    _register_optional_middleware(ctx, "llm_execution", execute)
     _register_optional_middleware(ctx, "tool_execution", delegate_call_middleware)
     # Local guard state is per session; `on_session_end` fires every turn (turn_finalizer), so the
     # reset rides the real session boundaries instead.

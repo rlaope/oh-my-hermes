@@ -322,7 +322,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             # Each callback registers exactly once across dual load.
             self.assertEqual(len(manager._middleware.get("llm_request", [])), 1)
             self.assertEqual([cb.__name__ for cb in manager._middleware["llm_execution"]],
-                             ["local_llm_execution_middleware", "execute"])
+                             ["execute", "local_llm_execution_middleware"])
             self.assertEqual(len(manager._middleware.get("tool_request", [])), 1)
             # ContextEngine slot is NOT squatted when context.engine != omh_local.
             self.assertIsNone(manager._context_engine)

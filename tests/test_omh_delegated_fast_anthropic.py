@@ -138,7 +138,7 @@ def probe():
         manager = _delivery_manager()
         manager._hooks["subagent_start"] = [observe]
         manager._hooks["transform_api_error_classification"] = [base.delegated_fast.classify]
-        manager._middleware["llm_execution"] = [local_llm_execution_middleware, base.delegated_fast.execute]
+        manager._middleware["llm_execution"] = [base.delegated_fast.execute, local_llm_execution_middleware]
 
         def build(args):
             return _build_child_agent(0, args["goal"], None, ["file"], None, 2, 1, parent,
