@@ -10,6 +10,7 @@ import { TermLinkChip } from "./TermLinkChip";
 import { parseTermLink } from "../../sessions/termLink";
 import { CopyButton } from "./Copy";
 import { HighlightedCode, hlLang } from "./highlight";
+import { t } from "../../i18n";
 import { GenuiCard, remarkGenui } from "./GenuiCard";
 
 // One `~` is text, only `~~two~~` strike, as on GitHub: remark-gfm's default `singleTilde: true` struck everything
@@ -55,14 +56,15 @@ function simpleParagraph(text: string) {
 /** Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. */
 export const Markdown = memo(function Markdown({ text, allowImages = true, genuiBot }: { text: string; allowImages?: boolean; genuiBot?: string }) {
   const resolve = useMentions()?.resolve;
-  const genui = Boolean(genuiBot && text.includes("::genui{"));
+  const genui = text.includes("::genui{");
   const plugins = useMemo(() => {
     const base = resolve ? [...plain, [remarkMentions, { resolve }] as const] : plain;
     return genui ? [...base, remarkGenui] : base;
   }, [resolve, genui]);
-  const paragraph = useMemo<Components["p"]>(() => genui && genuiBot ? ({ node, ...p }) => {
+  const paragraph = useMemo<Components["p"]>(() => genui ? ({ node, ...p }) => {
     const key = node?.properties["data-genui-key"];
-    return typeof key === "string" ? <GenuiCard key={`${genuiBot}:${key}`} bot={genuiBot} componentKey={key} /> : <p {...p} />;
+    if (typeof key !== "string") return <p {...p} />;
+    return genuiBot ? <GenuiCard key={`${genuiBot}:${key}`} bot={genuiBot} componentKey={key} /> : <p>{t("chat.genuiUnavailable")}</p>;
   } : undefined, [genui, genuiBot]);
   const simple = genui ? null : simpleParagraph(text);
   if (simple) return simple;

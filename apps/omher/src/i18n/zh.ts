@@ -102,6 +102,7 @@ export const zh: Record<Key, string> = {
 
   // chat (the chat column's own words)
   "chat.noBotsHint": "Hermes 还没有机器人。请从左上角的 + 菜单连接一个。",
+  "chat.genuiUnavailable": "请在 Hermes Desktop 中打开此对话以查看 GenUI 卡片。",
   "chat.pick": "选择一个机器人",
   "chat.connecting": "正在连接 Hermes…",
   "chat.stopFailed": "无法停止:{error}",

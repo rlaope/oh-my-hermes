@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher opens unchanged Windows files again.** File reads and untracked previews now compare timestamps from the same source and still refuse files that change during a read (#4213 by @Sean-mn).
+- **Unsupported GenUI cards show a localized hint instead of a raw marker.** Local task cards still refresh in place, and examples remain plain Markdown (#4312 by @vivekmyers).
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

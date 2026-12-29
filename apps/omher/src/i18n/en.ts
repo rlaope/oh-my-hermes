@@ -103,6 +103,7 @@ export const en = {
 
   // chat (the chat column's own words)
   "chat.noBotsHint": "Hermes has no bot yet. Connect one from the + menu at the top left.",
+  "chat.genuiUnavailable": "Open this conversation in Hermes Desktop to view the GenUI card.",
   "chat.pick": "Pick a bot",
   "chat.connecting": "Connecting to Hermes…",
   "chat.stopFailed": "Could not stop: {error}",

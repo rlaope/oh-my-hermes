@@ -102,6 +102,7 @@ export const ja: Record<Key, string> = {
 
   // chat (the chat column's own words)
   "chat.noBotsHint": "Hermes にはまだボットがありません。左上の + メニューから接続してください。",
+  "chat.genuiUnavailable": "GenUI カードを表示するには、Hermes Desktop でこの会話を開いてください。",
   "chat.pick": "ボットを選択してください",
   "chat.connecting": "Hermes に接続中…",
   "chat.stopFailed": "止められませんでした: {error}",

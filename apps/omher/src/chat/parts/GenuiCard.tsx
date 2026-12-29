@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../i18n";
 import type { GenuiTaskCard } from "../../lib/protocol";
 import { getStore, useBridgeConnection } from "../../state/store";
 import "./genui.css";
@@ -26,12 +27,15 @@ export function remarkGenui() {
 }
 
 export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: string }) {
-  const [card, setCard] = useState<GenuiTaskCard | null>(null);
+  const [card, setCard] = useState<GenuiTaskCard | null>();
   const container = useRef<HTMLDivElement>(null);
   const connection = useBridgeConnection();
   useEffect(() => {
     const el = container.current;
-    if (!el || connection === null || typeof IntersectionObserver === "undefined") return;
+    if (!el || connection === null || typeof IntersectionObserver === "undefined") {
+      setCard(null);
+      return;
+    }
     let disposed = false;
     let visible = false;
     let pending = false;
@@ -51,7 +55,8 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
         setCard((prior) => !prior || newest.rev > prior.rev ? newest : prior);
         if (active()) timer = setTimeout(refresh, 1500);
       } catch {
-        // A disconnected or older bridge leaves the directive readable. Reconnection retries.
+        // Keep an already loaded revision on transient read errors. Reconnection retries.
+        if (!disposed) setCard((prior) => prior ?? null);
       } finally {
         pending = false;
       }
@@ -72,7 +77,6 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
     };
   }, [bot, componentKey, connection]);
 
-  const fallback = `::genui{id="${componentKey}"}`;
   return (
     <div ref={container}>
       {card ? (
@@ -86,7 +90,7 @@ export function GenuiCard({ bot, componentKey }: { bot: string; componentKey: st
             </li>
           ))}</ol>}
         </section>
-      ) : <p>{fallback}</p>}
+      ) : <p>{card === undefined ? t("tl.loading") : t("chat.genuiUnavailable")}</p>}
     </div>
   );
 }
