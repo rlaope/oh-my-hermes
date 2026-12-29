@@ -948,7 +948,7 @@ OUTSIDE_DAG_GRAPH = _dag_graph(
     [],
 )
 OUTSIDE_DAG_GRAPH["nodes"].append({
-    "id": "s:sa-free", "kind": "lane", "title": "Fix the typo", "category": "?", "model": "glm-5.3-flash",
+    "id": "s:sa-free", "kind": "lane", "title": "Fix the typo", "category": "?", "model": "deepseek-flash",
     "effort": "low", "state": "done", "status": "done", "order": 3, "group": "wave 2 · 14:02", "waits_on": 0,
     "session_tail": "a3f9c1e2", "outside_dag": True, "elapsed_seconds": 9,
     "usage": {"input": 500, "cache_read": 300, "cache_write": 100, "output": 40, "cost_usd": 0.004},
@@ -1176,7 +1176,7 @@ MODEL_MARK_CASES = [
     ("anthropic/claude-opus-5-5", "og", "claude"),
     ("gpt-6.1-sol", "openai", "openai"),
     ("x-ai/grok-4.7", "openrouter", "grok"),
-    ("z-ai/glm-5.3-ultrafast", "og", "zhipu"),
+    ("z-ai/glm-5.3", "og", "zhipu"),
     ("deepseek/deepseek-v4.1-flash-ultrafast", "og", "deepseek"),
     ("moonshotai/kimi-k3-ultrafast", "og", "kimi"),
     ("gemini-3-pro", "", "gemini"),
@@ -2687,7 +2687,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         # lane's do (47 + 31 + 9 seconds, the one priced lane its 940 tokens), even though its card is outside.
         self.assertEqual((model["total"], model["counted"], model["priced"]), (940, 1, 1))
         self.assertEqual((model["seconds"], model["timed"]), (87, 3))
-        self.assertEqual(model["models"], [["glm-5.3-flash", 1, 940], ["claude-haiku-5-5", 2, 0]])
+        self.assertEqual(model["models"], [["deepseek-flash", 1, 940], ["claude-haiku-5-5", 2, 0]])
 
     def test_agents_lists_a_running_child_the_drawn_run_does_not_bind(self) -> None:
         """Seen live: DAG drew `Outside DAG 1 ●` while AGENTS said it had no subagents. The child is AGENTS' row."""

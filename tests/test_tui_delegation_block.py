@@ -38,7 +38,7 @@ MOCK_24x80 = """\
   DAG · ulw-work hud-graph · 4 nodes · 3 edges · 2 running · 1 waiting · 1 done
   ◆ main · opus-5-5:high
   ├─ ● Refresh HUD docs    writing  opus-5-5:medium    running 2m 10s
-  ├─ ✓ Polish HUD CLI      quick    glm-5.3-flash:low  done 1m 2s
+  ├─ ✓ Polish HUD CLI      quick    gemini-helium:low  done 1m 2s
   ├─ ● Update HUD tests    deep     opus-5-5:high      running 2m 8s
   └─ · Integration verify  inherit  opus-5-5           waits on 3 lanes
 """
@@ -66,7 +66,7 @@ class TreeTests(unittest.TestCase):
     def test_an_outside_lane_stays_out_of_the_tree_and_draws_under_its_own_group(self) -> None:
         # A ledger child the drawn dag run does not own is no tree lane: its own `outside DAG` group after the tree.
         run = dag_export_run()
-        run["nodes"].append({**lane("s:sa-free", "Fix the typo", "quick", "glm-5.3-flash", "low", "done",
+        run["nodes"].append({**lane("s:sa-free", "Fix the typo", "quick", "gemini-helium", "low", "done",
                                     order=6), "outside_dag": True})
         drawn = panel(run, 24, 100)
         text = "\n".join(drawn)
@@ -92,7 +92,7 @@ class TreeTests(unittest.TestCase):
         self.assertEqual(
             [row.rstrip() for row in panel(counted, 24, 80)[2:5]],
             ["  ├─ ● Refresh HUD docs    writing  opus-5-5:medium    running 2m 10s · ↓1.2k",
-             "  ├─ ✓ Polish HUD CLI      quick    glm-5.3-flash:low  done 1m 2s · ↓62k",
+             "  ├─ ✓ Polish HUD CLI      quick    gemini-helium:low  done 1m 2s · ↓62k",
              "  ├─ ● Update HUD tests    deep     opus-5-5:high      running 2m 8s · ↓45.6k"],
         )
         self.assertEqual(panel(counted, 24, 60)[4].rstrip(), "  │    writing · opus-5-5:medium · running 2m 10s · ↓1.2k")

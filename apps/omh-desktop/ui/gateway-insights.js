@@ -35,8 +35,10 @@ function branches(sizes) {
 }
 
 function botNode(bot, label, detail, glyph, detailIcon = "", hint = detail) {
+  const alias = label !== bot.name ? `<span class="gw-alias">@${esc(bot.name)}</span>` : ""
   return `<button class="gwi-node" data-gw="bot" data-key="${esc(bot.name)}" title="${esc(bot.name + " · " + hint)}">
-    ${glyph}<span><b class="clip">${esc(label)}</b><small class="clip">${detailIcon}${esc(detail)}</small></span></button>`
+    ${glyph}<span><span class="gw-bot-title"><b class="clip">${esc(label)}</b>${alias}</span>
+    <small class="clip">${detailIcon}${esc(detail)}</small></span></button>`
 }
 
 function channelNode(profile, channel) {
@@ -110,15 +112,16 @@ export function gatewayGraph(g) {
   const summary = [count(groups.size - Number(groups.has(undefined)), "gateway"), count(bots.length, "bot"),
     count(threads.length, "conversation")].join(" · ")
   const recent = threads.slice(0, 5).map(t => `<button data-gw="thread" data-key="${esc(t.id)}">
-    ${platformIcon(t.platform)}<span class="clip">${esc(t.title || t.channel || t.platform)}</span>
-    <small class="clip">${esc(t.profile)}</small>${icon("right")}</button>`)
-  return `<section class="gwi">${machineStrip(g)}${heading(g, esc(g.alias || "This machine"), (g.alias ? "SSH · Read only · " : "") + summary)}
-    ${lanes.length ? `<div class="gwi-map">
+    ${platformIcon(t.platform)}<span><span class="clip">${esc(t.title || t.channel || t.platform)}</span>
+    <small class="clip">${esc(t.profile)}</small></span>${icon("right")}</button>`)
+  const detail = g.alias ? `SSH · Read only · ${esc(g.alias)} · ${summary}` : summary
+  return `<section class="gwi gwi-network">${machineStrip(g)}${heading(g, "Gateway map", detail)}
+    <div class="gwi-layout">${lanes.length ? `<div class="gwi-map">
       <div class="gwi-head"><span>${icon("gateway")}Gateway</span><span>${icon("agents")}Bot &amp; model</span><span>${icon("chat")}Platforms &amp; files</span></div>
       ${lanes.map(([host, members]) => gatewayLane(host, members, g.cluster === (host?.name || "@unverified"))).join("")}</div>` :
     `<p class="dim">${g.alias ? "No bots found on this machine." : "No local bots found."}</p>`}
     ${recent.length ? `<div class="gwi-recent"><h3>${icon("clock")} Recent conversations</h3>${recent.join("")}</div>` : ""}
-    </section>`
+    </div></section>`
 }
 
 function totals(rows) {

@@ -1,0 +1,18 @@
+.dialog.shareDialog { width: min(100%, 620px); }
+.shareCount { margin: 18px 0 8px; color: var(--dim); font-size: 12px; font-weight: 550; }
+.sharePreview { max-height: min(47vh, 500px); overflow: auto; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.sharePreview article { padding: 12px 17px 16px; }
+.sharePreview article + article { border-top: 1px solid var(--line); }
+.sharePreview .row { color: var(--dim); font-size: 12px; }
+.sharePreview .share-user b { color: var(--accent-ink); }
+.sharePreview button { color: var(--dim); font-size: 12px; padding: 4px 7px; }
+.sharePreview button:hover, .sharePreview button:focus-visible { background: var(--raise); color: var(--ink); }
+.shareText { margin-top: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.sharePreview .omitted .shareText { color: var(--dim); text-decoration: line-through; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dialog .shareWarning { display: flex; gap: 8px; align-items: flex-start; margin: 14px 0 18px; color: var(--dim); line-height: 1.45; }
+.shareWarning .i { width: 16px; height: 16px; margin-top: 1px; flex: none; }
+.shareFooter { flex-wrap: wrap; }
+.shareTitle { align-items: baseline; gap: 10px; color: var(--dim); }
+.shareTitle button { font-size: 12px; flex: none; }
+.shareTitle button[aria-pressed="true"] { color: var(--accent-ink); }
+.shareTitle span { font-size: 12px; max-height: 5em; overflow: auto; overflow-wrap: anywhere; }

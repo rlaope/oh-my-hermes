@@ -239,6 +239,44 @@ nav {
   gap: 2px;
   padding: 0 10px 9px;
 }
+#conversationSidebar {
+  position: relative;
+  container: sidebar / inline-size;
+}
+@container sidebar (max-width: 218px) {
+  .navmain kbd { display: none; }
+  nav .navmain { white-space: nowrap; padding-inline: 7px; gap: 7px; }
+}
+#conversationSidebar > .sidebarGrip {
+  position: absolute;
+  inset: 0 -6px 0 auto;
+  width: 11px;
+  z-index: 4;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.sidebarGrip::after {
+  content: "";
+  position: absolute;
+  inset: 0 5px;
+}
+.sidebarGrip:hover::after {
+  background: var(--subtle-ink);
+}
+.sidebarGrip:focus-visible {
+  outline: none;
+}
+.sidebarGrip:focus-visible::after,
+.resizingSidebar .sidebarGrip::after {
+  right: 4px;
+  background: var(--pink);
+}
+#app.resizingSidebar,
+#app.resizingSidebar * {
+  cursor: col-resize;
+  user-select: none;
+}
 .navtop {
   height: 53px;
   flex-shrink: 0;
@@ -336,7 +374,6 @@ main {
   min-width: 0;
   color: var(--dim);
 }
-.top .crumb svg:last-child,
 .mini svg {
   width: 13px;
   height: 13px;
@@ -347,9 +384,6 @@ main {
 .top .subject {
   font-weight: 550;
   color: var(--ink);
-}
-.top .slash {
-  color: color-mix(in srgb, var(--faint) 55%, var(--line));
 }
 .deck {
   flex: 1;
@@ -1034,7 +1068,6 @@ aside {
   .art canvas {
     width: 154%;
   }
-  .top .slash,
   .top .subject,
   .tools .eff,
   .top .opt,
@@ -2029,13 +2062,16 @@ aside {
   max-height: 28vh;
   overflow: auto;
 }
-.todorow.completed .todotext {
+/* This palette token also adjusts for window transparency. Keep the text opaque. */
+.todorow.completed,
+.todorow.completed .todoMeta {
   color: var(--faint);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--faint) 72%, transparent);
+}
+.todorow.completed .todoicon {
+  opacity: .85;
 }
 .todorow.in_progress {
-  background: color-mix(in srgb, var(--violet) 9%, var(--side));
+  background: color-mix(in srgb, var(--violet) 5%, transparent);
   color: var(--ink);
 }
 .todorow.in_progress .todotext {
@@ -2053,11 +2089,13 @@ aside {
   height: 15px;
   stroke-width: 2;
 }
-.todoicon .emptytick {
-  border: 1px solid color-mix(in srgb, var(--faint) 76%, var(--line));
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
+.todorow.pending .emptytick {
+  border-color: var(--faint);
+}
+.todoicon .orbit {
+  margin: 0;
+  grid-template-columns: repeat(2, 4px);
+  grid-template-rows: repeat(2, 4px);
 }
 .todoprovider {
   display: inline-flex;

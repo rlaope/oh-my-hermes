@@ -1,28 +1,10 @@
-/* Actions stay in the title bar until the first message binds a working directory. */
+/* The header only names a folder that was actually selected. */
 .top { position: relative; z-index: 12; }
-.top .projectChoice {
-  min-width: 0;
-  flex-shrink: 1;
-  max-width: 42%;
-  gap: 7px;
-  font-size: 13px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: var(--body);
-}
-.top .projectChoice.required { border-color: color-mix(in srgb, var(--pink) 12%, var(--line)); color: var(--accent-ink); background: color-mix(in srgb, var(--pink) 4%, transparent); }
-.top .projectChoice:hover { background: var(--raise); border-color: var(--edge); }
-.top .projectChoice > .i { width: 16px; height: 16px; }
-.top .projectPop {
-  left: 17px;
-  top: calc(100% - 5px);
-  bottom: auto;
-  width: min(362px, calc(100% - 35px));
-  max-height: calc(100vh - 75px);
-  border-radius: 12px;
-}
-.top.withLights .projectPop { left: 106px; max-width: calc(100% - 124px); }
+.top .projectChoice { gap: 6px; padding: 4px 5px; font-size: 12px; }
+.top .projectChoice:hover { color: var(--ink); background: var(--raise); }
+.top .projectChoice > .i { width: 14px; height: 14px; }
+.top .projectChoice + .subject { border-left: 1px solid var(--edge); padding-left: 12px; }
+.pop.projectPop { left: 10px; width: min(362px, calc(100% - 20px)); }
 .tools {
   container-type: inline-size;
   container-name: composerBar;
@@ -59,30 +41,27 @@
   padding-left: 6px;
   line-height: 1.1;
 }
+/* Keep WebKit's scrolling lists and their backing surface in the same
+   layer when the animated home canvas overlaps the open picker. */
+.home .wrap { z-index: 1; }
+#popup > .pop { transform: translateZ(0); isolation: isolate; }
 .pop.modelPicker {
-  --choice-height: 31px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 5px 6px 7px;
-  width: min(358px, calc(100% - 52px));
-  /* Bound the scroll area explicitly so WebKit keeps the footer visible. */
-  height: min(326px, calc(100dvh - 165px));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 5px 6px;
+  width: min(376px, calc(100% - 52px));
+  height: min(306px, calc(100dvh - 165px));
   max-height: calc(100dvh - 165px);
-  overflow: auto;
-  isolation: isolate;
-  transform: translateZ(0);
+  overflow: hidden;
   background-color: var(--pop);
   border-radius: 11px;
 }
 .home .pop.modelPicker { max-height: calc(55vh - 52px); }
-.modelPicker > :not(.modelRows) { flex: none; }
-/* Short provider catalogs should fit their content. Keep the search field
-   stationary when a longer list is filtered down to just a few rows. */
-.pop.modelPicker:has(.choice):not(:has(.choice:nth-child(6))) {
-  height: auto;
-}
+.modelPicker:not(:has(.effortPane)) .modelRows { grid-column: 1 / -1; }
+.pop.modelPicker:not(:has(.choice:nth-child(5))) { height: auto; }
 .modelPicker .modelsearch {
+  grid-column: 1 / -1;
   position: static;
   height: 33px;
   margin: 0 3px;
@@ -93,60 +72,86 @@
 .modelPicker .modelsearch .icon { flex: none; padding: 6px; }
 .modelPicker .modelsearch .i { width: 14px; height: 14px; }
 .modelRows {
-  flex: 1 1 auto;
-  min-height: var(--choice-height);
+  padding: 4px 5px 4px 0;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scroll-padding: 2px;
+  scroll-padding: 4px;
 }
-.modelPicker .choice {
-  height: var(--choice-height);
-  padding: 4px 7px;
-  gap: 7px;
+.modelPicker .modelRows .choice {
+  display: flex;
+  min-height: 43px;
+  padding: 5px 7px;
+  gap: 9px;
   border-radius: 6px;
   font-size: 12.5px;
 }
-.modelPicker .choice .modelmark,
+.modelIdentity { display: grid; line-height: 1.35; }
+.modelPicker .choice .modelIdentity small { font-size: 11px; max-width: none; }
+.modelPicker .choice .modelmark { width: 17px; height: 17px; }
 .pop.modelPicker .choice .i { width: 14px; height: 14px; }
-.modelPicker .choice:focus-visible { outline-offset: -2px; }
-.modelPicker .choice.sel { background: var(--accent-fill); }
-.modelPicker .choice[hidden],
+.modelPicker button:focus-visible { outline-offset: -2px; }
+.modelPicker .choice.sel { background: var(--accent-fill); color: var(--ink); }
+.modelPicker .modelNext { opacity: 0; color: var(--dim); }
+.modelPicker .choice:is(:hover, :focus-visible) .modelNext { opacity: 1; }
+.modelPicker .choice.sel .modelNext { opacity: 1; color: var(--pink); }
+.modelPicker .modelRows .choice[hidden],
 .modelRows .choice:not([hidden]) ~ .modelEmpty { display: none; }
 .modelEmpty { padding: 12px; text-align: center; font-size: 12.5px; }
 .attachments .soft { max-width: min(100%, 315px); }
 .attachments .soft .i { flex-shrink: 0; }
 .modelPicker .effortPane {
-  border-top: 1px solid var(--line);
-  padding: 5px 3px 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-block: 7px;
+  border-left: 1px solid var(--line);
+  padding-left: 5px;
 }
 .effortLegend {
-  color: var(--dim);
-  font-size: 11.5px;
-  gap: 6px;
-  min-height: 24px;
-  margin: 0 2px 4px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+  margin: 1px 7px 5px;
 }
-.effortLegend .clip { color: var(--body); text-align: right; }
-.effortLegend .i { width: 13px; height: 13px; color: var(--violet); }
-.effortPane .levelChoices { display: flex; flex-wrap: wrap; gap: 3px; }
-.levelChoices button, .useModel {
-  justify-content: center;
-  height: 25px;
+.effortLegend small { display: block; font-size: 11px; font-weight: 400; }
+.levelChoices { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.effortChoice {
+  display: flex;
+  width: 100%;
+  gap: 7px;
   padding: 0 6px;
-  font-size: 11.5px;
+  min-height: 28px;
+  font-size: 12px;
   white-space: nowrap;
-  border: 1px solid var(--edge);
   border-radius: 5px;
   color: var(--body);
 }
-.levelChoices button { flex: 1 0 auto; }
-.levelChoices button[aria-pressed=true], .levelChoices button:enabled:hover, .useModel {
-  background: var(--accent-fill);
+.effortChoice .effortMark { width: 17px; height: 14px; color: var(--dim); }
+.effortChoice .i { width: 13px; height: 13px; }
+.effortChoice[aria-pressed=true] { font-weight: 550; color: var(--accent-ink); }
+.effortChoice[aria-pressed=true] .effortMark { color: var(--pink); }
+.useModel {
+  min-height: 26px;
+  margin-top: 5px;
+  padding-block: 3px;
+  font-size: 12px;
+  font-weight: 550;
   color: var(--accent-ink);
-  border-color: color-mix(in srgb, var(--pink) 40%, var(--line));
+  background: var(--accent-fill);
 }
-.useModel { height: 24px; }
-.contextRow { min-height: 29px; gap: 6px; margin: 4px 2px 0; color: var(--dim); font-size: 11.5px; }
+.useModel:hover { background: var(--hover-fill); }
+.contextRow {
+  grid-column: 1 / -1;
+  min-height: 33px;
+  gap: 6px;
+  margin: 0 3px;
+  padding: 4px 0 0 5px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 11.5px;
+}
 .contextRow > .i { width: 13px; height: 13px; color: var(--violet); }
 .contextRow small { font-size: 11px; font-variant-numeric: tabular-nums; }
 .windowSelect {
@@ -169,7 +174,7 @@
 .contextDialog input { display: block; width: 100%; padding: 8px; margin: 4px 0; border: 1px solid var(--edge); border-radius: 6px; }
 .contextDialog small { color: var(--dim); }
 .contextDialog strong { color: var(--ink); }
-.effortHint { margin: 5px 0 0; font-size: 12px; color: var(--dim); }
+.effortHint { margin: 4px 7px 0; font-size: 11px; color: var(--dim); line-height: 1.4; }
 @container composerBar (max-width: 560px) {
   .tools .usageControl { display: none; }
   .tools .approvalChoice:not(.enabled) span { display: none; }

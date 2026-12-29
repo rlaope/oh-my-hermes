@@ -91,7 +91,7 @@ OMH Desktop では、Hermes と会話しながらエージェントの作業を�
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="OMH Desktop の新規チャットから 4 つのモデルで 8 ノードの DAG を実行し、結果を検証する様子" width="100%"></a>
 
-[macOS・Windows・Linux 版をダウンロード →](https://omher.app/ja/#desktop) · [デスクトップ版ガイド](apps/omh-desktop/DESKTOP.md) · [デモを見る (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[macOS・Windows・Linux 版をダウンロード →](https://omher.app/ja/#desktop) · [デスクトップ版ガイド](apps/omh-desktop/DESKTOP.md) · [デモを見る (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

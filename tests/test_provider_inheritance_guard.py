@@ -408,7 +408,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         # The categories the review found erroring: each must route with a
         # provider, never refuse on the tie.
         self._home("anthropic", plan=True, key=True)
-        for category in ("deep", "artistry", "unspecified-high", "unspecified-low", "quick", "simple-work", "x-search"):
+        for category in ("deep", "artistry", "unspecified-high", "unspecified-low", "writing", "simple-work", "x-search"):
             with self.subTest(category=category):
                 result = self._set(category=category)
                 self.assertEqual(result["status"], "routed", result)
@@ -417,6 +417,13 @@ class GeminiRouteTieTests(unittest.TestCase):
                 self.assertIn("gemini-route", result["gemini_route_notice"])
         route = read_delegation_route(self.home)
         self.assertEqual(route.get("provider"), "google-ai-ultra")
+
+    def test_quick_preserves_sonnet_ahead_of_key_only_helium(self) -> None:
+        self._home("anthropic", plan=True, key=True)
+        result = self._set(category="quick")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"]["alias"], "claude-sonnet-5-6")
+        self.assertNotIn("gemini_route_notice", result)
 
     def test_both_linked_and_the_key_picked_pins_the_key(self) -> None:
         self._home("anthropic", plan=True, key=True, gemini_route="api_key")
@@ -439,12 +446,19 @@ class GeminiRouteTieTests(unittest.TestCase):
         self.assertIn("no Gemini API key is linked", result["gemini_route_notice"])
 
     def test_the_plan_picked_says_nothing_when_only_the_key_serves_the_model(self) -> None:
-        # Both linked, plan chosen: Gemini 4 Argon is not on the plan, so the
-        # key serves google-search's head. The plan is linked; no notice.
         self._home("anthropic", plan=True, key=True, gemini_route="plan", anthropic=False)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
         assert_fields(self, result, "applied", alias="gemini-4-argon", provider="gemini")
+        self.assertNotIn("gemini_route_notice", result)
+
+    def test_quick_uses_the_api_key_for_helium_even_in_a_plan_session(self) -> None:
+        self._home("google-ai-ultra", plan=True, key=True, gemini_route="plan", anthropic=False)
+        result = self._set(category="quick")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"]["alias"], "gemini-helium")
+        self.assertEqual(result["applied"]["provider"], "gemini")
+        self.assertEqual(read_delegation_route(self.home)["provider"], "gemini")
         self.assertNotIn("gemini_route_notice", result)
 
     def test_an_excluded_key_has_its_own_notice(self) -> None:

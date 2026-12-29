@@ -9,6 +9,10 @@ All notable changes will be documented here.
   without switching sessions. Tab also moves the working folder between turns.
   Hermes can repair a missing folder when assigning a project. (#4334 by @DanRioDev)
 
+- **Silent background notifications stay out of chat.** OMH no longer attaches
+  an Agents update to a Hermes silence marker. The next visible reply can
+  still show the pending update, including the end of a delegated run.
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

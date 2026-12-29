@@ -72,10 +72,10 @@ window.OMH_I18N = {
       zh: "哪一个适合你？"
     },
     "home.pick.lead": {
-      en: "omher and OMH Desktop are two different apps for your computer. OMH is the plugin that gives Hermes Agent its skills. A mobile app is on its way.",
-      ko: "omher와 OMH Desktop은 서로 다른 컴퓨터용 앱입니다. OMH는 Hermes Agent에 스킬을 더하는 플러그인입니다. 모바일 앱도 준비하고 있습니다.",
-      ja: "omher と OMH Desktop は、別々のパソコン用アプリです。OMH は Hermes Agent にスキルを加えるプラグインです。モバイルアプリも準備中です。",
-      zh: "omher 和 OMH Desktop 是两款不同的电脑应用。OMH 是为 Hermes Agent 增添技能的插件。手机应用也在准备中。"
+      en: "OMH Desktop and omher are two different apps for your computer. OMH is the plugin that gives Hermes Agent its skills. A mobile app is on its way.",
+      ko: "OMH Desktop과 omher는 서로 다른 컴퓨터용 앱입니다. OMH는 Hermes Agent에 스킬을 더하는 플러그인입니다. 모바일 앱도 준비하고 있습니다.",
+      ja: "OMH Desktop と omher は、別々のパソコン用アプリです。OMH は Hermes Agent にスキルを加えるプラグインです。モバイルアプリも準備中です。",
+      zh: "OMH Desktop 和 omher 是两款不同的电脑应用。OMH 是为 Hermes Agent 增添技能的插件。手机应用也在准备中。"
     },
     "home.pick.omher.k": {
       en: "The app for all your agents",
@@ -1248,10 +1248,10 @@ window.OMH_I18N = {
       zh: "参与贡献"
     },
     "footer.definition": {
-      en: "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. omher is its desktop app.",
-      ko: "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 모델 체인을 두고, 서브에이전트를 병렬로 돌리고, 전문 스킬을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.",
-      ja: "Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果。omher はそのデスクトップアプリです。",
-      zh: "Oh My Hermes（OMH）是 Hermes Agent 的开源插件：按工作类型设置模型链、并行子代理、专业技能、只报告经过验证的结果。omher 是它的桌面应用。"
+      en: "Oh My Hermes (OMH) is an open-source plugin for Hermes Agent: a model chain per kind of work, parallel subagents, expert skills and verified results. Use OMH Desktop for local chats and parallel work, or omher to manage multiple bots.",
+      ko: "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 모델 체인을 두고, 서브에이전트를 병렬로 돌리고, 전문 스킬을 쓰고, 검증된 결과만 완료로 보고합니다. OMH Desktop에서는 로컬 대화와 병렬 작업을 확인하고, omher에서는 여러 봇을 관리할 수 있습니다.",
+      ja: "Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果。OMH Desktop ではローカルの会話や並列タスクを確認でき、omher では複数のボットを管理できます。",
+      zh: "Oh My Hermes（OMH）是 Hermes Agent 的开源插件：按工作类型设置模型链、并行子代理、专业技能、只报告经过验证的结果。用 OMH Desktop 查看本机对话和并行任务，用 omher 管理多个机器人。"
     },
     "footer.legal": {
       en: "MIT licensed. Oh My Hermes is an independent open-source project, not affiliated with Anthropic or OpenAI. Product names and marks belong to their respective owners.",

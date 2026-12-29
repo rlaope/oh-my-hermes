@@ -1,6 +1,6 @@
 # Oh My Hermes（OMH）と omher — 日本語資料
 
-> Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。
+> Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。OMH Desktop ではローカルの会話や並列タスクを確認できます。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。
 
 Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。
 
@@ -11,7 +11,7 @@ OMH を導入するには、macOS と Linux では `curl -fsSL https://omher.app
 
 ## 日本語のページ
 
-- [Oh-My-Hermes｜Hermes Agent のための omher・OMH Desktop・OMH](https://omher.app/ja/): macOS、Windows、Linux 向けの OMH Desktop で、手元の Hermes の会話を再開し、並列タスクの進捗を確認できます。omher でボットを管理したり、Oh-My-Hermes（OMH）プラグインで Hermes Agent にモデルチェーンやスキルを追加したりできます。
+- [Oh-My-Hermes｜Hermes Agent のための OMH Desktop・omher・OMH](https://omher.app/ja/): macOS、Windows、Linux 向けの OMH Desktop で、手元の Hermes の会話を再開し、並列タスクの進捗を確認できます。omher でボットを管理したり、Oh-My-Hermes（OMH）プラグインで Hermes Agent にモデルチェーンやスキルを追加したりできます。
 - [スタートガイド｜Oh-My-Hermes](https://omher.app/ja/guide/): Oh-My-Hermes の導入手順、モデルの選び方、Agents、DAG、Persistent の使い分けを紹介します。OMH ターミナルと omher デスクトップアプリで使える機能も確認できます。
 - [omher｜Hermes Agent ボットのデスクトップアプリ](https://omher.app/ja/desktop/): omher は Hermes Agent ボット向けのオープンソースデスクトップアプリです。macOS・Windows・Linux で、ボット、スレッド、ターミナル、読み取り専用の実行グラフを一つのウィンドウに表示します。
 - [OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド](https://omher.app/ja/features/): OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、DAG の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。

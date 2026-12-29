@@ -111,10 +111,10 @@ QUALIFICATION_HOLDS: Final[dict[str, dict[str, object]]] = {
 # generation rule.
 RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "claude-fable-5-2": (
-        "categories:architect", "categories:artistry", "categories:capable",
-        "categories:ultrabrain", "categories:visual-engineering", "role_suggestions:main",
+        "categories:architect", "categories:artistry", "categories:capable", "categories:ultrabrain",
+        "role_suggestions:main",
     ),
-    "claude-haiku-5-5": ("categories:quick", "categories:simple-work"),
+    "claude-haiku-5-5": ("categories:simple-work",),
     "claude-opus-5-6": (
         "categories:architect", "categories:artistry", "categories:capable", "categories:deep",
         "categories:deep-work", "categories:forensics", "categories:google-search",
@@ -122,33 +122,34 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
         "categories:unspecified-high", "categories:visual-engineering", "categories:writing", "last_resort:any",
         "role_suggestions:main",
     ),
-    "claude-sonnet-5-6": ("categories:unspecified-low", "categories:writing"),
-    "deepseek-flash": ("categories:simple-work", "categories:swarm", "categories:unspecified-low"),
-    "gemini-3.5-flash-lite": ("categories:quick", "categories:simple-work", "categories:unspecified-low"),
+    "claude-sonnet-5-6": ("categories:quick", "categories:unspecified-low"),
+    "deepseek-flash": (
+        "categories:quick", "categories:simple-work", "categories:swarm", "categories:unspecified-low",
+    ),
+    "gemini-3.5-flash-lite": ("categories:simple-work", "categories:unspecified-low"),
     "gemini-4-argon": (
-        "categories:google-search", "categories:synthesize", "categories:writing",
-        "domain_affinities:x_platform_data",
+        "categories:google-search", "categories:synthesize", "domain_affinities:x_platform_data",
     ),
     "gemini-4-carbon": (
         "categories:architect", "categories:deep", "categories:deep-work", "categories:synthesize",
         "categories:ultrabrain",
     ),
-    "gemini-4-hydrogen": (
-        "categories:capable", "categories:unspecified-high", "categories:visual-engineering",
-        "categories:x-search",
+    "gemini-4-hydrogen": ("categories:capable", "categories:unspecified-high", "categories:x-search"),
+    "gemini-4-neon": (
+        "categories:artistry", "categories:deep", "categories:review-wide", "categories:visual-engineering",
+        "categories:writing",
     ),
-    "gemini-4-neon": ("categories:artistry", "categories:deep", "categories:review-wide"),
+    "gemini-helium": ("categories:quick",),
     "glm-5.3": ("categories:unspecified-low",),
-    "glm-5.3-flash": ("categories:quick", "categories:swarm"),
-    "gpt-6-luna": ("categories:quick", "categories:simple-work", "categories:swarm"),
+    "gpt-6-luna": ("categories:simple-work", "categories:swarm"),
     "gpt-6.2-sol": (
         "categories:capable", "categories:deep", "categories:deep-work", "categories:google-search",
         "categories:review-deep", "categories:synthesize", "categories:unspecified-high",
         "categories:unspecified-low", "last_resort:any", "role_suggestions:main",
     ),
     "gpt-6.3-astra": (
-        "categories:architect", "categories:deep-work", "categories:forensics",
-        "categories:ultrabrain", "role_suggestions:main",
+        "categories:architect", "categories:deep-work", "categories:forensics", "categories:ultrabrain",
+        "categories:visual-engineering", "role_suggestions:main",
     ),
     # Grok 4.7 heads x-search (owner recipe, 2026-10-28), editorial and
     # unmeasured; the x_platform_data affinity stays on Grok Build 0.1.
@@ -156,8 +157,7 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
     "grok-build-0.1": ("domain_affinities:x_platform_data",),
     "kimi-k3.1-pro": (
         "categories:architect", "categories:artistry", "categories:capable", "categories:deep",
-        "categories:forensics", "categories:quick", "categories:unspecified-high",
-        "categories:visual-engineering", "categories:writing", "categories:x-search",
+        "categories:forensics", "categories:unspecified-high", "categories:writing", "categories:x-search",
         "domain_affinities:x_platform_data", "role_suggestions:main",
     ),
 }
@@ -175,6 +175,7 @@ RETIREMENT_DECISIONS: Final[dict[str, dict[str, object]]] = {
     }
     for model, successor, scope, decision_date in (
         ("claude-fable-5", "claude-fable-5-1", "all_shipped_chains", "2026-09-11"),
+        ("glm-5.3-flash", "deepseek-flash", "all_shipped_chains", "2026-12-29"),
         ("glm-5.2", "glm-5.3", "all_shipped_chains", "2026-09-11"),
         ("glm-5.2-ultrafast", "glm-5.3-flash", "all_shipped_chains", "2026-09-11"),
         ("deepseek-v3.2", "deepseek-v4.1-flash", "all_shipped_chains", "2026-09-11"),

@@ -10,6 +10,7 @@ on:
       - "tools/render_site_skills.py"
       - "tools/render_site_guide.py"
       - "tools/render_site_use_cases.py"
+      - "tools/site_ai_workflows.py"
       - "tools/render_site_model_chains.py"
       - "src/coding/model_routing.py"
       - "src/coding/model_recommendations.py"

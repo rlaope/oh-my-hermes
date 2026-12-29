@@ -20,7 +20,7 @@ function replace(node, markup) {
   node.gatewayMarkup = markup
   if (restore) {
     const match = [...node.querySelectorAll("[data-gw]")].find(b =>
-      b.dataset.gw === el.dataset.gw && b.dataset.key === el.dataset.key)
+      b.dataset.gw === el.dataset.gw && b.dataset.key === el.dataset.key && b.dataset.profile === el.dataset.profile)
     match?.focus({preventScroll:true})
   }
   node.scrollTop = y
@@ -312,10 +312,8 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       const data = await read("gateway.snapshot", {revision:g.revision, refresh:force})
       if (!root.open || g.busy || version !== generation) return
       const update = force || !data.unchanged
-      if (g.tab === "conversations" && !update && $(".gw-list") && Date.now() - lastList > 60000) {
-        replace($(".gw-list"), rail(g, matching(g)))
-        lastList = Date.now()
-      }
+      if (!update && (g.tab === "conversations" || (g.tab === "bots" && !g.file)) &&
+          $(".gw-list") && Date.now() - lastList > 60000) draw()
       if (update) accept(data)
       else { failures = 0; issue = ""; status() }
       if (g.tab === "usage" && (update || Date.now() - usageAt > 9000)) {
@@ -494,6 +492,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
         $('.gw-list [aria-pressed="true"]')?.scrollIntoView({block:"nearest"})
         return
       }
+      case "routes": g.scope = key; g.cluster = ""; return switchTab("graph")
       case "usage": g.scope = key; g.model = g.modelQuery = ""; return switchTab("usage")
       case "model": case "cluster": g[gw] = g[gw] === key ? "" : key; return draw()
       case "filter":
@@ -504,15 +503,18 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       case "jump": return jump()
       case "more": g.limit += 60; return draw()
       case "raw": g.raw = !g.raw; return draw()
-      case "files":
+      case "files": {
+        const from = g.file
         detailId++
         g.file = ""
         g.raw = false
         g.doc = null
         draw()
         $(".gw-reading").scrollTop = 0
-        $('.gw-library button')?.focus({preventScroll:true})
+        const file = [...root.querySelectorAll(".gw-library button")].find(b => b.dataset.key === from)
+        file?.focus()
         return
+      }
       case "file": {
         const fromLibrary = !!element.closest(".gw-library")
         const reading = readFile(key)

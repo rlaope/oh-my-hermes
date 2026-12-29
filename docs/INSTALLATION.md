@@ -3118,14 +3118,14 @@ The shipped catalog is editorial policy, not benchmark output:
 | Surface | What it is for | Shipped editable order |
 | --- | --- | --- |
 | Hermes `main` suggestion | The session's own model | GPT-6.2 Sol (`high`), Claude Opus 5.6, Claude Fable 5.2, GPT-6.3 Astra (`xhigh`), Kimi K3.1 Pro |
-| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`) |
+| `ultrabrain` | Deepest reasoning | GPT-6.3 Astra (`xhigh`), Claude Fable 5.2 (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`) |
 | `deep` | Strong default tier | Gemini 4 Neon (`high`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`high`), GPT-6.2 Sol (`high`), Kimi K3.1 Pro (`high`) |
 | `architect` | Architecture and system design | Claude Opus 5.6 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Fable 5.2 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
 | `unspecified-high` | Default working model | GPT-6.2 Sol (`medium`), Gemini 4 Hydrogen (`high`), Claude Opus 5.6 (`medium`), Kimi K3.1 Pro (`medium`) |
 | `unspecified-low` | Cheaper fallback | GLM 5.3 (`low`), Gemini 3.5 Flash-Lite (`low`), DeepSeek V4.1 Flash (`low`), GPT-6.2 Sol (`low`), Claude Sonnet 5.6 (`low`) |
-| `quick` | Short tasks | GLM 5.3 Flash (`low`), Gemini 3.5 Flash-Lite (`low`), GPT-6 Luna (`low`), Claude Haiku 5.5 (`low`), Kimi K3.1 Pro (`low`) |
-| `writing` | Prose and docs | Claude Opus 5.6 (`medium`), Claude Sonnet 5.6 (`medium`), Kimi K3.1 Pro (`medium`), Gemini 4 Argon (`medium`) |
-| `visual-engineering` | Frontend and visual | Claude Fable 5.2 (`high`), Gemini 4 Hydrogen (`high`), Claude Opus 5.6 (`high`), Kimi K3.1 Pro (`high`) |
+| `quick` | Short tasks | DeepSeek V4.1 Flash (`low`), Claude Sonnet 5.6 (`low`), Gemini Helium (`low`) |
+| `writing` | Prose and docs | Gemini 4 Neon (`medium`), Claude Opus 5.6 (`medium`), Kimi K3.1 Pro (`medium`) |
+| `visual-engineering` | Frontend and visual | Claude Opus 5.6 (`high`), Gemini 4 Neon (`high`), GPT-6.3 Astra (`high`) |
 | `artistry` | Unconventional work | Gemini 4 Neon (`high`), Claude Opus 5.6 (`high`), Claude Fable 5.2 (`high`), Kimi K3.1 Pro (`high`) |
 | `capable` | Strong general work | Claude Opus 5.6 (`medium`), Gemini 4 Hydrogen (`medium`), GPT-6.2 Sol (`medium`), Claude Fable 5.2 (`medium`), Kimi K3.1 Pro (`medium`) |
 | `simple-work` | Small everyday tasks | GPT-6 Luna (`low`), Gemini 3.5 Flash-Lite (`low`), Claude Haiku 5.5 (`low`), DeepSeek V4.1 Flash (`low`) |
@@ -3133,7 +3133,7 @@ The shipped catalog is editorial policy, not benchmark output:
 | `google-search` | Research grounded in Google Search | Gemini 4 Argon (`medium`), GPT-6.2 Sol (`medium`), Claude Opus 5.6 (`medium`) |
 | `x-search` | Live search on X | Grok 4.7 (`high`), Gemini 4 Hydrogen (`high`), Kimi K3.1 Pro (`high`) |
 | `review-deep` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.6 (`xhigh`) |
-| `swarm` | Many parallel workers on separate slices | DeepSeek V4.1 Flash (`low`), GLM 5.3 Flash (`low`), GPT-6 Luna (`low`) |
+| `swarm` | Many parallel workers on separate slices | DeepSeek V4.1 Flash (`low`), GPT-6 Luna (`low`) |
 | `forensics` | Root-causing a live symptom or a captured trace | GPT-6.3 Astra (`xhigh`), Claude Opus 5.6 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
 | `synthesize` | Merging many results into one answer | Claude Opus 5.6 (`xhigh`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
 | `review-wide` | Reads the code around the diff in a 1M-token window | Gemini 4 Neon (`high`), Claude Opus 5.6 (`high`) |
@@ -3206,20 +3206,18 @@ $ cat ~/.omh/routing/model-chains.json
       {"model": "gpt-6.2-sol", "reasoning_effort": "xhigh"}
     ],
     "quick": [
-      {"model": "deepseek-v4.1-flash-ultrafast", "reasoning_effort": "low"},
-      {"model": "glm-5.3-ultrafast", "reasoning_effort": "low"}
+      {"model": "deepseek-flash", "reasoning_effort": "low"},
+      {"model": "claude-sonnet-5-6", "reasoning_effort": "low"},
+      {"model": "gemini-helium", "reasoning_effort": "low"}
     ]
   }
 }
 ```
 
-The Ultrafast models in that example, DeepSeek V4.1 Flash Ultrafast and GLM
-5.3 Ultrafast, are served on [OpenGateway](https://opengateway.ai/). The
-interview's Ultrafast option swaps a chain member for its `-ultrafast` id only
-when OMH knows that id. Among the shipped chains it appears only for
-`unspecified-low`, whose GLM 5.3 entry has one. GLM 5.3 Flash has no
-Ultrafast id, and the chains name DeepSeek's `deepseek-flash` pointer, which
-has none of its own either.
+The interview offers Ultrafast only for a reviewed pairing in the current
+chain. A price entry or a provider listing can outlive a route. Neither
+makes the route a recommendation. The shipped Quick jobs chain uses
+`deepseek-flash`, the served ID for DeepSeek V4.1 Flash.
 
 Next to those two documents, `omh_delegate_route` maintains
 `~/.omh/routing/route-provenance.json` (`delegation_route_provenance/v1`): a

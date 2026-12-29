@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="format-detection" content="telephone=no, email=no, address=no, date=no, url=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Read a snapshot shared from Oh-My-Hermes Desktop.">
+  <title>Shared conversation · Oh-My-Hermes</title>
+  <link rel="icon" href="../assets/omh-desktop.svg">
+  <link rel="stylesheet" href="./reader.css">
+  <script type="module" src="./reader.js"></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand"><img src="../assets/omh-desktop.svg" width="30" height="30" alt="">Oh-My-Hermes</div>
+      <button type="button" id="copy" hidden>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></svg>
+        <span aria-live="polite">Copy Markdown</span>
+      </button>
+      <button type="button" id="theme" aria-label="Dark theme" aria-pressed="false" hidden>
+        <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>
+        <svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></svg>
+      </button>
+    </div>
+  </header>
+  <main>
+    <div id="clipboard" hidden>
+      <label for="markdown">Clipboard access is unavailable. Select and copy the Markdown below.</label>
+      <textarea id="markdown" rows="5" readonly spellcheck="false"></textarea>
+      <button type="button" id="dismiss">Close</button>
+    </div>
+    <div class="intro">
+      <p class="eyebrow">Shared conversation</p>
+      <h1 dir="auto" id="title">Open the complete share link</h1>
+      <p id="status" role="status">This page needs the full link from Oh-My-Hermes Desktop, including everything after the #.</p>
+      <noscript>Enable JavaScript to read this snapshot in your browser.</noscript>
+    </div>
+    <ol id="messages" aria-label="Conversation"></ol>
+  </main>
+  <footer hidden>Anyone with this link can read the snapshot. Later messages are not included.</footer>
+</body>
+</html>

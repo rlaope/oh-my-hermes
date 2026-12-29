@@ -91,7 +91,7 @@ omh setup
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="在 OMH Desktop 新对话中输入 /dag，用四个模型运行八个节点并验证结果" width="100%"></a>
 
-[下载 macOS、Windows 或 Linux 版 →](https://omher.app/zh/#desktop) · [桌面版指南](apps/omh-desktop/DESKTOP.md) · [观看演示 (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[下载 macOS、Windows 或 Linux 版 →](https://omher.app/zh/#desktop) · [桌面版指南](apps/omh-desktop/DESKTOP.md) · [观看演示 (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

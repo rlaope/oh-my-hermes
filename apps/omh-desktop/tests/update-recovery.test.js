@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { conversation } from "../ui/state.js"
 import { sidebar } from "../ui/sidebar.js"
-import { availableUpdates, checkUpdates, updateNotice, versionsPage, requestUpdate, requestRestart,
+import { icon } from "../ui/art.js"
+import { availableUpdates, checkUpdates, updateNotice, showUpdatePrompt, versionsPage, requestUpdate, requestRestart,
   toggleRestartGateway, restartBlock, updateProgress } from "../ui/updates.js"
 
 function setup() {
@@ -20,7 +21,7 @@ function setup() {
 }
 const release = {hermes:"1.1.3",omh:"7.0.1",desktop:"0.1.11",currentDesktop:"0.1.10",unavailable:[]}
 
-test("sidebar update button appears above profile only for a valid newer version", () => {
+test("the profile row shows a labeled update icon only for valid newer versions", () => {
   const {s}=setup()
   s.folded=new Set()
   assert.equal(updateNotice(s),"")
@@ -30,12 +31,100 @@ test("sidebar update button appears above profile only for a valid newer version
   }
   s.updateAvailable={omh:"7.0.1",hermes:"1.1.3"}
   const html=sidebar(s)
-  assert.match(html,/data-action="versions" class="sidebarUpdate"/)
-  assert.match(html,/title="Hermes Agent 1.1.3 · OMH 7.0.1"/)
-  assert.ok(html.indexOf('class="sidebarUpdate"')<html.indexOf('class="profile row"'))
+  assert.match(html,/class="profile row".*data-action="showUpdatePrompt" class="icon sidebarUpdate".*data-action="settings"/)
+  assert.match(html,/aria-label="Update available · Hermes Agent 1.1.3 · OMH 7.0.1"/)
+  assert.match(updateNotice(s),/title="Update available · Hermes Agent 1.1.3 · OMH 7.0.1"/)
+  assert.ok(updateNotice(s).includes(icon("download")))
+  assert.match(updateNotice(s),/stroke="currentColor".*class="updateDot" aria-hidden="true"/)
+  assert.doesNotMatch(updateNotice(s),/>Update available</)
   s.env.version="7.0.1"
   s.env.hermes_version="1.1.3"
   assert.doesNotMatch(sidebar(s),/sidebarUpdate/)
+})
+
+test("sidebar install and restart are separate choices and Later returns restart to Settings", async () => {
+  const {s,calls,actions}=setup()
+  s.page=""
+  s.updateAvailable=release
+  actions.restartPrompt=()=>requestRestart(s,actions)
+  actions.invoke=async(name,args)=>{
+    calls.push([name,args])
+    return {steps:[{target:"desktop",ok:true}]}
+  }
+  const dialog=showUpdatePrompt(s,actions)
+  assert.match(dialog.content,/Desktop.*0\.1\.10.*0\.1\.11/)
+  assert.match(dialog.content,/data-action="versions".*All updates/)
+  assert.match(dialog.content,/data-action="confirm".*Update Desktop/)
+  assert.deepEqual(calls,[])
+  s.modal=null
+  await dialog.confirm()
+  assert.deepEqual(calls,[["desktop_update",{target:"desktop",confirmed:true}]])
+  assert.equal(s.modal.title,"Restart Desktop?")
+  assert.match(s.modal.content,/Update installed/)
+  s.modal=null
+  assert.equal(updateNotice(s),"")
+  assert.match(versionsPage(s),/data-action="restart"/)
+  s.c.draft="unsent"
+  const retry=showUpdatePrompt(s,actions)
+  assert.match(retry.content,/unsent drafts.*data-action="confirm"[^>]*disabled/)
+  assert.equal(calls.length,1)
+})
+
+test("sidebar offers only the selected runtime updates and keeps the active session", async () => {
+  for (const target of ["omh","hermes","both"]) {
+    const {s,calls,actions}=setup()
+    s.page=""
+    const runtime=target==="both"?["hermes","omh"]:[target]
+    s.updateAvailable=Object.fromEntries(runtime.map(key=>[key,release[key]]))
+    actions.invoke=async(name,args)=>{
+      calls.push([name,args])
+      return {steps:runtime.map(key=>({target:key,ok:true}))}
+    }
+    const dialog=showUpdatePrompt(s,actions)
+    for (const key of runtime) assert.ok(dialog.content.includes(key+" update"))
+    s.modal=null
+    await dialog.confirm()
+    await dialog.confirm()
+    assert.deepEqual(calls,[["desktop_update",{target,confirmed:true}],["recover",true]])
+    assert.equal(s.page,"")
+  }
+})
+
+test("sidebar updates never install on stale release info, active work or manual-only builds", async () => {
+  const {s,actions,calls,notices}=setup()
+  s.updateAvailable={...release}
+  s.canUpdateDesktop=false
+  const manual=showUpdatePrompt(s,actions)
+  assert.match(manual.content,/data-action="desktopDownloads"/)
+  assert.equal(manual.confirm,undefined)
+  s.canUpdateDesktop=true
+  s.c.running=true
+  const busy=showUpdatePrompt(s,actions)
+  assert.match(busy.content,/Finish active work.*data-action="confirm"[^>]*disabled/)
+  s.c.running=false
+  const changed=showUpdatePrompt(s,actions)
+  s.updateAvailable.desktop="0.1.12"
+  await changed.confirm()
+  assert.match(notices.pop(),/Available updates changed/)
+  const active=showUpdatePrompt(s,actions)
+  s.c.tasks.dag={status:"running"}
+  await active.confirm()
+  assert.match(notices.pop(),/Finish active work/)
+  assert.deepEqual(calls,[])
+})
+
+test("failed sidebar installs stay retryable and never offer a restart", async () => {
+  const {s,actions,notices}=setup()
+  s.page=""
+  s.updateAvailable=release
+  actions.invoke=async()=>({steps:[{target:"desktop",ok:false,message:"Could not install."}]})
+  actions.restartPrompt=()=>assert.fail("failed installs cannot restart")
+  const dialog=showUpdatePrompt(s,actions)
+  s.modal=null
+  await dialog.confirm()
+  assert.deepEqual(notices,["Could not install."])
+  assert.match(updateNotice(s),/Update available/)
+  assert.equal(s.restartReady,false)
 })
 
 test("release checks are single-flight, bounded on focus, refreshable, and skip offline", async () => {
@@ -58,6 +147,8 @@ test("release checks are single-flight, bounded on focus, refreshable, and skip 
   const second=checkUpdates(s,actions,true)
   finish({...release,unavailable:['desktop']})
   await second
+  assert.doesNotMatch(updateNotice(s), /Desktop/)
+  assert.match(updateNotice(s), /Hermes Agent/)
   assert.equal(calls.length,2)
   s.offline=true
   await checkUpdates(s,actions,true)
@@ -74,8 +165,10 @@ test("stale profile results and failed checks never announce a completed check",
   await pending
   assert.equal(s.updateAvailable,undefined)
   assert.equal(s.updateChecked,undefined)
+  s.updateAvailable=release
   actions.invoke=async()=>{throw Error("offline")}
   await checkUpdates(s,actions,true)
+  assert.equal(updateNotice(s), "")
   assert.match(versionsPage(s),/Could not check for updates/)
   assert.doesNotMatch(versionsPage(s),/Up to date|You’re up to date/)
   actions.invoke=async()=>({})

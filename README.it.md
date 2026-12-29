@@ -113,7 +113,7 @@ Scegli il modello per la conversazione e apri il DAG per vedere cosa fa ogni age
 
 <a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="Da una nuova chat in OMH Desktop alla verifica di un DAG con otto nodi e quattro modelli" width="100%"></a>
 
-[Scarica per macOS, Windows o Linux →](https://omher.app/#desktop) · [Guida all’app desktop](apps/omh-desktop/DESKTOP.md) · [Guarda la demo (MP4, 0:28)](https://omher.app/assets/omh-desktop-dag.mp4)
+[Scarica per macOS, Windows o Linux →](https://omher.app/#desktop) · [Guida all’app desktop](apps/omh-desktop/DESKTOP.md) · [Guarda la demo (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 

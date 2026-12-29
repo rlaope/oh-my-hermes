@@ -49,11 +49,11 @@ also works with its adjacent `.sha256` file. The CLI leaves a running app alone.
    menu at the bottom of the sidebar lets you switch accounts. On other platforms,
    install both tools separately and run `omh setup` before opening Desktop.
 3. Resume a conversation from the sidebar to keep its working directory, or start a new
-   one. In a new conversation select **Choose project** (Cmd/Ctrl+O) in the top bar. Pick a
-   recent project, select **Open folder…**, or explicitly choose **No project**. You can
-   draft and choose a model before making this choice. Enter opens the picker if needed.
-   Closing it keeps the draft and sends nothing. Selecting a folder in an existing
-   conversation starts a separate chat. A read-only origin stays read-only.
+   one and type immediately. Each new chat starts in its own workspace unless you
+   select a folder. To work in a project, choose **+ → Add folder…** (Cmd/Ctrl+O)
+   and select a recent project or **Open folder…**. Only a selected folder appears
+   in the title bar. Choosing a different folder during a session starts a separate
+   conversation. A read-only origin stays read-only.
 4. The first send creates the session and applies the staged provider, model and reasoning
    choices before submitting the prompt. Hermes may require separate confirmation for a
    model change. The draft remains available to send after that confirmation. Only the
@@ -76,7 +76,27 @@ unverified limits stay under Hermes control.
 working directory. Existing Hermes tool permissions still apply. The desktop keeps up to
 eight recent folder paths per profile and never automatically selects one for a fresh draft.
 
+## Usage and limits
+
+Select the gauge beside your name for a quick view. Choose an account at the
+top to see its remaining limits, reset times and credit balances when Hermes
+reports them. This only changes the view. It keeps the chat and model unchanged.
+Use the refresh icon for a new reading. Expired readings disappear.
+
+Select **Usage details** at the top of the popover or open **Settings → Usage**
+to compare all connected accounts. **API costs** lists local records for the
+current Hermes profile. Expand a provider for the model breakdown. Historical
+records do not identify individual accounts, so costs cover the whole provider.
+Recorded and estimated amounts are separate. Unpriced entries and usage included
+in a subscription do not contribute to estimates. Consult the provider's invoice
+for the final charge.
+
 ## Organize conversations
+
+Drag the sidebar's right edge to fit longer titles. Desktop keeps the width
+when you restart. To resize with the keyboard, focus the divider and use
+the Left and Right arrow keys. Press Home or double-click the divider to
+restore the default width.
 
 Open **Conversations** in the sidebar to group by **Status** or **Project**. The app remembers
 this choice per profile. The same menu lets you refresh the list.
@@ -87,6 +107,26 @@ the app's separate directories. **Unknown folder** is for older or incomplete re
 without a reliable path. The sidebar never resumes a chat to discover its directory.
 Choose a group heading to collapse it. The plus button starts a draft in that project
 or selects it for your current unsent draft. Sending is still a separate action.
+
+Hover over an idle conversation or focus it with Tab. Select **Archive** beside
+**…** to move it to **Archived** without opening it. Expand **Archived** and
+select **Restore to sidebar** to bring it back. Running conversations and
+those waiting for your input stay visible.
+
+Right-click a conversation, use its **…** menu or press Shift+F10 on the row.
+Pin it, give it a sidebar name, mark it unread, organize it in a section or
+archive it. These choices belong to the local profile. Restoring a chat from
+**Archived** keeps its history. **Copy** offers the conversation as Markdown,
+its title or its session ID. **Fork conversation** asks Hermes to branch the
+entire idle local conversation after confirmation.
+
+**Share** previews the available user and assistant text. The title is optional and off by default. Exclude any messages
+you want to keep private, then copy the link or Markdown. The snapshot omits
+attached files, tool events, profile metadata and future replies. Check the
+title and message text for personal information. The text travels in the URL
+fragment and the reader at `omher.app/share/` decodes it in the browser.
+Anyone who receives that URL can read the snapshot. There is no account gate
+or revocation. If the link is too long for a messaging app, copy Markdown.
 
 When a reply arrives in another chat or an inactive window, its unread
 marker remains until the conversation is focused. Read markers use session IDs and activity
@@ -186,13 +226,13 @@ Open **Overview → Browser** to inspect earlier actions and available captures.
 **Settings → Agents** groups current work, pending requests and paused or
 blocked runs for the connected profile. Select a row to open the conversation
 and inspect the work. Enable **Show overview when a subagent starts** to reveal
-activity for the conversation in view. It never switches tabs or approves work.
+activity for the conversation in view. It never switches conversations or approves work.
 
 ## Updates and recovery
 
 Open **Settings → Updates** to see installed versions of Hermes Agent, OMH
-and Desktop. When a newer release is available, **Update available** appears
-above the sidebar profile. Open it to review the versions and choose what to
+and Desktop. A download icon appears beside Settings in the sidebar only
+when a newer release is available. Select the icon to review the versions and choose what to
 install. **Update Desktop** is separate from **Update both** and requires the
 app in `~/Applications`. Checks run off the chat thread. They use public release
 metadata from GitHub and the npm registry, without prompts or credentials.
@@ -213,7 +253,8 @@ visible even when the new OMH version is active. During long updates the
 page shows elapsed time and available Hermes stages. A macOS permission
 dialog may be waiting behind another window.
 
-After a successful update, select **Restart Desktop** or **Later**. The shared
+After a successful update, select **Restart Desktop** or **Later**. After **Later**,
+restart from **Settings → Updates** when ready. The shared
 gateway stays running unless you explicitly select it. The gateway has its own
 restart action in **Settings → Updates**. Desktop requests the selected
 profile's guarded Hermes restart. It never overrides a live-work refusal.
@@ -229,8 +270,8 @@ approvals. Check the latest response before manually retrying interrupted work.
 Recovery never submits a prompt, answers a decision or restarts an interrupted
 model request. Foreground Persistent work can need an explicit resume.
 
-Across launches, Desktop stores IDs for up to 24 open tabs per profile and the
-selected tab. It does not save a copy of chat history. **Keep drafts after quitting**
+Across launches, Desktop stores IDs for up to 24 open conversations per profile and the
+selected conversation. It does not save a copy of chat history. **Keep drafts after quitting**
 also stores unsent text in local plaintext when enabled. Turning it off removes
 those saved drafts. File access and staged approvals do not survive a restart.
 A fresh draft needs an explicit project choice again.
@@ -418,10 +459,10 @@ Desktop asks Hermes to expand the selected skill in the active session.
 | /persistent status followed by the task ID and board | Read the bound card status. |
 | /btw followed by a question | Show the side answer in a separate disclosure in this conversation. |
 | Fork | Branch via the Hermes session owner. |
-| Cmd/Ctrl+T, N | Open a tab in the current project, or start a conversation with no project selected. |
-| Cmd/Ctrl+W, Shift+T | Close a tab or the last window, or reopen the most recently closed tab. |
-| Ctrl+Tab, Ctrl+Shift+Tab | Move to the next or previous tab. |
-| Cmd/Ctrl+1–8, 9 | Go to a numbered tab or the last tab. |
+| Cmd/Ctrl+T, N | Open a conversation in the current project, or start a conversation with no project selected. |
+| Cmd/Ctrl+W, Shift+T | Close the current conversation or the last window, or reopen the most recently closed conversation. |
+| Ctrl+Tab, Ctrl+Shift+Tab | Move to the next or previous conversation. |
+| Cmd/Ctrl+1–8, 9 | Go to a numbered open conversation or the last one. |
 | Cmd/Ctrl+Shift+I | Open the approval and interview inbox. |
 | Cmd/Ctrl+Shift+H | Search prompts and terminal commands in this conversation. |
 | Up, Down | Recall recent text prompts from an empty composer, then move back toward a blank draft. |
@@ -429,8 +470,9 @@ Desktop asks Hermes to expand the selected skill in the active session.
 | Cmd/Ctrl+O, B, Alt+O | Choose a project, toggle the sidebar, or toggle overview. |
 | Cmd/Ctrl+comma, Cmd/Ctrl+/ | Open settings or the shortcut guide. |
 
-Tabs retain drafts and attachments in the current window. Reopening works for the last
-12 closed tabs while the window stays open. A new tab starts with its own approval settings.
+The header shows only the current conversation. Select another conversation in the sidebar.
+Unsent chats appear under **Drafts** when you switch away. The last 12 closed conversations
+can be reopened while the window stays open. Each new chat has its own approval settings.
 
 Choose **+ → Attach images & files**, drop files on the conversation, or paste an image
 into the draft. A regular message can include up to 12 files, including at most
@@ -482,6 +524,11 @@ as chat. Expand **Raw details** for the original tool name and payload.
 For a foreground timer such as `sleep 600`, the chat counts down from the
 observed start. When the timer expires it waits for the tool result. A process
 wait shows elapsed time. Restored calls with no reliable start show no clock.
+
+Short progress updates stay close to the tools they describe. Hover over an
+update or use Tab to reach its actions. The final reply keeps its full layout.
+Turn off **Settings → General → Compact progress updates** to show every
+reply at full size. This setting only changes how Desktop displays the thread.
 
 Copy a reply or check its age below the text. In a local session, use the
 thumbs to add, switch or remove a reaction on a saved reply. Hermes stores the

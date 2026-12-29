@@ -1,10 +1,8 @@
 """Render the use-case hub at site/use-cases/ and one page per use case.
 
-Each page links a kind of work (coding, company ops, research, design) to the
-OMH skills and docs that take it on. The skill list is selected from
-`skills/*/SKILL.md` by workflow lane and frontmatter category, and the example
-requests are the Good example prompts those skills ship, so a renamed or moved
-skill changes the page on the next render instead of leaving a stale name.
+AI guides pair editorial scenarios from site_ai_workflows.py with public
+skill cards across lanes. Other cases select by lane and category and use
+the example requests from the skills themselves.
 
     uv run python tools/render_site_use_cases.py --write
     uv run python tools/render_site_use_cases.py --check
@@ -13,21 +11,17 @@ from __future__ import annotations
 
 import argparse
 import html
-import importlib.util
 from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    import render_site_skills as SK
+    from site_ai_workflows import WORKFLOWS, Workflow
+else:
+    from tools import render_site_skills as SK
+    from tools.site_ai_workflows import WORKFLOWS, Workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "site" / "use-cases"
-
-
-def _skills_renderer():
-    spec = importlib.util.spec_from_file_location("render_site_skills", ROOT / "tools" / "render_site_skills.py")
-    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    spec.loader.exec_module(module)  # type: ignore[union-attr]
-    return module
-
-
-SK = _skills_renderer()
 ORIGIN = SK.ORIGIN
 
 # slug: page name, title, definition sentence, lane key, categories (None = whole lane),
@@ -103,14 +97,10 @@ USE_CASES = {
 }
 
 
-def example_prompt(name: str) -> str:
-    """The Good example prompt a skill ships, from SKILL.md or references/full-contract.md."""
-    for path in (ROOT / "skills" / name / "SKILL.md", ROOT / "skills" / name / "references" / "full-contract.md"):
-        if path.is_file():
-            prompt, _ = SK._example(SK._sections(path.read_text(encoding="utf-8")).get("Examples", ""))
-            if prompt:
-                return prompt
-    raise SystemExit(f"{name}: no Good example prompt in SKILL.md or references/full-contract.md")
+def example_prompt(record: dict) -> str:
+    if not record["prompt"]:
+        raise ValueError(f"{record['name']}: missing example in the public skill record")
+    return record["prompt"]
 
 
 def members(recs: list[dict], case: dict) -> list[dict]:
@@ -121,15 +111,15 @@ def members(recs: list[dict], case: dict) -> list[dict]:
     ]
 
 
-def _skill_href(rec: dict) -> str:
-    return f"{SK.lane_path(SK.lane_key(rec))}#{rec['name']}"
-
-
-def _shell(title: str, social: str, description: str, url: str, up: str, trail: list[tuple[str, str]], toc: str, body: str) -> str:
+def _shell(title: str, social: str, description: str, url: str, up: str, trail: list[tuple[str, str]],
+           toc: str, body: str, *, listing: dict | None = None) -> str:
+    metadata = [SK.breadcrumb(trail)]
+    if listing:
+        metadata.append(listing)
     return (
-        SK.page_head(title, social, description, url, up, [SK.breadcrumb(trail)])
+        SK.page_head(title, social, description, url, up, metadata)
         + '  <body class="docs-page use-case-page">\n'
-        + "    <!-- generated: uv run python tools/render_site_use_cases.py --write; source: skills/*/SKILL.md -->\n"
+        + "    <!-- generated: uv run python tools/render_site_use_cases.py --write -->\n"
         + SK.site_header()
         + f"""
     <main class="docs-shell" id="content" tabindex="-1">
@@ -142,7 +132,7 @@ def _shell(title: str, social: str, description: str, url: str, up: str, trail: 
       </article>
     </main>
 
-    <footer class="footer"><span>Skill lists and example requests are generated from each skill's SKILL.md on main.</span><span><a href="/use-cases/">All use cases</a></span></footer>
+    <footer class="footer"><span><a href="/docs/skills/">Skill instructions and examples</a></span><span><a href="/use-cases/">All use cases</a></span></footer>
   </body>
 </html>
 """
@@ -156,12 +146,12 @@ def render_case(recs: list[dict], slug: str) -> str:
     by_name = {r["name"]: r for r in recs}
     lane_name = SK.LANE_PAGES[case["lane"]][1]
     examples = "\n".join(
-        f'            <li><p class="use-case-example__prompt">{html.escape(example_prompt(n))}</p>'
-        f'<p class="use-case-example__skill">Handled by <a href="{_skill_href(by_name[n])}"><code>{n}</code></a></p></li>'
+        f'            <li><p class="use-case-example__prompt">{html.escape(example_prompt(by_name[n]))}</p>'
+        f'<p class="use-case-example__skill">Handled by <a href="{SK.skill_path(by_name[n])}"><code>{n}</code></a></p></li>'
         for n in case["examples"]
     )
     skills = "\n".join(
-        f'            <li><a href="{_skill_href(r)}"><code>{html.escape(r["name"])}</code></a>'
+        f'            <li><a href="{SK.skill_path(r)}"><code>{html.escape(r["name"])}</code></a>'
         f"<span>{html.escape(r['hook'])}</span></li>"
         for r in chosen
     )
@@ -197,7 +187,7 @@ def render_case(recs: list[dict], slug: str) -> str:
 
         <section class="docs-section" id="examples">
           <h2>Example requests</h2>
-          <p>Each request is the example its skill ships in its SKILL.md.</p>
+          <p>Each request comes from the linked skill’s instructions or reference material.</p>
           <ul class="use-case-examples">
 {examples}
           </ul>
@@ -222,9 +212,64 @@ def render_case(recs: list[dict], slug: str) -> str:
           <h2>Other use cases</h2>
           <div class="reference-grid">
 {others}
+{workflow_cards()}
           </div>
         </section>"""
     return _shell(case["title"], h1, description, url, "../../", trail, toc, body)
+
+
+def workflow_cards(exclude: str = "") -> str:
+    return "\n".join(
+        f'            <a class="reference-link" href="/use-cases/{w.slug}/"><span>AI workflow</span>'
+        f'<h3>{html.escape(w.title)}</h3><p>{html.escape(w.description)}</p></a>'
+        for w in WORKFLOWS if w.slug != exclude
+    )
+
+
+def render_workflow(recs: list[dict], workflow: Workflow) -> str:
+    path = f"/use-cases/{workflow.slug}/"
+    url = ORIGIN + path
+    by_name = {r["name"]: r for r in recs}
+    toc = "\n".join(f'        <a href="#{q.anchor}">{html.escape(q.label)}</a>' for q in workflow.questions)
+    sections = []
+    for q in workflow.questions:
+        links = []
+        for name in q.skills:
+            if name not in by_name:
+                raise ValueError(f"{path}#{q.anchor}: unknown public skill {name}")
+            links.append(f'<a href="{SK.skill_path(by_name[name])}"><code>{html.escape(name)}</code></a>')
+        guide, label = q.guide
+        sections.append(f"""        <section class="docs-section ai-question" id="{q.anchor}">
+          <h2>{html.escape(q.title)}</h2>
+          <p>{SK._inline(q.answer, set())}</p>
+          <blockquote class="ai-prompt"><strong>Ask Hermes</strong>
+            <p>{html.escape(q.prompt)}</p>
+          </blockquote>
+          <p class="ai-skills">Related skills · {" · ".join(links)}</p>
+          <a class="text-link" href="{guide}">{html.escape(label)}</a>
+        </section>""")
+    questions = "\n\n".join(sections)
+    body = f"""        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow"><a href="/use-cases/#ai-workflows">AI workflows</a></p>
+          <h1>{html.escape(workflow.title)}</h1>
+          <p>{SK._inline(workflow.introduction, set())}</p>
+        </header>
+        <nav class="docs-toc docs-toc--mobile" aria-label="Page sections">
+{toc}
+        </nav>
+
+{questions}
+
+        <section class="docs-section" id="related">
+          <h2>Related AI workflows</h2>
+          <div class="reference-grid">
+{workflow_cards(workflow.slug)}
+          </div>
+        </section>"""
+    trail = [("Home", f"{ORIGIN}/"), ("Use cases", f"{ORIGIN}/use-cases/"), (workflow.title, url)]
+    listing = SK.item_list(workflow.title, [(q.title, f"{path}#{q.anchor}") for q in workflow.questions])
+    return _shell(f"{workflow.title} | {SK.SITE_NAME}", workflow.title, workflow.description,
+                  url, "../../", trail, toc, body, listing=listing)
 
 
 def render_hub(recs: list[dict]) -> str:
@@ -241,12 +286,17 @@ def render_hub(recs: list[dict]) -> str:
           <p class="eyebrow">Use cases</p>
           <h1>Hermes Agent use cases with OMH</h1>
           <p>
-            Oh My Hermes (OMH) use cases map four kinds of work you can hand to Hermes Agent (coding,
-            company operations, research, and design) to the OMH skills and guides that take each one
-            on. Each page lists those skills, shows example requests taken from the skills themselves,
-            and links the guides that explain the workflow.
+            Start with a task you want to give Hermes Agent. Each guide pairs example requests with
+            the Oh My Hermes (OMH) skills that help you plan the work and check the result.
           </p>
         </header>
+
+        <section class="docs-section" id="ai-workflows">
+          <h2>AI workflows</h2>
+          <div class="reference-grid">
+{workflow_cards()}
+          </div>
+        </section>
 
         <section class="docs-section" id="cases">
           <h2>Use cases</h2>
@@ -262,11 +312,11 @@ def render_hub(recs: list[dict]) -> str:
 {lanes}
           </ul>
         </section>"""
-    toc = '        <a href="#start">Overview</a>\n        <a href="#cases">Use cases</a>\n        <a href="#lanes">Skills by lane</a>'
+    toc = '        <a href="#start">Overview</a>\n        <a href="#ai-workflows">AI workflows</a>\n        <a href="#cases">Use cases</a>\n        <a href="#lanes">Skills by lane</a>'
     return _shell(
-        "Hermes Agent use cases: coding, ops, research, design | OMH",
+        "Hermes Agent use cases and AI workflows | Oh-My-Hermes",
         "Hermes Agent use cases with OMH",
-        "OMH use cases for Hermes Agent: coding, company operations, research, and design, each linked to the skills, example requests, and guides that take it on.",
+        "Explore multi-agent coding, RAG apps, local LLMs, company operations, research and design with Hermes Agent. Find OMH skills, example requests and verification steps.",
         url,
         "../",
         [("Home", f"{ORIGIN}/"), ("Use cases", url)],
@@ -280,6 +330,8 @@ def pages(recs: list[dict] | None = None) -> dict[Path, str]:
     out = {OUT / "index.html": render_hub(loaded)}
     for slug in USE_CASES:
         out[OUT / slug / "index.html"] = render_case(loaded, slug)
+    for workflow in WORKFLOWS:
+        out[OUT / workflow.slug / "index.html"] = render_workflow(loaded, workflow)
     return out
 
 

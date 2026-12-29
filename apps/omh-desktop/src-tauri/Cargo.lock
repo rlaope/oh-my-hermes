@@ -2042,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "omh-desktop"
-version = "0.1.21"
+version = "0.1.24"
 dependencies = [
  "serde_json",
  "tauri",
