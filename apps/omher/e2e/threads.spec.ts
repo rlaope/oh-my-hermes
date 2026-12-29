@@ -7,9 +7,9 @@
 // 4. reduced motion: no glyph animates (getAnimations().length === 0);
 // 5. x -> confirm -> the row goes (thread.remove); Cancel keeps it and sends nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> threads-{menu,states-dark,states-light,confirm}.png
+import { execFileSync } from "node:child_process";
 import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
@@ -58,6 +58,9 @@ async function seed(page: Page) {
   ]);
   return { notes, nightly, slack, docs, og };
 }
+
+test.beforeEach(mockResetHook(mock));
+test.afterEach(restoreKamiHook(mock));
 
 test("a direct thread handover is not a chat send or a draft replay", async ({ page }) => {
   const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Plan", cwd: "/work/demo" }] });
@@ -154,9 +157,6 @@ function runStock(frame: unknown) {
   const script = "import sys,json; from tests.test_omher_thread_handover import native; print(json.dumps(native(json.load(sys.stdin))))";
   return JSON.parse(execFileSync("python3", ["-c", script], { cwd: "../..", input: JSON.stringify(frame), encoding: "utf8", timeout: 65000 }));
 }
-
-test.beforeEach(mockResetHook(mock));
-test.afterEach(restoreKamiHook(mock));
 
 test.describe("shots", () => {
   // 2x, so the 1px connector and its rounded elbows read in the pictures as on a Retina screen
