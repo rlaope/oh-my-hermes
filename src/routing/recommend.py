@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 import re
 
+from . import operator_cues as _cues
 from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..plugin_bundle.omh.data_share_cues import DATA_SHARE_REVIEW_KOREAN_PHRASES, data_share_request_admitted
 from ..coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_SHORT_NAME, RUNTIME_USER_PHRASE, SCORING_ONLY_TRIGGERS
@@ -1095,22 +1096,8 @@ _BUILD_OR_CHECK_CONTEXT_PHRASES = _normalized_phrases(
     "실패",
 )
 _HARNESS_SESSION_INVENTORY_INTENT_PHRASES = (
-    "harness-session-inventory",
-    "harness session inventory",
-    "session inventory",
-    "session adapter",
-    "session adapters",
-    "mcp inventory",
-    "mcp config inventory",
-    "mcp drift",
-    "harness drift",
-    "connector drift",
-    "worktree inventory",
-    "worktree lifecycle",
-    "operator inventory",
-    "control pane inventory",
-    "codex session inventory",
-    "claude code session inventory",
+    *_cues.HARNESS_SESSION_INVENTORY,
+    *_cues.HARNESS_INVENTORY_AND_DRIFT,
     # pi-family-runtime hosts; bare "pi" belongs to Raspberry-Pi routing, so pi only
     # appears inside longer phrases here.
     f"{PI_DISTRIBUTION_HOST} session inventory",
@@ -5059,27 +5046,7 @@ def _public_plugin_connector_readiness_match(normalized_query: str) -> bool:
 def _ecosystem_identity_connector_explicit_match(normalized_query: str) -> bool:
     return any(
         _phrase_match(normalized_query, phrase)
-        for phrase in (
-            "agentchat connector",
-            "agentchat peer-to-peer",
-            "peer-to-peer agent messaging",
-            "peer to peer agent messaging",
-            "websocket identity",
-            "websocket connector",
-            "clawsocial connector",
-            "social discovery connector",
-            "windy pairing",
-            "windymail mailbox",
-            "matrix chat identity",
-            "antigravity cli connector",
-            "agy cli bridge",
-            "agy bridge connector",
-            "macos keychain oauth",
-            "oracle oci connector",
-            "oracle genai connector",
-            "miniverse bridge",
-            "crustocean platform connector",
-        )
+        for phrase in _cues.IDENTITY_CONNECTORS
     )
 
 

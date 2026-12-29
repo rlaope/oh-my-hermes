@@ -10,6 +10,7 @@ import unicodedata
 from typing import Any, Mapping
 from typing import TypedDict as _TypedDict
 
+from . import operator_cues as _cues
 from ..core.record_values import list_strings as _string_list
 from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..workflows.loop_command import explicit_loop_invocation_signal
@@ -781,13 +782,7 @@ _GENERIC_OMH_CAPABILITY_LISTING_MARKERS = (
     "omh 기능 뭐",
 )
 _SKILL_SCOUT_DISCOVERY_PHRASES = (
-    "top skills",
-    "popular skills",
-    "famous hermes skills",
-    "useful hermes skills",
-    "hermes skills/plugin",
-    "skills/plugin",
-    "agentskills.io top skills",
+    *_cues.SKILL_DISCOVERY,
     *SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES,
 )
 _SKILL_SCOUT_DISCOVERY_PHRASES_KO = (
@@ -865,15 +860,7 @@ _SPECIFIC_CAPABILITY_FAST_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "agent-debug",
         (
-            "agent debug",
-            "agent debugging",
-            "agent introspection",
-            "agent self-debug",
-            "self-debug",
-            "self debugging",
-            "looping agent",
-            "agent loop failure",
-            "agent run stuck",
+            *_cues.AGENT_DEBUG,
             "tool retry loop",
             "repeated tool calls",
             "agent context drift",
@@ -4740,24 +4727,7 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "instinct-ledger",
         (
-            "instinct-ledger",
-            "instinct ledger",
-            "project instincts",
-            "project-scoped instincts",
-            "project scoped instincts",
-            "global instincts",
-            "instinct review",
-            "instinct candidate",
-            "instinct candidates",
-            "instinct promotion",
-            "promote instinct",
-            "promote learning",
-            "confidence scored learning",
-            "confidence-scored learning",
-            "project learning patterns",
-            "cross-project learning",
-            "export instincts",
-            "import instincts",
+            *_cues.INSTINCT_LEDGER,
             "학습 본능",
             "프로젝트별 학습",
             "프로젝트 스코프 학습",
@@ -4826,22 +4796,10 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
     (
         "skill-scout",
         (
-            "skill-scout",
-            "skill scout",
-            "skill candidate",
-            "skill candidate search",
-            "skill discovery",
-            "find a skill",
-            "find skills",
+            *_cues.SKILL_SCOUT,
             *_SKILL_SCOUT_DISCOVERY_PHRASES,
             "markdown skill",
-            "is there a skill",
-            "existing skill",
-            "fork a skill",
-            "extend a skill",
-            "create skill after search",
-            "new skill search",
-            "skill adoption",
+            *_cues.SKILL_ADOPTION,
             "스킬 스카우트",
             "스킬 후보",
             "스킬 찾기",
@@ -5405,32 +5363,7 @@ def _is_command_operator_failure_or_coding_request(message: str) -> bool:
     normalized = _fast_path_text(message)
     if command_request_is_failure_or_agent_question(normalized_phrase(message), routing_tokens(normalized_phrase(message))):
         return True
-    return any(
-        marker in normalized
-        for marker in (
-            "failed with",
-            "failure log",
-            "stack trace",
-            "root cause",
-            "find root cause",
-            "fix the failing",
-            "fix failing",
-            "fix test",
-            "fix tests",
-            "test failed",
-            "tests failed",
-            "build failed",
-            "ci failed",
-            "lint failed",
-            "typecheck failed",
-            "고쳐",
-            "수정",
-            "실패 원인",
-            "실패 로그",
-            "스택 트레이스",
-            "원인 찾아",
-        )
-    )
+    return any(marker in normalized for marker in _policy._COMMAND_FAST_PATH_BLOCKERS)
 
 
 def _app_work_or_meeting_issues_applies(message: str) -> bool:
@@ -5511,112 +5444,12 @@ def _is_gateway_delivery_policy_request(normalized: str) -> bool:
 
 def _is_live_info_operator_setup_or_research_request(message: str) -> bool:
     normalized = _fast_path_text(message)
-    return any(
-        marker in normalized
-        for marker in (
-            "web search",
-            "web research",
-            "source backed",
-            "with citations",
-            "citations",
-            "sources",
-            "best practices",
-            "api best practices",
-            "plugin is missing",
-            "plugin missing",
-            "provider setup",
-            "setup needed",
-            "what setup",
-            "connector is missing",
-            "connector missing",
-            "create calendar event",
-            "calendar event",
-            "calendar invite",
-            "웹서치",
-            "웹 리서치",
-            "출처",
-            "근거",
-            "셋업",
-            "설정 필요",
-            "캘린더 초대",
-        )
-    )
+    return any(marker in normalized for marker in _policy._LIVE_INFO_OPERATOR_BLOCKERS)
 
 
 def _is_content_operator_research_connector_or_materials_request(message: str) -> bool:
     normalized = _fast_path_text(message)
-    return any(
-        marker in normalized
-        for marker in (
-            "web search",
-            "web research",
-            "with citations",
-            "citations",
-            "source finder",
-            "find sources",
-            "find a skill",
-            "find skills",
-            "is there a skill",
-            "skill for",
-            "skill candidate",
-            "skill discovery",
-            "existing skill",
-            "before building one",
-            "before creating one",
-            "ops review",
-            "weekly ops review",
-            "operating review",
-            "customer feedback",
-            "release risks",
-            "image card",
-            "summary card",
-            "announcement card",
-            "release notes image",
-            "release notes card",
-            "release notes thumbnail",
-            "thumbnail",
-            "poster",
-            "visual",
-            "image",
-            "send email",
-            "send an email",
-            "send the email",
-            "send slack",
-            "post to slack",
-            "post to discord",
-            "create linear ticket",
-            "export pdf",
-            "export to pdf",
-            "export to ppt",
-            "make a ppt",
-            "make slides",
-            "turn into slides",
-            "웹서치",
-            "웹 리서치",
-            "출처 찾아",
-            "스킬 찾아",
-            "스킬 있어",
-            "스킬이 있어",
-            "스킬 후보",
-            "기존 스킬",
-            "ops 리뷰",
-            "운영 리뷰",
-            "고객 피드백",
-            "릴리즈 리스크",
-            "이미지",
-            "사진",
-            "카드",
-            "썸네일",
-            "포스터",
-            "메일 보내",
-            "이메일 보내",
-            "이메일 발송",
-            "pdf로",
-            "ppt로",
-            "피피티",
-            "슬라이드",
-        )
-    )
+    return any(marker in normalized for marker in _policy._CONTENT_FAST_PATH_BLOCKERS)
 
 
 _OPERATOR_PHRASE_MARKERS = {
@@ -5965,27 +5798,7 @@ def _ecosystem_identity_connector_fast_path_signal(message: str) -> bool:
     compact = _fast_path_compact(text)
     return any(
         term in text or _fast_path_compact(term) in compact
-        for term in (
-            "agentchat connector",
-            "agentchat peer-to-peer",
-            "peer-to-peer agent messaging",
-            "peer to peer agent messaging",
-            "websocket identity",
-            "websocket connector",
-            "clawsocial connector",
-            "social discovery connector",
-            "windy pairing",
-            "windymail mailbox",
-            "matrix chat identity",
-            "antigravity cli connector",
-            "agy cli bridge",
-            "agy bridge connector",
-            "macos keychain oauth",
-            "oracle oci connector",
-            "oracle genai connector",
-            "miniverse bridge",
-            "crustocean platform connector",
-        )
+        for term in _cues.IDENTITY_CONNECTORS
     )
 
 
