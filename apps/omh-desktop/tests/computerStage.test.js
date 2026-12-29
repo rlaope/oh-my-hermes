@@ -128,6 +128,47 @@ test("out-of-order completion returns to the other live call and view controls s
   assert.equal(rendered, 3)
 })
 
+test("unverified browser captures explain the missing preview only in expanded details", () => {
+  for (const path of [
+    "/home/user/.config/browser-harness/tmp/p-0123456789ab/shot.png",
+    "C:\\Users\\user\\.config\\browser-harness\\tmp\\p-0123456789ab\\shot.png",
+    "/home/user/.hermes/cache/browser-use/workspace/local-a/report.png",
+    "C:\\Users\\user\\.hermes\\cache\\browser-use\\workspace\\local-b\\report.png",
+  ]) {
+    const c = chat()
+    start(c, "browser_exec", {})
+    complete(c, "browser_exec", { success: true, screenshot_path: path })
+    const restored = conversation({ history: [
+      { role: "tool", name: "browser_exec", content: { meta: { screenshot_path: path } } },
+    ] })
+    for (const view of [c, restored]) {
+      for (const html of [transcript(view), toolInspector(view, "browser")]) {
+        assert.doesNotMatch(html, /data-photo=|Captured 1 image|Failed|Blocked/)
+        assert.match(html, /<section class="toolBody">.*No saved preview.*browser workspace\./s)
+        assert.doesNotMatch(html.split("</summary>")[0], /No saved preview/)
+      }
+    }
+    const failed = chat()
+    start(failed, "browser_exec", {})
+    complete(failed, "browser_exec", { success: false, screenshot_path: path })
+    assert.doesNotMatch(transcript(failed), /No saved preview|data-photo=/)
+  }
+})
+
+test("browser tiles use the frozen capture handle and retain workspace image support", () => {
+  const c = chat()
+  start(c, "browser_exec", {})
+  complete(c, "browser_exec", { screenshot_path: "/home/user/.config/browser-harness/tmp/p-0123456789ab/shot.png" }, [frame])
+  for (const html of [computerStage(c), transcript(c), toolInspector(c, "browser")]) {
+    assert.match(html, /data-photo="chat-image:1"/)
+    assert.doesNotMatch(html, /data-photo="[^"]*shot\.png"|No saved preview/)
+  }
+  const restored = conversation({ history: [
+    { role: "tool", name: "browser_exec", content: { screenshot_path: "reports/frame.png" } },
+  ] })
+  assert.match(toolInspector(restored, "browser"), /data-photo="reports\/frame\.png"/)
+})
+
 test("Browser inspector includes preview and computer screenshots without also listing scripts as terminal calls", () => {
   const c = conversation({ session_id: "local", history: [
     { role: "tool", name: "browser_exec", content: { ok: true }, images: [frame] },
