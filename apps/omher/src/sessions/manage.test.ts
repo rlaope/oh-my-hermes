@@ -1,39 +1,17 @@
 // Finding, opening and switching sessions: the row menu's items, the sidebar search over sessions, ages, the
 // ⌘N / ⌘⇧] / ⌘⇧[ shortcuts and the asks count.
+import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
-import { MockHost, type MockCall } from "./host";
-import { createSessions } from "./sessions";
+import { mockSession, wait } from "./__fixtures__/mockSession";
 import { ageOf, rowMenuItems, sessionMatches } from "./SessionsSection";
-import { createStore, type BridgeLike } from "../state/store";
 import { shortcutFor, stepSession } from "../app/shortcuts";
 import { badgeCount } from "../app/badge";
 import type { SessionRec } from "./agents";
 
-function bridgeStub(): BridgeLike {
-  return {
-    connect: async () => undefined,
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
-
 function setup() {
-  const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omh"] };
-  const host = new MockHost(g);
-  const store = createStore(bridgeStub());
-  const storage = new Map<string, string>();
-  (globalThis as { localStorage?: unknown }).localStorage = {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => void storage.set(k, v),
-    removeItem: (k: string) => void storage.delete(k),
-  };
-  const ss = createSessions(host, () => store);
-  const calls = () => (g.__omherSessionCalls as MockCall[] | undefined) ?? [];
+  const { ss, store, calls, g, host } = mockSession({ __omherMockAgents: ["claude", "codex", "omh"] }, bridgeStub);
   return { ss, store, calls, g, host };
 }
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const live = (p: Partial<SessionRec>): SessionRec => ({ id: "s1", agent: "claude", cwd: "/w/web-app", startedAt: 1, status: "running", view: "chat", ...p });
 
 describe("the row menu", () => {
@@ -66,10 +44,7 @@ describe("the row menu", () => {
 describe("the sidebar search", () => {
   it("matches a session by the name its row shows or by its folder, ignoring case", () => {
     const r = live({ agentTitle: "Fix the login redirect", cwd: "/Home/you/code/Web-App" });
-    expect(sessionMatches(r, "")).toBe(true);
-    expect(sessionMatches(r, "login")).toBe(true);
-    expect(sessionMatches(r, "web-app")).toBe(true);
-    expect(sessionMatches(r, "/home/you/code")).toBe(true);
+    for (const query of ["", "login", "web-app", "/home/you/code"]) expect(sessionMatches(r, query)).toBe(true);
     expect(sessionMatches(r, "codex")).toBe(false);
     // the person's own name wins over the agent's, as on the row
     expect(sessionMatches({ ...r, title: "Auth work" }, "auth")).toBe(true);

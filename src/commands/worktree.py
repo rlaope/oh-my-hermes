@@ -4,17 +4,17 @@ import argparse
 
 from ..coding.executors import canonical_executor_profile
 from ..executors import CODING_EXECUTOR_TARGETS
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..worktree_creator import list_worktree_records
 from ..wrapper.worktree_binding import build_worktree_executor_binding
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json, add_command, add_group, command_errors
 
 
 def cmd_worktree_list(args: argparse.Namespace) -> int:
     if args.limit < 1:
         raise OmhError("--limit must be at least 1")
     records, errors = list_worktree_records(_paths(args), limit=args.limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_worktree_observations/v1",
             "records": records,
@@ -25,11 +25,10 @@ def cmd_worktree_list(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_worktree_bind(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = build_worktree_executor_binding(
             _paths(args),
             worktree_path=args.path,
@@ -39,26 +38,22 @@ def cmd_worktree_bind(args: argparse.Namespace) -> int:
             runtime_profile=args.runtime_profile or "",
             prompt_ref=args.prompt_ref or "",
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     _print_json({"binding": payload})
     return 1 if payload["status"] == "blocked_missing_worktree" else 0
 
 
 def _add_worktree_commands(sub) -> None:
-    worktree = sub.add_parser(
-        "worktree",
+    worktree_sub = add_group(
+        sub, "worktree",
         help="Observe worktree isolation evidence and bind coding handoffs (creation is deferred to native Hermes/Git tooling).",
     )
-    worktree_sub = worktree.add_subparsers(dest="worktree_command", required=True)
 
-    listing = worktree_sub.add_parser("list", help="List recent observed OMH worktree records.")
+    listing = add_command(worktree_sub, "list", cmd_worktree_list, "List recent observed OMH worktree records.")
     listing.add_argument("--limit", type=int, default=20)
-    listing.set_defaults(func=cmd_worktree_list)
 
-    bind = worktree_sub.add_parser(
-        "bind",
-        help="Build wrapper launch and observation recipes for an isolated coding-agent worktree.",
+    bind = add_command(
+        worktree_sub, "bind", cmd_worktree_bind,
+        "Build wrapper launch and observation recipes for an isolated coding-agent worktree.",
     )
     bind.add_argument("--path", required=True, help="Existing or intended Git worktree path.")
     bind.add_argument(
@@ -73,4 +68,3 @@ def _add_worktree_commands(sub) -> None:
     bind_target.add_argument("--run", dest="run_id", default="", help="Runtime run id to bind.")
     bind.add_argument("--runtime-profile", type=canonical_executor_profile, default="", help="Override the runtime profile for runtime observation recipes.")
     bind.add_argument("--prompt-ref", default="", help="Opaque prompt/handoff reference held by the wrapper.")
-    bind.set_defaults(func=cmd_worktree_bind)

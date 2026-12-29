@@ -21,6 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import TRUTHY, assert_contains_at, assert_field_checks, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -62,8 +63,7 @@ class PathResolutionReportTests(unittest.TestCase):
             # The stale one is still what runs, so status stays honest...
             self.assertEqual(result["status"], "ready")
             # ...and the summary names the alternative instead of hiding it.
-            self.assertIn("0.145.0", result["summary"])
-            self.assertIn("PATH also resolves", result["summary"])
+            assert_contains_at(self, result, ("summary",), "0.145.0", "PATH also resolves")
 
     def test_a_single_binary_reports_no_shadow(self) -> None:
         with TemporaryDirectory() as only:
@@ -110,11 +110,8 @@ class PathResolutionReportTests(unittest.TestCase):
             _fake_binary(only, "codex", "0.145.0")
             result = self._probe(only)
 
-            self.assertEqual(result["status"], "ready")
-            self.assertTrue(result["available"])
-            self.assertEqual(result["observed"], "binary_version_only")
-            self.assertIn("workspace not yet probed", result["summary"])
-            self.assertIn("workspace_preflight", result["summary"])
+            assert_field_checks(self, result, status="ready", available=TRUTHY, observed="binary_version_only")
+            assert_contains_at(self, result, ("summary",), "workspace not yet probed", "workspace_preflight")
             self.assertIn("workspace_preflight", result["claim_boundary"])
             self.assertIn("is not a claim that the work can be done", result["claim_boundary"])
             # The observed version line is still there; the qualification is
@@ -125,8 +122,7 @@ class PathResolutionReportTests(unittest.TestCase):
         with TemporaryDirectory() as empty:
             result = self._probe(empty)
 
-            self.assertEqual(result["status"], "missing")
-            self.assertEqual(result["observed"], "binary_version_only")
+            assert_fields(self, result, status="missing", observed="binary_version_only")
 
     def test_no_source_line_hardcodes_an_executor_version(self) -> None:
         # The guard for the structural rule itself: the module may print

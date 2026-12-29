@@ -7,6 +7,14 @@ from omh.routing.chat import route_chat_message
 from omh.routing.recommend import recommend_skills
 
 
+def _discovery_route(message):
+    return (message, "product-discovery-validation", "prepare_product_discovery_validation")
+
+
+def _lifecycle_route(message):
+    return (message, "lifecycle-growth", "prepare_lifecycle_growth")
+
+
 class IssueWorkflowRoutingTests(unittest.TestCase):
     def test_natural_language_intents_reach_each_new_workflow(self) -> None:
         cases = (
@@ -15,36 +23,20 @@ class IssueWorkflowRoutingTests(unittest.TestCase):
                 "decision-prototype",
                 "prepare_decision_prototype",
             ),
-            (
+            _lifecycle_route(
                 "Design an onboarding journey experiment to improve activation while respecting consent and frequency limits.",
-                "lifecycle-growth",
-                "prepare_lifecycle_growth",
             ),
-            (
+            _discovery_route(
                 "Validate whether this early idea solves a real customer problem before we write a PRD.",
-                "product-discovery-validation",
-                "prepare_product_discovery_validation",
             ),
-            (
-                "Validate this idea with customer interviews before we write a PRD.",
-                "product-discovery-validation",
-                "prepare_product_discovery_validation",
-            ),
+            _discovery_route("Validate this idea with customer interviews before we write a PRD."),
             (
                 "Review this week's pipeline export for stale deals, slipped close dates, and forecast calibration.",
                 "sales-pipeline-review",
                 "prepare_sales_pipeline_review",
             ),
-            (
-                "온보딩 여정의 활성화 실험을 설계하고 싶어요.",
-                "lifecycle-growth",
-                "prepare_lifecycle_growth",
-            ),
-            (
-                "고객 발견 검증을 통해 이 아이디어를 계속할지 결정하고 싶어요.",
-                "product-discovery-validation",
-                "prepare_product_discovery_validation",
-            ),
+            _lifecycle_route("온보딩 여정의 활성화 실험을 설계하고 싶어요."),
+            _discovery_route("고객 발견 검증을 통해 이 아이디어를 계속할지 결정하고 싶어요."),
             (
                 "이번 주 파이프라인 리뷰에서 정체된 딜과 영업 예측 보정을 확인해 주세요.",
                 "sales-pipeline-review",
@@ -117,10 +109,8 @@ class IssueWorkflowRoutingTests(unittest.TestCase):
                 "content-operator",
                 "prepare_content_operator_card",
             ),
-            (
+            _lifecycle_route(
                 "Design an approved onboarding journey experiment and email copy with consent and frequency limits.",
-                "lifecycle-growth",
-                "prepare_lifecycle_growth",
             ),
         )
 
@@ -146,16 +136,8 @@ class IssueWorkflowRoutingTests(unittest.TestCase):
                 "decision-prototype",
                 "prepare_decision_prototype",
             ),
-            (
-                "lifecycle-growth: prepare an onboarding journey and holdout experiment",
-                "lifecycle-growth",
-                "prepare_lifecycle_growth",
-            ),
-            (
-                "product-discovery-validation: test whether this customer problem deserves a PRD",
-                "product-discovery-validation",
-                "prepare_product_discovery_validation",
-            ),
+            _lifecycle_route("lifecycle-growth: prepare an onboarding journey and holdout experiment"),
+            _discovery_route("product-discovery-validation: test whether this customer problem deserves a PRD"),
             (
                 "sales-pipeline-review: review this pipeline export for stale deals and forecast calibration",
                 "sales-pipeline-review",

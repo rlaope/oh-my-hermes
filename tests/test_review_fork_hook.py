@@ -23,9 +23,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import jev_consent, skill_shortlist
 from omh.plugin_bundle.omh.awareness_delivery import read_awareness_delivery
@@ -57,9 +55,7 @@ def _context(payload: object) -> str:
 
 class ForkTurnStateTest(unittest.TestCase):
     def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes = root / ".hermes"
         self.hermes.mkdir()
         self.omh = root / ".omh"

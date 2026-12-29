@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..plugin_bundle.omh import pr_delivery
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group
 
 CHANGE_SCHEMA_VERSION = "omh_pr_delivery_grant_change/v1"
 ADOPT_SCHEMA_VERSION = "omh_pr_delivery_adopt/v1"
@@ -184,8 +184,7 @@ def cmd_pr_delivery_show(args: argparse.Namespace) -> int:
     recent = pr_delivery.read_recent(paths.omh_home, paths.hermes_home, limit=RECENT_LIMIT)
     payload["recent_opened"] = recent["opened"]
     payload["recent_blocked"] = recent["blocked"]
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(f"PR delivery grant for {payload['profile']}: {str(payload['state']).upper()}")
     if payload["state"] == "on":
@@ -264,8 +263,7 @@ def cmd_pr_delivery_adopt(args: argparse.Namespace) -> int:
         "already_recorded": already,
         "path": str(pr_delivery.opened_prs_path(paths.omh_home, paths.hermes_home)),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     status = "already recorded" if already else "adopted"
     print(f"PR {url} is {status} for {payload['profile']}.")
@@ -327,8 +325,7 @@ def _change(args: argparse.Namespace, *, state: str) -> int:
         "path": str(path),
         "reverse_command": pr_delivery.TURN_OFF_COMMAND if state == "on" else pr_delivery.TURN_ON_COMMAND,
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     verb = "already" if already else "now"
     print(f"PR delivery grant for {payload['profile']} is {verb} {state.upper()}.")
@@ -353,19 +350,17 @@ def _print_scope(*, on: bool) -> None:
 
 def add_pr_delivery_commands(capability_policy_sub) -> None:
     """Register `show`, `on` and `off` under `omh capability-policy pr-delivery`."""
-    group = capability_policy_sub.add_parser(
-        "pr-delivery",
+    sub = add_group(
+        capability_policy_sub, "pr-delivery",
         help=(
             "Operator: show or change whether this profile's bot may push its own branch and open and update "
             "its own pull request when nobody can answer. Off by default; only you can change it."
         ),
     )
-    sub = group.add_subparsers(dest="pr_delivery_command", required=True)
-    show = sub.add_parser("show", help="Show this profile's PR delivery grant and its fixed scope.")
-    show.add_argument("--json", action="store_true", help="Print the machine-readable grant status.")
-    show.set_defaults(func=cmd_pr_delivery_show)
-    turn_on = sub.add_parser(
-        "on",
+    show = add_command(sub, "show", cmd_pr_delivery_show, "Show this profile's PR delivery grant and its fixed scope.")
+    add_flag(show, "--json", "Print the machine-readable grant status.")
+    turn_on = add_command(
+        sub, "on", cmd_pr_delivery_on,
         help="Let this profile's bot, unattended, push a branch under its prefix, open a PR from it, and push "
         "fixes to and comment on PRs it opened. Never merge, force-push, or push to the default branch.",
     )
@@ -382,14 +377,12 @@ def add_pr_delivery_commands(capability_policy_sub) -> None:
         help="A github.com repository the bot may open fork pull requests into (`gh pr create --repo OWNER/NAME "
         "--head <its gh login>:<prefix>...`). Repeat for more; without it a fork PR stays refused.",
     )
-    turn_on.add_argument("--json", action="store_true", help="Print the machine-readable change.")
-    turn_on.set_defaults(func=cmd_pr_delivery_on)
-    turn_off = sub.add_parser("off", help="Withdraw the grant: unattended runs hand the push and the PR to you again.")
-    turn_off.add_argument("--json", action="store_true", help="Print the machine-readable change.")
-    turn_off.set_defaults(func=cmd_pr_delivery_off)
-    adopt = sub.add_parser(
-        "adopt",
-        help="Record an existing pull request URL as one this bot opened, so unattended runs may comment on it.",
+    add_flag(turn_on, "--json", "Print the machine-readable change.")
+    turn_off = add_command(sub, "off", cmd_pr_delivery_off, "Withdraw the grant: unattended runs hand the push and the PR to you again.")
+    add_flag(turn_off, "--json", "Print the machine-readable change.")
+    adopt = add_command(
+        sub, "adopt", cmd_pr_delivery_adopt,
+        "Record an existing pull request URL as one this bot opened, so unattended runs may comment on it.",
     )
     adopt.add_argument("url", help="Full pull request URL (https://<host>/<owner>/<repo>/pull/<number>).")
     adopt.add_argument(
@@ -397,5 +390,4 @@ def add_pr_delivery_commands(capability_policy_sub) -> None:
         default="",
         help="Optional head branch name to store alongside the adopted PR record.",
     )
-    adopt.add_argument("--json", action="store_true", help="Print the machine-readable adoption record.")
-    adopt.set_defaults(func=cmd_pr_delivery_adopt)
+    add_flag(adopt, "--json", "Print the machine-readable adoption record.")

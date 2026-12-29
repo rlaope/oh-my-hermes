@@ -376,7 +376,7 @@ def _block_header(line: str, key: str) -> bool:
     section at all and appended a second `memory:`, a duplicate key Hermes
     refuses the whole file over (#3075).
     """
-    return re.fullmatch(rf"{re.escape(key)}:(?:[ \t]+#.*|[ \t]*)", line) is not None
+    return line.startswith(key) and re.fullmatch(rf"{re.escape(key)}:(?:[ \t]+#.*|[ \t]*)", line) is not None
 
 
 def _section_indent(lines: list[str], section: str) -> int:
@@ -1104,16 +1104,6 @@ def _trailing_comment(rest: str) -> str:
     return f"{before[len(before.rstrip()):]} #{after}" if separator else ""
 
 
-def _block_children_end(lines: list[str], start: int, stop: int, parent_indent: int) -> int:
-    """The first line at or before `parent_indent` in `[start, stop)`, else `stop`."""
-    for index in range(start, stop):
-        line = lines[index]
-        body = line.strip()
-        if body and not body.startswith("#") and len(line) - len(line.lstrip(" ")) <= parent_indent:
-            return index
-    return stop
-
-
 def _block_key_at_level(
     lines: list[str], start: int, stop: int, parent_indent: int, key: str
 ) -> tuple[int | None, int | None, int] | None:
@@ -1125,13 +1115,14 @@ def _block_key_at_level(
     """
     child_indent: int | None = None
     found_at: int | None = None
-    end = _block_children_end(lines, start, stop, parent_indent)
-    for index in range(start, end):
+    for index in range(start, stop):
         line = lines[index]
         body = line.strip()
         if not body or body.startswith("#"):
             continue
         indent = len(line) - len(line.lstrip(" "))
+        if indent <= parent_indent:
+            return found_at, child_indent, index
         if "\t" in line[: indent + 1]:
             return None
         if child_indent is None:
@@ -1143,7 +1134,7 @@ def _block_key_at_level(
             return None
         if separator and name.strip() == key:
             found_at = index
-    return found_at, child_indent, end
+    return found_at, child_indent, stop
 
 
 def _insert_block_leaf(lines: list[str], key_path: tuple[str, ...], leaf: str) -> list[str] | None:
@@ -1280,12 +1271,16 @@ def references_mapping_key(line: str, key: str) -> bool:
     return _references_mapping_key(line, key)
 
 
-def _references_mapping_key(line: str, key: str) -> bool:
+def _references_mapping_key(line: str, key: str, *, top_level: bool = False) -> bool:
+    if isinstance(line, str) and isinstance(key, str) and key not in line:
+        return False
     escaped = re.escape(key)
     token = rf"""(?:{escaped}|"{escaped}"|'{escaped}')"""
+    prefix = r"^\t*" if top_level else r"(?:^|[{,])\s*"
+    explicit = r"^\t*" if top_level else r"^\s*"
     return (
-        re.search(rf"(?:^|[{{,])\s*{token}\s*:", line) is not None
-        or re.match(rf"^\s*\?\s*{token}\s*$", line) is not None
+        re.search(rf"{prefix}{token}\s*:", line) is not None
+        or re.match(rf"{explicit}\?\s*{token}\s*$", line) is not None
     )
 
 
@@ -1307,14 +1302,7 @@ def references_top_level_section(line: str, section: str) -> bool:
     fails to parse or, read leniently, sits at the root; counting it keeps
     that file user-owned instead of edited.
     """
-    if line.startswith(" "):
-        return False
-    escaped = re.escape(section)
-    token = rf"""(?:{escaped}|"{escaped}"|'{escaped}')"""
-    return (
-        re.match(rf"^\t*{token}\s*:", line) is not None
-        or re.match(rf"^\t*\?\s*{token}\s*$", line) is not None
-    )
+    return not line.startswith(" ") and _references_mapping_key(line, section, top_level=True)
 
 
 def _contains_potential_quoted_mapping_key(line: str) -> bool:
@@ -1331,6 +1319,8 @@ def _contains_potential_quoted_mapping_key(line: str) -> bool:
     section this module edits. Quoted scalars are found with
     `_quoted_scalar_close`, the module's one quote reader.
     """
+    if '"' not in line and "'" not in line:
+        return False
     if re.match(r"""^\s*\?\s*["']""", line):
         return True
     depth = 0  # open `[` / `{` outside quotes
@@ -1365,6 +1355,8 @@ def _contains_unsupported_yaml_node_syntax(line: str) -> bool:
     `- *id001`, which `safe_dump` writes for a shared item) are left alone,
     as main left them.
     """
+    if not ("?" in line or "&" in line or "*" in line or "!" in line):
+        return False
     if re.match(r"^\s*(?:\?|[&*!])", line) or re.search(r":\s*[&*!]", line):
         return True
     depth = 0  # open `[` / `{`; the caller has blanked quoted text
@@ -1391,7 +1383,8 @@ def _section_node_is_sequence(lines: list[str], section: str) -> bool:
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or line.startswith(" "):
             continue
-        if _YAML_1_1_DIRECTIVE_RE.fullmatch(_yaml_code(stripped).strip()) or _document_start(stripped):
+        code = _yaml_code(stripped).strip()
+        if _YAML_1_1_DIRECTIVE_RE.fullmatch(code) or code == "---":
             continue
         if stripped.startswith("-"):
             return True
@@ -1606,6 +1599,8 @@ def _yaml_code(line: str, *, blank_quoted: bool = False) -> str:
     `"say: !bang"` holds no tag and `'a: &b'` no anchor (#3075). A quote
     left open at the line's end blanks the rest of the line.
     """
+    if "#" not in line and (not blank_quoted or ('"' not in line and "'" not in line)):
+        return line
     parts: list[str] = []
     index = 0
     while index < len(line):
@@ -1624,18 +1619,35 @@ def _yaml_code(line: str, *, blank_quoted: bool = False) -> str:
     return "".join(parts)
 
 
-def _document_syntax_guard(lines: list[str]) -> str:
+def _document_syntax_guard(lines: list[str], section: str | None = None) -> str:
     """Node syntax this hand-rolled editor cannot preserve if it rewrites a line.
 
     A line that continues a scalar is text, not a node: a wrapped value that
     goes on with `'quick mode` or `&amp` names no quoted key and no anchor.
     """
     inside = _scalar_continuations(lines)[0]
-    code = [_yaml_code(line, blank_quoted=True) for index, line in enumerate(lines) if index not in inside]
+    code = ["" if i in inside else _yaml_code(line, blank_quoted=True) for i, line in enumerate(lines)]
     if any(_contains_potential_quoted_mapping_key(line) for line in code):
         return "quoted YAML mapping keys are user-owned; leaving them alone"
     if any(_contains_unsupported_yaml_node_syntax(line) for line in code):
         return "YAML node properties are user-owned; leaving them alone"
+    if section is None:
+        return ""
+
+    # List items in unrelated sections can carry aliases or quoted keys
+    # (safe_dump writes both). Only guard the section we might edit.
+    in_section = False
+    for index, line in enumerate(lines):
+        if _ends_top_level_node(line):
+            in_section = _block_header(line, section)
+            continue
+        if not in_section or index in inside:
+            continue
+        item = code[index]
+        if re.match(r"^\s*(?:-\s+)+[&*!]", item):
+            return "YAML node properties are user-owned; leaving them alone"
+        if re.match(r"""^\s*(?:-\s+)+["'][^"']*["']\s*:""", item):
+            return "quoted YAML mapping keys are user-owned; leaving them alone"
     return ""
 
 
@@ -1654,10 +1666,9 @@ def _section_shape_guard(lines: list[str], section: str) -> str:
     carrying one still gets its first block.
     """
     top_level = [line for line in lines if references_top_level_section(line, section)]
-    section_indices = [index for index, line in enumerate(lines) if _block_header(line, section)]
     if len(top_level) > 1:
         return f"duplicate {section} sections are ambiguous; leaving them alone"
-    if top_level and not section_indices:
+    if top_level and not any(_block_header(line, section) for line in lines):
         return f"noncanonical {section} configuration is user-owned; leaving it alone"
     root_is_indented = not any(
         line.strip() and not line[:1].isspace() and not line.startswith("#") for line in lines
@@ -1689,39 +1700,11 @@ def section_edit_guard(lines: list[str], section: str, key: str = "") -> str:
         return guard
     if _section_node_is_sequence(lines, section):
         return f"sequence {section} configuration is user-owned; leaving it alone"
-    guard = _document_syntax_guard(lines) or _section_item_syntax_guard(lines, section)
-    if guard:
-        return guard
-    guard = _section_shape_guard(lines, section)
+    guard = _document_syntax_guard(lines, section) or _section_shape_guard(lines, section)
     if guard:
         return guard
     if key and any(_references_mapping_key(line, f"{section}.{key}") for line in lines):
         return f"dotted {section}.{key} is user-owned; leaving it alone"
-    return ""
-
-
-def _section_item_syntax_guard(lines: list[str], section: str) -> str:
-    """List items inside `section` that carry node properties or a quoted key.
-
-    The document-wide guard leaves a list item's `&anchor`, `*alias` and
-    quoted key alone, as main did: `safe_dump` writes `- &id001` for a shared
-    item and YAML 1.1 writers quote `- 'on': x`, in sections this module
-    never edits (#3075). Inside the edited section they stay refused, since
-    an item there may be one a writer removes or another node aliases.
-    """
-    inside = _scalar_continuations(lines)[0]
-    in_section = False
-    for index, line in enumerate(lines):
-        if _ends_top_level_node(line):
-            in_section = _block_header(line, section)
-            continue
-        if not in_section or index in inside:
-            continue
-        code = _yaml_code(line, blank_quoted=True)
-        if re.match(r"^\s*(?:-\s+)+[&*!]", code):
-            return "YAML node properties are user-owned; leaving them alone"
-        if re.match(r"""^\s*(?:-\s+)+["'][^"']*["']\s*:""", code):
-            return "quoted YAML mapping keys are user-owned; leaving them alone"
     return ""
 
 
@@ -2207,19 +2190,20 @@ def config_container_paths(config_text: str) -> set[str]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if not line.startswith(" "):
-            key, separator, rest = _yaml_code(stripped).partition(":")
-            key = key.strip()
+        top = not line.startswith(" ")
+        if top:
             section = ""
-            if separator and not rest.strip() and key and "." not in key:
-                section = key
-                paths.add(section)
+        elif not section or not line.startswith("  ") or line.startswith("    "):
             continue
-        if section and line.startswith("  ") and not line.startswith("    "):
-            key, separator, rest = _yaml_code(stripped).partition(":")
-            key = key.strip()
-            if separator and not rest.strip() and key and not key.startswith("-") and "." not in key:
-                paths.add(f"{section}.{key}")
+        key, separator, rest = _yaml_code(stripped).partition(":")
+        key = key.strip()
+        if not separator or rest.strip() or not key or "." in key:
+            continue
+        if top:
+            section = key
+            paths.add(key)
+        elif not key.startswith("-"):
+            paths.add(f"{section}.{key}")
     return paths
 
 
@@ -2268,9 +2252,7 @@ def _has_child_lines(lines: list[str], index: int) -> bool:
         stripped = line.strip()
         if not stripped:
             continue
-        if len(line) - len(line.lstrip(" ")) > indent:
-            return True
-        return False
+        return len(line) - len(line.lstrip(" ")) > indent
     return False
 
 

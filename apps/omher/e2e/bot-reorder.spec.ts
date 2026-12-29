@@ -2,25 +2,9 @@
 // follow it. A quick press still opens the bot. Escape while holding puts the row back. ⌥↑/⌥↓ moves a focused row.
 // Pinned bots move only among the pinned; dragging another bot above them stops below them (nothing gets pinned).
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "r1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "r1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "r1", "result");
 
 const listed = (page: Page) =>
   page.locator(".bot-list button.bot").evaluateAll((els) => els.map((e) => (e.getAttribute("data-testid") ?? "").replace(/^bot-/, "")));

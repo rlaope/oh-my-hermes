@@ -4,9 +4,7 @@ import time
 import unittest
 from fnmatch import fnmatchcase
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.routing.localization import normalized_phrase
 from omh.routing.path_signal import matching_path_glob, path_mentions

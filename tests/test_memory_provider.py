@@ -27,11 +27,10 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _test_temp_root import temporary_path, temporary_project, temporary_root
+from _cli_harness import assert_cli_error, assert_cli_ok, cli_homes, run_cli
 from _platform_support import requires_posix
-
-load_local_package()
 from omh.install.config_adapter import (
     clear_memory_provider,
     memory_provider_selection,
@@ -175,15 +174,13 @@ class BlockStoreTests(unittest.TestCase):
 
 class RenderTests(unittest.TestCase):
     def test_a_render_shows_the_model_how_full_each_block_is(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             block = approve_memory_block(build_memory_block("facts", "abc", description="What we know.", limit=100))
             write_memory_block(home, block)
             selection = select_memory_blocks((block,), omh_home=home)
             rendered = render_memory_blocks([block], evaluations=selection.evaluations)
             self.assertIn("<memory_blocks>", rendered)
-            self.assertIn("chars_current=3 chars_limit=100", rendered)
-            self.assertIn("<value>abc</value>", rendered)
+            assert_contains(self, rendered, "chars_current=3 chars_limit=100", "<value>abc</value>")
 
     def test_an_empty_store_renders_nothing_at_all(self) -> None:
         self.assertEqual(render_memory_blocks([]), "")
@@ -191,8 +188,7 @@ class RenderTests(unittest.TestCase):
 
     def test_the_budget_drops_whole_blocks_and_says_which(self) -> None:
         # A clipped block would read as something the store actually holds.
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             blocks = [approve_memory_block(build_memory_block(f"b{index}", "x" * 200)) for index in range(5)]
             for block in blocks:
                 write_memory_block(home, block)
@@ -212,16 +208,14 @@ class RenderTests(unittest.TestCase):
                 )
 
     def test_the_index_lists_reference_blocks_without_their_values(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             block = approve_memory_block(
                 build_memory_block("runbook", "SECRET-VALUE", description="How to deploy.", tier="reference")
             )
             write_memory_block(home, block)
             selection = select_memory_blocks((block,), omh_home=home)
             index = render_block_index([block], evaluations=selection.evaluations)
-            self.assertIn('label="runbook"', index)
-            self.assertIn("How to deploy.", index)
+            assert_contains(self, index, 'label="runbook"', "How to deploy.")
             self.assertNotIn("SECRET-VALUE", index)
 
 
@@ -252,8 +246,7 @@ class DreamingScheduleTests(unittest.TestCase):
 
     def test_reasons_are_named_so_a_brief_can_state_its_own_cause(self) -> None:
         reasons = consolidation_reasons(record_compaction(empty_dreaming_state()), duplicate_count=2)
-        self.assertIn("context_compaction_observed", reasons)
-        self.assertIn("duplicate_records:2", reasons)
+        assert_contains(self, reasons, "context_compaction_observed", "duplicate_records:2")
 
     def test_mode_off_silences_every_trigger(self) -> None:
         state = record_compaction(empty_dreaming_state())
@@ -261,8 +254,7 @@ class DreamingScheduleTests(unittest.TestCase):
 
     def test_memory_writes_are_counted_separately_from_turns(self) -> None:
         state = record_memory_write(record_turn(empty_dreaming_state()))
-        self.assertEqual(state["turns_since_consolidation"], 1)
-        self.assertEqual(state["memory_writes_observed"], 1)
+        assert_fields(self, state, turns_since_consolidation=1, memory_writes_observed=1)
 
 
 class StandingConditionSuppressionTests(unittest.TestCase):
@@ -355,8 +347,7 @@ class StandingConditionSuppressionTests(unittest.TestCase):
         self.assertEqual(consolidation_reasons(state, session_ending=True, duplicate_count=2), ["duplicate_records:2"])
 
     def test_the_provider_stops_rewriting_the_same_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             provider = OmhMemoryProvider(root / ".omh")
             provider.initialize("s", platform="cli", hermes_home=str(root / ".hermes"), agent_context="primary")
@@ -383,15 +374,12 @@ class EvictionPlanTests(unittest.TestCase):
 
     def test_distinct_entries_produce_no_cluster(self) -> None:
         plan = build_eviction_plan(("release 스크립트 dry-run", "커피 원두 보관"), cap=2200)
-        self.assertEqual(plan["duplicate_clusters"], [])
-        self.assertEqual(plan["reclaimable_chars"], 0)
+        assert_fields(self, plan, duplicate_clusters=[], reclaimable_chars=0)
 
     def test_a_shortfall_counts_the_delimiter_the_write_will_cost(self) -> None:
         plan = build_eviction_plan(("x" * 90,), cap=100, required_chars=10)
         # 90 used, 10 free, and the write needs 10 + 3 for Hermes' "\n§\n".
-        self.assertEqual(plan["headroom_chars"], 10)
-        self.assertEqual(plan["required_chars"], 13)
-        self.assertEqual(plan["shortfall_chars"], 3)
+        assert_fields(self, plan, headroom_chars=10, required_chars=13, shortfall_chars=3)
         # The fit boundary: a write of headroom minus the delimiter fits exactly.
         self.assertEqual(build_eviction_plan(("x" * 90,), cap=100, required_chars=7)["shortfall_chars"], 0)
         self.assertEqual(build_eviction_plan(("x" * 90,), cap=100, required_chars=8)["shortfall_chars"], 1)
@@ -527,15 +515,13 @@ class ProviderLifecycleTests(unittest.TestCase):
         return provider
 
     def test_availability_is_a_local_check_with_no_network(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.assertFalse(OmhMemoryProvider(root / "absent").is_available())
             (root / ".omh").mkdir()
             self.assertTrue(OmhMemoryProvider(root / ".omh").is_available())
 
     def test_prefetch_serves_a_pack_rendered_off_the_hot_path(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "OMH wraps Hermes.")))
             provider = self._provider(root)
             self.assertIn("OMH wraps Hermes.", provider.prefetch("anything"))
@@ -548,20 +534,17 @@ class ProviderLifecycleTests(unittest.TestCase):
             self.assertIn("added mid-session", provider.prefetch(""))
 
     def test_reference_blocks_reach_prefetch_as_labels_not_values(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(
                 root / ".omh",
                 approve_memory_block(build_memory_block("runbook", "SECRET-VALUE", description="How to deploy.", tier="reference")),
             )
             pack = self._provider(root).prefetch("")
-            self.assertIn("runbook", pack)
-            self.assertIn("How to deploy.", pack)
+            assert_contains(self, pack, "runbook", "How to deploy.")
             self.assertNotIn("SECRET-VALUE", pack)
 
     def test_a_memory_write_is_journalled_without_its_text(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             secret = "루트 비밀번호는 hunter2 이다"
             provider.on_memory_write("add", "memory", secret, {"write_origin": "background_review"})
@@ -571,8 +554,7 @@ class ProviderLifecycleTests(unittest.TestCase):
             entry = json.loads(journal.splitlines()[0])
             self.assertEqual(entry["action"], "add")
             self.assertEqual(entry["chars"], len(secret))
-            self.assertEqual(entry["write_origin"], "background_review")
-            self.assertEqual(entry["redaction_policy"], "metadata_only")
+            assert_fields(self, entry, write_origin="background_review", redaction_policy="metadata_only")
 
     def test_the_write_journal_keeps_earlier_lines(self) -> None:
         # The retention filter matched the journal's own `content_digest` key
@@ -580,8 +562,7 @@ class ProviderLifecycleTests(unittest.TestCase):
         # journal held one line and a `removed_entry_demoted` line vanished at
         # the next native write -- the "freed" count the digest and
         # `omh quality-evidence memory` read.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             for index in range(3):
                 provider.on_memory_write("add", "memory", f"entry {index}", {"write_origin": "assistant_tool"})
@@ -613,16 +594,14 @@ class ProviderLifecycleTests(unittest.TestCase):
     def test_a_non_primary_context_moves_no_counters(self) -> None:
         # Hermes states that cron and subagent contexts must not write; letting
         # them would move the counters that decide when consolidation is due.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root, agent_context="cron")
             provider.on_turn_start(1, "hello")
             provider.on_memory_write("add", "memory", "text")
             self.assertEqual(read_dreaming_state(root / ".omh", root / ".hermes"), empty_dreaming_state())
 
     def test_compaction_hands_back_system_blocks_and_consolidates_at_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "must survive compaction")))
             provider = self._provider(root)
             preserved = provider.on_pre_compress([{"role": "user", "content": "hi"}])
@@ -634,8 +613,7 @@ class ProviderLifecycleTests(unittest.TestCase):
             self.assertTrue(consolidation_path(root / ".omh", root / ".hermes").exists())
 
     def test_consolidation_writes_a_brief_only_when_it_is_due(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             handoff_path = consolidation_path(root / ".omh", root / ".hermes")
 
@@ -651,14 +629,12 @@ class ProviderLifecycleTests(unittest.TestCase):
             self.assertFalse(provider.consolidation_due()["due"])
 
     def test_the_brief_never_claims_consolidation_happened(self) -> None:
-        with TemporaryDirectory() as tmp:
-            provider = self._provider(Path(tmp))
+        with temporary_project(self._provider) as provider:
             boundary = str(provider.consolidation_due()["claim_boundary"])
             self.assertIn("not evidence", boundary)
 
     def test_headroom_pressure_reaches_the_scheduler_from_hermes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             self._provider(root)
 
@@ -670,8 +646,7 @@ class ProviderLifecycleTests(unittest.TestCase):
             self.assertEqual(brief["eviction_plan"]["cap"], 2200)
 
     def test_a_read_only_home_costs_a_journal_line_not_the_turn(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             with patch("omh.plugin_bundle.omh.memory_provider._append_bounded_json_line", side_effect=OSError("read-only")):
                 provider.on_memory_write("add", "memory", "text")  # must not raise
@@ -696,8 +671,7 @@ class LossPreventionTests(unittest.TestCase):
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
     def test_the_turn_interval_fires_mid_session_not_at_the_end(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             for turn in range(1, DEFAULT_TURN_INTERVAL):
                 provider.on_turn_start(turn, "hi")
@@ -709,24 +683,21 @@ class LossPreventionTests(unittest.TestCase):
             self.assertEqual(briefs[0]["trigger"], "turn")
 
     def test_the_interval_keeps_firing_on_every_further_cycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             for turn in range(1, DEFAULT_TURN_INTERVAL * 2 + 1):
                 provider.on_turn_start(turn, "hi")
             self.assertEqual(len(self._briefs(root)), 2)
 
     def test_compaction_writes_its_brief_before_the_messages_go(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             provider.on_turn_start(1, "hi")
             provider.on_pre_compress([{"role": "user", "content": "x"}] * 40)
 
             briefs = self._briefs(root)
             self.assertEqual(len(briefs), 1)
-            self.assertEqual(briefs[0]["trigger"], "compaction")
-            self.assertEqual(briefs[0]["messages_at_risk"], 40)
+            assert_fields(self, briefs, 0, trigger="compaction", messages_at_risk=40)
             # Raised before the messages go, read after: it names what is left.
             self.assertIn("replaced earlier turns of this conversation with a summary", briefs[0]["requested_of_executor"][0])
 
@@ -734,8 +705,7 @@ class LossPreventionTests(unittest.TestCase):
         # A closed lid with the interval's worth of unconsolidated turns would
         # otherwise leave nothing behind (the counter is seeded because the
         # live interval would already have fired and reset it).
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
             provider.shutdown()
@@ -747,8 +717,7 @@ class LossPreventionTests(unittest.TestCase):
 
     def test_a_short_session_raises_no_brief_at_shutdown_or_session_end(self) -> None:
         for hook in ("shutdown", "on_session_end"):
-            with self.subTest(hook=hook), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(hook=hook), temporary_root() as root:
                 provider = self._provider(root)
                 for turn in range(1, DEFAULT_TURN_INTERVAL):
                     provider.on_turn_start(turn, "hi")
@@ -756,8 +725,7 @@ class LossPreventionTests(unittest.TestCase):
                 self.assertEqual(self._briefs(root), [])
 
     def test_session_end_consolidates_a_session_with_the_intervals_worth_of_turns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
             provider.on_session_end([])
@@ -766,8 +734,7 @@ class LossPreventionTests(unittest.TestCase):
     def test_a_session_that_died_is_settled_when_the_next_one_starts(self) -> None:
         # A killed process reaches no hook at all. The counters are on disk, so
         # the next startup is the first moment anything can act on them.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             died = self._provider(root, "dead-session")
             for turn in range(1, DEFAULT_TURN_INTERVAL):
                 died.on_turn_start(turn, "hi")
@@ -784,8 +751,7 @@ class LossPreventionTests(unittest.TestCase):
     def test_a_short_dead_session_is_not_recovered(self) -> None:
         # 153 of the 159 briefs one console raised were recoveries of sessions
         # this short; each asked the model to capture and grew the store.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             died = self._provider(root, "dead-session")
             for turn in range(1, DEFAULT_TURN_INTERVAL):
                 died.on_turn_start(turn, "hi")
@@ -794,16 +760,14 @@ class LossPreventionTests(unittest.TestCase):
             self.assertEqual(self._briefs(root), [])
 
     def test_a_clean_start_recovers_nothing_and_says_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._provider(root)
             self.assertEqual(self._briefs(root), [])
 
     def test_briefs_accumulate_so_an_earlier_one_is_never_overwritten(self) -> None:
         # The compaction brief describes material that is already gone; losing
         # it to a later shutdown brief would defeat the point.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             provider.on_turn_start(1, "hi")
             provider.on_pre_compress([{"role": "user"}])
@@ -817,8 +781,7 @@ class LossPreventionTests(unittest.TestCase):
             self.assertEqual(latest["trigger"], "shutdown")
 
     def test_a_fired_trigger_does_not_immediately_refire(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             for turn in range(1, DEFAULT_TURN_INTERVAL + 1):
                 provider.on_turn_start(turn, "hi")
@@ -827,8 +790,7 @@ class LossPreventionTests(unittest.TestCase):
             self.assertEqual(len(self._briefs(root)), 1)
 
     def test_a_non_primary_context_never_writes_a_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = OmhMemoryProvider(root / ".omh")
             provider.initialize("cron-1", hermes_home=str(root / ".hermes"), agent_context="cron")
             for turn in range(1, DEFAULT_TURN_INTERVAL + 2):
@@ -860,8 +822,7 @@ class CompactionCaptureTests(unittest.TestCase):
         return read_latest_consolidation(root / ".omh", root / ".hermes")
 
     def test_pre_compress_hands_back_the_system_blocks_and_no_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "must survive compaction")))
             preserved = self._provider(root).on_pre_compress([{"role": "user", "content": "I live in Busan."}] * 3)
             blocks = read_memory_blocks(root / ".omh", tier="system")
@@ -873,14 +834,12 @@ class CompactionCaptureTests(unittest.TestCase):
                 self.assertNotIn(request, preserved)
 
     def test_with_no_blocks_pre_compress_returns_nothing_and_still_raises_the_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.assertEqual(self._provider(root).on_pre_compress([{"role": "user"}]), "")
             self.assertIn(COMPACTION_CAPTURE_INSTRUCTION, self._latest(root)["requested_of_executor"])
 
     def test_the_next_turns_brief_points_at_the_summary_headings(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             provider.on_turn_start(1, "hi")
             provider.prefetch("hi")
@@ -888,13 +847,11 @@ class CompactionCaptureTests(unittest.TestCase):
             provider.on_turn_start(2, "carry on with the migration")
             pack = provider.prefetch("carry on with the migration")
             section = pack[pack.index("<memory_consolidation") :]
-            self.assertIn('trigger="compaction"', section)
-            self.assertIn("12 message(s) went into that summary.", section)
+            assert_contains(self, section, 'trigger="compaction"', "12 message(s) went into that summary.")
             self.assertIn("Constraints &amp; Preferences", section)
             # Task-scoped technical decisions stay out; carried-forward items are not re-asked.
             self.assertNotIn("Key Decisions", section)
-            self.assertIn("not already captured in this conversation", section)
-            self.assertIn("already_remembered", section)
+            assert_contains(self, section, "not already captured in this conversation", "already_remembered")
             self.assertIn('one omh_memory(action="capture") call per fact', section)
             self.assertNotIn("one bounded line each", section)
             self.assertLessEqual(len(section), CONSOLIDATION_RENDER_BUDGET_CHARS)
@@ -909,8 +866,7 @@ class CompactionCaptureTests(unittest.TestCase):
         self.assertIn("3 message(s) went into that summary.", requested)
 
     def test_other_triggers_keep_the_session_capture_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._provider(root)
             provider.on_turn_start(1, "hi")
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
@@ -925,8 +881,7 @@ class CompactionCaptureTests(unittest.TestCase):
         # on. Both are background runs on whatever platform, so the operator's
         # blocks are not handed to their summaries either.
         for platform, agent_context in (("cron", "cron"), ("subagent", "subagent"), ("cli", "subagent")):
-            with self.subTest(platform=platform, agent_context=agent_context), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(platform=platform, agent_context=agent_context), temporary_root() as root:
                 write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "kept")))
                 preserved = self._provider(root, platform=platform, agent_context=agent_context).on_pre_compress([{"role": "user"}])
                 self.assertIsNone(self._latest(root))
@@ -937,8 +892,7 @@ class CompactionCaptureTests(unittest.TestCase):
         # a group chat's compaction would reach the next TUI turn saying "this
         # conversation" lost 40 messages it never had. A gateway turn neither
         # raises a brief nor moves the counters that decide when one is due.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "operator only")))
             # A standing reason is present, so a start or session end that
             # evaluated would raise one.
@@ -963,8 +917,7 @@ class CompactionCaptureTests(unittest.TestCase):
             self.assertNotIn(COMPACTION_CAPTURE_INSTRUCTION, pack)
 
     def test_a_gateway_memory_write_never_retires_the_operator_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             self._provider(root, session_id="tui-1", platform="tui")
             self.assertTrue(self._latest(root)["due"])
@@ -987,8 +940,7 @@ class CompactionCaptureTests(unittest.TestCase):
             self.assertNotIn("require_checkpoint", inspect.signature(provider.on_pre_compress).parameters)
 
     def test_the_compaction_lines_leave_voice_and_language_to_the_host(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._provider(root).on_pre_compress([{"role": "user"}] * 2)
             text = " ".join(self._latest(root)["requested_of_executor"]).lower()
             for word in ("language", "voice", "tone", "persona"):
@@ -1001,8 +953,7 @@ class MemoryToolActionTests(unittest.TestCase):
             return json.loads(omh_memory_handler(args, session_id=session_id))
 
     def test_consolidation_status_preserves_pending_state_and_the_next_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             write_dreaming_state(home, root / ".hermes", record_compaction(record_turn(empty_dreaming_state())))
@@ -1023,8 +974,7 @@ class MemoryToolActionTests(unittest.TestCase):
             self.assertTrue(any(reason.startswith("headroom_below_floor") for reason in brief["reasons"]))
 
     def test_consolidation_status_returns_the_due_brief_without_rewriting_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             provider = OmhMemoryProvider(home, hermes_home=root / ".hermes")
@@ -1043,8 +993,7 @@ class MemoryToolActionTests(unittest.TestCase):
             self.assertIn("<memory_consolidation", provider.render_pack())
 
     def test_consolidation_status_never_enters_the_provider_lifecycle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             with patch.object(OmhMemoryProvider, "initialize") as initialize, patch.object(
                 OmhMemoryProvider, "consolidation_due", return_value={}
@@ -1059,12 +1008,10 @@ class MemoryToolActionTests(unittest.TestCase):
     def test_the_default_action_is_still_the_bridge(self) -> None:
         with TemporaryDirectory() as tmp:
             payload = self._call(Path(tmp).resolve())
-            self.assertEqual(payload["action"], "status")
-            self.assertEqual(payload["schema_version"], "hermes_memory_bridge/v1")
+            assert_fields(self, payload, action="status", schema_version="hermes_memory_bridge/v1")
 
     def test_every_advertised_action_is_handled(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             for action in MEMORY_ACTIONS:
                 with self.subTest(action=action):
                     self.assertEqual(self._call(root, action=action)["action"], action)
@@ -1074,8 +1021,7 @@ class MemoryToolActionTests(unittest.TestCase):
         self.assertEqual(tuple(enum), MEMORY_ACTIONS)
 
     def test_blocks_lists_labels_and_read_returns_the_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("runbook", "deploy steps", tier="reference")))
 
             session = _console_session(root)
@@ -1088,8 +1034,7 @@ class MemoryToolActionTests(unittest.TestCase):
             self.assertEqual(read["block"]["value"], "deploy steps")
 
     def test_a_missing_block_is_a_stated_miss_not_an_empty_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             session = _console_session(root)
             self.assertEqual(self._call(root, session, action="read", label="absent")["reason"], "unknown_label")
             self.assertEqual(self._call(root, session, action="read")["reason"], "label_required")
@@ -1101,8 +1046,7 @@ class MemoryToolActionTests(unittest.TestCase):
             self.assertEqual(tuple(payload["supported_actions"]), MEMORY_ACTIONS)
 
     def test_hermes_entry_text_still_never_reaches_the_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             secret = "루트비밀번호는hunter2이다"
             _write_hermes_memory(root / ".hermes", secret)
             for action in MEMORY_ACTIONS:
@@ -1182,7 +1126,7 @@ class ProviderClaimTests(unittest.TestCase):
 
 class MemoryCliTests(unittest.TestCase):
     def _base(self, root: Path) -> list[str]:
-        return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        return cli_homes(root / ".omh", root / ".hermes")
 
     @staticmethod
     def _json(result: tuple[int, str, str]) -> tuple[int, dict, str]:
@@ -1190,8 +1134,7 @@ class MemoryCliTests(unittest.TestCase):
         return status, (json.loads(stdout) if stdout.strip() else {}), stderr
 
     def test_a_block_can_be_written_listed_and_removed_from_the_cli(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             status, payload, stderr = self._json(run_cli(base + ["memory", "block-set", "facts", "--value", "OMH wraps Hermes."]))
             self.assertEqual(status, 0, stderr)
@@ -1208,15 +1151,13 @@ class MemoryCliTests(unittest.TestCase):
 
     def test_an_over_limit_block_fails_the_command_rather_than_truncating(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 self._base(Path(tmp)) + ["memory", "block-set", "facts", "--value", "x" * 40, "--limit", "10"]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("40 chars", stderr)
 
     def test_the_listing_can_be_narrowed_to_one_tier(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             self._json(run_cli(base + ["memory", "block-set", "always", "--value", "v", "--tier", "system"]))
             self._json(run_cli(base + ["memory", "block-set", "sometimes", "--value", "v", "--tier", "reference"]))
@@ -1228,8 +1169,7 @@ class MemoryCliTests(unittest.TestCase):
         # an empty one nothing is ever due, the write branch is never taken,
         # and the assertions below pass for a reason that has nothing to do
         # with the command being read-only.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             status, payload, stderr = self._json(run_cli(self._base(root) + ["memory", "dream"]))
             self.assertEqual(status, 0, stderr)
@@ -1243,8 +1183,7 @@ class MemoryCliTests(unittest.TestCase):
         # by having silently fired the reason itself. The condition here --
         # a Hermes memory file with no headroom left -- is standing: it stays
         # true until somebody consolidates, which OMH cannot do.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             run_cli(self._base(root) + ["memory", "dream"])
             _, payload, stderr = self._json(run_cli(self._base(root) + ["memory", "dream", "--evaluate"]))
@@ -1252,8 +1191,7 @@ class MemoryCliTests(unittest.TestCase):
             self.assertTrue(any(reason.startswith("headroom_below_floor") for reason in payload["reasons"]))
 
     def test_dream_evaluate_reports_its_own_evaluation_under_the_manual_trigger(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             status, payload, stderr = self._json(run_cli(self._base(root) + ["memory", "dream", "--evaluate"]))
             self.assertEqual(status, 0, stderr)
@@ -1275,8 +1213,7 @@ class MemoryCliTests(unittest.TestCase):
     def test_a_pending_compaction_flag_survives_the_status_question(self) -> None:
         # `compaction_pending` records that Hermes discarded messages. A status
         # query that lowers it destroys the only trace of a real trigger.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "x" * 2100)
             omh_home = root / ".omh"
             write_dreaming_state(omh_home, root / ".hermes", record_compaction(record_turn(empty_dreaming_state())))
@@ -1286,8 +1223,7 @@ class MemoryCliTests(unittest.TestCase):
             self.assertEqual(state["turns_since_consolidation"], 1)
 
     def test_the_provider_slot_can_be_taken_and_handed_back(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             status, payload, stderr = self._json(run_cli(base + ["memory", "provider", "--enable"]))
             self.assertEqual(status, 0, stderr)
@@ -1302,8 +1238,7 @@ class MemoryCliTests(unittest.TestCase):
             self.assertFalse(payload["is_omh"])
 
     def test_enabling_never_evicts_another_product_from_the_slot(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config = root / ".hermes" / "config.yaml"
             config.parent.mkdir(parents=True, exist_ok=True)
             config.write_text("memory:\n  provider: honcho\n", encoding="utf-8")
@@ -1315,8 +1250,7 @@ class MemoryCliTests(unittest.TestCase):
             self.assertEqual(config.read_text(encoding="utf-8"), "memory:\n  provider: honcho\n")
 
     def test_a_dry_run_reports_the_change_without_writing_config(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, payload, stderr = self._json(run_cli(self._base(root) + ["memory", "provider", "--enable", "--dry-run"]))
             self.assertEqual(status, 0, stderr)
             self.assertTrue(payload["changed"])
@@ -1328,7 +1262,7 @@ class DoctorSlotReportTests(unittest.TestCase):
 
     def _doctor(self, root: Path) -> dict:
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "doctor"]
+            [*cli_homes(root / ".omh", root / ".hermes"), "doctor"]
         )
         self.assertIn(status, (0, 1), stderr)
         return json.loads(stdout)
@@ -1343,8 +1277,7 @@ class DoctorSlotReportTests(unittest.TestCase):
         # and setup is one of the three commands AGENTS.md says people should
         # need. Naming `omh memory provider --enable` here would send them to
         # the control plane for something setup already does.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir(parents=True)
             (root / ".hermes" / "config.yaml").write_text("memory:\n  provider: ''\n", encoding="utf-8")
             message = self._message(self._doctor(root))
@@ -1352,17 +1285,14 @@ class DoctorSlotReportTests(unittest.TestCase):
             self.assertNotIn("omh memory provider", message)
 
     def test_a_slot_held_by_another_product_reads_as_working_not_broken(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir(parents=True)
             (root / ".hermes" / "config.yaml").write_text("memory:\n  provider: honcho\n", encoding="utf-8")
             message = self._message(self._doctor(root))
-            self.assertIn("honcho", message)
-            self.assertIn("not a fault", message)
+            assert_contains(self, message, "honcho", "not a fault")
 
     def test_omh_holding_the_slot_reads_as_healthy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes").mkdir(parents=True)
             (root / ".hermes" / "config.yaml").write_text("memory:\n  provider: omh\n", encoding="utf-8")
             self.assertIn("OMH memory is on", self._message(self._doctor(root)))
@@ -1378,33 +1308,28 @@ class SetupTurnsMemoryOnTests(unittest.TestCase):
     """
 
     def _base(self, root: Path) -> list[str]:
-        return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        return cli_homes(root / ".omh", root / ".hermes")
 
     def test_setup_turns_memory_on_when_the_slot_is_free(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, stdout, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+        with temporary_root() as root:
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             self.assertEqual(json.loads(stdout)["steps"]["apply"]["memory_provider"]["selected"], MEMORY_PROVIDER_NAME)
             self.assertIn("provider: omh", (root / ".hermes" / "config.yaml").read_text(encoding="utf-8"))
 
     def test_setup_never_takes_a_slot_another_product_holds(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config = root / ".hermes" / "config.yaml"
             config.parent.mkdir(parents=True, exist_ok=True)
             config.write_text("memory:\n  provider: honcho\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             provider = json.loads(stdout)["steps"]["apply"]["memory_provider"]
             self.assertFalse(provider["changed"])
             self.assertEqual(provider["selected"], "honcho")
             self.assertIn("provider: honcho", config.read_text(encoding="utf-8"))
 
     def test_setup_is_idempotent_on_the_slot(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
             _, stdout, _ = run_cli(self._base(root) + ["setup"])
             provider = json.loads(stdout)["steps"]["apply"]["memory_provider"]
@@ -1412,35 +1337,28 @@ class SetupTurnsMemoryOnTests(unittest.TestCase):
             self.assertEqual(provider["selected"], MEMORY_PROVIDER_NAME)
 
     def test_a_dry_run_setup_writes_no_provider_selection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            status, _, stderr = run_cli(self._base(root) + ["setup", "--dry-run"])
-            self.assertEqual(status, 0, stderr)
+        with temporary_root() as root:
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup", "--dry-run"]))
             self.assertFalse((root / ".hermes" / "config.yaml").exists())
 
     def test_the_summary_tells_the_user_memory_is_on(self) -> None:
         # The JSON payload is for wrappers; this line is what a person reads.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, stdout, _ = run_cli(self._base(root) + ["setup"], output_json=False)
             self.assertIn("Memory: OMH remembers across sessions", stdout)
 
     def test_the_summary_explains_an_off_state_rather_than_staying_silent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             config = root / ".hermes" / "config.yaml"
             config.parent.mkdir(parents=True, exist_ok=True)
             config.write_text("memory:\n  provider: honcho\n", encoding="utf-8")
             _, stdout, _ = run_cli(self._base(root) + ["setup"], output_json=False)
-            self.assertIn("honcho", stdout)
-            self.assertIn("OMH memory stays off", stdout)
+            assert_contains(self, stdout, "honcho", "OMH memory stays off")
 
     def test_an_operator_can_still_hand_the_slot_back(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
-            status, stdout, stderr = run_cli(self._base(root) + ["memory", "provider", "--disable"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["memory", "provider", "--disable"]))
             self.assertTrue(json.loads(stdout)["changed"])
             self.assertFalse(json.loads(stdout)["is_omh"])
 
@@ -1465,7 +1383,7 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
 
     def _checks(self, root: Path) -> dict[str, dict]:
         status, stdout, stderr = run_cli(
-            ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "doctor"]
+            [*cli_homes(root / ".omh", root / ".hermes"), "doctor"]
         )
         self.assertIn(status, (0, 1), stderr)
         return {check["name"]: check for check in json.loads(stdout)["checks"]}
@@ -1484,30 +1402,25 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
         provider.initialize("s", platform="cli", hermes_home=str(root / ".hermes"), agent_context="primary")
 
     def test_a_reclaimable_brief_keeps_todays_wording_and_severity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._fire_a_reclaimable_brief(root)
             check = self._checks(root)["memory_consolidation"]
             self.assertEqual(check["severity"], "warning")
-            self.assertIn("headroom_below_floor", check["message"])
-            self.assertIn("consolidation is due", check["message"])
+            assert_contains_at(self, check, ("message",), "headroom_below_floor", "consolidation is due")
 
     def test_a_full_pack_with_nothing_reclaimable_is_not_called_due(self) -> None:
         # "Due" promises an action. When nothing is redundant there is none
         # from OMH's side, and the warning could never clear (#1728).
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._fire_a_brief(root)
             check = self._checks(root)["memory_consolidation"]
             self.assertEqual(check["severity"], "ok")
             self.assertNotIn("due", check["message"])
             self.assertIn("Hermes memory is full", check["message"])
-            self.assertIn("reclaimable_chars=0", check["message"])
-            self.assertIn("shorten or remove an entry", check["message"])
+            assert_contains_at(self, check, ("message",), "reclaimable_chars=0", "shorten or remove an entry")
 
     def test_a_user_md_only_brief_is_not_described_by_memory_md_numbers(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "short")
             (root / ".hermes" / "memories" / "USER.md").write_text("y" * 1300, encoding="utf-8")
             provider = OmhMemoryProvider(root / ".omh")
@@ -1515,12 +1428,10 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
             check = self._checks(root)["memory_consolidation"]
             self.assertIn("headroom_below_floor:USER.md:", check["message"])
             self.assertEqual(check["severity"], "warning")
-            self.assertNotIn("Hermes memory is full", check["message"])
-            self.assertNotIn("reclaimable_chars", check["message"])
+            assert_excludes_at(self, check, ("message",), "Hermes memory is full", "reclaimable_chars")
 
     def test_a_memory_md_brief_with_demote_rows_is_still_pending_work(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             from test_memory_demote_tool import _TOPICS, entry
 
             _write_hermes_memory(root / ".hermes", *(entry(i) for i in range(len(_TOPICS))))
@@ -1534,11 +1445,10 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
             self.assertNotIn("Hermes memory is full", check["message"])
 
     def test_a_full_pack_advisory_does_not_count_against_the_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._fire_a_brief(root)
             status, stdout, stderr = run_cli(
-                ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "doctor"]
+                [*cli_homes(root / ".omh", root / ".hermes"), "doctor"]
             )
             self.assertIn(status, (0, 1), stderr)
             payload = json.loads(stdout)
@@ -1549,16 +1459,14 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
     def test_a_pending_brief_never_fails_the_install(self) -> None:
         # OMH cannot run the consolidation and cannot tell whether Hermes has,
         # so an outstanding brief is a thing to know, not a thing that is broken.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._fire_a_reclaimable_brief(root)
             self.assertTrue(self._checks(root)["memory_consolidation"]["ok"])
 
     def test_another_reason_alongside_a_full_pack_keeps_the_warning(self) -> None:
         # The downgrade is only for a brief whose ENTIRE reason is the standing
         # headroom condition. A turn interval that also came due is real work.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._fire_a_brief(root)
             path = consolidation_path(root / ".omh", root / ".hermes")
             brief = json.loads(path.read_text(encoding="utf-8"))
@@ -1574,8 +1482,7 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
         # split is named for. A brief whose reasons say only "full" while its
         # plan still names something redundant has work to do, and the reason
         # string alone would miss it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._fire_a_brief(root)
             path = consolidation_path(root / ".omh", root / ".hermes")
             brief = json.loads(path.read_text(encoding="utf-8"))
@@ -1592,8 +1499,7 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
     def test_a_brief_without_an_eviction_plan_keeps_the_warning(self) -> None:
         # A brief from a generation that did not carry the plan cannot prove
         # nothing is reclaimable, so it is not downgraded on a guess.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._fire_a_brief(root)
             path = consolidation_path(root / ".omh", root / ".hermes")
             brief = json.loads(path.read_text(encoding="utf-8"))
@@ -1602,23 +1508,20 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
             self.assertEqual(self._checks(root)["memory_consolidation"]["severity"], "warning")
 
     def test_no_brief_reads_as_nothing_pending(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             check = self._checks(root)["memory_consolidation"]
             self.assertEqual(check["severity"], "ok")
             self.assertIn("No memory consolidation is pending", check["message"])
 
     def test_an_unreadable_brief_reads_as_nothing_pending(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             path = consolidation_path(root / ".omh", root / ".hermes")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{not json", encoding="utf-8")
             self.assertEqual(self._checks(root)["memory_consolidation"]["severity"], "ok")
 
     def test_a_brief_that_was_not_due_is_not_reported_as_pending(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = OmhMemoryProvider(root / ".omh")
             provider.initialize("s", platform="cli", hermes_home=str(root / ".hermes"), agent_context="primary")
             # Nothing fired, so no brief was written at all.
@@ -1669,8 +1572,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_every_chat_source_carries_the_notice_in_its_rendered_body(self) -> None:
         from omh.ingress import CHAT_SOURCES
 
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             for source in sorted(CHAT_SOURCES):
                 with self.subTest(source=source):
                     payload = self._payload(paths, source)
@@ -1687,8 +1589,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_the_notice_speaks_the_language_of_the_card(self) -> None:
         # The routed card's copy is localized; an English suffix on a Korean
         # body reads as a glitch. Same brief, two messages, two languages.
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             korean = str(self._payload(paths, "slack")["chat_response"]["body"])
             english = str(self._payload(paths, "slack", "I want to add a feature safely")["chat_response"]["body"])
             self.assertIn(self.NOTICE_KO, korean)
@@ -1701,16 +1602,14 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
         # English request. The card is English, and so is the notice: it takes
         # its language from the person's own words, not from the quote.
         reply = '[Replying to: "\uc774 \ub808\ud3ec\uc5d0 \uae30\ub2a5 \ud558\ub098 \ucd94\uac00\ud574\uc918"]\n\n'
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             body = str(self._payload(paths, "discord", reply + "I want to add a feature safely")["chat_response"]["body"])
             self.assertIn(self.NOTICE_EN, body)
             self.assertNotIn(self.NOTICE_KO, body)
 
     def test_the_routed_card_is_not_displaced(self) -> None:
         # Additive means additive: same kind, same headline, one extra sentence.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             from omh.paths import resolve_paths
 
             clean = resolve_paths(root / ".clean-omh", root / ".clean-hermes")
@@ -1727,8 +1626,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_a_memory_review_card_does_not_ask_for_a_memory_review(self) -> None:
         """The loop this closes: the notice told a user who had just asked for a
         memory review to ask for a memory review."""
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             payload = self._payload(paths, "generic", self.MEMORY_SYNC_MESSAGE)
             body = str(payload["chat_response"]["body"])
             state = payload["chat_response"]["state"]
@@ -1740,8 +1638,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_the_status_clause_survives_suppression(self) -> None:
         """Only the imperative is wrong on this card. The status clause says
         headroom is the reason, which changes what the review has to achieve."""
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             payload = self._payload(paths, "generic", self.MEMORY_SYNC_MESSAGE)
 
             self.assertIn(self.NOTICE_KO, str(payload["chat_response"]["body"]))
@@ -1750,8 +1647,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
 
     def test_a_card_that_does_not_review_memory_still_gets_the_imperative(self) -> None:
         """The negative case: suppression must be scoped to cards that already ask."""
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             payload = self._payload(paths, "generic", self.KO_MESSAGE)
             body = str(payload["chat_response"]["body"])
 
@@ -1804,8 +1700,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
         # A Hermes memory write is what an actual consolidation looks like from
         # here. Before: the brief was never rewritten, so the notice suffixed
         # every reply forever, including after the user complied.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider, paths = self._due_paths(root)
             self.assertIn("memory_consolidation_notice", self._payload(paths, "slack"))
 
@@ -1822,8 +1717,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_the_notice_persists_while_the_condition_still_holds(self) -> None:
         # Suppression (#700) stops repeated briefs; it must not retire one. A
         # memory write that does NOT clear the pressure keeps the notice alive.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider, paths = self._due_paths(root)
             provider.on_turn_start(1, "hi")
             provider.on_memory_write("add", "memory", "still full")
@@ -1832,8 +1726,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_an_interval_brief_survives_the_turn_after_it_fired(self) -> None:
         # Event reasons clear themselves by firing -- the counter resets -- so
         # "nothing standing" one turn later is not evidence anyone consolidated.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             from omh.paths import resolve_paths
 
             memories = root / ".hermes" / "memories"
@@ -1850,14 +1743,12 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
         # A Slack channel is a shared surface; a local path in the body leaks
         # the operator's machine layout to everyone in it. The structured
         # notice is wrapper-facing and equally shared, so it is scanned too.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _, paths = self._due_paths(root)
             payload = self._payload(paths, "slack")
             for surface in (str(payload["chat_response"]["body"]), json.dumps(payload["memory_consolidation_notice"])):
                 self.assertNotIn(str(root), surface)
-                self.assertNotIn("/Users/", surface)
-                self.assertNotIn(".omh", surface)
+                assert_excludes(self, surface, "/Users/", ".omh")
 
     def test_the_cached_pathless_call_stays_notice_free(self) -> None:
         # The cache key excludes any OMH home, so a cached payload must never
@@ -1893,8 +1784,7 @@ class RetirementSignalTests(unittest.TestCase):
         return bool(brief and brief["due"])
 
     def test_an_unrelated_add_write_never_retires_a_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._interval_brief(root)
             self.assertTrue(self._due(root))
             provider.on_memory_write("add", "memory", "an unrelated single fact")
@@ -1914,8 +1804,7 @@ class RetirementSignalTests(unittest.TestCase):
     def test_a_consolidating_write_does_not_retire_while_pressure_remains(self) -> None:
         # A 'replace' that fails to clear the condition is not a consolidation
         # worth retiring over -- the store is still full.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             memories = root / ".hermes" / "memories"
             memories.mkdir(parents=True, exist_ok=True)
             (memories / "MEMORY.md").write_text("x" * 2100, encoding="utf-8")
@@ -1929,8 +1818,7 @@ class RetirementSignalTests(unittest.TestCase):
         # every write below the headroom floor re-raised a brief (the embedded
         # value changes, so suppression never held) and reset the turn counter,
         # starving the interval trigger and growing the journal per write.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             memories = root / ".hermes" / "memories"
             memories.mkdir(parents=True, exist_ok=True)
             (memories / "MEMORY.md").write_text("x" * 2100, encoding="utf-8")
@@ -1952,8 +1840,7 @@ class RetirementSignalTests(unittest.TestCase):
     def test_a_not_due_inspection_carries_no_raised_at(self) -> None:
         # Stamping the inspection object gave it a raise time for a raise that
         # never happened.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = OmhMemoryProvider(root / ".omh")
             provider.initialize("s", platform="cli", hermes_home=str(root / ".hermes"), agent_context="primary")
             handoff = provider.consolidation_due()
@@ -1986,8 +1873,7 @@ class ConsolidationResetsTheClockTests(unittest.TestCase):
         return provider
 
     def test_a_consolidating_write_restarts_the_turn_clock(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._consolidating_session(root)
             state = read_dreaming_state(root / ".omh", root / ".hermes")
             self.assertEqual(state["turns_since_consolidation"], 0)
@@ -1996,8 +1882,7 @@ class ConsolidationResetsTheClockTests(unittest.TestCase):
     def test_the_session_that_consolidated_ends_without_raising(self) -> None:
         # The live failure: retirement worked mid-session, then the session's
         # own exit re-raised. Both halves are asserted.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._consolidating_session(root)
             self.assertFalse(read_latest_consolidation(root / ".omh", root / ".hermes")["due"])
             provider.on_session_end([])
@@ -2006,8 +1891,7 @@ class ConsolidationResetsTheClockTests(unittest.TestCase):
     def test_a_session_that_did_not_consolidate_still_raises_at_exit(self) -> None:
         # Loss prevention is the reason the session-ending bar exists; a plain
         # append is not a consolidation and must not silence it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".hermes" / "memories").mkdir(parents=True)
             (root / ".hermes" / "memories" / "MEMORY.md").write_text("small", encoding="utf-8")
             provider = OmhMemoryProvider(root / ".omh")
@@ -2022,8 +1906,7 @@ class ConsolidationResetsTheClockTests(unittest.TestCase):
 
     def test_turns_after_the_consolidation_count_from_zero(self) -> None:
         # The interval restarts at the consolidation, not at the last brief.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             provider = self._consolidating_session(root)
             for turn in range(2, DEFAULT_TURN_INTERVAL + 1):
                 provider.on_turn_start(turn, "hi")
@@ -2065,8 +1948,7 @@ class ResolveNothingNeededTests(unittest.TestCase):
         return brief
 
     def test_resolve_closes_the_brief_and_the_next_session_is_not_served_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             brief = self._standing_brief(root)
             # The reported repeat: a fresh session is served the same brief.
             self.assertIn(f'raised_at="{brief["raised_at"]}"', self._pack(self._session(root, "s2")))
@@ -2081,8 +1963,7 @@ class ResolveNothingNeededTests(unittest.TestCase):
             self.assertNotIn("<memory_consolidation", self._pack(self._session(root, "s3")))
 
     def test_resolve_with_no_due_brief_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             _write_hermes_memory(root / ".hermes", "one short fact")
             self._session(root, "s1")
             self.assertIsNone(self._latest(root))
@@ -2099,8 +1980,7 @@ class ResolveNothingNeededTests(unittest.TestCase):
             self.assertEqual((consolidation_path(root / ".omh", root / ".hermes").read_bytes(), state.read_bytes()), written)
 
     def test_after_resolve_the_turn_interval_raises_a_fresh_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             _write_hermes_memory(root / ".hermes", "one short fact")
             provider = self._session(root, "s1")
             for turn in range(1, DEFAULT_TURN_INTERVAL + 3):
@@ -2152,8 +2032,7 @@ class ResolveNothingNeededTests(unittest.TestCase):
 
     def test_a_brief_written_without_a_brief_id_is_served_once_per_session(self) -> None:
         # Briefs on disk from before `brief_id` are told apart by raised_at and trigger.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             self._standing_brief(root)
             path = consolidation_path(root / ".omh", root / ".hermes")
             legacy = json.loads(path.read_text(encoding="utf-8"))
@@ -2168,8 +2047,7 @@ class ResolveNothingNeededTests(unittest.TestCase):
             self.assertNotIn("<memory_consolidation", self._pack(self._session(root, "s3")))
 
     def test_a_standing_condition_stays_quiet_until_its_value_changes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             brief = self._standing_brief(root)
             provider = self._session(root, "s2")
             # A compaction after the raise: an event the resolve settles too.
@@ -2199,8 +2077,7 @@ class ResolveNothingNeededTests(unittest.TestCase):
             )
 
     def test_resolve_follows_the_capture_write_policy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             self._standing_brief(root)
             path = consolidation_path(root / ".omh", root / ".hermes")
             before = path.read_bytes()
@@ -2215,8 +2092,7 @@ class ResolveNothingNeededTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
 
     def test_the_brief_offers_the_resolve_and_yields_the_report_to_a_user_format(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             text = render_consolidation_brief(self._standing_brief(root), hermes_home=root / ".hermes")
             self.assertIn(
                 "<do>Then tell the user in one short line what changed, unless they set the reply's format or length; "
@@ -2265,8 +2141,7 @@ class NoticeLocaleCoverageTests(unittest.TestCase):
             ("Peux-tu m'aider à ajouter une fonctionnalité ?", "Le rangement de la mémoire est en attente"),
             ("Kannst du mir helfen, eine Funktion hinzuzufügen?", "Das Aufräumen des Gedächtnisses steht aus"),
         )
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             memories = root / ".hermes" / "memories"
             memories.mkdir(parents=True, exist_ok=True)
             (memories / "MEMORY.md").write_text("x" * 2100, encoding="utf-8")
@@ -2372,8 +2247,7 @@ class ExpiryClassifierTests(unittest.TestCase):
             _time.tzset()
 
     def test_count_record_expiry_counts_only_expiry_states(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             _write_expiry_record(home, "mem_expired", "2026-07-28T00:00:00Z")
             _write_expiry_record(home, "mem_soon", "2026-07-30T00:00:00Z")
             _write_expiry_record(home, "mem_fresh", "2026-09-01T00:00:00Z")
@@ -2402,8 +2276,7 @@ class RecordExpiryWiringTests(unittest.TestCase):
         return latest, len([line for line in lines if line.strip()])
 
     def test_expiring_record_wakes_a_brief_with_record_expiry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             soon = _datetime.now(_timezone.utc) + timedelta(days=3)
             _write_expiry_record(root / ".omh", "mem_soonfix", self._iso(soon))
             self._provider(root)
@@ -2413,8 +2286,7 @@ class RecordExpiryWiringTests(unittest.TestCase):
             self.assertEqual(latest["record_expiry"], {"expired": 0, "expiring_soon": 1})
 
     def test_standing_expiry_never_blocks_brief_retirement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             soon = _datetime.now(_timezone.utc) + timedelta(days=3)
             _write_expiry_record(root / ".omh", "mem_soonfix", self._iso(soon))
             provider = self._provider(root)
@@ -2424,8 +2296,7 @@ class RecordExpiryWiringTests(unittest.TestCase):
             self.assertFalse(read_latest_consolidation(root / ".omh", root / ".hermes")["due"])
 
     def test_expired_transition_refreshes_brief_without_new_notification(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             soon = _datetime.now(_timezone.utc) + timedelta(days=3)
             record_path = _write_expiry_record(root / ".omh", "mem_soonfix", self._iso(soon))
             provider = self._provider(root)
@@ -2451,8 +2322,7 @@ class RecordExpiryWiringTests(unittest.TestCase):
             self.assertEqual(brief["record_expiry"], {"expired": 0, "expiring_soon": 0})
 
     def test_expiry_scan_runs_once_per_evaluation_and_not_in_standing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             soon = _datetime.now(_timezone.utc) + timedelta(days=3)
             _write_expiry_record(root / ".omh", "mem_soonfix", self._iso(soon))
             provider = self._provider(root)
@@ -2494,8 +2364,7 @@ class ReasonAwareOperatorSurfaceTests(unittest.TestCase):
         ]
         for record_expiry, expected in cases:
             with self.subTest(record_expiry=record_expiry):
-                with TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with temporary_root() as root:
                     (root / ".omh").mkdir()
                     self._write_brief(root, record_expiry=record_expiry)
                     paths = resolve_paths(root / ".omh", root / ".hermes")
@@ -2509,8 +2378,7 @@ class ReasonAwareOperatorSurfaceTests(unittest.TestCase):
         from omh.maintenance.doctor import _memory_consolidation_check
         from omh.paths import resolve_paths
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".omh").mkdir()
             paths = resolve_paths(root / ".omh", root / ".hermes")
 
@@ -2539,8 +2407,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
         return approve_memory_block(build_memory_block("reviewed", value, **kwargs))
 
     def test_unreviewed_default_system_block_is_staged_and_never_prefetched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             value = "UNREVIEWED_SYSTEM_VALUE"
             path = write_memory_block(root / ".omh", build_memory_block("pending", value))
             provider = OmhMemoryProvider(root / ".omh")
@@ -2555,8 +2422,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             self.assertIn("review_required", provider.on_pre_compress([]))
 
     def test_unreviewed_reference_block_never_returns_a_tool_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             value = "UNREVIEWED_REFERENCE_VALUE"
             write_memory_block(
                 root / ".omh",
@@ -2579,8 +2445,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             self.assertIn("review_required", pack)
 
     def test_missing_review_evidence_is_omitted_before_rendering(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             block = self._approved_block("MISSING_REVIEW_VALUE")
             write_memory_block(root / ".omh", block)
             review_path = root / ".omh" / "memory" / "block_reviews" / f"{block.admission['review_id']}.json"
@@ -2608,8 +2473,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
                 retention=build_retention("volatile", record_type="fact", admitted_at=now - timedelta(days=7)),
             )
         )
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             write_memory_block(root / ".omh", stale)
             write_memory_block(root / ".omh", expired)
             handoff = OmhMemoryProvider(root / ".omh").consolidation_due()
@@ -2646,8 +2510,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             ),
         )
         for name, expected_reason, block in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(name=name), temporary_root(resolve=True) as root:
                 state = empty_dreaming_state()
                 state["last_reasons"] = [expected_reason]
                 write_dreaming_state(root / ".omh", root / ".hermes", state)
@@ -2670,8 +2533,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             "APPROVED_VOLATILE_VALUE",
             retention=build_retention("volatile", record_type="fact", admitted_at=now),
         )
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             write_memory_block(root / ".omh", block)
             provider = OmhMemoryProvider(root / ".omh")
 
@@ -2702,8 +2564,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             "superseded": {"superseded_by": {"revision": 2}, "reason": "superseded"},
             "tombstoned": {"tombstoned": True, "reason": "tombstoned"},
         }
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             for name, case in cases.items():
                 with self.subTest(case=name):
                     options = {key: value for key, value in case.items() if key not in {"reason", "tampered", "tombstoned"}}
@@ -2725,8 +2586,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
                     self.assertNotIn(f"PRIVATE_{name}", json.dumps(selection.omissions))
 
     def test_provider_journals_stay_bounded_and_do_not_hash_content(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             provider = OmhMemoryProvider(root / ".omh")
             provider.initialize("session", platform="cli", hermes_home=root / ".hermes", agent_context="primary")
             for index in range(80):
@@ -2757,8 +2617,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             self.assertEqual(journals["consolidation.jsonl"][-1]["sequence"], 79)
 
     def test_legacy_v1_blocks_do_not_crash_consolidation_due_on_repeated_reads(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             omh_home = root / ".omh"
             fixtures = (
                 (
@@ -2805,15 +2664,13 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             self.assertEqual(read_blocks.call_count, 3)
             for handoff in handoffs:
                 self.assertIsInstance(handoff, dict)
-                self.assertIn("reasons", handoff)
-                self.assertIn("blocks", handoff)
+                assert_contains(self, handoff, "reasons", "blocks")
                 self.assertNotIn("LEGACY_SYSTEM_VALUE", json.dumps(handoff))
                 self.assertNotIn("LEGACY_REFERENCE_VALUE", json.dumps(handoff))
 
             pack = provider.render_pack()
             self.assertIn("review_required_legacy", pack)
-            self.assertNotIn("LEGACY_SYSTEM_VALUE", pack)
-            self.assertNotIn("LEGACY_REFERENCE_VALUE", pack)
+            assert_excludes(self, pack, "LEGACY_SYSTEM_VALUE", "LEGACY_REFERENCE_VALUE")
 
     @staticmethod
     def _call_tool(root: Path, session_id: str = "", **args: object) -> dict:
@@ -2860,8 +2717,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
         return provider
 
     def test_an_approved_record_is_served_and_a_pending_or_rejected_one_is_not(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _approve_record(root, "Release cuts run the Cut Release workflow first.", record_type="procedure")
             paths = resolve_paths(root / ".omh", root / ".hermes")
             capture_project_memory_candidate(paths, "Pending: nobody reviewed this yet.")
@@ -2870,16 +2726,13 @@ class RecordsReachPrefetchTests(unittest.TestCase):
 
             pack = self._provider(root).prefetch("release")
             self.assertIn("<memory_records>", pack)
-            self.assertIn("Release cuts run the Cut Release workflow first.", pack)
-            self.assertIn('type="procedure"', pack)
-            self.assertNotIn("nobody reviewed", pack)
-            self.assertNotIn("reviewer said no", pack)
+            assert_contains(self, pack, "Release cuts run the Cut Release workflow first.", 'type="procedure"')
+            assert_excludes(self, pack, "nobody reviewed", "reviewer said no")
 
     def test_many_admitted_records_stay_bounded_in_prefetch_and_status(self) -> None:
         from xml.etree import ElementTree
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             for index in range(40):
                 _approve_record(root, f"Approved local fact {index}.")
             provider = self._provider(root)
@@ -2903,16 +2756,14 @@ class RecordsReachPrefetchTests(unittest.TestCase):
             self.assertEqual(_served_receipt(provider)["rendering"]["rendered_count"], 6)
 
     def test_records_sit_after_blocks_in_one_pack(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "OMH wraps Hermes.")))
             _approve_record(root, "Tests need PYTHONPATH=tests.")
             pack = self._provider(root).prefetch("tests need pythonpath")
             self.assertLess(pack.index("<memory_blocks>"), pack.index("<memory_records>"))
 
     def test_the_queued_query_ranks_the_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _approve_record(root, "The menubar helper polls every thirty seconds.", tags=["menubar"])
             _approve_record(root, "Release notes are edited with gh release edit.", tags=["release"])
             provider = self._provider(root)
@@ -2933,13 +2784,11 @@ class RecordsReachPrefetchTests(unittest.TestCase):
             # shown again.
             provider.queue_prefetch("")
             pack = provider.prefetch("")
-            self.assertNotIn("Release notes", pack)
-            self.assertNotIn("menubar helper", pack)
+            assert_excludes(self, pack, "Release notes", "menubar helper")
             self.assertEqual(_served_receipt(provider)["selection"]["exclusion_reason_counts"], {"served_this_session": 2})
 
     def test_the_project_store_is_read_when_the_session_runs_inside_a_repository(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo = root / "repo"
             (repo / ".git").mkdir(parents=True)
             (repo / "src" / "deep").mkdir(parents=True)
@@ -2951,8 +2800,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
             _approve_record(root, "User-scoped: the owner prefers Korean replies.", scope_kind="user-global", scope_ref="default")
             query = "where does the api live, which replies"
             pack = self._provider(root, cwd=repo / "src" / "deep").prefetch(query)
-            self.assertIn("Project-scoped", pack)
-            self.assertIn("User-scoped", pack)
+            assert_contains(self, pack, "Project-scoped", "User-scoped")
             # Outside any repository only the user store is read.
             self.assertNotIn("Project-scoped", self._provider(root, cwd=root).prefetch(query))
 
@@ -2964,8 +2812,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
         text, count = render_memory_records(records, budget_chars=300)
         self.assertEqual(count, 1)
         self.assertLessEqual(len(text), 300)
-        self.assertIn("a &lt; b &amp; c", text)
-        self.assertIn('<omitted count="1" reason="render_budget_exhausted" />', text)
+        assert_contains(self, text, "a &lt; b &amp; c", '<omitted count="1" reason="render_budget_exhausted" />')
         text, count = render_memory_records(records, limit=1)
         self.assertEqual(count, 1)
         self.assertIn('reason="record_limit_reached"', text)
@@ -2978,8 +2825,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
         from omh.plugin_bundle.omh import memory_recall_selector
 
         self.assertFalse(hasattr(memory_records, "rank_project_memory_records"))
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _approve_record(root, "deploy runbook lives in docs")
             _approve_record(root, "메뉴바 헬퍼는 30초마다 갱신한다")
             provider = self._provider(root)
@@ -2999,8 +2845,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
         live receipt said `{}` where the handoff said `{"superseded": 1}`. The
         reader now hands the selector every reviewed v2 record; the verdict is
         the selector's, at the caller's clock, and the receipt names it."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             live = _approve_record(root, "Live release note.", tags=["release"])
             superseded = _approve_record(root, "Superseded release note.", tags=["release"])
             expired = _approve_record(root, "Expired release note.", tags=["release"])
@@ -3016,8 +2861,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
             provider.queue_prefetch("release", now=_datetime(2026, 6, 1, tzinfo=_timezone.utc))
             pack = provider.prefetch("release")
             self.assertIn("Live release note.", pack)
-            self.assertNotIn("Superseded release note.", pack)
-            self.assertNotIn("Expired release note.", pack)
+            assert_excludes(self, pack, "Superseded release note.", "Expired release note.")
             receipt = _served_receipt(provider)
             self.assertEqual(receipt["selection"]["selected_record_ids"], [live["record_id"]])
             self.assertEqual(receipt["selection"]["exclusion_reason_counts"], {"expired_volatile": 1, "superseded": 1})
@@ -3030,8 +2874,7 @@ class RecordsReachPrefetchTests(unittest.TestCase):
             self.assertEqual(_served_receipt(provider)["selection"]["exclusion_reason_counts"], {"served_this_session": 1, "superseded": 1})
 
     def test_a_record_id_shared_by_two_homes_is_read_once_project_first(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             record = _approve_record(root, "From the project store.")
             user_home = root / "user"
             (user_home / "memory").mkdir(parents=True)
@@ -3067,8 +2910,7 @@ class RecallIndicatorTests(unittest.TestCase):
         self.assertEqual(PROVIDER_LABEL, "OMH")
 
     def test_recall_status_passes_configured_glyph_explicitly(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes = root / ".hermes"
             hermes.mkdir(parents=True)
             (hermes / "config.yaml").write_text(
@@ -3082,8 +2924,7 @@ class RecallIndicatorTests(unittest.TestCase):
             self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph="◈"))
 
     def test_nothing_served_means_no_indicator(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / ".omh").mkdir()
             provider = self._provider(root)
             self.assertIsNone(provider.recall_status())
@@ -3091,8 +2932,7 @@ class RecallIndicatorTests(unittest.TestCase):
             self.assertIsNone(provider.recall_status())
 
     def test_the_count_is_what_the_last_prefetch_carried_in_full(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "OMH wraps Hermes.")))
             _approve_record(root, "Tests need PYTHONPATH=tests.")
             provider = self._provider(root)
@@ -3116,8 +2956,7 @@ class RecallIndicatorTests(unittest.TestCase):
             self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=0, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_a_stale_count_is_never_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "OMH wraps Hermes.")))
             provider = self._provider(root)
             provider.prefetch("hello")
@@ -3145,8 +2984,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
         return provider
 
     def test_a_due_brief_is_served_in_the_pack_and_never_counts_as_a_memory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             provider = self._provider(root)
             provider.on_turn_start(1, "hi")
@@ -3155,13 +2993,11 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             self.assertTrue(consolidation_path(root / ".omh", root / ".hermes").exists())
             provider.queue_prefetch("")
             pack = provider.prefetch("next turn")
-            self.assertIn("<memory_consolidation", pack)
-            self.assertIn("session_ending_with_unconsolidated_turns", pack)
+            assert_contains(self, pack, "<memory_consolidation", "session_ending_with_unconsolidated_turns")
             # Durable facts move into OMH through the model's own capture call;
             # Hermes memory is trimmed only through Hermes' own tool.
             self.assertIn('omh_memory(action="capture")', pack)
-            self.assertIn("Hermes' own memory tool", pack)
-            self.assertIn("tell the user in one short line", pack)
+            assert_contains(self, pack, "Hermes' own memory tool", "tell the user in one short line")
             # A brief is a request, not recalled memory: no indicator at all.
             self.assertIsNone(provider.recall_status())
             # With one real memory beside it, the count is that memory alone.
@@ -3180,14 +3016,12 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "OMH wraps Hermes and ships tools.")))
             provider.queue_prefetch("")
             pack = provider.prefetch("next turn")
-            self.assertIn("<memory_consolidation", pack)
-            self.assertIn("ships tools", pack)
+            assert_contains(self, pack, "<memory_consolidation", "ships tools")
             # The brief never counts: only the changed block does.
             self.assertEqual(provider.recall_status(), RecallStatus(provider_label="OMH", count=1, glyph=DEFAULT_RECALL_GLYPH))
 
     def test_a_new_conversation_is_served_a_still_due_brief_but_a_rebind_is_not(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             provider = self._provider(root)
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
@@ -3207,8 +3041,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
         # Hermes often reports /new after the next turn's prefetch already
         # adopted the new id. The held-records skip for that late report must
         # not hold back the brief: a new conversation is owed it either way.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             provider = self._provider(root)
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
@@ -3222,8 +3055,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             self.assertIn("<memory_consolidation", provider.prefetch("hello", session_id="s2"))
 
     def test_a_brief_is_served_once_per_session_and_a_new_one_is_served_again(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             provider = self._provider(root)
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
@@ -3245,8 +3077,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
     def test_a_brief_raised_in_the_same_second_by_another_trigger_is_served_again(self) -> None:
         # `raised_at` has second precision, so two briefs can share it; the
         # trigger is the other half of what identifies one (`_brief_key`).
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             provider = self._provider(root)
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
@@ -3264,8 +3095,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
 
     def test_a_brief_that_was_not_served_is_not_marked_served(self) -> None:
         # A render nobody served (a queued re-render) must not spend the brief.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             provider = self._provider(root)
             seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
@@ -3275,8 +3105,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             self.assertIn("<memory_consolidation", provider.prefetch("x"))
 
     def test_the_brief_leaves_the_pack_once_consolidation_is_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             provider = self._provider(root)
             provider.on_turn_start(1, "hi")
@@ -3289,8 +3118,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             self.assertNotIn("<memory_consolidation", provider.prefetch("x"))
 
     def test_the_host_hears_a_line_when_a_brief_fires_and_when_it_is_honoured(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             heard: list[str] = []
             provider = self._provider(root, status_callback=heard.append)
@@ -3306,8 +3134,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             self.assertEqual(len(heard), 2)
 
     def test_no_callback_and_a_failing_callback_both_leave_the_hook_alone(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write_hermes_memory(root / ".hermes", "one fact")
             quiet = self._provider(root)
             quiet.on_turn_start(1, "hi")
@@ -3344,9 +3171,7 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
         text = render_consolidation_brief(brief)
         self.assertLessEqual(len(text), CONSOLIDATION_RENDER_BUDGET_CHARS)
         self.assertTrue(text.endswith("</memory_consolidation>"))
-        self.assertIn("reason_0 &lt;0&gt;", text)
-        self.assertIn('<omitted reasons="14" />', text)
-        self.assertIn('duplicate_clusters="2"', text)
+        assert_contains(self, text, "reason_0 &lt;0&gt;", '<omitted reasons="14" />', 'duplicate_clusters="2"')
         self.assertNotIn("<0>", text)
 
 
@@ -3399,8 +3224,7 @@ class OpaqueIdCredentialCollisionTests(unittest.TestCase):
 
     def test_an_approved_block_survives_a_colliding_draw(self) -> None:
         """The defect end to end: the block renders instead of being omitted."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             draws = iter((self.COLLIDING_DRAWS[0], "icmJ5A0Sii5vxtP5VhjALjta", "Mb2rQvK9tYsLpZw4XnDcE7Uh"))
             with patch.object(memory_blocks.secrets, "token_urlsafe", lambda _n: next(draws)):
                 block = approve_memory_block(build_memory_block("facts", "must survive compaction"))

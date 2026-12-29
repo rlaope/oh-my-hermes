@@ -7,9 +7,7 @@ import unittest
 from typing import Any
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import kanban_readback as readback
 from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result
 from test_kanban_readback import _run, _show

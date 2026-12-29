@@ -6,17 +6,16 @@ import os
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_contains_at, assert_excludes_at, assert_fields
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_pause, dag_run  # noqa: E402
 from omh.plugin_bundle.omh.dag_open_run_nudge import dag_followup  # noqa: E402
 from omh.plugin_bundle.omh.hooks import nudge_budget, verify_hooks  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_repair_budget_and_continuation import _exhaust_verifier, _write_settings  # noqa: E402
-from test_dag_tool import call, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import accept_handoff, call, handoff, node, slots_table  # noqa: E402
 
 
 def verify(home, **kwargs):
@@ -30,6 +29,15 @@ def failed(home):
     call(action="define", run="feat", nodes=[node("build")])
     result = call(action="settle", run="feat", node="build", outcome="failed", reason="private reason")
     assert result["state"] == "needs_repair"
+
+
+def _define_verification_run(run, *, fast, build, scope, verify, label):
+    return call(
+        action="define",
+        run=run,
+        fast=fast,
+        nodes=[node(build, scope=(scope,)), node(verify, role="verify", depends_on=(build,), label=label)],
+    )
 
 
 class DagStopTests(unittest.TestCase):
@@ -60,8 +68,7 @@ class DagStopTests(unittest.TestCase):
             self.assertIsNotNone(answer)
             self.assertEqual(answer["action"], "continue")
             self.assertIn("action=extend run=feat", answer["message"])
-            self.assertNotIn("PRIVATE", answer["message"])
-            self.assertNotIn("action=repair", answer["message"])
+            assert_excludes_at(self, answer, ("message",), "PRIVATE", "action=repair")
             self.assertIsNone(verify(home, attempt=1))
             self.assertEqual(before, path.read_bytes())
 
@@ -100,11 +107,9 @@ class DagStopTests(unittest.TestCase):
 
     def test_accepted_production_work_needs_a_real_check_but_read_only_work_does_not(self):
         for scope in (("src/actual.py",), ()):
-            with self.subTest(scope=scope), homes() as home:
-                slots_table(home)
+            with self.subTest(scope=scope), homes(with_slots=True) as home:
                 call(action="define", run="feat", nodes=[node("work", scope=scope)])
-                handoff(home, "feat", "work")
-                result = call(action="settle", run="feat", node="work", outcome="accepted")
+                result = accept_handoff(home, "work")
                 self.assertEqual(result["state"], "done")
                 if scope:
                     self.assertIn("action=extend", verify(home)["message"])
@@ -137,29 +142,19 @@ class DagStopTests(unittest.TestCase):
             record["paused_at"] = 123.0
             dag_run.write_run(path, record)
             self.assertIsNone(verify(home))
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a"), node("b")])
-            handoff(home, "feat", "a")
-            call(action="settle", run="feat", node="a", outcome="accepted")
+            accept_handoff(home, "a")
             self.assertIsNone(verify(home))
 
     def test_fast_parent_verify_handed_to_parent_follows_up_with_zero_slots_and_stops_when_done(self):
-        with homes() as home:
-            slots_table(home)
-            call(
-                action="define",
-                run="feat",
-                fast=True,
-                nodes=[
-                    node("build", scope=("src/app.py",)),
-                    node("verify", role="verify", depends_on=("build",), label="Verify build"),
-                ],
+        with homes(with_slots=True) as home:
+            _define_verification_run(
+                "feat", fast=True, build="build", scope="src/app.py", verify="verify",
+                label="Verify build",
             )
-            handoff(home, "feat", "build")
-            settled = call(action="settle", run="feat", node="build", outcome="accepted")
-            self.assertEqual(settled["calls"], [])
-            self.assertEqual(settled["for_parent"], ["verify"])
+            settled = accept_handoff(home, "build")
+            assert_fields(self, settled, calls=[], for_parent=["verify"])
 
             # Fill every delegate_task slot with unrelated work: parent-only verify needs no delegate slot.
             slots_table(home, running=[(f"busy{i}", os.getpid()) for i in range(50)])
@@ -170,30 +165,26 @@ class DagStopTests(unittest.TestCase):
             step = dag_followup(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), run="feat")
             self.assertIsNotNone(step)
             self.assertEqual(step[0], "feat")
-            self.assertIn("action=status run=feat", step[2])
-            self.assertIn("action=ready run=feat", step[2])
-            self.assertIn("verify", step[2])
-            self.assertIn("do not auto-accept", step[2])
+            assert_contains_at(self, step, (2,),
+                "action=status run=feat", "action=ready run=feat", "verify", "do not auto-accept",
+            )
             # Follow-up never mutates the record on disk.
             self.assertEqual(before, path.read_bytes())
 
             answer = verify(home, coding=False, changed_paths=[])
             self.assertIsNotNone(answer)
             self.assertEqual(answer["action"], "continue")
-            self.assertIn("action=status run=feat", answer["message"])
-            self.assertIn("action=ready run=feat", answer["message"])
+            assert_contains_at(self, answer, ("message",), "action=status run=feat", "action=ready run=feat")
             # Unchanged record replay does not trigger a second follow-up.
             call(action="status", run="feat")
             self.assertIsNone(verify(home, attempt=1))
 
             # Re-checking ready re-offers the parent's check with zero delegate calls.
             recheck = call(action="ready", run="feat")
-            self.assertEqual(recheck["for_parent"], ["verify"])
-            self.assertEqual(recheck["calls"], [])
+            assert_fields(self, recheck, for_parent=["verify"], calls=[])
 
             # Once the parent settles verify as accepted, the completed run triggers no further turn.
-            handoff(home, "feat", "verify")
-            done = call(action="settle", run="feat", node="verify", outcome="accepted")
+            done = accept_handoff(home, "verify")
             self.assertEqual((done["state"], done["verdict"]), ("done", "verified"))
             self.assertIsNone(
                 dag_followup(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), run="feat")
@@ -201,19 +192,13 @@ class DagStopTests(unittest.TestCase):
             self.assertIsNone(verify(home, attempt=2))
 
     def test_fast_parent_verify_ready_idle_allows_zero_slots_unless_other_run_holds_parent_lane(self):
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             # Run 1 holds the parent lane right away.
             call(action="define", run="first", fast=True, nodes=[node("check1", role="verify", label="Verify first")])
             # Run 2's build settles accepted while run 1 holds the parent lane, leaving verify2 `ready`.
-            call(
-                action="define",
-                run="second",
-                fast=True,
-                nodes=[
-                    node("build2", scope=("src/second.py",)),
-                    node("verify2", role="verify", depends_on=("build2",), label="Verify second"),
-                ],
+            _define_verification_run(
+                "second", fast=True, build="build2", scope="src/second.py", verify="verify2",
+                label="Verify second",
             )
             handoff(home, "second", "build2")
             settled = call(action="settle", run="second", node="build2", outcome="accepted")
@@ -230,21 +215,14 @@ class DagStopTests(unittest.TestCase):
             call(action="settle", run="first", node="check1", outcome="accepted")
             step = dag_followup(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), run="second")
             self.assertIsNotNone(step)
-            self.assertIn("verify2", step[2])
-            self.assertIn("action=ready run=second", step[2])
+            assert_contains_at(self, step, (2,), "verify2", "action=ready run=second")
 
     def test_fast_parent_verify_negative_controls_worker_pause_cancel_and_budget(self):
         # 1. Real outstanding non-fast verify worker: negative control returns None.
-        with homes() as home:
-            slots_table(home)
-            call(
-                action="define",
-                run="nonfast",
-                fast=False,
-                nodes=[
-                    node("build", scope=("src/a.py",)),
-                    node("verify", role="verify", depends_on=("build",), label="Verify nonfast"),
-                ],
+        with homes(with_slots=True) as home:
+            _define_verification_run(
+                "nonfast", fast=False, build="build", scope="src/a.py", verify="verify",
+                label="Verify nonfast",
             )
             handoff(home, "nonfast", "build")
             settled = call(action="settle", run="nonfast", node="build", outcome="accepted")
@@ -255,8 +233,7 @@ class DagStopTests(unittest.TestCase):
             self.assertIsNone(verify(home, coding=False, changed_paths=[]))
 
         # 2. Fast run with another real child worker still handed_out alongside parent verify -> None.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(
                 action="define",
                 run="mixed",
@@ -277,17 +254,10 @@ class DagStopTests(unittest.TestCase):
         # 3. Late pause, late cancel, exhausted oneshot budget, and spend cap all block parent verify follow-up.
         def fast_stranded(home):
             slots_table(home)
-            call(
-                action="define",
-                run="feat",
-                fast=True,
-                nodes=[
-                    node("build", scope=("src/a.py",)),
-                    node("verify", role="verify", depends_on=("build",), label="Verify"),
-                ],
+            _define_verification_run(
+                "feat", fast=True, build="build", scope="src/a.py", verify="verify", label="Verify",
             )
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
 
         with homes() as home:
             fast_stranded(home)

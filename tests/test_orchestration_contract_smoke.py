@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _platform_support import requires_posix
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,13 +26,11 @@ class OrchestrationContractSmokeTests(unittest.TestCase):
         paired = happy["paired"]
         diagnostic = happy["diagnostic"]
         self.assertTrue(happy["ok"])
-        self.assertEqual(paired["cell_count"], 8)
-        self.assertEqual(paired["receipt_count"], 8)
+        assert_fields(self, paired, cell_count=8, receipt_count=8)
         self.assertEqual(paired["serial_peaks"]["global"], 1)
         self.assertEqual(paired["parallel_peaks"]["global"], 2)
         self.assertTrue(paired["serial_parallel_scope_equivalent"])
-        self.assertEqual(diagnostic["status"], "ok")
-        self.assertEqual(diagnostic["evidence_verdict"], "no_new_diagnostics_observed")
+        assert_fields(self, diagnostic, status="ok", evidence_verdict="no_new_diagnostics_observed")
         self.assertEqual(diagnostic["runner_calls"], ["orchestration-baseline", "orchestration-end"])
         self.assertEqual(happy["final_review"]["aggregate"], "PASS")
         self.assertTrue(adversarial["ok"])
@@ -39,8 +38,7 @@ class OrchestrationContractSmokeTests(unittest.TestCase):
         for group in (adversarial["paired"], adversarial["diagnostic"], adversarial["final_review"]):
             for value in group.values():
                 if isinstance(value, str):
-                    self.assertNotIn("PASS", value)
-                    self.assertNotIn("no_new_diagnostics_observed", value)
+                    assert_excludes(self, value, "PASS", "no_new_diagnostics_observed")
 
     def test_audit_refuses_missing_evidence(self) -> None:
         audited = _audited({"scenario": "happy", "cleanup": {"live_workspaces": 1}})

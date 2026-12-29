@@ -28,13 +28,12 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from xml.etree import ElementTree
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_each_field, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
 from omh.local_store import atomic_write_text
 from omh.maintenance.doctor import run_doctor
@@ -161,9 +160,7 @@ class NonOpenVerdictIsUnchangedTests(unittest.TestCase):
         return memory_workflow._record_staleness(record, now=now)
 
     def test_every_pre_existing_fixture_keeps_its_exact_verdict(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             now = datetime.now(timezone.utc)
             constant = {"resolution": "", "open_days": 0}
 
@@ -227,8 +224,7 @@ class NonOpenVerdictIsUnchangedTests(unittest.TestCase):
 
     def test_only_the_exact_open_spelling_counts(self) -> None:
         # Fail closed: a typo in the marker cannot exempt a record from its deadline.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _approved(paths, "a record with a garbled marker")
             for value in ("Open", "OPEN", "yes", True, 1, "unresolved"):
                 with self.subTest(value=value):
@@ -246,27 +242,22 @@ class OpenVerdictTests(unittest.TestCase):
     """The fourth state, and what still outranks it."""
 
     def test_an_open_record_past_its_deadline_is_open_with_its_age(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "should the cache use redis or memcached", days_open=34)
             verdict = memory_workflow._record_staleness(record, now=datetime.now(timezone.utc))
             self.assertEqual((verdict["state"], verdict["reason"]), ("open", "unresolved"))
-            self.assertEqual(verdict["resolution"], "open")
-            self.assertEqual(verdict["open_days"], 34)
+            assert_fields(self, verdict, resolution="open", open_days=34)
             self.assertEqual(verdict["review_due_at"], PAST, "the deadline is still reported; it just is not a verdict")
 
     def test_an_open_record_inside_its_deadline_is_fresh_and_still_marked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "which region hosts the failover", days_open=3, past_deadline=False)
             verdict = memory_workflow._record_staleness(record, now=datetime.now(timezone.utc))
             self.assertEqual(verdict["state"], "fresh")
             self.assertEqual((verdict["resolution"], verdict["open_days"]), ("open", 3))
 
     def test_expiry_source_change_and_unreadable_source_outrank_open(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             now = datetime.now(timezone.utc)
 
             ttl = _open_record(paths, "open with a ttl", ttl_days=1, now=now)
@@ -295,8 +286,7 @@ class OpenVerdictTests(unittest.TestCase):
         # means "needs an answer by then", so the record still carries the
         # default review deadline -- without one it could never reach `open`,
         # never be asked about, and never be answered.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _approved(paths, "which license should the SDK carry", retention_class="durable", unresolved=True)
             self.assertEqual(record["staleness"]["resolution"], "open")
             self.assertNotIn("open_expires_at", record["staleness"])
@@ -309,8 +299,7 @@ class OpenVerdictTests(unittest.TestCase):
             self.assertEqual((verdict["state"], verdict["reason"]), ("open", "unresolved"), "open forever, never expired, never stale")
 
     def test_every_unresolved_record_carries_a_review_deadline(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _write_policy(paths, stale_after_days_default=30)
             for kwargs in (
                 {"record_type": "decision", "retention_class": "durable"},
@@ -345,8 +334,7 @@ class OpenMarkerMintingTests(unittest.TestCase):
     """--unresolved on capture and approve, disclosed on the card and in the policy."""
 
     def test_capture_unresolved_starts_the_clock_at_capture_and_carries_through_approval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             captured = capture_project_memory_candidate(paths, "does the gateway need sticky sessions", unresolved=True)
             candidate = captured["candidate"]
             self.assertIs(candidate["unresolved"], True)
@@ -366,8 +354,7 @@ class OpenMarkerMintingTests(unittest.TestCase):
             self.assertEqual(validate_project_memory_record(record), [])
 
     def test_an_ordinary_card_and_record_carry_no_marker(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             captured = capture_project_memory_candidate(paths, "an ordinary settled fact")
             self.assertNotIn("unresolved", captured["candidate"])
             card = build_project_memory_review(paths, candidate_id=captured["candidate"]["candidate_id"])["cards"][0]
@@ -376,8 +363,7 @@ class OpenMarkerMintingTests(unittest.TestCase):
             self.assertNotIn("resolution", record["staleness"])
 
     def test_approve_unresolved_starts_the_clock_at_approval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             captured = capture_project_memory_candidate(paths, "is the retry budget three or five")
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"], unresolved=True)["record"]
             self.assertEqual(record["staleness"]["resolution"], "open")
@@ -386,16 +372,14 @@ class OpenMarkerMintingTests(unittest.TestCase):
             self.assertEqual(record["staleness"]["open_expires_at"], _stamp(since + 365 * DAY))
 
     def test_a_durable_reclass_at_approval_drops_the_ceiling(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             captured = capture_project_memory_candidate(paths, "which font ships in the brand kit", unresolved=True)
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"], retention_class="durable")["record"]
             self.assertEqual(record["staleness"]["resolution"], "open")
             self.assertNotIn("open_expires_at", record["staleness"])
 
     def test_the_ceiling_and_ask_cadence_are_policy_tunables(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             policy = memory_workflow.read_project_memory_policy(paths)
             self.assertEqual((policy["open_max_days"], policy["open_ask_days"]), (365, 14))
             _write_policy(paths, open_max_days=30, open_ask_days=3)
@@ -413,8 +397,7 @@ class OpenDeliveryTests(unittest.TestCase):
     """Delivered with the marker and its age, never excluded, never read as decided."""
 
     def test_an_open_record_past_its_deadline_is_delivered_while_a_stale_sibling_is_not(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             open_record = _open_record(paths, "cache question: redis or memcached", days_open=34, tags=["cache"])
             settled = _approved(paths, "cache ttl is one hour", tags=["cache"])
             _mutate_record(paths, settled["record_id"], revalidation={"deadline": PAST}, staleness={"stale_after": PAST, "review_due_at": PAST})
@@ -424,8 +407,7 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertEqual(validate_project_memory_recall_pack(pack), [])
             [item] = pack["included_records"]
             self.assertEqual(item["record_id"], open_record["record_id"])
-            self.assertEqual(item["resolution"], "open")
-            self.assertEqual(item["resolution_marker"], "open · 34 days unresolved")
+            assert_fields(self, item, resolution="open", resolution_marker="open · 34 days unresolved")
             self.assertEqual((item["staleness"]["state"], item["staleness"]["reason"], item["staleness"]["open_days"]), ("open", "unresolved", 34))
             self.assertEqual(item["eligibility_reason"], "eligible")
             self.assertEqual(pack["unresolved_delivered"], 1)
@@ -438,8 +420,7 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertEqual(warnings[settled["record_id"]]["reason_code"], "stale_review_required")
 
     def test_the_eligibility_exemption_lives_in_the_shared_evaluator(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "which queue backs the outbox", days_open=10)
             reviews = memory_workflow._project_memory_review_resolver(paths)
             verdict = evaluate_memory_replay(record, review_resolver=reviews)
@@ -449,12 +430,10 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertEqual(status["counts"]["unresolved"], 1)
 
     def test_a_ceiling_expired_open_record_is_out_like_an_expired_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "abandoned question about the cache", days_open=400, tags=["cache"])
             pack = build_project_memory_recall_pack(paths, "cache")
-            self.assertEqual(pack["record_count"], 0)
-            self.assertEqual(pack["unresolved_delivered"], 0)
+            assert_fields(self, pack, record_count=0, unresolved_delivered=0)
             [excluded] = pack["excluded_records"]
             self.assertEqual(excluded["reason"], "unresolved_expired")
             [warning] = pack["freshness_warnings"]
@@ -467,8 +446,7 @@ class OpenDeliveryTests(unittest.TestCase):
     def test_the_ceiling_is_one_gate_for_recall_status_and_the_bridge(self) -> None:
         # The ceiling lives in the shared evaluator beside `expired_*`, so every
         # surface that asks "is this record eligible?" gets the same answer.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             dead = _open_record(paths, "abandoned question about the cache", days_open=400, tags=["cache"])
             live = _open_record(paths, "live question about the cache", days_open=30, tags=["cache"])
             reviews = memory_workflow._project_memory_review_resolver(paths)
@@ -477,8 +455,7 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertTrue(evaluate_memory_replay(live, review_resolver=reviews)["eligible"])
             status = build_project_memory_status(paths)
             self.assertEqual(status["counts"]["expired_records"], 1, "status counts a dead question as expired")
-            self.assertEqual(status["counts"]["eligible_records"], 1)
-            self.assertEqual(status["counts"]["ineligible_records"], 1)
+            assert_fields(self, status, "counts", eligible_records=1, ineligible_records=1)
             self.assertEqual(
                 [row["record_id"] for row in status["hermes_memory"]["promotable"]],
                 [live["record_id"]],
@@ -491,8 +468,7 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertEqual([entry["reason"] for entry in pack["excluded_records"]], ["unresolved_expired"])
 
     def test_a_malformed_deadline_or_ceiling_on_an_open_record_still_fails_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "open with a garbled deadline", days_open=10)
             reviews = memory_workflow._project_memory_review_resolver(paths)
             garbled_deadline = {**record, "revalidation": {"deadline": "not-a-date"}}
@@ -503,8 +479,7 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertEqual(evaluate_memory_replay(naive_ceiling, review_resolver=reviews)["reason_code"], "unresolved_expired", "a naive stamp reads as UTC")
 
     def test_the_handoff_carries_the_open_record_and_its_advisory_is_not_a_warning_count(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _open_record(paths, "release notes: changelog or commits", days_open=20, tags=["release"])
             pack = memory_recall_pack_for_handoff(paths, "release notes", executor_target="codex", surface_class=SURFACE_OPERATOR_CONSOLE)
             assert pack is not None
@@ -514,8 +489,7 @@ class OpenDeliveryTests(unittest.TestCase):
             self.assertEqual(continuity_warning_count(pack), 0, "an advisory notice never flips continuity to warnings_present")
 
     def test_status_lists_open_records_oldest_first_and_bounded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             young = _open_record(paths, "the young question", days_open=2, past_deadline=False)
             old = _open_record(paths, "the old question", days_open=60)
             _approved(paths, "a settled fact")
@@ -539,12 +513,10 @@ class OpenAnswerTests(unittest.TestCase):
     """confirm resolves, keep-open resets the clock, correct resolves, retire ends."""
 
     def test_confirm_is_the_answer_resolved(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "retry budget question", days_open=34, tags=["retry"])
             result = confirm_project_memory_record(paths, record["record_id"])
-            self.assertTrue(result["applied"])
-            self.assertTrue(result["was_open"])
+            assert_each_field(self.assertTrue, result, "applied", "was_open")
             self.assertFalse(result["was_stale"], "an open record past its deadline was never stale")
             self.assertIn("resolved", result["next_action"])
             stored = _stored(paths, record["record_id"])
@@ -566,8 +538,7 @@ class OpenAnswerTests(unittest.TestCase):
         # A restored or legacy open record carries no review deadline; "resolved"
         # must still be an answer it can take. Resolving mints no clock nobody
         # asked for, unless the operator states one.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "restored open question", days_open=40)
             stored = _mutate_record(
                 paths,
@@ -578,9 +549,7 @@ class OpenAnswerTests(unittest.TestCase):
             self.assertEqual(memory_workflow._record_staleness(stored, now=datetime.now(timezone.utc))["review_due_at"], "")
             result = confirm_project_memory_record(paths, record["record_id"])
             self.assertEqual((result["applied"], result["reason_code"], result["was_open"]), (True, "confirmed", True))
-            self.assertEqual(result["review_due_at"], "")
-            self.assertIsNone(result["stale_after_days"])
-            self.assertFalse(result["shortened"])
+            assert_field_checks(self, result, review_due_at="", stale_after_days=IS_NONE, shortened=FALSY)
             self.assertIn("no review deadline", result["next_action"])
             resolved = _stored(paths, record["record_id"])
             self.assertEqual(resolved["staleness"]["resolution"], "resolved")
@@ -598,8 +567,7 @@ class OpenAnswerTests(unittest.TestCase):
                 staleness={key: value for key, value in other["staleness"].items() if key not in {"stale_after", "review_due_at", "stale_after_days"}},
             )
             dated = confirm_project_memory_record(paths, other["record_id"], stale_after_days=30)
-            self.assertTrue(dated["applied"])
-            self.assertEqual(dated["stale_after_days"], 30)
+            assert_field_checks(self, dated, applied=TRUTHY, stale_after_days=30)
             self.assertEqual(_stored(paths, other["record_id"])["revalidation"]["deadline"], dated["review_due_at"])
 
             settled = _approved(paths, "a durable settled fact", retention_class="durable")
@@ -607,8 +575,7 @@ class OpenAnswerTests(unittest.TestCase):
             self.assertEqual((refused["applied"], refused["reason_code"]), (False, "no_review_deadline"), "the refusal stays for records that are not open")
 
     def test_confirm_all_due_never_answers_an_open_question(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             open_record = _open_record(paths, "an open question", days_open=34)
             settled = _approved(paths, "a review-due fact")
             _mutate_record(paths, settled["record_id"], revalidation={"deadline": PAST}, staleness={"stale_after": PAST, "review_due_at": PAST})
@@ -620,16 +587,14 @@ class OpenAnswerTests(unittest.TestCase):
             self.assertEqual(_record_path(paths, open_record["record_id"]).read_bytes(), before)
 
     def test_confirm_refuses_a_question_that_died_unanswered(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "abandoned question", days_open=400)
             result = confirm_project_memory_record(paths, record["record_id"])
             self.assertEqual((result["applied"], result["reason_code"]), (False, "unresolved_expired"))
             self.assertIn("died unanswered", result["detail"])
 
     def test_keep_open_writes_the_ledger_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "still thinking about it", days_open=34)
             before = _record_path(paths, record["record_id"]).read_bytes()
             result = keep_memory_record_open(paths, record["record_id"])
@@ -649,8 +614,7 @@ class OpenAnswerTests(unittest.TestCase):
             self.assertEqual(second["next_ask_after"], _stamp(expected_next))
 
     def test_keep_open_refuses_what_is_not_open(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             settled = _approved(paths, "a settled fact")
             refused = keep_memory_record_open(paths, settled["record_id"])
             self.assertEqual((refused["applied"], refused["reason_code"]), (False, "not_open"))
@@ -667,8 +631,7 @@ class OpenAnswerTests(unittest.TestCase):
                 keep_memory_record_open(paths, "../escape")
 
     def test_correct_resolves_the_question_and_history_keeps_it_open(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "cache question: redis or memcached", days_open=34)
             now = datetime.now(timezone.utc)
             plan = build_memory_correction(paths, record["record_id"], 1, "The cache is redis, decided after the load test", now=now)
@@ -693,8 +656,7 @@ class OpenAnswerTests(unittest.TestCase):
             self.assertEqual((verdict["state"], verdict["resolution"], verdict["open_days"]), ("fresh", "resolved", 0))
 
     def test_retire_names_a_dead_question_and_drops_a_live_one_only_by_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             dead = _open_record(paths, "abandoned question", days_open=400)
             live = _open_record(paths, "still open question", days_open=34)
             settled = _approved(paths, "a settled live fact")
@@ -737,9 +699,7 @@ class ProviderReminderTests(unittest.TestCase):
     """The provider asks; the person answers; the reminder writes no record."""
 
     def test_settled_store_skips_ledger_but_new_questions_are_detected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _approved(paths, "Use redis for the cache.")
             provider = _provider(root)
             with patch("omh.plugin_bundle.omh.memory_provider.read_open_reminders") as ledger, \
@@ -754,9 +714,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(provider.latest_open_reminder()["record_id"], opened["record_id"])
 
     def test_one_reminder_line_is_served_disclosed_and_recorded_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _open_record(paths, "cache question: redis or memcached", days_open=34)
             before = _record_path(paths, record["record_id"]).read_bytes()
             provider = _provider(root)
@@ -793,9 +751,7 @@ class ProviderReminderTests(unittest.TestCase):
         # not serve that pack -- and must not serve nothing either, which is
         # what blanking it did. It renders again under the arriving lens, and
         # the ask is recorded once, for the lens that actually saw it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _open_record(paths, "question rendered under one lens", days_open=34)
             provider = _provider(root)
             other_principal = {
@@ -820,9 +776,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(read_open_reminders(root / ".omh")[record["record_id"]]["asked_count"], 1)
 
     def test_a_durable_open_record_is_asked_about_once_its_deadline_passes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _approved(paths, "which license should the SDK carry", record_type="decision", retention_class="durable", unresolved=True)
             deadline = datetime.fromisoformat(record["staleness"]["review_due_at"].replace("Z", "+00:00"))
             provider = _provider(root)
@@ -839,9 +793,7 @@ class ProviderReminderTests(unittest.TestCase):
     def test_only_records_the_pack_would_deliver_are_asked_about(self) -> None:
         # Two of the three answers refuse a superseded or archived record, so a
         # reminder about one is a question with no working answer.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             superseded = _open_record(paths, "a superseded open question", days_open=90)
             _mutate_record(paths, superseded["record_id"], superseded_by="mem_0000000000000001")
             archived = _open_record(paths, "an archived open question", days_open=80)
@@ -873,9 +825,7 @@ class ProviderReminderTests(unittest.TestCase):
     def test_an_open_record_held_back_on_a_store_common_word_is_still_asked_about(self) -> None:
         # `common_terms_only` is a relevance cut like `no_query_overlap`, not an
         # eligibility one, so the open question it held back keeps its reminder.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             question = _open_record(paths, "tally storage: sqlite or postgres", days_open=34)
             for summary in ("tally list view pages by fifty", "tally ships on fridays", "tally import needs a dry run", "standups start at nine thirty"):
                 _approved(paths, summary)
@@ -888,9 +838,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(set(read_open_reminders(root / ".omh")), {question["record_id"]})
 
     def test_a_queued_rerender_that_is_never_served_does_not_ask(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _open_record(paths, "queued but never served", days_open=34)
             provider = _provider(root)
             provider.queue_prefetch("anything")
@@ -900,9 +848,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertIsNone(provider.latest_prefetch_receipt())
 
     def test_the_ask_cadence_holds_and_the_rest_queue_by_age(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             older = _open_record(paths, "the older question", days_open=60)
             younger = _open_record(paths, "the younger question", days_open=20)
             provider = _provider(root)
@@ -934,9 +880,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(read_open_reminders(root / ".omh")[older["record_id"]]["asked_count"], 2)
 
     def test_still_open_resets_the_clock_without_touching_the_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             record = _open_record(paths, "still open, thanks", days_open=34)
             before = _record_path(paths, record["record_id"]).read_bytes()
             answer = keep_memory_record_open(paths, record["record_id"])
@@ -949,9 +893,7 @@ class ProviderReminderTests(unittest.TestCase):
             self.assertEqual(_record_path(paths, record["record_id"]).read_bytes(), before)
 
     def test_an_open_record_inside_its_deadline_or_on_a_shared_surface_is_not_asked_about(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _open_record(paths, "young question", days_open=3, past_deadline=False)
             pack = _provider(root).prefetch("question")
             self.assertNotIn("omh reminder:", pack, "the review deadline is the first ask")
@@ -1038,8 +980,7 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(_memory_retire_exit_code({"target_record_id": "mem_x", "expired": [], "skipped": [{"path_name": "mem_x.json", "reason": "not_expired"}]}), 1)
         self.assertEqual(_memory_retire_exit_code({"target_record_id": "mem_x", "expired": [{"record_id": "mem_x", "reason": "unresolved_dropped"}], "skipped": []}), 0)
         self.assertEqual(_memory_retire_exit_code({"target_record_id": "", "expired": [], "skipped": [{"path_name": "mem_c.json", "reason": "corrupt_json"}]}), 0, "the sweep keeps its own vocabulary")
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             live = _open_record(paths, "a live open question", days_open=10)
             settled = _approved(paths, "a settled live fact")
 
@@ -1068,8 +1009,7 @@ class DoctorOpenRecordsTests(unittest.TestCase):
         return next(item for item in run_doctor(paths) if item.name == "memory_open_records")
 
     def test_no_aging_open_record_reads_as_nothing_to_know(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             _open_record(paths, "a young open question", days_open=100)
             check = self._check(paths)
             self.assertTrue(check.ok)
@@ -1077,8 +1017,7 @@ class DoctorOpenRecordsTests(unittest.TestCase):
             self.assertIn("182 days", check.message)
 
     def test_an_open_record_past_half_the_ceiling_is_a_warning_with_the_three_verbs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             record = _open_record(paths, "an aging open question", days_open=200)
             check = self._check(paths)
             self.assertTrue(check.ok, "an aging question is a thing to know, never a fault")

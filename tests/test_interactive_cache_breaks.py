@@ -12,9 +12,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_excludes
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import main as omh_main  # noqa: E402
 from omh.maintenance import cache_report  # noqa: E402
@@ -76,9 +75,7 @@ def _make_interactive_db(
 
 class InteractiveModelShareTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes = self.root / ".hermes"
         self.omh = self.root / ".omh"
 
@@ -106,9 +103,7 @@ class InteractiveModelShareTests(unittest.TestCase):
         self.assertNotIn("nothing to change", joined_suggestions)
         self.assertIn("model-a", joined_suggestions)
         text = render_cache_report(report)
-        self.assertIn("Read share by model (human-paced sessions)", text)
-        self.assertIn("model-a", text)
-        self.assertIn("model-b", text)
+        assert_contains(self, text, "Read share by model (human-paced sessions)", "model-a", "model-b")
         self.assertIn("cron not in use", text.lower())
         self.assertNotIn("nothing to change", text.lower())
 
@@ -158,9 +153,7 @@ class InteractiveModelShareTests(unittest.TestCase):
 
 class PluginCacheBreakObserverTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.hermes = self.root / ".hermes"
         self.omh = self.root / ".omh"
         cache_breaks.reset_state()
@@ -275,9 +268,7 @@ class PluginCacheBreakObserverTests(unittest.TestCase):
 
         # Privacy check: raw prompt text and secret never appear in breaks.jsonl.
         raw_log = cache_breaks.events_path(self.omh).read_text(encoding="utf-8")
-        self.assertNotIn("You are Kami", raw_log)
-        self.assertNotIn("sk-secret", raw_log)
-        self.assertNotIn("read_file", raw_log)
+        assert_excludes(self, raw_log, "You are Kami", "sk-secret", "read_file")
 
         # Build full report with stored system_prompts in state.db to test prompt diff reuse.
         h1 = hashlib.sha256(PROMPT_1.encode("utf-8")).hexdigest()
@@ -308,10 +299,9 @@ class PluginCacheBreakObserverTests(unittest.TestCase):
             self.assertNotIn("compaction", line.lower())
             self.assertNotIn("idle expiry", line.lower())
         text = render_cache_report(report)
-        self.assertIn("Interactive cache breaks (observed):", text)
-        self.assertIn("expected", text)
-        self.assertIn("avoidable", text)
-        self.assertIn("first differing line 2", text)
+        assert_contains(self, text,
+            "Interactive cache breaks (observed):", "expected", "avoidable", "first differing line 2",
+        )
 
         # CLI --json includes both existing and new keys.
         out = io.StringIO()
@@ -342,9 +332,7 @@ class PluginCacheBreakObserverTests(unittest.TestCase):
         self.assertEqual(report["interactive"]["breaks"]["avoidable"]["count"], 0)
         joined = " ".join(report["suggestions"]).lower()
         self.assertIn("expected", joined)
-        self.assertNotIn("model/provider", joined)
-        self.assertNotIn("tool-list", joined)
-        self.assertNotIn("system prompt changes", joined)
+        assert_excludes(self, joined, "model/provider", "tool-list", "system prompt changes")
 
     def test_rotating_compaction_and_machine_sources_and_session_reset(self) -> None:
         # Rotating compaction carries prior warm baseline to the new session id.

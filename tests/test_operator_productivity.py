@@ -5,10 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+from _cli_harness import assert_cli_error, assert_cli_json, run_cli
 from omh.operator_productivity import (
     build_agent_operator_productivity_card,
     validate_agent_operator_productivity_card,
@@ -26,11 +24,9 @@ class OperatorProductivityTests(unittest.TestCase):
         )
 
         self.assertEqual(card["schema_version"], "agent_operator_productivity/v1")
-        self.assertEqual(card["kind"], "agent-ops-review")
-        self.assertEqual(card["observation_status"], "prepared")
+        assert_fields(self, card, kind="agent-ops-review", observation_status="prepared")
         self.assertEqual(card["projection"]["authority"], "projection_only")
-        self.assertEqual(card["manager_view"]["role"], "third_party_operator")
-        self.assertEqual(card["manager_view"]["focus"], "mixed")
+        assert_fields(self, card, "manager_view", role="third_party_operator", focus="mixed")
         self.assertIn("quality", card["manager_view"]["goal"])
         lane_ids = [lane["lane"] for lane in card["workflow_quality"]["lanes"]]
         self.assertEqual(lane_ids, ["intake", "research", "coding", "review", "status"])
@@ -57,7 +53,7 @@ class OperatorProductivityTests(unittest.TestCase):
             root = Path(tmp)
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
-            status, stdout, stderr = run_cli(
+            preview = assert_cli_json(self, run_cli(
                 base
                 + [
                     "ops",
@@ -67,16 +63,13 @@ class OperatorProductivityTests(unittest.TestCase):
                     "coding",
                     "show manager quality and throughput for Codex coding review work",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            preview = json.loads(stdout)
+            ))
             self.assertFalse(preview["store"]["written"])
             self.assertEqual(preview["card"]["manager_view"]["focus"], "coding")
             self.assertEqual(preview["card"]["status_card"]["next_action"], "prepare_coding_lane")
             self.assertFalse((root / ".omh" / "agent-ops").exists())
 
-            status, stdout, stderr = run_cli(
+            created = assert_cli_json(self, run_cli(
                 base
                 + [
                     "ops",
@@ -85,32 +78,22 @@ class OperatorProductivityTests(unittest.TestCase):
                     "review",
                     "review AI agent work quality blockers and CI gaps",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            created = json.loads(stdout)
+            ))
             card_id = created["card"]["card_id"]
             self.assertTrue(created["store"]["written"])
             self.assertTrue((root / ".omh" / "agent-ops" / "reviews" / f"{card_id}.json").exists())
 
-            status, stdout, stderr = run_cli(base + ["ops", "agent-review-list"])
-            self.assertEqual(status, 0, stderr)
-            listed = json.loads(stdout)
+            listed = assert_cli_json(self, run_cli(base + ["ops", "agent-review-list"]))
             self.assertEqual(listed["count"], 1)
             self.assertEqual(listed["cards"][0]["card_id"], card_id)
 
-            status, stdout, stderr = run_cli(base + ["ops", "agent-review-show", card_id])
-            self.assertEqual(status, 0, stderr)
-            shown = json.loads(stdout)
+            shown = assert_cli_json(self, run_cli(base + ["ops", "agent-review-show", card_id]))
             self.assertEqual(shown["card"]["card_id"], card_id)
 
-            status, stdout, stderr = run_cli(base + ["ops", "agent-review-show", "../outside"])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["ops", "agent-review-show", "../outside"]))
             self.assertIn("letters, digits, and hyphens", stderr)
 
-            status, stdout, stderr = run_cli(base + ["ops", "validate"])
-            self.assertEqual(status, 0, stderr)
-            validation = json.loads(stdout)
+            validation = assert_cli_json(self, run_cli(base + ["ops", "validate"]))
             self.assertTrue(validation["ok"])
             self.assertEqual(validation["agent_ops_reviews"]["card_count"], 1)
 
@@ -120,8 +103,7 @@ class OperatorProductivityTests(unittest.TestCase):
             limit=3,
         )
 
-        self.assertEqual(recommendations[0]["skill"], "agent-ops-review")
-        self.assertEqual(recommendations[0]["next_action"], "prepare_agent_ops_review")
+        assert_fields(self, recommendations, 0, skill="agent-ops-review", next_action="prepare_agent_ops_review")
         self.assertIn("manager-facing", recommendations[0]["wrapper_guidance"])
         self.assertIn("not source retrieval", recommendations[0]["evidence_boundary"])
 
@@ -159,10 +141,7 @@ class OperatorProductivityTests(unittest.TestCase):
         for message in cases:
             with self.subTest(message=message[0]):
                 prompt, headline_marker, body_marker = message
-                status, stdout, stderr = run_cli(["chat", "interact", "--source", "discord", prompt])
-
-                self.assertEqual(status, 0, stderr)
-                payload = json.loads(stdout)
+                payload = assert_cli_json(self, run_cli(["chat", "interact", "--source", "discord", prompt]))
                 self.assertEqual(payload["route"]["selected_skill"], "agent-ops-review")
                 self.assertEqual(payload["chat_response"]["kind"], "agent_ops_review")
                 self.assertEqual(payload["next_action"], "refresh_agent_ops_status")

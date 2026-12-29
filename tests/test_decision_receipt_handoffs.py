@@ -6,6 +6,7 @@ from copy import deepcopy
 import json
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _local_package import load_local_package
 from test_decision_prototypes import _observation, _proposal
 from test_product_discovery_validation import _ledger, _prepared_artifacts
@@ -47,15 +48,12 @@ class DecisionReceiptHandoffTests(unittest.TestCase):
 
         # Then: the plan carries only the compact decision context, never the prototype command or measurements.
         handoff = payload["decision_receipt_handoff"]
-        self.assertEqual(handoff["target_workflow"], "ralplan")
-        self.assertEqual(handoff["decision_state"], "resolved")
+        assert_fields(self, handoff, target_workflow="ralplan", decision_state="resolved")
         self.assertEqual(handoff["decision"]["context_decision_ref"], "frontier-cache-choice")
         self.assertEqual(handoff["decision"]["supported_option"], "sqlite")
         self.assertEqual(handoff["production_authority"], "none")
         rendered = json.dumps(handoff, sort_keys=True)
-        self.assertNotIn("uv run python probe.py", rendered)
-        self.assertNotIn("measurements", rendered)
-        self.assertNotIn("transcript", rendered)
+        assert_excludes(self, rendered, "uv run python probe.py", "measurements", "transcript")
 
     def test_given_unobserved_timeout_or_invalid_prototypes_when_handed_to_planning_then_none_becomes_a_resolved_choice(self) -> None:
         # Given: unavailable, timed-out, and malformed prototype artifacts.
@@ -100,8 +98,7 @@ class DecisionReceiptHandoffTests(unittest.TestCase):
 
         # Then: it remains prepared decision context rather than production approval.
         handoff = payload["decision_receipt_handoff"]
-        self.assertEqual(handoff["prepared_status"], "prepared_context")
-        self.assertEqual(handoff["production_authority"], "none")
+        assert_fields(self, handoff, prepared_status="prepared_context", production_authority="none")
 
     def test_given_discovery_receipts_when_product_brief_context_is_built_then_only_validated_persevere_is_available(self) -> None:
         # Given: validated, refuted, expired, and malformed discovery receipts.

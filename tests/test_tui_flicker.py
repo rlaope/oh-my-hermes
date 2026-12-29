@@ -89,8 +89,7 @@ class FlickerTests(AppTestCase):
         last = str(len(sizes) - 1)
         steps.append(Step(b"\x04", when=self.mark(run, marks, "after", self.after(run, last)), label="settled"))
         run.terminal.script(*steps)
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assert_one_whole_redraw(run, run.terminal.writes[marks["before"] : marks["after"]])
         self.assert_session_as_before("before", "after")
 
@@ -111,8 +110,7 @@ class FlickerTests(AppTestCase):
             Step(b"\x04", when=self.mark(run, marks, "end", self.after(run, "narrower")), capture="final",
                  label="settled"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assert_one_whole_redraw(run, run.terminal.writes[marks["resize"] : marks["end"]])
         screen = run.terminal.captures["final"]
         self.assertEqual(sum(line.startswith(BOX_MARK) for line in screen), 2, screen)
@@ -126,8 +124,7 @@ class FlickerTests(AppTestCase):
             Step(b"\x1b[I", label="focus in"),
             Step(b"\x04", when=self.mark(run, marks, "after", self.after(run, "focus in")), label="settled"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(erases(run.terminal.writes[marks["before"] : marks["after"]]), 0)
         self.assert_session_as_before("before", "after")
 
@@ -143,8 +140,7 @@ class FlickerTests(AppTestCase):
             Step(b"\x1b[I", label="focus in"),
             Step(b"\x04", when=self.mark(run, marks, "after", self.after(run, "shown")), label="settled"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assert_one_whole_redraw(run, run.terminal.writes[marks["before"] : marks["after"]])
         self.assert_session_as_before("before", "after")
 
@@ -156,8 +152,7 @@ class FlickerTests(AppTestCase):
             Step(resize=(24, 80), when=self.mark(run, marks, "narrow", self.after(run, "narrower")), label="back"),
             Step(b"\x04", when=self.mark(run, marks, "after", self.after(run, "back")), label="settled"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assert_one_whole_redraw(run, run.terminal.writes[marks["before"] : marks["narrow"]])
         self.assert_one_whole_redraw(run, run.terminal.writes[marks["narrow"] : marks["after"]])
         self.assert_session_as_before("before", "after")
@@ -179,8 +174,7 @@ class FlickerTests(AppTestCase):
             Step(b"\x04", when=self.mark(run, marks, "after", lambda: not terminal.screen.alternate and terminal.idle()),
                  capture="final", label="back"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assert_one_whole_redraw(run, terminal.writes[marks["before"] : marks["after"]])
         return run, marks
 
@@ -209,8 +203,7 @@ class FlickerTests(AppTestCase):
             Step(b"\x04", when=self.mark(run, marks, "after", lambda: not terminal.screen.alternate and terminal.idle()),
                  label="back"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(erases(terminal.writes[marks["before"] : marks["after"]]), 0)
         self.assert_session_as_before("before", "after")
 

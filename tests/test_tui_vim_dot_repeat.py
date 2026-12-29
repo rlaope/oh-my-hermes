@@ -11,7 +11,8 @@ import unittest
 from test_tui_vim_mode import ESC, FAMILY, CHIP_TEXT, keys, normal, state, vim_app
 from test_tui_modes import type_text
 from test_tui_shortcuts import documented_keys
-from omh.tui.composer import Composer, VIM_NORMAL
+from _vim_input import assert_state_after, assert_text_after, type_and_escape
+from omh.tui.composer import Composer, VIM_NORMAL, _Register, _RepeatChange, _TOKEN_FIRST, _TOKEN_LAST
 from omh.tui.keys import BACKSPACE, CHAR, END, ENTER, HOME, LEFT, RIGHT, Key, Paste
 from omh.tui.shortcuts import SHORTCUTS
 
@@ -30,26 +31,19 @@ class DotRepeatTests(unittest.TestCase):
         c = normal("abc", 0)
         finish(c, "iZ")
         self.assertEqual(state(c), ("Zabc", 0, VIM_NORMAL))
-        keys(c, "l.")
-        self.assertEqual(state(c), ("ZZabc", 1, VIM_NORMAL))
-        keys(c, "u")
-        self.assertEqual(state(c), ("Zabc", 1, VIM_NORMAL))
-        keys(c, "u")
-        self.assertEqual(state(c), ("abc", 0, VIM_NORMAL))
+        assert_state_after(self, c, "l.", ("ZZabc", 1, VIM_NORMAL))
+        assert_state_after(self, c, "u", ("Zabc", 1, VIM_NORMAL))
+        assert_state_after(self, c, "u", ("abc", 0, VIM_NORMAL))
         c = normal("one two", 0)
         finish(c, "cwZ")
-        keys(c, "w.")
-        self.assertEqual(state(c), ("Z Z", 2, VIM_NORMAL))
-        keys(c, "u")
-        self.assertEqual(c.text, "Z two")
-        keys(c, "u")
-        self.assertEqual(c.text, "one two")
+        assert_state_after(self, c, "w.", ("Z Z", 2, VIM_NORMAL))
+        assert_text_after(self, c, "u", "Z two")
+        assert_text_after(self, c, "u", "one two")
 
     def test_count_override_inventory(self) -> None:
         c = normal("abcdefg", 0)
         for command, expected in (("2x", "cdefg"), ("3.", "fg"), (".", "")):
-            keys(c, command)
-            self.assertEqual(c.text, expected)
+            assert_text_after(self, c, command, expected)
         for command, expected in (("i", "ZZabc"), ("a", "aZZbc"),
                                   ("I", "ZZabc"), ("A", "abcZZ"),
                                   ("o", "abc\nZ\nZ"), ("O", "Z\nZ\nabc")):
@@ -63,15 +57,11 @@ class DotRepeatTests(unittest.TestCase):
                 finish(c, command + "Z")
                 self.assertEqual(c.text, expected)
         c = normal("one two three four five six seven eight nine ten", 0)
-        keys(c, "2d3w")
-        self.assertEqual(c.text, "seven eight nine ten")
-        keys(c, "2.")
-        self.assertEqual(c.text, "nine ten")
-        keys(c, ".")
-        self.assertEqual(c.text, "")
+        assert_text_after(self, c, "2d3w", "seven eight nine ten")
+        assert_text_after(self, c, "2.", "nine ten")
+        assert_text_after(self, c, ".", "")
         c = normal("abc", 0)
-        keys(c, "x99999.")
-        self.assertEqual(c.text, "")
+        assert_text_after(self, c, "x99999.", "")
 
     def test_operator_descriptors_resolve_at_current_position(self) -> None:
         # Original and replay operate on distinct but equivalent logical lines.
@@ -111,41 +101,34 @@ class DotRepeatTests(unittest.TestCase):
         self.assertEqual(visible(c), before)
         c.handle(Key(CHAR, "r", ctrl=True))
         self.assertEqual(visible(c), after)
-        keys(c, ".")
-        self.assertEqual(c.text, "ZYZYabc")
+        assert_text_after(self, c, ".", "ZYZYabc")
         keys(c, "u")
         self.assertEqual(visible(c), after)
         for trailing, caret in ((None, 0), (RIGHT, 1), (LEFT, 0), (HOME, 0), (END, 3)):
             with self.subTest(trailing=trailing):
-                c = normal("abc", 0)
-                keys(c, "iZ")
+                c = normal("abc", 0, command="iZ")
                 if trailing:
                     c.handle(Key(trailing))
                 c.handle(ESC)
                 self.assertEqual(state(c), ("Zabc", caret, VIM_NORMAL))
         for trailing, expected, caret in ((RIGHT, "ZaZbc", 3), (LEFT, "ZZabc", 0)):
-            c = normal("abc", 0)
-            keys(c, "2iZ")
+            c = normal("abc", 0, command="2iZ")
             c.handle(Key(trailing))
             c.handle(ESC)
             self.assertEqual(state(c), (expected, caret, VIM_NORMAL))
-        c = normal("abc", 0)
-        keys(c, "iX")
+        c = normal("abc", 0, command="iX")
         c.handle(Key(ENTER, shift=True))
         finish(c, "Y")
-        keys(c, "u")
-        self.assertEqual(state(c), ("abc", 0, VIM_NORMAL))
+        assert_state_after(self, c, "u", ("abc", 0, VIM_NORMAL))
         c = normal("abc", 0)
         finish(c, "o")
         self.assertEqual(c.text, "abc\n")
-        keys(c, "u")
-        self.assertEqual(c.text, "abc")
+        assert_text_after(self, c, "u", "abc")
 
     def test_failed_cancelled_noop_preserves_state(self) -> None:
         for command in ("df~", "di!", "3rZ", "?", "d", "i", "rb", "iQ\b"):
             with self.subTest(command=command):
-                c = normal("abc", 0)
-                keys(c, "x")
+                c = normal("abc", 0, command="x")
                 before = visible(c)
                 if command == "iQ\b":
                     keys(c, "iQ")
@@ -154,11 +137,9 @@ class DotRepeatTests(unittest.TestCase):
                     keys(c, command)
                 c.handle(ESC)
                 self.assertEqual(visible(c), before)
-                keys(c, ".")
-                self.assertEqual(c.text, "c")
+                assert_text_after(self, c, ".", "c")
         c = normal("abc", 0)
-        keys(c, "p.")
-        self.assertEqual(c.text, "abc")
+        assert_text_after(self, c, "p.", "abc")
 
     def test_put_uses_captured_payload(self) -> None:
         for put in ("p", "P"):
@@ -171,8 +152,7 @@ class DotRepeatTests(unittest.TestCase):
                     before = c.text
                     keys(c, ".")
                     self.assertEqual(c.text.count("A"), before.count("A") + (2 if count else 1))
-                    keys(c, "u")
-                    self.assertEqual(c.text, before)
+                    assert_text_after(self, c, "u", before)
                     keys(c, "p")
                     self.assertEqual(c.text.count("B"), 2)
             c = normal("A\nB", 0)
@@ -184,8 +164,7 @@ class DotRepeatTests(unittest.TestCase):
 
     def test_graphemes_chips_images(self) -> None:
         c = normal("e\u0301" + FAMILY + "界", 0)
-        keys(c, "x.")
-        self.assertEqual(c.text, "界")
+        assert_text_after(self, c, "x.", "界")
         keys(c, "u")
         self.assertEqual(c.text, FAMILY + "界")
         c = Composer(vim=True)
@@ -212,8 +191,7 @@ class DotRepeatTests(unittest.TestCase):
                       lambda c: c.restore("Q", []),
                       lambda c: c.set_vim(False), lambda c: c.set_vim(True)):
             with self.subTest(reset=reset):
-                c = normal("abcd", 0)
-                keys(c, "x")
+                c = normal("abcd", 0, command="x")
                 reset(c)
                 if not c.vim:
                     c.set_vim(True)
@@ -222,36 +200,27 @@ class DotRepeatTests(unittest.TestCase):
                 before = visible(c)
                 keys(c, ".")
                 self.assertEqual(visible(c), before)
-        c = normal("abcd", 0)
-        keys(c, "x")
+        c = normal("abcd", 0, command="x")
         c.handle(Paste("Q"))
         c.caret = 0
-        keys(c, ".")
-        self.assertEqual(c.text, "bcd")
-        c = normal("abcd", 0)
-        keys(c, "xiZ")
+        assert_text_after(self, c, ".", "bcd")
+        c = normal("abcd", 0, command="xiZ")
         c.handle(Paste("Q"))
         c.handle(ESC)
-        keys(c, "u")
-        self.assertEqual(c.text, "bcd")
+        assert_text_after(self, c, "u", "bcd")
         c.caret = 0
-        keys(c, ".")
-        self.assertEqual(c.text, "cd")
+        assert_text_after(self, c, ".", "cd")
         # Retained text above 1 MiB must not replace the preceding x descriptor.
-        c = normal("abcd", 0)
-        keys(c, "xi")
+        c = normal("abcd", 0, command="xi")
         c.handle(Key(CHAR, "Z" * (1024 * 1024 + 1)))
         c.handle(ESC)
-        keys(c, "u0.")
-        self.assertEqual(c.text, "cd")
+        assert_text_after(self, c, "u0.", "cd")
 
     def test_real_app_routes_and_pty(self) -> None:
         for busy in (False, True):
             with self.subTest(busy=busy):
                 app, client, _clock = vim_app(busy=busy)
-                type_text(app, "abc")
-                app._on_input(ESC)
-                type_text(app, "0iZ")
+                type_and_escape(app, "abc", then="0iZ")
                 app._on_input(ESC)
                 type_text(app, "l.")
                 self.assertEqual(app.composer.text, "ZZabc")
@@ -259,8 +228,7 @@ class DotRepeatTests(unittest.TestCase):
                 type_text(app, "u")
                 self.assertEqual(app.composer.text, "Zabc")
                 for pending in ("d", "r", "f", " "):
-                    type_text(app, pending)
-                    app._on_input(ESC)
+                    type_and_escape(app, pending)
                     self.assertFalse(app.composer.pending)
                 self.assertEqual(client.calls, [])
         app, client, _clock = vim_app()
@@ -282,18 +250,15 @@ class DotRepeatTests(unittest.TestCase):
         self.assertEqual(c.text.count("Z"), 514)
         keys(c, "u")
         self.assertEqual(visible(c), before)
-        keys(c, "u")
-        self.assertEqual(c.text, "abc")
+        assert_text_after(self, c, "u", "abc")
 
     def test_history_and_submit_reset_repeat(self) -> None:
-        c = normal("abc", 0)
-        keys(c, "x")
+        c = normal("abc", 0, command="x")
         c.handle(Key(ENTER))
         self.assertEqual(c.text, "")
         if not c.normal:
             c.handle(ESC)
-        keys(c, ".")
-        self.assertEqual(c.text, "")
+        assert_text_after(self, c, ".", "")
         # Public replacement starts a fresh draft, including after undo.
         c.restore("xyz", [])
         if not c.normal:
@@ -316,12 +281,10 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
 
     def test_bell_is_delivered_once_and_muted_failures_are_consumed(self) -> None:
         from omh.tui.app import BELL
-        from omh.tui.composer import _RepeatChange
         for muted in (False, True):
             with self.subTest(muted=muted):
                 app, client, _clock = vim_app(environ={"OMH_TUI_BELL": "0" if muted else "1"})
-                type_text(app, "abc")
-                app._on_input(ESC)
+                type_and_escape(app, "abc")
                 c = app.composer
                 c._repeat_change = _RepeatChange("i", 1, ((0, 0, "Z"),), 999)
                 before = visible(c), c._register, list(c._undo), list(c._redo), c._token_count
@@ -338,8 +301,7 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
                 self.assertEqual((c._count, c._operator, c._prefix), ("", "", ""))
 
     def test_masked_transitions_invalidate_without_an_input_event(self) -> None:
-        c = normal("abc", 0)
-        keys(c, "x")
+        c = normal("abc", 0, command="x")
         self.assertIsNotNone(c._repeat_change)
         c.masked = True
         self.assertIsNone(c._repeat_change)
@@ -356,7 +318,6 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
         self.assertIsNone(c._repeat_change)
 
     def test_retained_record_byte_and_image_limits_are_inclusive(self) -> None:
-        from omh.tui.composer import _Register, _RepeatChange, _TOKEN_FIRST
         cases = (
             (_RepeatChange("i", 1, ((0, 0, ""),) * 9999),
              _RepeatChange("i", 1, ((0, 0, ""),) * 10000)),
@@ -381,11 +342,9 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
     def test_rejected_capture_releases_private_image_references(self) -> None:
         import gc
         import weakref
-        from omh.tui.composer import _Register, _RepeatChange, _TOKEN_FIRST
         class Image:
             pass
-        c = normal("abc", 0)
-        keys(c, "x")
+        c = normal("abc", 0, command="x")
         saved = c._repeat_change
         image = Image()
         ref = weakref.ref(image)
@@ -399,7 +358,6 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
 
     def test_runtime_rejection_precedes_snapshot_and_token_allocation(self) -> None:
         from unittest.mock import patch
-        from omh.tui.composer import _RepeatChange
         c = normal("abc", 0)
         c._repeat_change = _RepeatChange("i", 1, ((0, 0, "Z" * 257),), 257)
         before = dict(c.__dict__)
@@ -478,7 +436,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
         return visits
 
     def test_preflight_step_limit_is_inclusive_and_counts_opened_lines(self):
-        from omh.tui.composer import _RepeatChange
         from omh.tui.vim_repeat import Limits
         # o/O each add their own newline in addition to the recipe replacement.
         for command in ("i", "o", "O"):
@@ -504,7 +461,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                             "materialized_bytes", 6, before_source=True)
 
     def test_preflight_put_bytes_include_delimiters_and_image_labels(self):
-        from omh.tui.composer import _Register, _RepeatChange
         from omh.tui.vim_repeat import Limits
         cases = [(_RepeatChange("p", 1, register=_Register("界", {}, {}, True)), 8),
                  (self._image_put(), 28)]
@@ -519,7 +475,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                     materialized_bytes=byte_count - 1), "materialized_bytes", byte_count)
 
     def test_preflight_chip_bytes_include_expansion_and_remapped_label(self):
-        from omh.tui.composer import _Register, _RepeatChange
         from omh.tui.vim_repeat import Limits
         label = "[Pasted text #1 · 1 chars]"
         for collision, expected in ((False, 60), (True, 62)):
@@ -560,7 +515,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                             before_source=True)
 
     def test_preflight_token_capacity_uses_union_of_text_and_stale_maps(self):
-        from omh.tui.composer import _TOKEN_FIRST, _TOKEN_LAST
         from omh.tui.vim_repeat import PreflightError
         c = normal("abc", 0)
         # An unmapped token in text also occupies a slot. A mapped duplicate
@@ -581,7 +535,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                         message="image token pool exhausted")
 
     def test_preflight_exhausted_65534_token_pool_rejects_before_allocation(self):
-        from omh.tui.composer import _TOKEN_FIRST, _TOKEN_LAST
         from omh.tui.vim_repeat import PreflightError
         c = normal("abc", 0)
         payload = ("stale", object())
@@ -592,14 +545,12 @@ class DotRepeatPreflightTests(unittest.TestCase):
                         message="image token pool exhausted")
 
     def test_preflight_failed_change_target_never_admits_following_recipe(self):
-        from omh.tui.composer import _RepeatChange
         from omh.tui.vim_repeat import PreflightError
         for command, message in (("cf~", "find target unavailable"),
                                  ('ci"', "motion/object unavailable"),
                                  ("ci(", "motion/object unavailable")):
             with self.subTest(command=command):
-                c = normal("abc", 0)
-                keys(c, "x")  # a live saved repeat and deletion register to protect
+                c = normal("abc", 0, command="x")  # a live saved repeat and deletion register to protect
                 change = _RepeatChange(command, 1, ((0, 0, "Z"),), 1)
                 self._preflight(c, change, error=PreflightError, message=message)
         # An empty *valid* change differs from an unavailable target: it enters
@@ -611,7 +562,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                           plan.final_atoms, plan.final_caret), (2, 1, 1, 0))
 
     def test_preflight_rejects_recipe_bounds_and_terminal_endpoint_atomically(self):
-        from omh.tui.composer import _RepeatChange
         from omh.tui.vim_repeat import PreflightError
         for recipe, terminal, message in (
                 (((-1, 1, ""),), 0, "recipe out of bounds"),
@@ -625,8 +575,7 @@ class DotRepeatPreflightTests(unittest.TestCase):
                 self._preflight(c, change, error=PreflightError, message=message)
         # Capture an actual trailing-End descriptor; it cannot transplant its
         # saved terminal endpoint into a shorter current draft.
-        source = normal("abcdef", 0)
-        keys(source, "iZ")
+        source = normal("abcdef", 0, command="iZ")
         source.handle(Key(END))
         source.handle(ESC)
         self.assertEqual(source._repeat_change.terminal, 7)
@@ -653,7 +602,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                 self.assertEqual(rejected, [1, 2, 3, 4, 5, 6])
 
     def test_preflight_arithmetic_limits_win_before_any_source_scanning(self):
-        from omh.tui.composer import _Register, _RepeatChange
         from omh.tui.vim_repeat import Limits
         c = normal("a" * 100, 0)
         cases = [

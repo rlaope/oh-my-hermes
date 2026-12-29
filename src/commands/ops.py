@@ -4,7 +4,7 @@ import argparse
 from collections.abc import Callable
 from typing import Any
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..operator_productivity import (
     build_agent_operator_productivity_card,
     list_agent_operator_productivity_cards,
@@ -87,7 +87,7 @@ from ..workflows.recurring_intents import (
     write_recurring_intent,
 )
 from ..system.local_store import utc_now
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_json_flag, add_group, command_errors
 
 
 DEFAULT_OPS_LIST_LIMIT = 20
@@ -108,7 +108,7 @@ RECURRING_INTENT_BOUNDARY = {
 
 
 def cmd_ops_write(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         artifact = build_operation_artifact(
             surface=args.surface,
@@ -127,9 +127,7 @@ def cmd_ops_write(args: argparse.Namespace) -> int:
             assumptions=args.assumption or [],
         )
         written = write_operation_artifact(paths, artifact)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_write_result/v1",
             "artifact": written,
@@ -145,19 +143,16 @@ def cmd_ops_write(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_data_harness(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(build_operations_data_harness(data_shape=args.data_shape, analysis_mode=args.analysis_mode))
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_ops_product_evidence_loop(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(
             build_product_evidence_loop(
                 decision_scope_id=args.decision_scope_id,
@@ -176,13 +171,11 @@ def cmd_ops_product_evidence_loop(args: argparse.Namespace) -> int:
                 causal_identification_provenance=args.causal_identification_provenance,
             )
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_ops_blueprint(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         blueprint = build_scheduled_ops_blueprint(
             " ".join(args.request),
@@ -194,9 +187,7 @@ def cmd_ops_blueprint(args: argparse.Namespace) -> int:
             source=args.source,
         )
         written = blueprint if args.dry_run else write_hermes_ops_blueprint(paths, blueprint)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_blueprint_result/v1",
             "blueprint": written,
@@ -218,11 +209,10 @@ def cmd_ops_blueprint(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_recurring_intent(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         intent = build_recurring_intent(
             " ".join(args.request),
@@ -245,13 +235,11 @@ def cmd_ops_recurring_intent(args: argparse.Namespace) -> int:
             source=args.source,
         )
         written = intent if args.dry_run else write_recurring_intent(paths, intent)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return _emit_recurring_intent(args, paths, written, saved=not args.dry_run)
 
 
 def cmd_ops_recurring_intent_revise(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         paths = _paths(args)
         current = show_recurring_intent(paths, args.intent_id)
         revised = revise_recurring_intent(
@@ -274,13 +262,11 @@ def cmd_ops_recurring_intent_revise(args: argparse.Namespace) -> int:
             policy_preset=args.policy_preset or None,
         )
         written = update_recurring_intent(paths, revised)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return _emit_recurring_intent(args, paths, written, saved=True)
 
 
 def cmd_ops_recurring_intent_activate(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         paths = _paths(args)
         current = show_recurring_intent(paths, args.intent_id)
         activated = activate_recurring_intent(
@@ -291,13 +277,11 @@ def cmd_ops_recurring_intent_activate(args: argparse.Namespace) -> int:
             activation_surface=args.activation_surface,
         )
         written = update_recurring_intent(paths, activated)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return _emit_recurring_intent(args, paths, written, saved=True)
 
 
 def cmd_ops_recurring_intent_occurrence(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         paths = _paths(args)
         current = show_recurring_intent(paths, args.intent_id)
         recorded = record_recurring_intent_occurrence(
@@ -312,13 +296,11 @@ def cmd_ops_recurring_intent_occurrence(args: argparse.Namespace) -> int:
             attempt=args.attempt,
         )
         written = update_recurring_intent(paths, recorded)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return _emit_recurring_intent(args, paths, written, saved=True)
 
 
 def cmd_ops_recurring_intent_bind(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         paths = _paths(args)
         current = show_recurring_intent(paths, args.intent_id)
         if args.unbind:
@@ -336,8 +318,6 @@ def cmd_ops_recurring_intent_bind(args: argparse.Namespace) -> int:
                 binding_surface="omh ops recurring-intent-bind",
             )
         written = update_recurring_intent(paths, linked)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if not _wants_json(args) and args.unbind:
         print(f"No cron link remains on {args.intent_id}. Hermes cron was not changed.")
         return 0
@@ -348,13 +328,11 @@ def cmd_ops_recurring_intent_reconcile(args: argparse.Namespace) -> int:
     paths = _paths(args)
     if args.record_observed and not args.observer.strip():
         raise OmhError("--record-observed requires --observer")
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         result = reconcile_recurring_intents(
             paths, cron_proof_payload(paths.hermes_home), intent_id=args.intent_id,
             record_observed=args.record_observed, observer=args.observer,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(result)
     else:
@@ -364,7 +342,7 @@ def cmd_ops_recurring_intent_reconcile(args: argparse.Namespace) -> int:
 
 def cmd_ops_recurring_intent_decide(args: argparse.Namespace) -> int:
     """Report what the declared policy says about one situation. OMH runs nothing."""
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         paths = _paths(args)
         intent = show_recurring_intent(paths, args.intent_id)
         decision = decide_recurring_occurrence(
@@ -374,8 +352,6 @@ def cmd_ops_recurring_intent_decide(args: argparse.Namespace) -> int:
             active_run_ref=args.active_run_ref,
             missed_window_count=args.missed_window_count,
         )
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json({"schema_version": "omh_ops_recurring_intent_decision/v1", "decision": decision})
     else:
@@ -393,10 +369,8 @@ def _ops_list_payload(
     items_key: str,
 ) -> dict[str, object]:
     paths = _paths(args)
-    try:
+    with command_errors(ValueError):
         limit = _limit_from_args(args, default=default_limit)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     all_records = list_fn(paths)
     records = all_records if limit is None else all_records[-limit:]
     return {
@@ -428,11 +402,9 @@ def cmd_ops_recurring_intent_list(args: argparse.Namespace) -> int:
 
 
 def cmd_ops_recurring_intent_show(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         paths = _paths(args)
         intent = show_recurring_intent(paths, args.intent_id)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json({"schema_version": "omh_ops_recurring_intent_show/v1", "intent": intent})
     else:
@@ -470,12 +442,11 @@ def _emit_recurring_intent(args: argparse.Namespace, paths, record: dict, *, sav
     )
     payload["store"] = store
     payload["boundary"] = boundary
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_ops_research_department(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         plan = build_research_department_plan(
             " ".join(args.request),
@@ -492,9 +463,7 @@ def cmd_ops_research_department(args: argparse.Namespace) -> int:
             obsidian=args.obsidian,
         )
         written = plan if args.dry_run else write_research_department_plan(paths, plan)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_research_department_result/v1",
             "plan": written,
@@ -519,11 +488,10 @@ def cmd_ops_research_department(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_agent_review(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         card = build_agent_operator_productivity_card(
             " ".join(args.request),
@@ -532,9 +500,7 @@ def cmd_ops_agent_review(args: argparse.Namespace) -> int:
             source=args.source,
         )
         written = card if args.dry_run else write_agent_operator_productivity_card(paths, card)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_agent_review_result/v1",
             "card": written,
@@ -561,19 +527,16 @@ def cmd_ops_agent_review(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_list(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         surface = args.surface or None
         limit = _limit_from_args(args, default=DEFAULT_OPS_LIST_LIMIT)
         all_records = list_operation_artifacts(paths, surface=surface)
         records = all_records if limit is None else all_records[-limit:]
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_list/v1",
             "surface": args.surface or "all",
@@ -586,11 +549,10 @@ def cmd_ops_list(args: argparse.Namespace) -> int:
             "artifacts": [summarize_operation_artifact(record) for record in records],
         }
     )
-    return 0
 
 
 def cmd_ops_agent_review_list(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         _ops_list_payload(
             args,
             default_limit=DEFAULT_AGENT_OPS_LIST_LIMIT,
@@ -600,11 +562,10 @@ def cmd_ops_agent_review_list(args: argparse.Namespace) -> int:
             items_key="cards",
         )
     )
-    return 0
 
 
 def cmd_ops_research_department_list(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         _ops_list_payload(
             args,
             default_limit=DEFAULT_RESEARCH_DEPARTMENT_LIST_LIMIT,
@@ -614,7 +575,6 @@ def cmd_ops_research_department_list(args: argparse.Namespace) -> int:
             items_key="plans",
         )
     )
-    return 0
 
 
 def _cmd_ops_show_item(
@@ -625,12 +585,9 @@ def _cmd_ops_show_item(
     item_id: str,
     show_fn: Callable[[Any, str], Any],
 ) -> int:
-    try:
+    with command_errors(FileNotFoundError, ValueError):
         item = show_fn(_paths(args), item_id)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"schema_version": schema_version, item_key: item})
-    return 0
+    return _json_ok({"schema_version": schema_version, item_key: item})
 
 
 def cmd_ops_agent_review_show(args: argparse.Namespace) -> int:
@@ -672,7 +629,7 @@ def cmd_ops_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_ops_blueprint_list(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         _ops_list_payload(
             args,
             default_limit=DEFAULT_BLUEPRINT_LIST_LIMIT,
@@ -682,19 +639,16 @@ def cmd_ops_blueprint_list(args: argparse.Namespace) -> int:
             items_key="blueprints",
         )
     )
-    return 0
 
 
 def cmd_ops_export(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         surface = args.surface or None
         limit = _limit_from_args(args, default=DEFAULT_OPS_EXPORT_LIMIT)
         total_count = len(list_operation_artifacts(paths, surface=surface))
         exported = export_operations_bundle(paths, surface=surface, format=args.format, limit=limit)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_export_result/v1",
             "format": args.format,
@@ -708,7 +662,6 @@ def cmd_ops_export(args: argparse.Namespace) -> int:
             "export": exported,
         }
     )
-    return 0
 
 
 def _observation_status(args: argparse.Namespace) -> str:
@@ -750,9 +703,9 @@ def _add_artifact_args(parser: argparse.ArgumentParser, *, surface: str, default
     parser.add_argument("--reference", action="append")
     parser.add_argument("--assumption", action="append")
     observation = parser.add_mutually_exclusive_group()
-    observation.add_argument("--observed", action="store_true", help="Mark the artifact as observed with supplied evidence.")
-    observation.add_argument("--mixed", action="store_true", help="Mark the artifact as a mix of prepared and observed content.")
-    observation.add_argument("--not-observed", action="store_true", help="Mark the artifact as explicitly not observed.")
+    add_flag(observation, "--observed", "Mark the artifact as observed with supplied evidence.")
+    add_flag(observation, "--mixed", "Mark the artifact as a mix of prepared and observed content.")
+    add_flag(observation, "--not-observed", "Mark the artifact as explicitly not observed.")
 
 
 def _add_recurring_intent_shape_args(parser: argparse.ArgumentParser, *, revising: bool = False) -> None:
@@ -776,53 +729,46 @@ def _add_recurring_intent_shape_args(parser: argparse.ArgumentParser, *, revisin
     # approved runtime surface can activate the intent, and none of them has a
     # silent default: the parser default is the same `unspecified` sentinel the
     # record uses, so "not passed" never reads as "chosen".
-    parser.add_argument(
-        "--overlap-posture",
-        choices=("", *OVERLAP_POSTURES) if revising else OVERLAP_POSTURES,
-        default="" if revising else "unspecified",
-        help="What happens when an occurrence is still running; must be explicit before activation.",
+    def add_posture(option: str, choices: tuple[str, ...], description: str) -> None:
+        parser.add_argument(
+            option, choices=("", *choices) if revising else choices,
+            default="" if revising else "unspecified", help=description,
+        )
+
+    def add_threshold(option: str, description: str) -> None:
+        parser.add_argument(option, type=int, default=None if revising else 0, help=description)
+
+    add_posture(
+        "--overlap-posture", OVERLAP_POSTURES,
+        "What happens when an occurrence is still running; must be explicit before activation.",
     )
-    parser.add_argument(
-        "--missed-run-posture",
-        choices=("", *MISSED_RUN_POSTURES) if revising else MISSED_RUN_POSTURES,
-        default="" if revising else "unspecified",
-        help="What happens to a window that was missed; must be explicit before activation.",
+    add_posture(
+        "--missed-run-posture", MISSED_RUN_POSTURES,
+        "What happens to a window that was missed; must be explicit before activation.",
     )
-    parser.add_argument(
-        "--retry-posture",
-        choices=("", *RETRY_POSTURES) if revising else RETRY_POSTURES,
-        default="" if revising else "unspecified",
-        help="What happens after a failed occurrence; must be explicit before activation.",
+    add_posture(
+        "--retry-posture", RETRY_POSTURES,
+        "What happens after a failed occurrence; must be explicit before activation.",
     )
-    parser.add_argument(
+    add_threshold(
         "--retry-max-attempts",
-        type=int,
-        default=None if revising else 0,
-        help="Maximum retry attempts; required by retry_bounded and refused by any other retry posture.",
+        "Maximum retry attempts; required by retry_bounded and refused by any other retry posture.",
     )
-    parser.add_argument(
-        "--backfill-posture",
-        choices=("", *BACKFILL_POSTURES) if revising else BACKFILL_POSTURES,
-        default="" if revising else "unspecified",
-        help="Whether older missed windows are replayed; must be explicit before activation.",
+    add_posture(
+        "--backfill-posture", BACKFILL_POSTURES,
+        "Whether older missed windows are replayed; must be explicit before activation.",
     )
-    parser.add_argument(
+    add_threshold(
         "--backfill-max-windows",
-        type=int,
-        default=None if revising else 0,
-        help="Maximum older windows to backfill; required by backfill_bounded_window and refused otherwise.",
+        "Maximum older windows to backfill; required by backfill_bounded_window and refused otherwise.",
     )
-    parser.add_argument(
-        "--failure-pause-posture",
-        choices=("", *FAILURE_PAUSE_POSTURES) if revising else FAILURE_PAUSE_POSTURES,
-        default="" if revising else "unspecified",
-        help="Whether repeated failure pauses this intent; must be explicit before activation.",
+    add_posture(
+        "--failure-pause-posture", FAILURE_PAUSE_POSTURES,
+        "Whether repeated failure pauses this intent; must be explicit before activation.",
     )
-    parser.add_argument(
+    add_threshold(
         "--failure-pause-threshold",
-        type=int,
-        default=None if revising else 0,
-        help="Consecutive failures that pause this intent; required by pause_after_consecutive_failures.",
+        "Consecutive failures that pause this intent; required by pause_after_consecutive_failures.",
     )
     parser.add_argument(
         "--policy-preset",
@@ -832,7 +778,7 @@ def _add_recurring_intent_shape_args(parser: argparse.ArgumentParser, *, revisin
 
 
 def _add_recurring_intent_json_arg(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
+    add_json_flag(parser)
 
 
 def _add_ops_commands(sub) -> None:
@@ -846,8 +792,7 @@ def _add_ops_commands(sub) -> None:
     from .skill_pattern_risk_review import add_ops_skill_pattern_risk_review_command
     from .toolcall_rules import add_ops_toolcall_rules_command
 
-    ops = sub.add_parser("ops", help="Create, inspect, validate, and export local operations artifacts.")
-    ops_sub = ops.add_subparsers(dest="ops_command", required=True)
+    ops_sub = add_group(sub, "ops", help="Create, inspect, validate, and export local operations artifacts.")
 
     add_ops_provider_profile_posture_command(ops_sub)
     add_ops_memory_provider_posture_command(ops_sub)
@@ -859,17 +804,16 @@ def _add_ops_commands(sub) -> None:
     add_ops_toolcall_rules_command(ops_sub)
     add_ops_permission_rehearsal_command(ops_sub)
 
-    data_harness = ops_sub.add_parser(
-        "data-harness",
-        help="Prepare metadata-only operational data collection and relationship-analysis guardrails.",
+    data_harness = add_command(
+        ops_sub, "data-harness", cmd_ops_data_harness,
+        "Prepare metadata-only operational data collection and relationship-analysis guardrails.",
     )
     data_harness.add_argument("--data-shape", choices=OPERATIONS_DATA_SHAPES, required=True)
     data_harness.add_argument("--analysis-mode", choices=OPERATIONS_ANALYSIS_MODES, required=True)
-    data_harness.set_defaults(func=cmd_ops_data_harness)
 
-    product_evidence_loop = ops_sub.add_parser(
-        "product-evidence-loop",
-        help="Prepare a metadata-only product evidence card without retrieving sources or accepting a decision.",
+    product_evidence_loop = add_command(
+        ops_sub, "product-evidence-loop", cmd_ops_product_evidence_loop,
+        "Prepare a metadata-only product evidence card without retrieving sources or accepting a decision.",
     )
     product_evidence_loop.add_argument("--decision-scope-id", required=True)
     product_evidence_loop.add_argument("--proposed-next-decision", choices=PRODUCT_EVIDENCE_LOOP_DECISIONS, required=True)
@@ -888,7 +832,6 @@ def _add_ops_commands(sub) -> None:
             default="",
             dest=f"{destination}_provenance",
         )
-    product_evidence_loop.set_defaults(func=cmd_ops_product_evidence_loop)
 
     rhythm = ops_sub.add_parser("rhythm", help="Create an operating rhythm artifact such as a meeting or retro record.")
     _add_artifact_args(rhythm, surface="operating-rhythm", default_kind="meeting")
@@ -899,46 +842,45 @@ def _add_ops_commands(sub) -> None:
     reliability = ops_sub.add_parser("reliability", help="Create a reliability review artifact such as an SLO or postmortem review.")
     _add_artifact_args(reliability, surface="reliability-review", default_kind="service-review")
 
-    blueprint = ops_sub.add_parser("blueprint", help="Prepare a Hermes scheduled ops blueprint without creating runtime automation.")
+    blueprint = add_command(
+        ops_sub, "blueprint", cmd_ops_blueprint,
+        "Prepare a Hermes scheduled ops blueprint without creating runtime automation.",
+    )
     blueprint.add_argument("request", nargs="+", help="Natural-language scheduled ops request.")
     blueprint.add_argument("--title", default="")
     blueprint.add_argument("--schedule", default="", help="Explicit schedule/cadence hint.")
     blueprint.add_argument("--delivery", default="", help="Explicit delivery target hint.")
     blueprint.add_argument("--silence", default="", help="Explicit silence/no-change policy hint.")
-    blueprint.add_argument(
-        "--watch-graduation",
-        action="store_true",
-        help="Opt into watch-graduation defaults (only_report_changes, [SILENT], continuity=True, suggested_preset=quiet_swe_watch).",
+    add_flag(
+        blueprint, "--watch-graduation",
+        "Opt into watch-graduation defaults (only_report_changes, [SILENT], continuity=True, suggested_preset=quiet_swe_watch).",
     )
     blueprint.add_argument("--source", default="", help="Optional metadata source label.")
-    blueprint.add_argument("--dry-run", action="store_true", help="Print the prepared blueprint without writing it.")
-    blueprint.set_defaults(func=cmd_ops_blueprint)
+    add_flag(blueprint, "--dry-run", "Print the prepared blueprint without writing it.")
 
-    recurring_intent = ops_sub.add_parser(
-        "recurring-intent",
-        help="Prepare a paused recurring intent from a natural-language request; OMH never activates or runs it.",
+    recurring_intent = add_command(
+        ops_sub, "recurring-intent", cmd_ops_recurring_intent,
+        "Prepare a paused recurring intent from a natural-language request; OMH never activates or runs it.",
     )
     recurring_intent.add_argument("request", nargs="+", help="Natural-language recurring work request.")
     recurring_intent.add_argument("--title", default="")
     _add_recurring_intent_shape_args(recurring_intent)
     recurring_intent.add_argument("--source", default="", help="Optional metadata source label.")
-    recurring_intent.add_argument("--dry-run", action="store_true", help="Print the preview without saving it.")
+    add_flag(recurring_intent, "--dry-run", "Print the preview without saving it.")
     _add_recurring_intent_json_arg(recurring_intent)
-    recurring_intent.set_defaults(func=cmd_ops_recurring_intent)
 
-    recurring_intent_revise = ops_sub.add_parser(
-        "recurring-intent-revise",
-        help="Revise a stored recurring intent; the new revision pauses it again so activation is re-observed.",
+    recurring_intent_revise = add_command(
+        ops_sub, "recurring-intent-revise", cmd_ops_recurring_intent_revise,
+        "Revise a stored recurring intent; the new revision pauses it again so activation is re-observed.",
     )
     recurring_intent_revise.add_argument("intent_id")
     recurring_intent_revise.add_argument("--title", default="")
     _add_recurring_intent_shape_args(recurring_intent_revise, revising=True)
     _add_recurring_intent_json_arg(recurring_intent_revise)
-    recurring_intent_revise.set_defaults(func=cmd_ops_recurring_intent_revise)
 
-    recurring_intent_activate = ops_sub.add_parser(
-        "recurring-intent-activate",
-        help="Record that an approved runtime surface activated a recurring intent. OMH does not activate it.",
+    recurring_intent_activate = add_command(
+        ops_sub, "recurring-intent-activate", cmd_ops_recurring_intent_activate,
+        "Record that an approved runtime surface activated a recurring intent. OMH does not activate it.",
     )
     recurring_intent_activate.add_argument("intent_id")
     recurring_intent_activate.add_argument("--observer", required=True, help="Who or what observed the activation.")
@@ -950,11 +892,10 @@ def _add_ops_commands(sub) -> None:
         help="The approved runtime surface that performed the activation.",
     )
     _add_recurring_intent_json_arg(recurring_intent_activate)
-    recurring_intent_activate.set_defaults(func=cmd_ops_recurring_intent_activate)
 
-    recurring_intent_occurrence = ops_sub.add_parser(
-        "recurring-intent-occurrence",
-        help="Link one observed runtime run back to the exact recurring intent revision it ran under.",
+    recurring_intent_occurrence = add_command(
+        ops_sub, "recurring-intent-occurrence", cmd_ops_recurring_intent_occurrence,
+        "Link one observed runtime run back to the exact recurring intent revision it ran under.",
     )
     recurring_intent_occurrence.add_argument("intent_id")
     recurring_intent_occurrence.add_argument(
@@ -966,43 +907,37 @@ def _add_ops_commands(sub) -> None:
     recurring_intent_occurrence.add_argument("--observer", required=True, help="Who or what observed the run.")
     recurring_intent_occurrence.add_argument("--observer-kind", choices=OCCURRENCE_OBSERVER_KINDS, default="approved_runtime_surface")
     recurring_intent_occurrence.add_argument("--outcome", choices=OCCURRENCE_OUTCOMES, default="ran")
-    recurring_intent_occurrence.add_argument(
-        "--reason",
-        default="",
-        help="Policy reason nothing ran. Required by skipped, missed, and queued so a non-run is never silent.",
-    )
-    recurring_intent_occurrence.add_argument(
-        "--overlapped-run-ref",
-        default="",
-        help="The run this occurrence overlapped, skipped behind, or queued behind.",
-    )
+    for option, description in (
+        ("--reason", "Policy reason nothing ran. Required by skipped, missed, and queued so a non-run is never silent."),
+        ("--overlapped-run-ref", "The run this occurrence overlapped, skipped behind, or queued behind."),
+    ):
+        recurring_intent_occurrence.add_argument(option, default="", help=description)
     recurring_intent_occurrence.add_argument("--attempt", type=int, default=1, help="Attempt number under the retry policy.")
     _add_recurring_intent_json_arg(recurring_intent_occurrence)
-    recurring_intent_occurrence.set_defaults(func=cmd_ops_recurring_intent_occurrence)
 
-    recurring_intent_bind = ops_sub.add_parser(
-        "recurring-intent-bind", help="Link or unlink a local intent and a Hermes cron job without changing cron.",
+    recurring_intent_bind = add_command(
+        ops_sub, "recurring-intent-bind", cmd_ops_recurring_intent_bind,
+        "Link or unlink a local intent and a Hermes cron job without changing cron.",
     )
     recurring_intent_bind.add_argument("intent_id")
     recurring_intent_bind.add_argument("--profile", help="Hermes profile id (default: default).")
     recurring_intent_bind.add_argument("--job-id", help="Exact Hermes cron job ID, not a display name.")
     recurring_intent_bind.add_argument("--bound-by", help="Operator recording the link.")
-    recurring_intent_bind.add_argument("--unbind", action="store_true", help="Remove the local link only.")
+    add_flag(recurring_intent_bind, "--unbind", "Remove the local link only.")
     _add_recurring_intent_json_arg(recurring_intent_bind)
-    recurring_intent_bind.set_defaults(func=cmd_ops_recurring_intent_bind)
 
-    recurring_intent_reconcile = ops_sub.add_parser(
-        "recurring-intent-reconcile", help="Compare local intents with recorded Hermes cron activity.",
+    recurring_intent_reconcile = add_command(
+        ops_sub, "recurring-intent-reconcile", cmd_ops_recurring_intent_reconcile,
+        "Compare local intents with recorded Hermes cron activity.",
     )
     recurring_intent_reconcile.add_argument("--intent-id", help="Inspect one stored intent instead of all intents.")
-    recurring_intent_reconcile.add_argument("--record-observed", action="store_true", help="Link eligible observed runs locally.")
+    add_flag(recurring_intent_reconcile, "--record-observed", "Link eligible observed runs locally.")
     recurring_intent_reconcile.add_argument("--observer", default="", help="Required with --record-observed.")
     _add_recurring_intent_json_arg(recurring_intent_reconcile)
-    recurring_intent_reconcile.set_defaults(func=cmd_ops_recurring_intent_reconcile)
 
-    recurring_intent_decide = ops_sub.add_parser(
-        "recurring-intent-decide",
-        help="Report what a recurring intent's declared failure policy says about one situation. OMH runs nothing.",
+    recurring_intent_decide = add_command(
+        ops_sub, "recurring-intent-decide", cmd_ops_recurring_intent_decide,
+        "Report what a recurring intent's declared failure policy says about one situation. OMH runs nothing.",
     )
     recurring_intent_decide.add_argument("intent_id")
     recurring_intent_decide.add_argument(
@@ -1019,22 +954,22 @@ def _add_ops_commands(sub) -> None:
     recurring_intent_decide.add_argument("--missed-window-count", type=int, default=0, help="How many windows were missed.")
     recurring_intent_decide.add_argument("--now", default="", help="Caller timestamp; defaults to the current UTC time.")
     _add_recurring_intent_json_arg(recurring_intent_decide)
-    recurring_intent_decide.set_defaults(func=cmd_ops_recurring_intent_decide)
 
-    recurring_intent_list = ops_sub.add_parser("recurring-intent-list", help="List stored recurring intents.")
+    recurring_intent_list = add_command(ops_sub, "recurring-intent-list", cmd_ops_recurring_intent_list, "List stored recurring intents.")
     recurring_intent_list.add_argument("--limit", type=int, default=None)
-    recurring_intent_list.add_argument("--all", action="store_true", help="Return all intent summaries instead of the default bounded window.")
+    add_flag(recurring_intent_list, "--all", "Return all intent summaries instead of the default bounded window.")
     _add_recurring_intent_json_arg(recurring_intent_list)
-    recurring_intent_list.set_defaults(func=cmd_ops_recurring_intent_list)
 
-    recurring_intent_show = ops_sub.add_parser("recurring-intent-show", help="Show one stored recurring intent by id.")
+    recurring_intent_show = add_command(
+        ops_sub, "recurring-intent-show", cmd_ops_recurring_intent_show,
+        "Show one stored recurring intent by id.",
+    )
     recurring_intent_show.add_argument("intent_id")
     _add_recurring_intent_json_arg(recurring_intent_show)
-    recurring_intent_show.set_defaults(func=cmd_ops_recurring_intent_show)
 
-    research_department = ops_sub.add_parser(
-        "research-department",
-        help="Prepare a Scout/Analyst/Briefer research department workflow without running research.",
+    research_department = add_command(
+        ops_sub, "research-department", cmd_ops_research_department,
+        "Prepare a Scout/Analyst/Briefer research department workflow without running research.",
     )
     research_department.add_argument("request", nargs="+", help="Natural-language research operations request.")
     research_department.add_argument("--title", default="")
@@ -1046,75 +981,64 @@ def _add_ops_commands(sub) -> None:
     research_department.add_argument("--synthesis-tool", default="", help="Knowledge synthesis tool hint such as Hermes synthesis, NotebookLM, or local RAG.")
     research_department.add_argument("--source", default="", help="Optional metadata source label.")
     research_department.add_argument("--source-boundary", action="append", help="Allowed source, source family, or scope boundary.")
-    research_department.add_argument(
-        "--notebooklm",
-        choices=("unknown", "available", "unavailable", "preferred"),
-        default="unknown",
-        help="Compatibility alias for a NotebookLM synthesis-tool readiness hint; OMH does not probe or invoke it.",
-    )
-    research_department.add_argument(
-        "--obsidian",
-        choices=("unknown", "available", "unavailable", "preferred"),
-        default="unknown",
-        help="Compatibility alias for an Obsidian knowledge-store readiness hint; OMH does not probe or write to it.",
-    )
-    research_department.add_argument("--dry-run", action="store_true", help="Print the prepared plan without writing it.")
-    research_department.set_defaults(func=cmd_ops_research_department)
+    for option, description in (
+        ("--notebooklm", "Compatibility alias for a NotebookLM synthesis-tool readiness hint; OMH does not probe or invoke it."),
+        ("--obsidian", "Compatibility alias for an Obsidian knowledge-store readiness hint; OMH does not probe or write to it."),
+    ):
+        research_department.add_argument(
+            option, choices=("unknown", "available", "unavailable", "preferred"), default="unknown", help=description,
+        )
+    add_flag(research_department, "--dry-run", "Print the prepared plan without writing it.")
 
-    agent_review = ops_sub.add_parser(
-        "agent-review",
-        help="Prepare a manager-facing agent ops review card for research, coding, review, and status productivity.",
+    agent_review = add_command(
+        ops_sub, "agent-review", cmd_ops_agent_review,
+        "Prepare a manager-facing agent ops review card for research, coding, review, and status productivity.",
     )
     agent_review.add_argument("request", nargs="+", help="Natural-language agent operations management request.")
     agent_review.add_argument("--title", default="")
     agent_review.add_argument("--focus", choices=("auto", "mixed", "research", "coding", "review", "status"), default="auto")
     agent_review.add_argument("--source", default="", help="Optional metadata source label.")
-    agent_review.add_argument("--dry-run", action="store_true", help="Print the prepared card without writing it.")
-    agent_review.set_defaults(func=cmd_ops_agent_review)
+    add_flag(agent_review, "--dry-run", "Print the prepared card without writing it.")
 
-    blueprint_list = ops_sub.add_parser("blueprint-list", help="List prepared Hermes scheduled ops blueprints.")
+    blueprint_list = add_command(ops_sub, "blueprint-list", cmd_ops_blueprint_list, "List prepared Hermes scheduled ops blueprints.")
     blueprint_list.add_argument("--limit", type=int, default=None)
-    blueprint_list.add_argument("--all", action="store_true", help="Return all blueprint summaries instead of the default bounded window.")
-    blueprint_list.set_defaults(func=cmd_ops_blueprint_list)
+    add_flag(blueprint_list, "--all", "Return all blueprint summaries instead of the default bounded window.")
 
-    blueprint_show = ops_sub.add_parser("blueprint-show", help="Show one prepared Hermes scheduled ops blueprint by id.")
+    blueprint_show = add_command(ops_sub, "blueprint-show", cmd_ops_blueprint_show, "Show one prepared Hermes scheduled ops blueprint by id.")
     blueprint_show.add_argument("blueprint_id")
-    blueprint_show.set_defaults(func=cmd_ops_blueprint_show)
 
-    research_department_list = ops_sub.add_parser("research-department-list", help="List prepared research department plans.")
+    research_department_list = add_command(
+        ops_sub, "research-department-list", cmd_ops_research_department_list,
+        "List prepared research department plans.",
+    )
     research_department_list.add_argument("--limit", type=int, default=None)
-    research_department_list.add_argument("--all", action="store_true", help="Return all plan summaries instead of the default bounded window.")
-    research_department_list.set_defaults(func=cmd_ops_research_department_list)
+    add_flag(research_department_list, "--all", "Return all plan summaries instead of the default bounded window.")
 
-    research_department_show = ops_sub.add_parser("research-department-show", help="Show one research department plan by id.")
+    research_department_show = add_command(
+        ops_sub, "research-department-show", cmd_ops_research_department_show,
+        "Show one research department plan by id.",
+    )
     research_department_show.add_argument("plan_id")
-    research_department_show.set_defaults(func=cmd_ops_research_department_show)
 
-    agent_review_list = ops_sub.add_parser("agent-review-list", help="List prepared agent ops review cards.")
+    agent_review_list = add_command(ops_sub, "agent-review-list", cmd_ops_agent_review_list, "List prepared agent ops review cards.")
     agent_review_list.add_argument("--limit", type=int, default=None)
-    agent_review_list.add_argument("--all", action="store_true", help="Return all cards instead of the default bounded window.")
-    agent_review_list.set_defaults(func=cmd_ops_agent_review_list)
+    add_flag(agent_review_list, "--all", "Return all cards instead of the default bounded window.")
 
-    agent_review_show = ops_sub.add_parser("agent-review-show", help="Show one prepared agent ops review card by id.")
+    agent_review_show = add_command(ops_sub, "agent-review-show", cmd_ops_agent_review_show, "Show one prepared agent ops review card by id.")
     agent_review_show.add_argument("card_id")
-    agent_review_show.set_defaults(func=cmd_ops_agent_review_show)
 
-    list_cmd = ops_sub.add_parser("list", help="List operations artifacts from local storage.")
+    list_cmd = add_command(ops_sub, "list", cmd_ops_list, "List operations artifacts from local storage.")
     list_cmd.add_argument("--surface", choices=SURFACES, default="")
     list_cmd.add_argument("--limit", type=int, default=None)
-    list_cmd.add_argument("--all", action="store_true", help="Return all artifact summaries instead of the default bounded window.")
-    list_cmd.set_defaults(func=cmd_ops_list)
+    add_flag(list_cmd, "--all", "Return all artifact summaries instead of the default bounded window.")
 
-    show = ops_sub.add_parser("show", help="Show one operations artifact by id.")
+    show = add_command(ops_sub, "show", cmd_ops_show, "Show one operations artifact by id.")
     show.add_argument("artifact_id")
-    show.set_defaults(func=cmd_ops_show)
 
-    validate = ops_sub.add_parser("validate", help="Validate operations artifacts and cache metadata.")
-    validate.set_defaults(func=cmd_ops_validate)
+    add_command(ops_sub, "validate", cmd_ops_validate, "Validate operations artifacts and cache metadata.")
 
-    export = ops_sub.add_parser("export", help="Export operations artifacts as JSON or Markdown content inside JSON output.")
+    export = add_command(ops_sub, "export", cmd_ops_export, "Export operations artifacts as JSON or Markdown content inside JSON output.")
     export.add_argument("--surface", choices=SURFACES, default="")
     export.add_argument("--format", choices=("json", "markdown"), default="json")
     export.add_argument("--limit", type=int, default=None)
-    export.add_argument("--all", action="store_true", help="Export all matching artifacts instead of the default bounded window.")
-    export.set_defaults(func=cmd_ops_export)
+    add_flag(export, "--all", "Export all matching artifacts instead of the default bounded window.")

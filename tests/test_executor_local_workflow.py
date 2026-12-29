@@ -12,6 +12,15 @@ from omh.coding.executor_local_workflow import (
 )
 
 
+def _codex_ultrawork(evidence):
+    return build_executor_local_workflow(
+        profile="codex",
+        routed_workflow="ultrawork",
+        parent_handoff_dispatchable=True,
+        availability_evidence=evidence,
+    )
+
+
 class ExecutorLocalWorkflowTests(unittest.TestCase):
     def test_profile_mapping_is_single_and_executor_scoped(self) -> None:
         expected = {
@@ -74,12 +83,7 @@ class ExecutorLocalWorkflowTests(unittest.TestCase):
 
     def test_observed_codex_is_the_only_invocable_candidate(self) -> None:
         evidence = self._evidence("codex", "ultrawork", "host_observed")
-        binding = build_executor_local_workflow(
-            profile="codex",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=True,
-            availability_evidence=evidence,
-        )
+        binding = _codex_ultrawork(evidence)
         self.assertIsNotNone(binding)
         assert binding is not None
         self.assertEqual(binding["status"], "observed_available")
@@ -116,12 +120,7 @@ class ExecutorLocalWorkflowTests(unittest.TestCase):
         )
         for evidence, status, reason in cases:
             with self.subTest(status=status, reason=reason):
-                binding = build_executor_local_workflow(
-                    profile="codex",
-                    routed_workflow="ultrawork",
-                    parent_handoff_dispatchable=True,
-                    availability_evidence=evidence,
-                )
+                binding = _codex_ultrawork(evidence)
                 self.assertIsNotNone(binding)
                 assert binding is not None
                 self.assertEqual(binding["status"], status)
@@ -133,12 +132,7 @@ class ExecutorLocalWorkflowTests(unittest.TestCase):
         evidence = self._evidence("codex", "ultrawork", "host_observed")
         evidence["evidence_ref"] = "/Users/alice/private-worktree/evidence.json"
 
-        binding = build_executor_local_workflow(
-            profile="codex",
-            routed_workflow="ultrawork",
-            parent_handoff_dispatchable=True,
-            availability_evidence=evidence,
-        )
+        binding = _codex_ultrawork(evidence)
 
         self.assertIsNotNone(binding)
         assert binding is not None

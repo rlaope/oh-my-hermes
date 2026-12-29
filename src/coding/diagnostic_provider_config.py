@@ -128,14 +128,10 @@ class DiagnosticProviderConfig:
         """
         for provider_id in DIAGNOSTIC_PROVIDER_IDS:
             capability = self.capability_for(provider_id)
-            if capability is None or not capability.enabled:
-                continue
-            if provider_id in unavailable:
+            if (capability is None or not capability.enabled) or provider_id in unavailable:
                 continue
             in_scope = _files_in_scope(changed_files, capability)
-            if not in_scope:
-                continue
-            if len(in_scope) > capability.max_files_per_check:
+            if not in_scope or len(in_scope) > capability.max_files_per_check:
                 continue
             return capability
         return None

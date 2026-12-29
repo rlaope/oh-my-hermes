@@ -11,6 +11,7 @@ including that the everyday words inside them do not widen the skill.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 from pathlib import Path
 import unittest
 
@@ -80,8 +81,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_the_always_loaded_body_points_at_both(self) -> None:
         body = _body()
-        self.assertIn("references/component-registry-adoption.md", body)
-        self.assertIn("references/chart-styling.md", body)
+        assert_contains(self, body, "references/component-registry-adoption.md", "references/chart-styling.md")
         self.assertIn("a marquee gets a pause reachable by keyboard and touch", body)
 
 
@@ -89,8 +89,7 @@ class ComponentRegistryAdoptionTests(unittest.TestCase):
     def test_copied_source_is_the_projects_to_fix(self) -> None:
         content = _packaged(ADOPTION)
         self.assertIn("from that moment the project owns it", content)
-        self.assertIn("Every gap ships with the file.", content)
-        self.assertIn("Updates are a merge, not an upgrade.", content)
+        assert_contains(self, content, "Every gap ships with the file.", "Updates are a merge, not an upgrade.")
 
     def test_the_checklist_names_every_item(self) -> None:
         content = _packaged(ADOPTION)
@@ -110,9 +109,7 @@ class ComponentRegistryAdoptionTests(unittest.TestCase):
         # The Commons Clause condition is the reason a sibling's MIT badge is
         # not evidence; the record must say "check" where it did not read.
         content = _packaged(ADOPTION)
-        self.assertIn("Commons Clause", content)
-        self.assertIn("not an OSI license", content)
-        self.assertIn("license: check before adopting", content)
+        assert_contains(self, content, "Commons Clause", "not an OSI license", "license: check before adopting")
 
     def test_layers_and_effect_budget(self) -> None:
         content = _packaged(ADOPTION)
@@ -152,8 +149,7 @@ class ComponentRegistryAdoptionTests(unittest.TestCase):
     def test_motion_profiles_are_defined_once(self) -> None:
         content = _packaged(ADOPTION)
         self.assertIn("stagger, duration, easing, and travel distance", content)
-        self.assertIn("**Calm**", content)
-        self.assertIn("**Energetic**", content)
+        assert_contains(self, content, "**Calm**", "**Energetic**")
         self.assertIn("A component picks a profile; it does not invent numbers.", content)
 
     def test_the_source_record_is_dated_and_not_a_dependency(self) -> None:
@@ -166,8 +162,7 @@ class ComponentRegistryAdoptionTests(unittest.TestCase):
 class ChartStylingTests(unittest.TestCase):
     def test_categorical_and_sequential_are_separate(self) -> None:
         content = _packaged(CHARTS)
-        self.assertIn("`chart-1` .. `chart-N`", content)
-        self.assertIn("Keep the two sets apart", content)
+        assert_contains(self, content, "`chart-1` .. `chart-N`", "Keep the two sets apart")
         self.assertIn("a categorical hue used as a magnitude step implies an order", content)
 
     def test_role_tokens_and_mode_palette(self) -> None:
@@ -184,16 +179,14 @@ class ChartStylingTests(unittest.TestCase):
     def test_axis_text_goes_through_the_label_style_api_not_css(self) -> None:
         content = _packaged(CHARTS)
         self.assertIn("Axis text goes through the library, not CSS", content)
-        self.assertIn("`tickLabelStyle` and `labelStyle`", content)
-        self.assertIn("never through a CSS override", content)
+        assert_contains(self, content, "`tickLabelStyle` and `labelStyle`", "never through a CSS override")
 
     def test_states_and_slot_exhaustion(self) -> None:
         content = _packaged(CHARTS)
         for state in ("**Loading**", "**No data**", "**Error**"):
             with self.subTest(state=state):
                 self.assertIn(state, content)
-        self.assertIn("do not generate more hues", content)
-        self.assertIn("use direct labels", content)
+        assert_contains(self, content, "do not generate more hues", "use direct labels")
 
     def test_the_data_viz_palette_rows_are_linked_not_restated(self) -> None:
         content = _packaged(CHARTS)
@@ -205,8 +198,7 @@ class ContractAndTasteExtensionTests(unittest.TestCase):
     def test_the_color_section_carries_semantic_pairs(self) -> None:
         content = _packaged(CONTRACT)
         self.assertIn("`X` and `X-foreground`", content)
-        self.assertIn("`X` and `X-content`", content)
-        self.assertIn("The focus ring is its own token", content)
+        assert_contains(self, content, "`X` and `X-content`", "The focus ring is its own token")
         self.assertIn("Do not write `dark:` variants on semantic colors", content)
         self.assertIn("A single `--radius` drives the radius scale", content)
 
@@ -216,8 +208,7 @@ class ContractAndTasteExtensionTests(unittest.TestCase):
         self.assertIn("a flat offset with zero blur", content)
         self.assertIn("The offset value is NOT published by the reference library", content)
         self.assertIn("No gradients, no glass, no blur anywhere.", content)
-        self.assertIn("The active state presses into its shadow", content)
-        self.assertIn("A dark-mode border strategy", content)
+        assert_contains(self, content, "The active state presses into its shadow", "A dark-mode border strategy")
 
     def test_mood_directions_and_footer_anatomy(self) -> None:
         content = _packaged(TASTE)

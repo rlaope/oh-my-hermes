@@ -308,9 +308,7 @@ def _parsed_rows(region: str) -> dict[str, tuple[str, str]]:
         if not stripped.startswith("|") or not stripped.endswith("|"):
             continue
         cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-        if len(cells) != 3:
-            continue
-        if cells[0] in {"Surface", "---"}:
+        if len(cells) != 3 or cells[0] in {"Surface", "---"}:
             continue
         parsed[cells[0]] = (cells[1], cells[2])
     return parsed

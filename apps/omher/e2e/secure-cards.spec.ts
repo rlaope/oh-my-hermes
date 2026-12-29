@@ -293,8 +293,7 @@ test("typed text that went with the card is said to be cleared", async ({ page }
   await expect(said).toBeVisible();
   await page.getByLabel("Password", { exact: true }).fill("");
   await expect(said).toHaveCount(0);
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("bot-kami").click();
+  for (const id of ["bot-friren", "bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("card-secure")).toBeVisible();
   await expect(said).toHaveCount(0); // nothing was in it
 });

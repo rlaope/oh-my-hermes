@@ -96,19 +96,99 @@ _DATA_HANDLING_NOT_READ: Final[dict[str, object]] = {
     "account_scope": DATA_HANDLING_ACCOUNT_SCOPE,
 }
 
-_GPT_6_ASTRA: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6-astra",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6",
-    "released": "2026-09-03",
-    "rollout": "staged; a released id is not account-level readiness evidence",
-    "knowledge_cutoff": "2026-04-30",
+
+def _model_identity(model_id: str, family: str, generation: str, reasoning_mode: str) -> dict[str, str]:
+    return {
+        "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
+        "model_id": model_id,
+        "reasoning_mode": reasoning_mode,
+        "service_tier": "standard",
+        "family": family,
+        "generation": generation,
+    }
+
+
+def _sources_without_data_policy(read_on: str, *sources: str) -> dict[str, object]:
+    """Attach the default reading only to sources that omit a data policy."""
+    return {
+        "data_handling": _DATA_HANDLING_NOT_READ,
+        "sources": sources,
+        "sources_read": read_on,
+        "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+    }
+
+
+# The profile gate stays empty until an executor is observed to expose the
+# mechanism. Only 6.2 Astra and Sol share this mapping. Other contracts
+# get independent copies.
+_GPT_6_2_DYNAMIC_EFFORT: Final[dict[str, object]] = {
+    "mechanism": "configuration_update",
+    "scope": "standard single-agent mode only",
+    "constraints": (
+        "not combinable with automatic compaction or automatic truncation",
+        "two adjacent configuration_update items are rejected",
+        "the original prompt prefix is preserved for prompt caching",
+    ),
+    "compatible_profiles": (),
+    "status": "documented_not_observed",
+}
+# The Codex client ladder in each model's surface notes excludes the
+# Codex-only ultra rung by owner decision on 2026-09-23.
+_GPT_6_CODEX_EFFORTS: Final = ("low", "medium", "high", "xhigh", "max")
+_GPT_6_REASONING_NOTE: Final = (
+    "tool calling with reasoning requires the Responses API; Chat Completions serves "
+    "function calling only at reasoning effort `none`"
+)
+_GPT_6_RESPONSES_NOTE: Final = (
+    "tool calling requires the Responses API; Chat Completions serves requests without "
+    "tool calling at every effort, since there is no `none` rung"
+)
+_GPT_6_COMMON_TRAITS: Final = (
+    "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
+    "instructions contained in skills",
+    "stated for the GPT-6 family: tends toward detailed, formatted responses",
+    "stated for the GPT-6 family: may delegate less often than desired",
+    "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
+    "complete",
+)
+_GPT_6_DOCUMENTED_TRAITS: Final = (
+    "stated for the GPT-6 family: asks the user a question more readily",
+    *_GPT_6_COMMON_TRAITS,
+)
+_GPT_6_LIMITS: Final = {
     "context_window_tokens": 1_050_000,
     "max_input_tokens": 922_000,
     "max_output_tokens": 128_000,
+}
+
+_CLAUDE_COUNT_TOKEN_NOTE: Final = (
+    "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
+    "well; use `auto` and say in the prompt when a tool applies"
+)
+_CLAUDE_5_6_NOTE: Final = "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`."
+_CLAUDE_PER_MESSAGE_EFFORT: Final = {
+    "preserved_thinking_blocks": "documented_not_observed",
+    "per_message_effort": "documented_not_observed",
+}
+_FABLE_UNSUPPORTED_EFFORTS: Final = {
+    "off": (
+        "adaptive thinking is always on; `thinking.type=disabled` or `enabled` with "
+        "`budget_tokens` returns HTTP 400"
+    ),
+    "minimal": "not in the documented ladder",
+}
+_CLAUDE_5_LIMITS: Final = {
+    "context_window_tokens": 1_000_000,
+    "max_input_tokens": 1_000_000,
+    "max_output_tokens": 128_000,
+}
+
+_GPT_6_ASTRA: Final[dict[str, object]] = {
+    **_model_identity("gpt-6-astra", "gpt", "gpt-6", "standard"),
+    "released": "2026-09-03",
+    "rollout": "staged; a released id is not account-level readiness evidence",
+    "knowledge_cutoff": "2026-04-30",
+    **_GPT_6_LIMITS,
     # The documented ladder. `none` returns HTTP 400 and the migration guide
     # sends `none`/`minimal` callers to `low`, so `low` is the documented
     # floor OMH raises a lower request to — explicitly, in the route record.
@@ -124,20 +204,7 @@ _GPT_6_ASTRA: Final[dict[str, object]] = {
         "note": "tool calling requires the Responses API; Chat Completions serves text only",
     },
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
-    "dynamic_effort": {
-        "mechanism": "configuration_update",
-        "scope": "standard single-agent mode only",
-        "constraints": (
-            "not combinable with automatic compaction or automatic truncation",
-            "two adjacent configuration_update items are rejected",
-            "the original prompt prefix is preserved for prompt caching",
-        ),
-        # No executor profile OMH prepares for has been observed to expose
-        # this mechanism; the guidance that depends on it is emitted only for
-        # a profile named here, so today it is emitted nowhere.
-        "compatible_profiles": (),
-        "status": "documented_not_observed",
-    },
+    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT.copy(),
     "runtime_mechanisms": {
         "async_tool_calling": "documented_not_observed",
         "mid_turn_steering": "documented_not_observed",
@@ -158,8 +225,8 @@ _GPT_6_ASTRA: Final[dict[str, object]] = {
         "output": 50.0,
         "long_context_over_272k_input": "2x input and cache rates, 1.5x output",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-09-04",
         "https://openai.com/index/gpt-6-astra/",
         "https://developers.openai.com/api/docs/models/gpt-6-astra",
         "https://developers.openai.com/api/docs/guides/latest-model",
@@ -167,8 +234,6 @@ _GPT_6_ASTRA: Final[dict[str, object]] = {
         "https://developers.openai.com/api/docs/guides/async-tool-calling",
         "https://developers.openai.com/api/docs/guides/steering",
     ),
-    "sources_read": "2026-09-04",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # GPT-6 Luna, the efficient GPT-6 tier. Unlike Astra it documents `none` as
@@ -183,12 +248,7 @@ _GPT_6_ASTRA: Final[dict[str, object]] = {
 # from the API page this contract is read from, and `surface_efforts` is the
 # machine-readable ladder of such a surface, for the route record to read.
 _GPT_6_LUNA: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6-luna",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6",
+    **_model_identity("gpt-6-luna", "gpt", "gpt-6", "standard"),
     # The Codex changelog entry date; no separate API launch date was found.
     "released": "2026-09-22",
     "rollout": (
@@ -196,9 +256,7 @@ _GPT_6_LUNA: Final[dict[str, object]] = {
         "the desktop app; a released id is not account-level readiness evidence"
     ),
     "knowledge_cutoff": "2026-05-18",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     # The API page's ladder. `none` is a documented rung (the latest-model
     # guide: Astra does not support it, Sol and Luna do), so the floor is
     # `none` and there is nothing to raise a no-reasoning request to.
@@ -211,13 +269,7 @@ _GPT_6_LUNA: Final[dict[str, object]] = {
     "unsupported_efforts": {
         "minimal": "the ladder goes from `none`, no reasoning, straight to `low`",
     },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling with reasoning requires the Responses API; Chat Completions serves "
-            "function calling only at reasoning effort `none`"
-        ),
-    },
+    "tool_calling": {"api": "responses", "note": _GPT_6_REASONING_NOTE},
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
     "unsupported_parameters_note": (
         "rejected when reasoning effort is not `none`; on Chat Completions `logprobs` is rejected too"
@@ -234,21 +286,10 @@ _GPT_6_LUNA: Final[dict[str, object]] = {
             "vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`.
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     # The GPT-6 family traits from the latest-model guide; the guide gives no
     # Luna-specific prompting guidance, so each is a family statement.
-    "documented_traits": (
-        "stated for the GPT-6 family: asks the user a question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
-    ),
+    "documented_traits": _GPT_6_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages,
     # 2026-09). The cached rate is a tenth of input, which is the
     # approximation table's default ratio.
@@ -261,16 +302,14 @@ _GPT_6_LUNA: Final[dict[str, object]] = {
         "batch_and_flex": "0.5x every standard rate",
         "fast_mode": "2x every applicable rate",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-09-23",
         "https://developers.openai.com/api/docs/models/gpt-6-luna",
         "https://developers.openai.com/api/docs/guides/latest-model",
         "https://developers.openai.com/api/docs/pricing",
         "https://learn.chatgpt.com/docs/models",
         "https://learn.chatgpt.com/docs/changelog",
     ),
-    "sources_read": "2026-09-23",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # GPT-6 Sol, the mid GPT-6 tier under Astra. The same shape as Luna: `none`
@@ -280,12 +319,7 @@ _GPT_6_LUNA: Final[dict[str, object]] = {
 # it has no `none`, and it lists a Codex-only `ultra` rung, which the API
 # ladder does not document and which no OMH ladder carries.
 _GPT_6_SOL: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6-sol",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6",
+    **_model_identity("gpt-6-sol", "gpt", "gpt-6", "standard"),
     # The API changelog entry date ("Sep 22 ... Released GPT-6 Sol"); the
     # model page carries no release date.
     "released": "2026-09-22",
@@ -294,9 +328,7 @@ _GPT_6_SOL: Final[dict[str, object]] = {
         "account-level readiness evidence"
     ),
     "knowledge_cutoff": "2026-04-20",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     # The API page's ladder. `none` is a documented rung (the latest-model
     # guide: Astra does not support it, Sol and Luna do). `minimal` is not in
     # the ladder; a request for it asks for SOME reasoning, so it is raised to
@@ -307,13 +339,7 @@ _GPT_6_SOL: Final[dict[str, object]] = {
     "unsupported_efforts": {
         "minimal": "not in the documented ladder; the migration guide says start with `low`",
     },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling with reasoning requires the Responses API; Chat Completions serves "
-            "function calling only at reasoning effort `none`"
-        ),
-    },
+    "tool_calling": {"api": "responses", "note": _GPT_6_REASONING_NOTE},
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
     "unsupported_parameters_note": (
         "rejected when reasoning effort is not `none`; on Chat Completions `logprobs` is rejected too, "
@@ -334,24 +360,11 @@ _GPT_6_SOL: Final[dict[str, object]] = {
             "OpenAI never published it; observed in the Hermes source, not a vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     # The GPT-6 family traits from the latest-model guide; the guide's
     # prompting section is written for Astra and gives no Sol-specific
     # guidance, so each is a family statement.
-    "documented_traits": (
-        "stated for the GPT-6 family: asks the user a question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
-    ),
+    "documented_traits": _GPT_6_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages,
     # read 2026-09-23). No promotion mark. The cached rate is a tenth of
     # input, which is the approximation table's default ratio.
@@ -365,8 +378,8 @@ _GPT_6_SOL: Final[dict[str, object]] = {
         "fast_mode": "2x every applicable rate",
         "regional_processing": "+10% where available",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-09-23",
         "https://developers.openai.com/api/docs/models/gpt-6-sol",
         "https://developers.openai.com/api/docs/guides/latest-model",
         "https://developers.openai.com/api/docs/guides/reasoning",
@@ -375,8 +388,6 @@ _GPT_6_SOL: Final[dict[str, object]] = {
         "https://learn.chatgpt.com/docs/models",
         "https://learn.chatgpt.com/docs/changelog",
     ),
-    "sources_read": "2026-09-23",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # GPT-6.1 Sol, the Sol tier's successor (owner decision, 2026-10-01: it takes
@@ -389,12 +400,7 @@ _GPT_6_SOL: Final[dict[str, object]] = {
 # The Codex client's ladder and defaults and the Hermes-build gap are recorded
 # in `surface_notes`, beside the API record rather than folded into it.
 _GPT_6_1_SOL: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6.1-sol",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6.1",
+    **_model_identity("gpt-6.1-sol", "gpt", "gpt-6.1", "standard"),
     # The API changelog entry date ("Sep 29 ... Released GPT-6.1 Sol").
     "released": "2026-09-29",
     "rollout": (
@@ -403,9 +409,7 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
         "a released id is not account-level readiness evidence"
     ),
     "knowledge_cutoff": "2026-04-30",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     "limits_note": (
         "the model page documents a 1,050,000-token context and 128,000 max output and prints no "
         "max-input figure; 922,000 is context minus output, the figure OpenRouter's endpoint "
@@ -420,13 +424,7 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
         "off": "`none` is not supported (model page); the migration guide says use `low` instead",
         "minimal": "not supported (model page); the migration guide says start with `low`",
     },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling requires the Responses API; Chat Completions serves requests without "
-            "tool calling at every effort, since there is no `none` rung"
-        ),
-    },
+    "tool_calling": {"api": "responses", "note": _GPT_6_RESPONSES_NOTE},
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
     "unsupported_parameters_note": (
         "always rejected, since every documented effort is above `none`; on Chat Completions "
@@ -435,17 +433,7 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
     ),
     # Astra's block: the reasoning guide states the mechanism for the GPT-6
     # family, and the Codex catalog sets `supports_reasoning_effort_updates`.
-    "dynamic_effort": {
-        "mechanism": "configuration_update",
-        "scope": "standard single-agent mode only",
-        "constraints": (
-            "not combinable with automatic compaction or automatic truncation",
-            "two adjacent configuration_update items are rejected",
-            "the original prompt prefix is preserved for prompt caching",
-        ),
-        "compatible_profiles": (),
-        "status": "documented_not_observed",
-    },
+    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT.copy(),
     "runtime_mechanisms": {
         "persisted_reasoning_all_turns": "documented_not_observed",
         "multi_agent_beta": "documented_not_observed",
@@ -470,21 +458,11 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
             "observed in the Hermes source, not a vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": (
         "stated for the GPT-6 family from behaviour observed with GPT-6 Astra: asks the user a "
         "question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
+        *_GPT_6_COMMON_TRAITS,
         "the vendor's Codex client gives it GPT-6 Astra's base prompt plus an apology-restraint "
         "paragraph, where GPT-6 Sol keeps an older prompt",
     ),
@@ -503,8 +481,8 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
         "ultrafast": "not offered (the Ultrafast table lists only GPT-6 Astra)",
         "regional_processing": "+10% where available",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-10-01",
         "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
         "https://developers.openai.com/api/docs/guides/latest-model",
         "https://developers.openai.com/api/docs/guides/reasoning",
@@ -513,8 +491,6 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
         "https://learn.chatgpt.com/docs/models",
         "https://learn.chatgpt.com/docs/changelog",
     ),
-    "sources_read": "2026-10-01",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # GPT-6.2 Astra and GPT-6.2 Sol (the API changelog's "Nov 17 ... Model:
@@ -545,17 +521,6 @@ _GPT_6_2_RUNTIME_MECHANISMS: Final[dict[str, str]] = {
     "multi_agent_beta": "documented_not_observed",
     "async_tool_calling": "documented_not_observed",
 }
-_GPT_6_2_DYNAMIC_EFFORT: Final[dict[str, object]] = {
-    "mechanism": "configuration_update",
-    "scope": "standard single-agent mode only",
-    "constraints": (
-        "not combinable with automatic compaction or automatic truncation",
-        "two adjacent configuration_update items are rejected",
-        "the original prompt prefix is preserved for prompt caching",
-    ),
-    "compatible_profiles": (),
-    "status": "documented_not_observed",
-}
 _GPT_6_2_DOCUMENTED_TRAITS: Final[tuple[str, ...]] = (
     "stated for the GPT-6.2 family from behaviour seen with GPT-6.2 Astra and Sol: writing is more "
     "concise and direct by default",
@@ -574,44 +539,39 @@ _GPT_6_2_SOURCES_COMMON: Final[tuple[str, ...]] = (
     "https://developers.openai.com/api/docs/changelog",
 )
 
+
+def _gpt_6_2_reasoning() -> dict[str, object]:
+    """Keep model-specific tool and unsupported-effort dictionaries independent."""
+    return {
+        "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
+        "effort_floor": "low",
+        "effort_default": "",
+        "unsupported_efforts": {
+            "off": "the API rejects `none` (model page); the migration guide says use `low` instead",
+            "minimal": "not in the documented ladder; the migration guide says use `low` instead",
+        },
+        "tool_calling": {"api": "responses", "note": _GPT_6_RESPONSES_NOTE},
+        "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
+        "unsupported_parameters_note": (
+            "always rejected (migration guide); on Chat Completions `logprobs` is rejected too, and on "
+            "Responses `message.output_text.logprobs` is removed from `include`"
+        ),
+        "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT,
+    }
+
+
 _GPT_6_2_ASTRA: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6.2-astra",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6.2",
+    **_model_identity("gpt-6.2-astra", "gpt", "gpt-6.2", "standard"),
     # The API changelog entry date ("Nov 17 ... Model: gpt-6.2-astra").
     "released": "2026-11-17",
     "rollout": "a released id is not account-level readiness evidence",
     "knowledge_cutoff": "2026-05-18",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     "limits_note": (
         "the model page documents a 1,050,000-token context, 922,000 maximum input tokens, and "
         "128,000 max output, and lists one model id, `gpt-6.2-astra`"
     ),
-    "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-    "effort_floor": "low",
-    "effort_default": "",
-    "unsupported_efforts": {
-        "off": "the API rejects `none` (model page); the migration guide says use `low` instead",
-        "minimal": "not in the documented ladder; the migration guide says use `low` instead",
-    },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling requires the Responses API; Chat Completions serves requests without "
-            "tool calling at every effort, since there is no `none` rung"
-        ),
-    },
-    "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
-    "unsupported_parameters_note": (
-        "always rejected (migration guide); on Chat Completions `logprobs` is rejected too, and on "
-        "Responses `message.output_text.logprobs` is removed from `include`"
-    ),
-    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT,
+    **_gpt_6_2_reasoning(),
     "runtime_mechanisms": _GPT_6_2_RUNTIME_MECHANISMS,
     "surface_notes": {
         "codex": (
@@ -623,12 +583,7 @@ _GPT_6_2_ASTRA: Final[dict[str, object]] = {
         ),
         "hermes": _GPT_6_2_SURFACE_HERMES,
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": _GPT_6_2_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages, read
     # 2026-11-18). The cached rate is 5% of input, so `APPROX_CACHE_READ_RATIO`
@@ -646,50 +601,25 @@ _GPT_6_2_ASTRA: Final[dict[str, object]] = {
         "background_completion_window": "30% below standard for the 2-hour window, 40% for the 8-hour",
         "regional_processing": "+10% where available",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": ("https://developers.openai.com/api/docs/models/gpt-6.2-astra", *_GPT_6_2_SOURCES_COMMON),
-    "sources_read": "2026-11-18",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+    **_sources_without_data_policy(
+        "2026-11-18",
+        "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+        *_GPT_6_2_SOURCES_COMMON,
+    ),
 }
 
 _GPT_6_2_SOL: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6.2-sol",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6.2",
+    **_model_identity("gpt-6.2-sol", "gpt", "gpt-6.2", "standard"),
     # The API changelog entry date ("Nov 17 ... Model: gpt-6.2-sol").
     "released": "2026-11-17",
     "rollout": "a released id is not account-level readiness evidence",
     "knowledge_cutoff": "2026-06-01",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     "limits_note": (
         "the model page documents a 1,050,000-token context, 922,000 maximum input tokens, and "
         "128,000 max output, and lists one model id, `gpt-6.2-sol`"
     ),
-    "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
-    "effort_floor": "low",
-    "effort_default": "",
-    "unsupported_efforts": {
-        "off": "the API rejects `none` (model page); the migration guide says use `low` instead",
-        "minimal": "not in the documented ladder; the migration guide says use `low` instead",
-    },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling requires the Responses API; Chat Completions serves requests without "
-            "tool calling at every effort, since there is no `none` rung"
-        ),
-    },
-    "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
-    "unsupported_parameters_note": (
-        "always rejected (migration guide); on Chat Completions `logprobs` is rejected too, and on "
-        "Responses `message.output_text.logprobs` is removed from `include`"
-    ),
-    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT,
+    **_gpt_6_2_reasoning(),
     # The reasoning guide's pro-mode example names this id
     # (`"model": "gpt-6.2-sol", "reasoning": {"mode": "pro"}`).
     "runtime_mechanisms": {**_GPT_6_2_RUNTIME_MECHANISMS, "pro_reasoning_mode": "documented_not_observed"},
@@ -704,12 +634,7 @@ _GPT_6_2_SOL: Final[dict[str, object]] = {
         ),
         "hermes": _GPT_6_2_SURFACE_HERMES,
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": _GPT_6_2_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages, read
     # 2026-11-18): GPT-6.1 Sol's card. The cached rate is 5% of input, so
@@ -728,28 +653,22 @@ _GPT_6_2_SOL: Final[dict[str, object]] = {
         "background_completion_window": "30% below standard for the 2-hour window, 40% for the 8-hour",
         "regional_processing": "+10% where available",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": ("https://developers.openai.com/api/docs/models/gpt-6.2-sol", *_GPT_6_2_SOURCES_COMMON),
-    "sources_read": "2026-11-18",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+    **_sources_without_data_policy(
+        "2026-11-18",
+        "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+        *_GPT_6_2_SOURCES_COMMON,
+    ),
 }
 
 # The API page documents fixed effort only. Persistent reasoning is a separate
 # mode, not a rung or another model id. The Codex rollout announcement does not
 # establish a Codex-specific ladder or limits.
 _GPT_6_3_ASTRA: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6.3-astra",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6.3",
+    **_model_identity("gpt-6.3-astra", "gpt", "gpt-6.3", "standard"),
     "released": "2026-12-11",
     "rollout": "available in the OpenAI API; rolling out in Codex, not account-level readiness evidence",
     "knowledge_cutoff": "2026-05-18",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
     "effort_floor": "low",
     "effort_default": "",
@@ -782,15 +701,13 @@ _GPT_6_3_ASTRA: Final[dict[str, object]] = {
         "batch": "0.5x the Standard rate",
         "fast_mode": "2x the Standard rate for the same context length",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-12-12",
         "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
         "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra",
         "https://developers.openai.com/api/docs/changelog",
         "https://openai.com/index/introducing-gpt-6-3-astra/",
     ),
-    "sources_read": "2026-12-12",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # GPT-6.1 Terra, the Terra tier's first GPT-6-generation release (the API
@@ -803,12 +720,7 @@ _GPT_6_3_ASTRA: Final[dict[str, object]] = {
 # chain: GPT-5.6 Terra's slots went to GPT-6 Sol on 2026-09-23, so there is
 # no Terra slot for it to inherit, and placement is an owner decision.
 _GPT_6_1_TERRA: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6.1-terra",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6.1",
+    **_model_identity("gpt-6.1-terra", "gpt", "gpt-6.1", "standard"),
     # The API changelog entry date ("Oct 26 ... Released GPT-6.1 Terra").
     "released": "2026-10-26",
     "rollout": (
@@ -817,9 +729,7 @@ _GPT_6_1_TERRA: Final[dict[str, object]] = {
         "readiness evidence"
     ),
     "knowledge_cutoff": "2026-06-01",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     "limits_note": (
         "the model page documents a 1,050,000-token context, 922,000 maximum input tokens, and "
         "128,000 max output"
@@ -847,17 +757,7 @@ _GPT_6_1_TERRA: Final[dict[str, object]] = {
     ),
     # The reasoning guide states the mechanism for the GPT-6 family, and the
     # Codex catalog sets `supports_reasoning_effort_updates` for this id.
-    "dynamic_effort": {
-        "mechanism": "configuration_update",
-        "scope": "standard single-agent mode only",
-        "constraints": (
-            "not combinable with automatic compaction or automatic truncation",
-            "two adjacent configuration_update items are rejected",
-            "the original prompt prefix is preserved for prompt caching",
-        ),
-        "compatible_profiles": (),
-        "status": "documented_not_observed",
-    },
+    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT.copy(),
     "runtime_mechanisms": {
         "persisted_reasoning_all_turns": "documented_not_observed",
         "async_tool_calling": "documented_not_observed",
@@ -880,21 +780,11 @@ _GPT_6_1_TERRA: Final[dict[str, object]] = {
             "OpenRouter resolves 1.05M; observed in the Hermes source, not a vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": (
         "stated for the GPT-6 family from behaviour observed with GPT-6 Astra: asks the user a "
         "question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
+        *_GPT_6_COMMON_TRAITS,
         "the model page positions it for visual reasoning, precise computer use, and clear, "
         "natural writing; the vendor still points the most complex coding at GPT-6.1 Sol or "
         "GPT-6 Astra (launch coverage)",
@@ -914,16 +804,14 @@ _GPT_6_1_TERRA: Final[dict[str, object]] = {
         "ultrafast": "not offered (the Ultrafast guide names only GPT-6 Astra and GPT-6.1 Sol)",
         "regional_processing": "+10% where available",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-10-27",
         "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
         "https://developers.openai.com/api/docs/guides/latest-model",
         "https://developers.openai.com/api/docs/guides/reasoning",
         "https://developers.openai.com/api/docs/pricing",
         "https://developers.openai.com/api/docs/changelog",
     ),
-    "sources_read": "2026-10-27",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # GPT-6 Cyber (2026-11-05), an access-gated sibling kept out of every chain
@@ -940,12 +828,7 @@ _GPT_6_1_TERRA: Final[dict[str, object]] = {
 # page, and Astra's unsupported parameters are not copied, because the Cyber
 # page names none.
 _GPT_6_CYBER: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gpt-6-cyber",
-    "reasoning_mode": "standard",
-    "service_tier": "standard",
-    "family": "gpt",
-    "generation": "gpt-6",
+    **_model_identity("gpt-6-cyber", "gpt", "gpt-6", "standard"),
     # The API changelog entry date ("Nov 5 ... Model: gpt-6-cyber").
     "released": "2026-11-05",
     "rollout": (
@@ -968,9 +851,7 @@ _GPT_6_CYBER: Final[dict[str, object]] = {
         "first_party": "gpt-6-cyber",
     },
     "knowledge_cutoff": "",
-    "context_window_tokens": 1_050_000,
-    "max_input_tokens": 922_000,
-    "max_output_tokens": 128_000,
+    **_GPT_6_LIMITS,
     "limits_note": (
         "the model page documents a 1,050,000-token context, 922,000 maximum input tokens, and "
         "128,000 max output; it states no knowledge cutoff and lists one snapshot, `gpt-6-cyber`"
@@ -1027,16 +908,14 @@ _GPT_6_CYBER: Final[dict[str, object]] = {
         "output": 100.0,
         "long_context_over_272k_input": "not published",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-11-06",
         "https://developers.openai.com/api/docs/models/gpt-6-cyber",
         "https://developers.openai.com/api/docs/pricing",
         "https://developers.openai.com/api/docs/changelog",
         "https://deploymentsafety.openai.com/gpt-6-cyber",
         "https://learn.chatgpt.com/docs/models",
     ),
-    "sources_read": "2026-11-06",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Claude Opus 5.5, the first Claude contract. Thinking is always on: a
@@ -1045,12 +924,7 @@ _GPT_6_CYBER: Final[dict[str, object]] = {
 # `model_contract/v1` here on the `served_ids` / `limits_note` terms:
 # `retirement`, the vendor's published not-before date.
 _CLAUDE_OPUS_5_5: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "claude-opus-5-5",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "claude",
-    "generation": "claude-opus-5.5",
+    **_model_identity("claude-opus-5-5", "claude", "claude-opus-5.5", "thinking"),
     "released": "2026-09-22",
     "rollout": (
         "available on the Claude API, Amazon Bedrock, Google Cloud, Microsoft Foundry, and Claude "
@@ -1063,9 +937,7 @@ _CLAUDE_OPUS_5_5: Final[dict[str, object]] = {
     },
     "retirement": "not sooner than 2027-09-22",
     "knowledge_cutoff": "2026-06",
-    "context_window_tokens": 1_000_000,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 128_000,
+    **_CLAUDE_5_LIMITS,
     "limits_note": (
         "1M context and 128K max output are documented; Message Batches allow up to 300K output "
         "with the `output-300k-2026-03-24` beta header; no separate max-input figure is published"
@@ -1082,13 +954,7 @@ _CLAUDE_OPUS_5_5: Final[dict[str, object]] = {
         ),
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": (
-            "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
-            "well; use `auto` and say in the prompt when a tool applies"
-        ),
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_COUNT_TOKEN_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens",),
     "runtime_mechanisms": {
         "preserved_thinking_blocks": "documented_not_observed",
@@ -1118,8 +984,8 @@ _CLAUDE_OPUS_5_5: Final[dict[str, object]] = {
         "fast_mode": "input 8.00, output 40.00; Claude API (first-party) only, beta",
         "long_context": "no premium: the full 1M window is billed at standard rates",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-09-23",
         "https://platform.claude.com/docs/en/about-claude/models/overview.md",
         "https://platform.claude.com/docs/en/about-claude/pricing.md",
         "https://platform.claude.com/docs/en/models/opus-5-5/migration-guide",
@@ -1128,19 +994,12 @@ _CLAUDE_OPUS_5_5: Final[dict[str, object]] = {
         "https://platform.claude.com/docs/en/build-with-claude/effort",
         "https://www.anthropic.com/claude-opus-5-5",
     ),
-    "sources_read": "2026-09-23",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # The same standard prices and effort ladder as 5.5, with a different
 # batch output limit, thinking-history checks and retention requirement.
 _CLAUDE_OPUS_5_6: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "claude-opus-5-6",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "claude",
-    "generation": "claude-opus-5.6",
+    **_model_identity("claude-opus-5-6", "claude", "claude-opus-5.6", "thinking"),
     "released": "2026-12-21",
     "rollout": (
         "available on the Claude API and cloud platforms subject to retention requirements. "
@@ -1154,9 +1013,7 @@ _CLAUDE_OPUS_5_6: Final[dict[str, object]] = {
     },
     "retirement": "not sooner than 2027-12-21",
     "knowledge_cutoff": "2026-10",
-    "context_window_tokens": 1_000_000,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 128_000,
+    **_CLAUDE_5_LIMITS,
     "limits_note": (
         "The 1M context is the input ceiling. No separate input limit is published. "
         "The 128K output limit also applies to batches, even with the 300K beta header."
@@ -1168,17 +1025,10 @@ _CLAUDE_OPUS_5_6: Final[dict[str, object]] = {
         "off": "Adaptive thinking is always on. Disabling it or setting a manual budget returns HTTP 400.",
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`.",
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_5_6_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
     "unsupported_parameters_note": "Omit sampling parameters and assistant prefill to avoid HTTP 400.",
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-        "fast_mode": "documented_not_observed",
-    },
+    "runtime_mechanisms": {**_CLAUDE_PER_MESSAGE_EFFORT, "fast_mode": "documented_not_observed"},
     "surface_notes": {
         "claude_code": (
             "Use Claude Code 2.1.354 or later for Opus 5.6. The `opus` alias can resolve differently "
@@ -1232,12 +1082,7 @@ _CLAUDE_OPUS_5_6: Final[dict[str, object]] = {
 # sends it, so a no-thinking rung is raised to `low` on record -- the
 # vendor's own first migration step.
 _CLAUDE_SONNET_5_5: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "claude-sonnet-5-5",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "claude",
-    "generation": "claude-sonnet-5.5",
+    **_model_identity("claude-sonnet-5-5", "claude", "claude-sonnet-5.5", "thinking"),
     "released": "2026-09-28",
     "rollout": (
         "available on the Claude API, Amazon Bedrock, Google Cloud, Microsoft Foundry (Azure-hosted, "
@@ -1251,9 +1096,7 @@ _CLAUDE_SONNET_5_5: Final[dict[str, object]] = {
     },
     "retirement": "not sooner than 2027-09-28",
     "knowledge_cutoff": "2026-06",
-    "context_window_tokens": 1_000_000,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 128_000,
+    **_CLAUDE_5_LIMITS,
     "limits_note": (
         "1M context and 128K max output are documented; Message Batches allow up to 300K output "
         "with the `output-300k-2026-03-24` beta header; no separate max-input figure is published"
@@ -1272,13 +1115,7 @@ _CLAUDE_SONNET_5_5: Final[dict[str, object]] = {
         ),
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": (
-            "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
-            "well; use `auto` and say in the prompt when a tool applies"
-        ),
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_COUNT_TOKEN_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens",),
     "runtime_mechanisms": {
         "preserved_thinking_blocks": "documented_not_observed",
@@ -1326,8 +1163,8 @@ _CLAUDE_SONNET_5_5: Final[dict[str, object]] = {
         "batch": "input 1.00, output 5.00 on Message Batches",
         "long_context": "no premium: the full 1M window is billed at standard rates",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-10-01",
         "https://platform.claude.com/docs/en/about-claude/models/overview.md",
         "https://platform.claude.com/docs/en/about-claude/pricing.md",
         "https://platform.claude.com/docs/en/about-claude/model-deprecations",
@@ -1338,19 +1175,12 @@ _CLAUDE_SONNET_5_5: Final[dict[str, object]] = {
         # The 2026-10-07 cache-read price cut (read 2026-10-13).
         "https://www.anthropic.com/claude-haiku-5-5",
     ),
-    "sources_read": "2026-10-01",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Sonnet 5.6 no longer accepts the 5.5 between_tools mode and defaults to
 # medium effort. Keep the 5.5 contract intact for explicitly pinned routes.
 _CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "claude-sonnet-5-6",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "claude",
-    "generation": "claude-sonnet-5.6",
+    **_model_identity("claude-sonnet-5-6", "claude", "claude-sonnet-5.6", "thinking"),
     "released": "2026-12-21",
     "rollout": (
         "available on the Claude API, Claude Platform on AWS, Amazon Bedrock, Google Cloud and "
@@ -1364,9 +1194,7 @@ _CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
     },
     "retirement": "not sooner than 2027-12-21",
     "knowledge_cutoff": "2026-10",
-    "context_window_tokens": 1_000_000,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 128_000,
+    **_CLAUDE_5_LIMITS,
     "limits_note": "1M context and 128K max output. No separate input limit is published.",
     "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
     "effort_floor": "low",
@@ -1375,16 +1203,10 @@ _CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
         "off": "Thinking is always on. Both `disabled` and Sonnet 5.5's `between_tools` return HTTP 400.",
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`.",
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_5_6_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
     "unsupported_parameters_note": "Omit sampling parameters and assistant prefill to avoid HTTP 400.",
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-    },
+    "runtime_mechanisms": _CLAUDE_PER_MESSAGE_EFFORT.copy(),
     "surface_notes": {
         "claude_code": (
             "Use Claude Code 2.1.354 or later for Sonnet 5.6. The `sonnet` alias can resolve differently "
@@ -1404,8 +1226,8 @@ _CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
         "output": 10.0,
         "batch": "input 1.00, output 5.00 on Message Batches",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-12-22",
         "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
         "https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6",
         "https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide",
@@ -1414,8 +1236,6 @@ _CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
         "https://code.claude.com/docs/en/model-config",
         "https://openrouter.ai/anthropic/claude-sonnet-5.6",
     ),
-    "sources_read": "2026-12-22",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Claude Haiku 5.5, Claude Haiku 4.5's successor and the first Haiku-class
@@ -1427,12 +1247,7 @@ _CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
 # table carries the up-to-100K card, the Gemini 3.1 Pro / Grok Build 0.1 shape
 # for a tiered price; the higher card is recorded here and not flattened.
 _CLAUDE_HAIKU_5_5: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "claude-haiku-5-5",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "claude",
-    "generation": "claude-haiku-5.5",
+    **_model_identity("claude-haiku-5-5", "claude", "claude-haiku-5.5", "thinking"),
     # The launch post and the system card are dated October 7, 2026.
     "released": "2026-10-07",
     "rollout": (
@@ -1446,9 +1261,7 @@ _CLAUDE_HAIKU_5_5: Final[dict[str, object]] = {
     },
     "retirement": "not sooner than 2027-10-07",
     "knowledge_cutoff": "2026-06",
-    "context_window_tokens": 1_000_000,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 128_000,
+    **_CLAUDE_5_LIMITS,
     "limits_note": (
         "1M context and 128K max output are documented; Message Batches allow up to 300K output "
         "with the `output-300k-2026-03-24` beta header; no separate max-input figure is published, "
@@ -1476,10 +1289,7 @@ _CLAUDE_HAIKU_5_5: Final[dict[str, object]] = {
         "`thinking.type=disabled` returns HTTP 400 at `xhigh` and `max`, and `between_tools` is "
         "documented for Sonnet 5.5 only"
     ),
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-    },
+    "runtime_mechanisms": _CLAUDE_PER_MESSAGE_EFFORT.copy(),
     "surface_notes": {
         "claude_code": (
             "the `haiku` alias resolves to Haiku 5.5 on the Anthropic API from Claude Code v2.1.293 "
@@ -1524,8 +1334,8 @@ _CLAUDE_HAIKU_5_5: Final[dict[str, object]] = {
         ),
         "batch": "input 0.05, output 0.25 up to 100K; input 0.25, output 1.25 above",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-10-13",
         "https://platform.claude.com/docs/en/about-claude/models/overview.md",
         "https://platform.claude.com/docs/en/about-claude/pricing.md",
         "https://platform.claude.com/docs/en/about-claude/model-deprecations",
@@ -1536,8 +1346,6 @@ _CLAUDE_HAIKU_5_5: Final[dict[str, object]] = {
         "https://www.anthropic.com/claude-haiku-5-5",
         "https://code.claude.com/docs/en/model-config",
     ),
-    "sources_read": "2026-10-13",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Claude Fable 5.1, on the Opus 5.5 terms: adaptive thinking is always on and
@@ -1547,12 +1355,7 @@ _CLAUDE_HAIKU_5_5: Final[dict[str, object]] = {
 # specifications but is served only to verified organizations; it gets no
 # row here.
 _CLAUDE_FABLE_5_1: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "claude-fable-5-1",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "claude",
-    "generation": "claude-fable-5.1",
+    **_model_identity("claude-fable-5-1", "claude", "claude-fable-5.1", "thinking"),
     "released": "2026-09-01",
     "rollout": (
         "available on the Claude API, Amazon Bedrock, Google Cloud, Microsoft Foundry, and Claude "
@@ -1565,9 +1368,7 @@ _CLAUDE_FABLE_5_1: Final[dict[str, object]] = {
     },
     "retirement": "not sooner than 2027-09-01",
     "knowledge_cutoff": "2026-06",
-    "context_window_tokens": 1_000_000,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 128_000,
+    **_CLAUDE_5_LIMITS,
     "limits_note": (
         "1M context and 128K max output per request are documented; the 300K Message Batches "
         "output beta does not list this model; no separate max-input figure is published"
@@ -1575,29 +1376,14 @@ _CLAUDE_FABLE_5_1: Final[dict[str, object]] = {
     "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
     "effort_floor": "low",
     "effort_default": "high",
-    "unsupported_efforts": {
-        "off": (
-            "adaptive thinking is always on; `thinking.type=disabled` or `enabled` with "
-            "`budget_tokens` returns HTTP 400"
-        ),
-        "minimal": "not in the documented ladder",
-    },
-    "tool_calling": {
-        "api": "messages",
-        "note": (
-            "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
-            "well; use `auto` and say in the prompt when a tool applies"
-        ),
-    },
+    "unsupported_efforts": _FABLE_UNSUPPORTED_EFFORTS.copy(),
+    "tool_calling": {"api": "messages", "note": _CLAUDE_COUNT_TOKEN_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
     "unsupported_parameters_note": (
         "setting `temperature`, `top_p`, or `top_k` returns HTTP 400, and so does an assistant "
         "prefill"
     ),
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-    },
+    "runtime_mechanisms": _CLAUDE_PER_MESSAGE_EFFORT.copy(),
     "surface_notes": {
         "hermes": (
             "Hermes Agent at 2bd378ed1b sends `output_config.effort` from `low` through `max` "
@@ -1625,15 +1411,13 @@ _CLAUDE_FABLE_5_1: Final[dict[str, object]] = {
         "output": 50.0,
         "batch": "50% off input and output on Message Batches",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-11-07",
         "https://platform.claude.com/docs/en/models/fable-5-1/overview",
         "https://platform.claude.com/docs/en/models/fable-5-1/whats-new-fable-5-1",
         "https://platform.claude.com/docs/en/models/fable-5-1/migration-guide",
         "https://platform.claude.com/docs/en/build-with-claude/effort",
     ),
-    "sources_read": "2026-11-07",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Claude Fable 5.2 (2026-11-09), on the Fable 5.1 terms: the same request
@@ -1647,12 +1431,7 @@ _CLAUDE_FABLE_5_1: Final[dict[str, object]] = {
 # served only to organizations verified through Anthropic's verification
 # programs; it gets no row here, as Mythos 5.1 got none.
 _CLAUDE_FABLE_5_2: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "claude-fable-5-2",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "claude",
-    "generation": "claude-fable-5.2",
+    **_model_identity("claude-fable-5-2", "claude", "claude-fable-5.2", "thinking"),
     "released": "2026-11-09",
     "rollout": (
         "available on the Claude API, Amazon Bedrock, Google Cloud, Microsoft Foundry, and Claude "
@@ -1665,9 +1444,7 @@ _CLAUDE_FABLE_5_2: Final[dict[str, object]] = {
     },
     "retirement": "not sooner than 2027-11-09",
     "knowledge_cutoff": "2026-06",
-    "context_window_tokens": 1_000_000,
-    "max_input_tokens": 1_000_000,
-    "max_output_tokens": 128_000,
+    **_CLAUDE_5_LIMITS,
     "limits_note": (
         "1M context (default and maximum) and 128K max output per request are documented; no "
         "separate max-input figure is published; its rate limit is its own, separate from the one "
@@ -1676,13 +1453,7 @@ _CLAUDE_FABLE_5_2: Final[dict[str, object]] = {
     "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
     "effort_floor": "low",
     "effort_default": "high",
-    "unsupported_efforts": {
-        "off": (
-            "adaptive thinking is always on; `thinking.type=disabled` or `enabled` with "
-            "`budget_tokens` returns HTTP 400"
-        ),
-        "minimal": "not in the documented ladder",
-    },
+    "unsupported_efforts": _FABLE_UNSUPPORTED_EFFORTS.copy(),
     "tool_calling": {
         "api": "messages",
         "note": (
@@ -1696,11 +1467,7 @@ _CLAUDE_FABLE_5_2: Final[dict[str, object]] = {
         "setting `temperature`, `top_p`, or `top_k` returns HTTP 400, and so does an assistant "
         "prefill"
     ),
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-        "fast_mode": "documented_not_observed",
-    },
+    "runtime_mechanisms": {**_CLAUDE_PER_MESSAGE_EFFORT, "fast_mode": "documented_not_observed"},
     "surface_notes": {
         "claude_code": (
             "a Claude Code OAuth route rejected `claude-fable-5-2` with \"Claude Code 2.1.280 does "
@@ -1739,27 +1506,20 @@ _CLAUDE_FABLE_5_2: Final[dict[str, object]] = {
         "batch": "input 4.00, output 20.00 on Message Batches",
         "fast_mode": "input 16.00, output 80.00 with `speed: \"fast\"`",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-11-10",
         "https://platform.claude.com/docs/en/models/fable-5-2/overview",
         "https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2",
         "https://platform.claude.com/docs/en/models/fable-5-2/migration-guide",
         "https://platform.claude.com/docs/en/build-with-claude/effort",
     ),
-    "sources_read": "2026-11-10",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # DeepSeek V4.1 Flash. OMH's alias is the versioned gateway spelling; the
 # first-party API names the current Flash generation `deepseek-flash` and
 # that pointer is a declared projection below, not a second contract.
 _DEEPSEEK_V41_FLASH: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "deepseek-v4.1-flash",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "deepseek",
-    "generation": "deepseek-v4.1",
+    **_model_identity("deepseek-v4.1-flash", "deepseek", "deepseek-v4.1", "thinking"),
     "released": "2026-09-10",
     "rollout": (
         "generally available on the first-party API as `deepseek-flash`; `deepseek-v4-flash` and "
@@ -1852,8 +1612,8 @@ _DEEPSEEK_V41_FLASH: Final[dict[str, object]] = {
             "01:00-04:00 and 06:00-10:00 UTC, Monday through Friday"
         ),
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-12-14",
         "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
         "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214",
         "https://api-docs.deepseek.com/quick_start/your_first_api_call.md",
@@ -1861,8 +1621,6 @@ _DEEPSEEK_V41_FLASH: Final[dict[str, object]] = {
         "https://api-docs.deepseek.com/quick_start/pricing",
         "https://api-docs.deepseek.com/guides/thinking_mode",
     ),
-    "sources_read": "2026-12-14",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Kimi K3.1 Pro (Moonshot AI, 2026-10-23), the first K3.1-series model: a
@@ -1879,12 +1637,7 @@ _DEEPSEEK_V41_FLASH: Final[dict[str, object]] = {
 # installed Hermes Agent applies on its kimi-coding route
 # (`KIMI_K3_OVERRIDES`), so the route record now says what the wire carries.
 _KIMI_K3_1_PRO: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "kimi-k3.1-pro",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "kimi",
-    "generation": "kimi-k3.1",
+    **_model_identity("kimi-k3.1-pro", "kimi", "kimi-k3.1", "thinking"),
     # The launch post on X is dated October 23, 2026.
     "released": "2026-10-23",
     "rollout": (
@@ -1969,8 +1722,8 @@ _KIMI_K3_1_PRO: Final[dict[str, object]] = {
         "cache_write_1h": 4.0,
         "output": 10.0,
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-10-24",
         "https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart",
         "https://platform.kimi.ai/docs/pricing/chat",
         "https://platform.kimi.ai/docs/guide/use-reasoning-effort",
@@ -1978,8 +1731,6 @@ _KIMI_K3_1_PRO: Final[dict[str, object]] = {
         "https://platform.kimi.ai/docs/guide/use-tool-choice",
         "https://platform.kimi.ai/docs/api/models-overview",
     ),
-    "sources_read": "2026-10-24",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Kimi K3.1 Pro Highspeed: the same model served faster ("same intelligence
@@ -2028,12 +1779,7 @@ _KIMI_K3_1_PRO_HIGHSPEED: Final[dict[str, object]] = {
 # floor. Google documents no value for them; they pass through on record,
 # and the Hermes surface note says what that build sends instead.
 _GEMINI_4_ARGON: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gemini-4-argon",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "gemini",
-    "generation": "gemini-4",
+    **_model_identity("gemini-4-argon", "gemini", "gemini-4", "thinking"),
     # The Gemini API changelog entry is dated October 13, 2026.
     "released": "2026-10-13",
     "rollout": (
@@ -2119,16 +1865,14 @@ _GEMINI_4_ARGON: Final[dict[str, object]] = {
         "through_2026_11_30": "input 2.00, cached input 0.10, output 10.00",
         "batch": "half of the standard rates",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-10-28",
         "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
         "https://ai.google.dev/gemini-api/docs/thinking",
         "https://ai.google.dev/gemini-api/docs/pricing",
         "https://ai.google.dev/gemini-api/docs/changelog",
         "https://ai.google.dev/gemini-api/docs/latest-model",
     ),
-    "sources_read": "2026-10-28",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Helium uses Gemini 4 thinking levels plus a genuine minimal rung. Its
@@ -2242,12 +1986,7 @@ _GOOGLE_AI_ULTRA_ALLOWANCE_NOTE: Final[str] = (
 # terms: no documented rung sits above `xhigh`, and listing them would lower
 # them to the floor; the plugin sends the nearest weaker rung (`xhigh`).
 _GEMINI_4_HYDROGEN: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "gemini-4-hydrogen",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "gemini",
-    "generation": "gemini-4",
+    **_model_identity("gemini-4-hydrogen", "gemini", "gemini-4", "thinking"),
     "released": "",
     "rollout": (
         "served on the Gemini API and on the Google AI Ultra plan, where it is the default "
@@ -2440,12 +2179,7 @@ _GEMINI_3_5_FLASH_LITE: Final[dict[str, object]] = {
 # on the Gemini 4 Argon terms: no documented rung sits above it, so listing it
 # would lower `max` to the floor.
 _GROK_4_7: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "grok-4.7",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "grok",
-    "generation": "grok-4.7",
+    **_model_identity("grok-4.7", "grok", "grok-4.7", "thinking"),
     "released": "",
     "rollout": "listed on the xAI API with no release date; a released id is not account-level readiness evidence",
     "served_ids": {"first_party": "grok-4.7"},
@@ -2507,14 +2241,12 @@ _GROK_4_7: Final[dict[str, object]] = {
         ),
         "batch": "20% off the standard rates",
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-11-07",
         "https://docs.x.ai/developers/models/grok-4.7",
         "https://docs.x.ai/developers/model-capabilities/text/reasoning",
         "https://docs.x.ai/developers/models",
     ),
-    "sources_read": "2026-11-07",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # TypeSafe Jev 1.13, the first `non_generative` contract: a model whose
@@ -2527,14 +2259,9 @@ _GROK_4_7: Final[dict[str, object]] = {
 # are the answer surface that replaces an effort ladder; `rate_limits` is
 # published per-model here and nowhere else in the record.
 _JEV_1_13: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "jev-1.13.0",
     # No reasoning ladder is documented for this model and none is inferred:
     # a question is answered at one setting, so there is no mode to name.
-    "reasoning_mode": "none",
-    "service_tier": "standard",
-    "family": "jev",
-    "generation": "jev-1.13",
+    **_model_identity("jev-1.13.0", "jev", "jev-1.13", "none"),
     # The vendor's model page publishes no release date for 1.13. `GET
     # /v1/models` returns a `release_date` per alias and OMH never calls it,
     # so the field stays empty rather than carrying a press figure the cited
@@ -2664,12 +2391,7 @@ _JEV_1_13: Final[dict[str, object]] = {
 # `qwen4-max-preview` (Token Plan only, its own `low`/`medium`/`xhigh` ladder
 # with an `xhigh` default) is a different ladder and gets no contract here.
 _QWEN4_MAX: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "qwen4-max",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "qwen",
-    "generation": "qwen4",
+    **_model_identity("qwen4-max", "qwen", "qwen4", "thinking"),
     "released": "2026-11-16",
     "rollout": (
         "generally available on pay-as-you-go and Token Plan from 2026-11-16 in Singapore "
@@ -2776,16 +2498,14 @@ _QWEN4_MAX: Final[dict[str, object]] = {
             "(5m) and 2.827 (1h), and cache read 0.071"
         ),
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-11-19",
         "https://docs.qwencloud.com/developer-guides/getting-started/latest-model",
         "https://docs.qwencloud.com/developer-guides/text-generation/thinking",
         "https://docs.qwencloud.com/developer-guides/getting-started/model-prices",
         "https://docs.qwencloud.com/developer-guides/run-and-scale/explicit-cache-qwen4",
         "https://docs.qwencloud.com/changelog/models",
     ),
-    "sources_read": "2026-11-19",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 # Qwen4-35B-A3B (QwenCloud and open weights, released 2026-12-04), the first
@@ -2803,12 +2523,7 @@ _QWEN4_MAX: Final[dict[str, object]] = {
 # model's own section -- so `minimal` and `medium` are raised on record to the
 # lowest documented rung above them, as GPT-6 Luna raises `minimal`.
 _QWEN4_35B_A3B: Final[dict[str, object]] = {
-    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
-    "model_id": "qwen4-35b-a3b",
-    "reasoning_mode": "thinking",
-    "service_tier": "standard",
-    "family": "qwen",
-    "generation": "qwen4",
+    **_model_identity("qwen4-35b-a3b", "qwen", "qwen4", "thinking"),
     "released": "2026-12-04",
     "rollout": (
         "served by QwenCloud from 2026-12-04 in Singapore (International), Beijing, and the Global "
@@ -2922,16 +2637,14 @@ _QWEN4_35B_A3B: Final[dict[str, object]] = {
             "(5m) and 0.113 (1h), and cache read 0.003; batch calls in Beijing are half price"
         ),
     },
-    "data_handling": _DATA_HANDLING_NOT_READ,
-    "sources": (
+    **_sources_without_data_policy(
+        "2026-12-06",
         "https://docs.qwencloud.com/models/qwen4-35b-a3b",
         "https://docs.qwencloud.com/developer-guides/text-generation/thinking",
         "https://docs.qwencloud.com/changelog/models",
         "https://huggingface.co/Qwen/Qwen4-35B-A3B",
         "https://ollama.com/library/qwen4/tags",
     ),
-    "sources_read": "2026-12-06",
-    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
 MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
@@ -3009,62 +2722,41 @@ QWEN4_35B_A3B_LOCAL_SPELLINGS: Final[tuple[str, ...]] = (
     "qwen4-35b-a3b-gguf:bf16",
 )
 
+
+def _projection(contract_model_id: str, reasoning_mode: str, service_tier: str = "standard") -> dict[str, str]:
+    return {
+        "contract_model_id": contract_model_id,
+        "reasoning_mode": reasoning_mode,
+        "service_tier": service_tier,
+    }
+
+
+_QWEN4_LOCAL_PROJECTION: Final = _projection("qwen4-35b-a3b", "thinking", LOCAL_SERVICE_TIER)
+
 # Catalog aliases whose relationship to an exact contract is explicitly
 # declared. The spelling and composition order are part of the contract: a
 # future suffix does not inherit until it gets its own row and evidence.
 DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
-    "gpt-6-astra-fast": {
-        "contract_model_id": "gpt-6-astra",
-        "reasoning_mode": "standard",
-        "service_tier": "fast",
-    },
-    "gpt-6-astra-flex": {
-        "contract_model_id": "gpt-6-astra",
-        "reasoning_mode": "standard",
-        "service_tier": "flex",
-    },
-    "gpt-6-astra-pro": {
-        "contract_model_id": "gpt-6-astra",
-        "reasoning_mode": "pro",
-        "service_tier": "standard",
-    },
-    "gpt-6-astra-pro-fast": {
-        "contract_model_id": "gpt-6-astra",
-        "reasoning_mode": "pro",
-        "service_tier": "fast",
-    },
-    "gpt-6-astra-pro-flex": {
-        "contract_model_id": "gpt-6-astra",
-        "reasoning_mode": "pro",
-        "service_tier": "flex",
-    },
+    "gpt-6-astra-fast": _projection("gpt-6-astra", "standard", "fast"),
+    "gpt-6-astra-flex": _projection("gpt-6-astra", "standard", "flex"),
+    "gpt-6-astra-pro": _projection("gpt-6-astra", "pro"),
+    "gpt-6-astra-pro-fast": _projection("gpt-6-astra", "pro", "fast"),
+    "gpt-6-astra-pro-flex": _projection("gpt-6-astra", "pro", "flex"),
     # GPT-6.1 Sol's pro reasoning mode (the reasoning guide, read 2026-10-01:
     # `"model": "gpt-6.1-sol", "reasoning": {"mode": "pro"}`, billed at the
     # selected model's standard rates). No `-fast` / `-flex` row: no host
     # catalog declares either spelling.
-    "gpt-6.1-sol-pro": {
-        "contract_model_id": "gpt-6.1-sol",
-        "reasoning_mode": "pro",
-        "service_tier": "standard",
-    },
+    "gpt-6.1-sol-pro": _projection("gpt-6.1-sol", "pro"),
     # GPT-6.1 Terra's pro reasoning mode, on the Sol terms above: the
     # reasoning guide gives `pro` to GPT-6 models at the selected model's
     # standard rates, and OpenRouter lists `openai/gpt-6.1-terra-pro` at the
     # base 1/5 card (read 2026-10-27). No `-fast` / `-flex` row.
-    "gpt-6.1-terra-pro": {
-        "contract_model_id": "gpt-6.1-terra",
-        "reasoning_mode": "pro",
-        "service_tier": "standard",
-    },
+    "gpt-6.1-terra-pro": _projection("gpt-6.1-terra", "pro"),
     # The first-party API's moving pointer to the current Flash generation
     # (api-docs.deepseek.com, read 2026-09-11: DeepSeek-V4.1-Flash). The next
     # Flash release moves it, which is exactly why it is a declared row with
     # a read date and not a second exact contract.
-    "deepseek-flash": {
-        "contract_model_id": "deepseek-v4.1-flash",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "deepseek-flash": _projection("deepseek-v4.1-flash", "thinking"),
     # DeepSeek-V4.1-Flash-1017, the 2026-10-17 upgrade the pointer above served
     # before 2026-12-14 ("The API calling method and pricing remain unchanged",
     # api-docs.deepseek.com/updates, read 2026-11-06). DeepSeek accepts no
@@ -3074,11 +2766,7 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
     # pointer's, so the plugin also labels it with the pointer's category; it
     # is not a pointer itself. The MMDD suffix is not the `-YYYY-MM-DD` shape
     # and never projects on its own.
-    "deepseek-v4.1-flash-1017": {
-        "contract_model_id": "deepseek-v4.1-flash",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "deepseek-v4.1-flash-1017": _projection("deepseek-v4.1-flash", "thinking"),
     # DeepSeek-V4.1-Flash-1214, the 2026-12-14 upgrade the pointer above now
     # serves ("It is now served by DeepSeek-V4.1-Flash-1214, and the calling
     # method remains unchanged", api-docs.deepseek.com quick-start and pricing
@@ -3086,11 +2774,7 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
     # `deepseek/deepseek-v4.1-flash-1214` at unchanged peak/off-peak rates).
     # Same contract, price, calibration, and pointer-category projection terms
     # as the 1017 snapshot above.
-    "deepseek-v4.1-flash-1214": {
-        "contract_model_id": "deepseek-v4.1-flash",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "deepseek-v4.1-flash-1214": _projection("deepseek-v4.1-flash", "thinking"),
     # Claude Opus 5.5's second spellings, the same model at the contract's
     # own mode and tier. The Bedrock id is the contract's own
     # `served_ids.bedrock` (platform.claude.com models overview, read
@@ -3099,97 +2783,41 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
     # provider prefix is stripped before this lookup). Bedrock's regional
     # inference-profile ids (`us.anthropic.claude-opus-5-5` and siblings) are
     # not declared: no vendor page listing them was read.
-    "anthropic.claude-opus-5-5": {
-        "contract_model_id": "claude-opus-5-5",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
-    "claude-opus-5.5": {
-        "contract_model_id": "claude-opus-5-5",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "anthropic.claude-opus-5-5": _projection("claude-opus-5-5", "thinking"),
+    "claude-opus-5.5": _projection("claude-opus-5-5", "thinking"),
     # Only documented standard-price spellings. Regional inference profiles
     # can have different pricing and do not inherit the global rate.
-    "anthropic.claude-opus-5-6": {
-        "contract_model_id": "claude-opus-5-6",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
-    "global.anthropic.claude-opus-5-6": {
-        "contract_model_id": "claude-opus-5-6",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
-    "claude-opus-5.6": {
-        "contract_model_id": "claude-opus-5-6",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "anthropic.claude-opus-5-6": _projection("claude-opus-5-6", "thinking"),
+    "global.anthropic.claude-opus-5-6": _projection("claude-opus-5-6", "thinking"),
+    "claude-opus-5.6": _projection("claude-opus-5-6", "thinking"),
     # Claude Sonnet 5.5's second spellings, on the Opus 5.5 terms above: the
     # Bedrock id is the contract's own `served_ids.bedrock`; the dotted form
     # is OpenRouter's (`anthropic/claude-sonnet-5.5`, listed in the Hermes
     # OpenRouter catalog read 2026-10-01).
-    "anthropic.claude-sonnet-5-5": {
-        "contract_model_id": "claude-sonnet-5-5",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
-    "claude-sonnet-5.5": {
-        "contract_model_id": "claude-sonnet-5-5",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "anthropic.claude-sonnet-5-5": _projection("claude-sonnet-5-5", "thinking"),
+    "claude-sonnet-5.5": _projection("claude-sonnet-5-5", "thinking"),
     # Standard Bedrock and OpenRouter IDs for Sonnet 5.6.
-    "anthropic.claude-sonnet-5-6": {
-        "contract_model_id": "claude-sonnet-5-6",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
-    "global.anthropic.claude-sonnet-5-6": {
-        "contract_model_id": "claude-sonnet-5-6",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
-    "claude-sonnet-5.6": {
-        "contract_model_id": "claude-sonnet-5-6",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "anthropic.claude-sonnet-5-6": _projection("claude-sonnet-5-6", "thinking"),
+    "global.anthropic.claude-sonnet-5-6": _projection("claude-sonnet-5-6", "thinking"),
+    "claude-sonnet-5.6": _projection("claude-sonnet-5-6", "thinking"),
     # Claude Haiku 5.5's second spellings, on the same terms: the Bedrock id is
     # the contract's own `served_ids.bedrock` (platform.claude.com models
     # overview, read 2026-10-13); the dotted form is OpenRouter's
     # (`anthropic/claude-haiku-5.5`, listed in the Hermes static model catalog
     # at origin/main 63d0b941200, read 2026-10-13).
-    "anthropic.claude-haiku-5-5": {
-        "contract_model_id": "claude-haiku-5-5",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
-    "claude-haiku-5.5": {
-        "contract_model_id": "claude-haiku-5-5",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "anthropic.claude-haiku-5-5": _projection("claude-haiku-5-5", "thinking"),
+    "claude-haiku-5.5": _projection("claude-haiku-5-5", "thinking"),
     # Claude Fable 5.1's dotted spelling, on the same terms: Hermes' static
     # model catalog lists `claude-fable-5.1` for the Anthropic provider and
     # `anthropic/claude-fable-5.1` for OpenRouter (hermes-agent 2bd378ed1b,
     # read 2026-11-08). The Bedrock id is not declared here; it stays in the
     # contract's `served_ids`.
-    "claude-fable-5.1": {
-        "contract_model_id": "claude-fable-5-1",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "claude-fable-5.1": _projection("claude-fable-5-1", "thinking"),
     # Claude Fable 5.2's dotted spelling, on the Fable 5.1 row's terms: the
     # gateway form of the same model (Hermes' static catalog spells 5.1
     # this way; it lists no 5.2 id yet at 2bd378ed1b, read 2026-11-10). The
     # Bedrock id stays in the contract's `served_ids`.
-    "claude-fable-5.2": {
-        "contract_model_id": "claude-fable-5-2",
-        "reasoning_mode": "thinking",
-        "service_tier": "standard",
-    },
+    "claude-fable-5.2": _projection("claude-fable-5-2", "thinking"),
     # TypeSafe's two published aliases (docs.typesafe.ai/models, read
     # 2026-09-21). Both resolve to `jev-1.13.0` today and both MOVE on the
     # next release -- `jev-preview` first, whenever a preview build exists --
@@ -3197,26 +2825,11 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
     # second contract. The bare word `jev` is deliberately absent: a gateway
     # spells it `typesafe/jev` but no vendor page describes it, so family
     # recognition covers it and no contract is inherited on a guess.
-    "jev-latest": {
-        "contract_model_id": "jev-1.13.0",
-        "reasoning_mode": "none",
-        "service_tier": "standard",
-    },
-    "jev-preview": {
-        "contract_model_id": "jev-1.13.0",
-        "reasoning_mode": "none",
-        "service_tier": "standard",
-    },
+    "jev-latest": _projection("jev-1.13.0", "none"),
+    "jev-preview": _projection("jev-1.13.0", "none"),
     # Local spellings of Qwen4-35B-A3B's open weights, each written out (see
     # QWEN4_35B_A3B_LOCAL_SPELLINGS); never produced by stripping a suffix.
-    **{
-        spelling: {
-            "contract_model_id": "qwen4-35b-a3b",
-            "reasoning_mode": "thinking",
-            "service_tier": LOCAL_SERVICE_TIER,
-        }
-        for spelling in QWEN4_35B_A3B_LOCAL_SPELLINGS
-    },
+    **{spelling: _QWEN4_LOCAL_PROJECTION.copy() for spelling in QWEN4_35B_A3B_LOCAL_SPELLINGS},
 }
 
 # Declared aliases that are the SAME model at the contract's own reasoning
@@ -3483,10 +3096,12 @@ def contract_effort_option(model_id: str) -> dict[str, object] | None:
     contract_id = projection["contract_model_id"]
     rungs = MODEL_CONTRACTS[contract_id].get("reasoning_efforts") or ()
     offered = {*rungs, "none"} if contract_id in _THINKING_DISABLE_WITHOUT_A_RUNG else rungs
-    efforts = tuple(
-        rung for rung in ("none" if name == "off" else name for name in REASONING_EFFORT_LADDER) if rung in offered
-    )
-    return {"efforts": efforts, "source": "contract"} if efforts else None
+    efforts = []
+    for name in REASONING_EFFORT_LADDER:
+        rung = "none" if name == "off" else name
+        if rung in offered:
+            efforts.append(rung)
+    return {"efforts": tuple(efforts), "source": "contract"} if efforts else None
 
 
 __all__ = [

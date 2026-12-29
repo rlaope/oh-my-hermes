@@ -5,26 +5,9 @@
 // chat.set_model once the strict check for it passes, and goes away. A ready bot (the existing user) shows nothing
 // and costs one bots.ready. `mock.ready {bot, ok, signIn?}` switches the mock between those answers.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "c1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "c1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "c1", "checked-result");
 
 const calls = async (op: string): Promise<Record<string, unknown>[]> =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op).map((c) => c.params);
@@ -43,12 +26,8 @@ async function open(page: Page, lang?: string) {
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-test.afterAll(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
+test.afterAll(mockResetHook(mock));
 
 test("a ready bot shows no block and is asked once", async ({ page }) => {
   await open(page);
@@ -56,8 +35,7 @@ test("a ready bot shows no block and is asked once", async ({ page }) => {
   await expect.poll(async () => (await calls("bots.ready")).filter((p) => p.bot === "kami").length).toBe(1);
   await expect(page.getByTestId("connect-block")).toHaveCount(0);
   // back and forth between bots: still one ask per bot, no block on either
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("bot-kami").click();
+  for (const id of ["bot-friren", "bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("connect-block")).toHaveCount(0);
   const asked = (await calls("bots.ready")).map((p) => p.bot);
   expect(asked.filter((b) => b === "kami").length).toBe(1);
@@ -124,8 +102,7 @@ test("API key… opens Settings › Providers, whose Add key is the --type api-k
   await mock("mock.ready", { bot: "kami", ok: false });
   await open(page);
   await page.getByTestId("connect-key").click();
-  await expect(page.getByTestId("settings-page-providers")).toBeVisible();
-  await expect(page.getByTestId("providers-add-key")).toBeVisible();
+  for (const id of ["settings-page-providers", "providers-add-key"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("with no desktop shell the block names the command to run", async ({ page }) => {
@@ -153,8 +130,7 @@ test("the OMH model-setup line waits while the bot cannot answer, and shows once
   await expect(page.getByTestId("omh-prompt")).toHaveCount(0);
   await mock("mock.ready", { bot: "kami", ok: true });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("bot-kami").click();
+  for (const id of ["bot-friren", "bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("connect-block")).toHaveCount(0);
   await expect(page.getByTestId("omh-prompt")).toBeVisible();
 });

@@ -24,11 +24,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _platform_support import requires_posix, requires_symlinks
-
-load_local_package()
 
 from omh.commands import setup as setup_commands  # noqa: E402
 from omh.install.config_adapter import ensure_plugin_enabled  # noqa: E402
@@ -147,8 +146,7 @@ class ClassifierTests(unittest.TestCase):
         self.assertIsNotNone(record)
         assert record is not None
         self.assertTrue(record["known"])
-        self.assertEqual(record["repo"], "https://github.com/DECRUX9812/typesafe-skill-router")
-        self.assertEqual(record["jev_tools"], [])
+        assert_fields(self, record, repo="https://github.com/DECRUX9812/typesafe-skill-router", jev_tools=[])
         self.assertIn("pre_llm_call", record["hook_overlap"])
         self.assertIn("two nominations", str(record["overlap"]))
         self.assertTrue(str(record["read_from"]).startswith("hermes-agent plugin-catalog/"))
@@ -163,11 +161,7 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(record["jev_tools"], ["jev_ask"])
         # No record was read for this name, so the plugin must not inherit
         # another plugin's disclosure, repo, or provenance.
-        self.assertEqual(record["declared_disclosure"], "")
-        self.assertEqual(record["overlap"], "")
-        self.assertEqual(record["repo"], "")
-        self.assertEqual(record["read_from"], "")
-        self.assertEqual(record["read_on"], "")
+        assert_fields(self, record, declared_disclosure="", overlap="", repo="", read_from="", read_on="")
 
     def test_the_renamed_nerve_lineage_classifies_on_its_own_prefix(self) -> None:
         record = classify_plugin("nerve", ("nerve_decide", "nerve_work_status", "unrelated_tool"), ())
@@ -404,17 +398,18 @@ class CatalogTranscriptionTests(unittest.TestCase):
                 )
 
 
+def _install_skill_router(paths):
+    return _install_plugin(paths, "typesafe-skill-router", "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n")
+
+
 class PostureTests(unittest.TestCase):
     def test_a_home_with_no_plugins_is_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
             self.assertEqual(posture["schema_version"], JEV_SIDEKICK_POSTURE_SCHEMA_VERSION)
-            self.assertEqual(posture["status"], "absent")
-            self.assertEqual(posture["plugins"], [])
-            self.assertEqual(posture["skipped"], [])
+            assert_fields(self, posture, status="absent", plugins=[], skipped=[])
             self.assertIn("never copies or reports credential values", str(posture["claim_boundary"]))
             self.assertIn(posture["status"], POSTURE_STATUSES)
 
@@ -425,32 +420,27 @@ class PostureTests(unittest.TestCase):
             self.assertEqual(posture["status"], "absent")
 
     def test_a_plugin_that_is_neither_known_nor_jev_tooled_is_not_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "herdr-agent-state", "name: herdr-agent-state\ndescription: panes\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
-            self.assertEqual(posture["status"], "absent")
-            self.assertEqual(posture["skipped"], [])
+            assert_fields(self, posture, status="absent", skipped=[])
 
     def test_an_installed_jev_tool_is_found_under_any_directory_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "local-checkout", "name: mystery\nprovides_tools:\n  - jev_ask\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
             self.assertEqual(posture["status"], "installed")
             entry = posture["plugins"][0]
-            self.assertEqual(entry["name"], "mystery")
-            self.assertEqual(entry["directory"], "local-checkout")
+            assert_fields(self, entry, name="mystery", directory="local-checkout")
             self.assertFalse(entry["known"])
             self.assertEqual(entry["enablement"], ENABLEMENT_NOT_ENABLED)
 
     def test_an_installed_nerve_reports_known_with_its_renamed_tools(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "nerve", "name: nerve\nprovides_tools:\n  - nerve_decide\n  - nerve_stats\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
@@ -462,18 +452,15 @@ class PostureTests(unittest.TestCase):
             self.assertIn("hosted Jev", str(entry["declared_disclosure"]))
 
     def test_an_unrelated_nerve_tool_plugin_is_not_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "brainstem", "name: brainstem\nprovides_tools:\n  - nerve_ping\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
-            self.assertEqual(posture["status"], "absent")
-            self.assertEqual(posture["plugins"], [])
+            assert_fields(self, posture, status="absent", plugins=[])
 
     def test_a_known_name_is_found_with_no_tools_declared(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev-approvals", "name: jev-approvals\nversion: \"0.3.0\"\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
@@ -484,8 +471,7 @@ class PostureTests(unittest.TestCase):
             self.assertIn("fail closed to ESCALATE", str(entry["declared_disclosure"]))
 
     def test_enablement_is_read_from_the_hermes_config(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
 
             before = build_jev_sidekick_posture(paths.hermes_home)
@@ -501,8 +487,7 @@ class PostureTests(unittest.TestCase):
             self.assertEqual(posture_unknown_enablement(posture), [])
 
     def test_a_credential_name_is_read_and_its_value_is_not(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
             _enable(paths, "jev")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -514,18 +499,15 @@ class PostureTests(unittest.TestCase):
             self.assertNotIn(SECRET_VALUE, json.dumps(posture))
 
     def test_an_openrouter_key_alone_is_not_a_jev_signal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _write(paths.hermes_home / ".env", f"OPENROUTER_API_KEY={SECRET_VALUE}\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
-            self.assertEqual(posture["status"], "absent")
-            self.assertEqual(posture["credential_names_present"], [])
+            assert_fields(self, posture, status="absent", credential_names_present=[])
 
     def test_a_key_outside_the_jev_set_never_reaches_the_posture(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
             _enable(paths, "jev")
             _write(paths.hermes_home / ".env", f"ANTHROPIC_API_KEY={SECRET_VALUE}\nTYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -535,8 +517,7 @@ class PostureTests(unittest.TestCase):
             self.assertEqual(posture["credential_names_present"], ["TYPESAFE_API_KEY"])
 
     def test_an_unreadable_manifest_is_named_rather_than_dropped(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             # Unquoted, which YAML itself rejects: the bounded reader refuses
             # the document rather than reading the keys around it.
             _install_plugin(paths, "broken", "name: broken\nrequires_hermes: >=0.21\n")
@@ -548,8 +529,7 @@ class PostureTests(unittest.TestCase):
             self.assertIn("outside the readable subset", posture["skipped"][0]["reason"])
 
     def test_a_tool_declaration_the_reader_does_not_model_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             # An inline flow sequence. `[]` and `[jev_evaluate]` are the same
             # shape to the bounded reader, so an unknown name whose tools it
             # could not read is a plugin it could not clear.
@@ -561,28 +541,21 @@ class PostureTests(unittest.TestCase):
             self.assertIn("provides_tools", posture["skipped"][0]["reason"])
 
     def test_an_unread_hook_declaration_leaves_the_overlap_unestablished(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks: []\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
             entry = posture["plugins"][0]
-            self.assertEqual(entry["hook_overlap"], [])
-            self.assertEqual(entry["unreadable_declarations"], ["provides_hooks"])
+            assert_fields(self, entry, hook_overlap=[], unreadable_declarations=["provides_hooks"])
             # An empty overlap means two different things and only one of them
             # is "no overlap".
             self.assertEqual(posture_overlaps(posture), [])
             self.assertEqual(posture_unestablished_hook_overlap(posture), ["jev"])
 
     def test_a_read_hook_declaration_establishes_the_overlap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            _install_plugin(
-                paths,
-                "typesafe-skill-router",
-                "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n",
-            )
+        with temporary_project(_paths) as paths:
+            _install_skill_router(paths)
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
 
@@ -592,8 +565,7 @@ class PostureTests(unittest.TestCase):
 
     @requires_symlinks
     def test_a_symlinked_plugin_directory_is_reported_and_not_followed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             outside = root / "outside-the-home"
             _write(outside / "plugin.yaml", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
@@ -612,8 +584,7 @@ class PostureTests(unittest.TestCase):
         # resolving one reads a path outside the home OMH was asked about --
         # and `is_file()` plus a read resolve one just as happily, so without
         # this the same escape works one level down and `skipped` stays empty.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             outside = root / "outside-the-home"
             _write(outside / "plugin.yaml", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
@@ -634,8 +605,7 @@ class PostureTests(unittest.TestCase):
         # line above it and a newline writes a whole new one, in the artifact
         # an operator pastes into a bug report.
         forged = "jev\x1b[2K\r-evil\nplugin_jev_sidekick: ok"
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, forged, "provides_tools:\n  - jev_evaluate\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
@@ -645,14 +615,12 @@ class PostureTests(unittest.TestCase):
             self.assertEqual(entry["name"], "jev-evilplugin_jev_sidekick: ok")
             self.assertEqual(entry["directory"], "jev-evilplugin_jev_sidekick: ok")
             for text in (json.dumps(posture), check.message, check.next_action):
-                self.assertNotIn("\x1b", text)
-                self.assertNotIn("\r", text)
+                assert_excludes(self, text, "\x1b", "\r")
             self.assertNotIn("\n", check.message)
             self.assertNotIn("\n", check.next_action)
 
     def test_a_directory_name_is_bounded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev-" + "x" * 200, "provides_tools:\n  - jev_evaluate\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
@@ -668,8 +636,7 @@ class PostureTests(unittest.TestCase):
         # model, so this manifest's identity is unread and the directory name
         # is a guess. Classifying against the guess would attach keeltrace's
         # verbatim egress disclosure to this install.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "hermes-jev", "name: [weird]\nprovides_tools:\n  - jev_evaluate\n")
 
             posture = build_jev_sidekick_posture(paths.hermes_home)
@@ -677,17 +644,14 @@ class PostureTests(unittest.TestCase):
 
             entry = posture["plugins"][0]
             self.assertFalse(entry["known"])
-            self.assertEqual(entry["declared_disclosure"], "")
-            self.assertEqual(entry["repo"], "")
-            self.assertEqual(entry["read_from"], "")
-            self.assertEqual(entry["name"], "hermes-jev")
-            self.assertEqual(entry["unreadable_declarations"], ["name"])
+            assert_fields(self, entry,
+                declared_disclosure="", repo="", read_from="", name="hermes-jev", unreadable_declarations=["name"],
+            )
             self.assertEqual(entry["enablement"], ENABLEMENT_UNKNOWN)
             self.assertNotIn("discloses", check.message)
 
     def test_an_unreadable_plugins_directory_is_reported_rather_than_read_as_empty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.hermes_plugins_dir.mkdir(parents=True, exist_ok=True)
 
             with patch.object(Path, "iterdir", side_effect=PermissionError(13, "denied")):
@@ -698,8 +662,7 @@ class PostureTests(unittest.TestCase):
             self.assertIn("plugins directory is unreadable: PermissionError", posture["skipped"][0]["reason"])
 
     def test_the_sweep_stops_at_the_directory_budget_and_names_an_unread_entry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.hermes_plugins_dir.mkdir(parents=True, exist_ok=True)
             for index in range(MAX_PLUGIN_DIRECTORIES):
                 (paths.hermes_plugins_dir / f"plugin-{index:04d}").mkdir()
@@ -717,8 +680,7 @@ class PostureTests(unittest.TestCase):
             self.assertIn("this entry was not read", posture["skipped"][0]["reason"])
 
     def test_loose_files_are_not_counted_against_the_directory_budget(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             paths.hermes_plugins_dir.mkdir(parents=True, exist_ok=True)
             for index in range(MAX_PLUGIN_DIRECTORIES + 8):
                 _write(paths.hermes_plugins_dir / f"loose-{index:04d}.txt", "not a plugin\n")
@@ -730,8 +692,7 @@ class PostureTests(unittest.TestCase):
             self.assertEqual(posture["skipped"], [])
 
     def test_an_oversized_manifest_is_named_rather_than_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             body = "name: jev\nprovides_tools:\n  - jev_evaluate\n"
             _install_plugin(paths, "huge", body + "# " + "p" * MAX_MANIFEST_BYTES + "\n")
 
@@ -745,8 +706,7 @@ class PostureTests(unittest.TestCase):
         # The cap is taken at the read, not from a preceding `stat`: a file
         # reporting `st_size == 0` and a file that grows between the two calls
         # both walk past a size check and neither walks past a short read.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "huge", "name: jev\n" + "# " + "p" * MAX_MANIFEST_BYTES + "\n")
 
             real_stat = Path.stat
@@ -767,8 +727,7 @@ class PostureTests(unittest.TestCase):
         # node the reader does not follow, so it reports the same empty lists
         # a config that enables nothing reports. "Nothing enables it" and
         # "nobody read it" are different facts about a machine.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _write(paths.hermes_config_path, "base: &plugins\n  enabled: [jev]\nplugins: *plugins\n")
 
@@ -789,8 +748,7 @@ class PostureTests(unittest.TestCase):
         # enablement was not established for a plugin Hermes loads. It is a
         # read now, and an unknown here would be the old false answer wearing
         # the new label.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _write(paths.hermes_config_path, "plugins: {enabled: [jev]}\n")
 
@@ -805,8 +763,7 @@ class PostureTests(unittest.TestCase):
             self.assertNotIn("enablement not established", check.message)
 
     def test_a_config_that_cannot_be_read_whole_leaves_enablement_unknown(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _write(
                 paths.hermes_config_path,
@@ -824,8 +781,7 @@ class PostureTests(unittest.TestCase):
         # two of them by name and treats everything else as unread, so a new
         # value would silently print "enablement not established".
         states = {ENABLEMENT_ENABLED, ENABLEMENT_NOT_ENABLED, ENABLEMENT_UNKNOWN}
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
             _install_plugin(paths, "hermes-jev", "name: [weird]\nprovides_tools:\n  - jev_ask\n")
             _enable(paths, "jev")
@@ -841,18 +797,15 @@ class PostureTests(unittest.TestCase):
         # catalog-versus-disk comparison nothing made. A field shipped for a
         # comparison no code, message or test performs is a claim the change
         # does not keep, so the table stays the place to read them.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
 
             entry = build_jev_sidekick_posture(paths.hermes_home)["plugins"][0]
 
-            self.assertNotIn("catalog_tools", entry)
-            self.assertNotIn("catalog_hooks", entry)
+            assert_excludes(self, entry, "catalog_tools", "catalog_hooks")
 
     def test_zero_writes_to_hermes_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\n")
             _enable(paths, "jev")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -874,8 +827,7 @@ class PostureTests(unittest.TestCase):
 
 class EnvKeyNameSeamTests(unittest.TestCase):
     def test_the_default_call_is_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"GLM_API_KEY={SECRET_VALUE}\nTYPESAFE_API_KEY={SECRET_VALUE}\n")
 
             # The registry table decides when nothing is passed, exactly as
@@ -891,8 +843,7 @@ class EnvKeyNameSeamTests(unittest.TestCase):
             )
 
     def test_the_allowed_parameter_scopes_both_scans(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"GLM_API_KEY={SECRET_VALUE}\nTYPESAFE_API_KEY={SECRET_VALUE}\n")
 
             names = env_key_names(
@@ -906,8 +857,7 @@ class EnvKeyNameSeamTests(unittest.TestCase):
 
 class DoctorCheckTests(unittest.TestCase):
     def test_the_check_is_appended_on_a_machine_with_no_signal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
 
             checks, check = _doctor_check(paths)
 
@@ -921,8 +871,7 @@ class DoctorCheckTests(unittest.TestCase):
         # F8: one home. OMH's own tool rides the existing check; the key is a
         # planted sentinel and must never reach the message or the detail.
         sentinel = "sk-omh-jev-sentinel-9f8e7d6c5b4a"
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             with patch.dict(os.environ, {"TYPESAFE_API_KEY": sentinel, "TYPESAFE_BASE_URL": "https://gateway.example/v1"}):
                 _checks, check = _doctor_check(paths)
             self.assertIn("route typesafe (custom base URL configured) by variable name", check.message)
@@ -936,8 +885,7 @@ class DoctorCheckTests(unittest.TestCase):
 
     def test_the_local_endpoint_settings_are_named_in_the_same_check(self) -> None:
         sentinel = "sk-omh...5b4a"
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             setting = paths.omh_home / "jev" / "settings.json"
             setting.parent.mkdir(parents=True, exist_ok=True)
             setting.write_text(
@@ -956,8 +904,7 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertNotIn(sentinel, json.dumps(check.detail))
 
     def test_an_openrouter_key_alone_is_not_an_omh_jev_ask_route(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             env = {"OPENROUTER_API_KEY": "or-key"}
             with patch.dict(os.environ, env):
                 os.environ.pop("TYPESAFE_API_KEY", None)
@@ -970,8 +917,7 @@ class DoctorCheckTests(unittest.TestCase):
                 self.assertEqual(check.detail["omh_jev_ask"]["route_available"], "openrouter")
 
     def test_a_configured_plugin_with_no_overlap_stays_quiet(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _enable(paths, "jev")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -983,13 +929,8 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertIn("read from hermes-agent plugin-catalog/jev.yaml", check.message)
 
     def test_a_hook_overlap_warns_and_names_the_shared_hook(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            _install_plugin(
-                paths,
-                "typesafe-skill-router",
-                "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n",
-            )
+        with temporary_project(_paths) as paths:
+            _install_skill_router(paths)
             _enable(paths, "typesafe-skill-router")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
 
@@ -1007,8 +948,7 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertEqual(doctor_ok(checks), doctor_ok(_without_jev(checks)))
 
     def test_a_detected_plugin_without_a_credential_name_warns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _enable(paths, "jev")
 
@@ -1018,8 +958,7 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertEqual(check.detail["status"], "enabled")
 
     def test_an_unswept_directory_is_not_reported_as_absence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "broken", "name: broken\nrequires_hermes: >=0.21\n")
 
             _checks, check = _doctor_check(paths)
@@ -1029,8 +968,7 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertIn("1 entry under plugins/ not fully read: broken", check.message)
 
     def test_no_message_on_any_branch_carries_a_credential_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "hermes-jev", "name: hermes-jev\nprovides_hooks:\n  - pre_llm_call\n")
             _enable(paths, "hermes-jev")
             _write(paths.hermes_home / ".env", f"OPENROUTER_API_KEY={SECRET_VALUE}\n")
@@ -1046,13 +984,8 @@ class DoctorCheckTests(unittest.TestCase):
         # warning branch, so an operator whose credential name was right read
         # that it was missing and an operator whose sweep was complete read
         # about a directory OMH could not clear.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            _install_plugin(
-                paths,
-                "typesafe-skill-router",
-                "name: typesafe-skill-router\nprovides_hooks:\n  - pre_llm_call\n",
-            )
+        with temporary_project(_paths) as paths:
+            _install_skill_router(paths)
             _enable(paths, "typesafe-skill-router")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
 
@@ -1070,8 +1003,7 @@ class DoctorCheckTests(unittest.TestCase):
         # this plugin "sends the model two nominations for one message",
         # which is a runtime claim OMH did not observe and is false for seven
         # of the eight hooks it fired on.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(
                 paths,
                 "weird",
@@ -1090,8 +1022,7 @@ class DoctorCheckTests(unittest.TestCase):
     def test_the_next_action_names_the_env_file_omh_read(self) -> None:
         # The hardcoded `~/.hermes/.env` named a file this verdict did not
         # come from on every machine running under `--hermes-home`.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _enable(paths, "jev")
 
@@ -1101,8 +1032,7 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertNotIn("~/.hermes/.env", check.next_action)
 
     def test_the_next_action_reports_an_unread_sweep_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "broken", "name: broken\nrequires_hermes: >=0.21\n")
 
             _checks, check = _doctor_check(paths)
@@ -1112,8 +1042,7 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertNotIn("declares the same hook", check.next_action)
 
     def test_the_next_action_names_the_enablement_read_that_did_not_happen(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _write(paths.hermes_config_path, "base: &plugins\n  enabled: [jev]\nplugins: *plugins\n")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -1140,8 +1069,7 @@ class DoctorCheckTests(unittest.TestCase):
         self.assertIn("declares a_field_the_notes_do_not_hold in a form OMH does not read", note)
 
     def test_the_message_says_a_quoted_disclosure_is_a_declaration(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             _install_plugin(paths, "jev-approvals", "name: jev-approvals\nprovides_hooks:\n")
             _enable(paths, "jev-approvals")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -1152,8 +1080,7 @@ class DoctorCheckTests(unittest.TestCase):
             self.assertIn("is not evidence that Jev is served", check.message)
 
     def test_the_check_joins_optional_surfaces_and_no_other_group(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
 
             summary = setup_commands._doctor_operator_summary(run_doctor(paths))
 
@@ -1194,8 +1121,7 @@ def _group_member_names(paths: OmhPaths, group_name: str) -> list[str]:
 
 class DoctorJsonTests(unittest.TestCase):
     def test_the_posture_reaches_the_json_report_under_detail(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(Path(tmp))
+        with temporary_project(_installed_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _enable(paths, "jev")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -1215,8 +1141,7 @@ class DoctorJsonTests(unittest.TestCase):
             self.assertNotIn(SECRET_VALUE, stdout)
 
     def test_a_check_with_no_structured_finding_carries_none(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(Path(tmp))
+        with temporary_project(_installed_paths) as paths:
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):

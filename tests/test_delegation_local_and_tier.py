@@ -18,9 +18,7 @@ import os
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import dag_run, local_runtime  # noqa: E402
 from omh.plugin_bundle.omh.delegation_backend_mode import (  # noqa: E402

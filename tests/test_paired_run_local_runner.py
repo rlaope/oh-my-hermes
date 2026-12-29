@@ -10,12 +10,9 @@ import textwrap
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _paired_run_local_support import FAKE_HERMES as _FAKE_HERMES
 from _paired_run_local_support import git as _git
 from _paired_run_local_support import recorded_calls as _recorded_calls
-
-load_local_package()
 
 from omh.quality.paired_run_decision import build_paired_run_decision  # noqa: E402
 from omh.quality.paired_run_model import (  # noqa: E402

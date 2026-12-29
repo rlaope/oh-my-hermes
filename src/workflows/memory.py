@@ -3676,9 +3676,7 @@ def _safe_to_expose_value(key: str, value: Any, item: dict[str, Any]) -> bool:
     if value is None or item.get("sensitive"):
         return False
     text = str(value)
-    if key in _PROMPTISH_KEYS:
-        return False
-    if contains_credential_like_material(text):
+    if key in _PROMPTISH_KEYS or contains_credential_like_material(text):
         return False
     return len(text) <= 240
 

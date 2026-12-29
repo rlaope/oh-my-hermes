@@ -114,9 +114,7 @@ def _db_or_sidecar_is_symlink(db_path: Path) -> bool:
 
 
 def _valid_job_id(value: Any) -> str:
-    if not isinstance(value, str):
-        return ""
-    if value in (".", "..") or not _JOB_ID_RE.fullmatch(value):
+    if not isinstance(value, str) or (value in (".", "..") or not _JOB_ID_RE.fullmatch(value)):
         return ""
     return value
 

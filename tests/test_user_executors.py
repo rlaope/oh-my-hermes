@@ -17,10 +17,9 @@ from pathlib import Path
 from threading import Thread
 from unittest import mock
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_attributes
 from _test_temp_root import make_test_tempdir  # noqa: E402
 from omh.coding.executor_presets import PRESETS, get_preset, preset_ids  # noqa: E402
 from omh.coding.user_executors import (  # noqa: E402
@@ -81,14 +80,9 @@ class EntryValidationTests(_HomeTestCase):
         spec = registry.entries["my-agent"]
         self.assertIsInstance(spec, ExecutorSpec)
         self.assertEqual(spec.id, "my-agent")
-        self.assertEqual(spec.label, "My Agent")
-        self.assertEqual(spec.argv, ("my-agent", "run", "--", "{prompt}"))
-        self.assertEqual(spec.model, ("--model", "{model}"))
-        self.assertEqual(spec.effort, ("--effort", "{effort}"))
-        self.assertEqual(spec.insert, 2)
-        self.assertEqual(spec.version, ("my-agent", "cli", "--version"))
-        self.assertEqual(spec.export, ())
-        self.assertEqual(spec.resume, ())
+        assert_attributes(self, spec, label="My Agent", argv=("my-agent", "run", "--", "{prompt}"))
+        assert_attributes(self, spec, model=("--model", "{model}"), effort=("--effort", "{effort}"))
+        assert_attributes(self, spec, insert=2, version=("my-agent", "cli", "--version"), export=(), resume=())
         self.assertIsNone(spec.preset_id)
         self.assertIsNone(spec.remote_adapter)
         self.assertFalse(spec.remote_pr)
@@ -103,9 +97,7 @@ class EntryValidationTests(_HomeTestCase):
 
         self.assertEqual(issues, ())
         assert spec is not None
-        self.assertEqual(spec.label, "bare")
-        self.assertEqual(spec.version, ("bare", "--version"))
-        self.assertEqual(spec.insert, 1)
+        assert_attributes(self, spec, label="bare", version=("bare", "--version"), insert=1)
 
     def test_prompt_placeholder_must_occupy_exactly_one_element(self) -> None:
         cases = {
@@ -307,8 +299,7 @@ class EntryValidationTests(_HomeTestCase):
         )
         self.assertEqual(issues, ())
         assert spec is not None
-        self.assertEqual(spec.export, ("--export", "{session_file}"))
-        self.assertEqual(spec.resume, ("-r", "{session_id}"))
+        assert_attributes(self, spec, export=("--export", "{session_file}"), resume=("-r", "{session_id}"))
 
         missing, missing_issues = validate_executor_entry(
             "my-agent", {"argv": ["my-agent", "{prompt}"], "session": {"resume": ["-r", "{session_id}"]}}
@@ -570,13 +561,11 @@ class MutationTests(_HomeTestCase):
         registry = self.load()
         self.assertEqual(set(registry.entries), {"aider", "my-agent"})
         custom = registry.entries["my-agent"]
-        self.assertEqual(custom.label, "My Agent")
-        self.assertEqual(custom.model, ("--model", "{model}"))
-        self.assertEqual(custom.effort, ("--effort", "{effort}"))
-        self.assertEqual(custom.insert, 2)
-        self.assertEqual(custom.version, ("my-agent", "cli", "--version"))
-        self.assertEqual(custom.export, ("--export", "{session_file}"))
-        self.assertEqual(custom.resume, ("--resume", "{session_id}"))
+        assert_attributes(self, custom,
+            label="My Agent", model=("--model", "{model}"), effort=("--effort", "{effort}"), insert=2,
+            version=("my-agent", "cli", "--version"), export=("--export", "{session_file}"),
+            resume=("--resume", "{session_id}"),
+        )
 
         remove_user_executor(self.home, "aider")
 
@@ -828,12 +817,9 @@ class PresetTests(unittest.TestCase):
                 "{prompt}",
             ),
         )
-        self.assertEqual(preset.model, ("--model", "{model}"))
-        self.assertEqual(preset.insert, 6)
-        self.assertEqual(preset.version, ("devin", "--version"))
+        assert_attributes(self, preset, model=("--model", "{model}"), insert=6, version=("devin", "--version"))
         self.assertEqual(preset.export, ("--export", "{session_file}"))
-        self.assertEqual(preset.resume, ("-r", "{session_id}"))
-        self.assertEqual(preset.remote_adapter, "devin_cloud_v1")
+        assert_attributes(self, preset, resume=("-r", "{session_id}"), remote_adapter="devin_cloud_v1")
         self.assertFalse(preset.validated)
         self.assertNotIn("--cloud", preset.argv)
 
@@ -845,8 +831,7 @@ class PresetTests(unittest.TestCase):
                 self.assertEqual(preset.version[1:], ("--version",))
                 if preset_id == "devin":
                     continue
-                self.assertEqual(preset.export, ())
-                self.assertEqual(preset.resume, ())
+                assert_attributes(self, preset, export=(), resume=())
                 self.assertIsNone(preset.remote_adapter)
 
     def test_preset_lookup_is_exact_and_case_sensitive(self) -> None:

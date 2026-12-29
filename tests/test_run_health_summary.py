@@ -23,11 +23,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_contains, assert_excludes
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.context_safety import coding_progress_policy_enforcement  # noqa: E402
 from omh.coding.owner_progress_normalization import (  # noqa: E402
@@ -251,14 +249,17 @@ class AcceptanceCriterionOneCrossOwnerTests(unittest.TestCase):
                 self.assertNotIn(forbidden, source)
 
 
+def _codex_timing_summary(event, duration, next_event, next_duration):
+    return _summary(
+        "codex", [("dispatch_to_executor", 1000), (event, duration), (next_event, next_duration)]
+    )
+
+
 class AcceptanceCriterionTwoUnavailableTests(unittest.TestCase):
     """AC2: unavailable metrics are shown as unavailable rather than estimated."""
 
     def test_unknown_unavailable_and_zero_are_three_distinguishable_states(self) -> None:
-        summary = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("diff_started", 1_000), ("progress_observed", None)],
-        )
+        summary = _codex_timing_summary("diff_started", 1_000, "progress_observed", None)
 
         genuine_zero = _metric(summary, "dispatch_phase_duration_ms")
         never_observed = _metric(summary, "verification_phase_duration_ms")
@@ -302,10 +303,7 @@ class AcceptanceCriterionTwoUnavailableTests(unittest.TestCase):
         self.assertEqual(_metric(late, "idle_duration_ms")["value"], 898_000)
 
     def test_a_missing_phase_never_leaks_its_time_into_a_neighbour(self) -> None:
-        closed = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("diff_started", 2_000), ("tests_started", 5_000)],
-        )
+        closed = _codex_timing_summary("diff_started", 2_000, "tests_started", 5_000)
         unclosed = _summary("codex", [("dispatch_to_executor", 1_000), ("diff_started", 2_000)])
 
         self.assertEqual(_metric(closed, "execution_phase_duration_ms")["value"], 3_000)
@@ -370,14 +368,10 @@ class AcceptanceCriterionTwoUnavailableTests(unittest.TestCase):
         self.assertTrue(any("not a declared unknown reason" in error for error in errors), errors)
 
     def test_the_text_surface_names_the_absence_instead_of_printing_a_blank(self) -> None:
-        summary = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("diff_started", 1_000), ("progress_observed", None)],
-        )
+        summary = _codex_timing_summary("diff_started", 1_000, "progress_observed", None)
         text = render_run_health_summary_text(summary)
 
-        self.assertIn("- dispatch: 0 ms", text)
-        self.assertIn("- verification: unknown (phase_not_observed)", text)
+        assert_contains(self, text, "- dispatch: 0 ms", "- verification: unknown (phase_not_observed)")
         self.assertIn("Total duration: unavailable (boundary_event_carried_no_timestamp)", text)
 
 
@@ -471,10 +465,7 @@ class RunHealthDerivationTests(unittest.TestCase):
         self.assertEqual(_metric(summary, "unobserved_phase_count")["value"], 1)
 
     def test_an_unmapped_word_neither_retries_nor_closes_a_phase(self) -> None:
-        summary = _summary(
-            "codex",
-            [("dispatch_to_executor", 1_000), ("workflow_started", 2_000), ("diff_started", 3_000)],
-        )
+        summary = _codex_timing_summary("workflow_started", 2_000, "diff_started", 3_000)
 
         self.assertEqual(summary["observations"][1]["normalized_event"], UNMAPPED_NORMALIZED_EVENT)  # type: ignore[index]
         self.assertEqual(_metric(summary, "retry_count")["value"], 0)
@@ -770,13 +761,11 @@ class RunHealthCriticalPathSectionTests(unittest.TestCase):
     def test_the_text_surface_renders_top_critical_stages_and_evidence_gaps(self) -> None:
         text = render_run_health_summary_text(self._v2_summary(_critical_path_projection()))
 
-        self.assertIn(
-            "Critical path: wall clock 500 ms, active 700 ms, queue 0 ms, critical path 500 ms", text
+        assert_contains(self, text,
+            "Critical path: wall clock 500 ms, active 700 ms, queue 0 ms, critical path 500 ms",
+            "Top critical stages:", "- execution: 500 ms active across 2 tasks",
+            "- cleanup: 100 ms active across 1 task", "- plan: 100 ms active across 1 task",
         )
-        self.assertIn("Top critical stages:", text)
-        self.assertIn("- execution: 500 ms active across 2 tasks", text)
-        self.assertIn("- cleanup: 100 ms active across 1 task", text)
-        self.assertIn("- plan: 100 ms active across 1 task", text)
         self.assertLess(text.index("- execution: 500 ms"), text.index("- cleanup: 100 ms"))
         self.assertIn("Critical path evidence gaps: none", text)
 
@@ -787,8 +776,7 @@ class RunHealthCriticalPathSectionTests(unittest.TestCase):
         self.assertIn("- execution: 500 ms active across 1 task", text)
         self.assertIn("- review: 200 ms active across 1 task", text)
         self.assertIn("- plan: 100 ms active across 1 task", text)
-        self.assertNotIn("deploy: 50 ms", text)
-        self.assertNotIn("cleanup: 10 ms", text)
+        assert_excludes(self, text, "deploy: 50 ms", "cleanup: 10 ms")
 
     def test_a_cleanup_that_precedes_the_final_task_still_commits(self) -> None:
         """The producer's `cleanup_tail_ms` goes negative when cleanup finishes
@@ -876,8 +864,7 @@ class RunHealthCommandTests(unittest.TestCase):
             status, stdout, stderr = run_cli(["runtime", "health-summary", "--input", str(path)], output_json=False)
 
         self.assertEqual(status, 0, stderr)
-        self.assertIn("Top critical stages:", stdout)
-        self.assertIn("- execution: 500 ms active across 2 tasks", stdout)
+        assert_contains(self, stdout, "Top critical stages:", "- execution: 500 ms active across 2 tasks")
 
     def test_the_command_refuses_a_section_that_is_not_a_committed_projection(self) -> None:
         payload = _input("codex", _CODEX_NATIVE)

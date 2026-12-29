@@ -669,9 +669,7 @@
   max-width: 100%;
   line-height: 1.4;
 }
-.th-link .line-t {
-  flex: none;
-}
+.th-link .line-t,
 .th-link .th-g {
   flex: none;
 }
@@ -744,7 +742,9 @@
   border-radius: var(--r);
   background: var(--raise);
 }
-.th-reply-to {
+.th-reply-to,
+.th-reply-err,
+.th-reply-status {
   font-size: 11.5px;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -763,12 +763,6 @@
 }
 .th-reply-send {
   flex: none;
-}
-.th-reply-err,
-.th-reply-status {
-  font-size: 11.5px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
 }
 .th-reply-err {
   color: var(--danger);

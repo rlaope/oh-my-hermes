@@ -7,10 +7,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.model_portfolio_qualification import (  # noqa: E402
     PORTFOLIO_DISPOSITIONS,
@@ -60,8 +58,7 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(len(rows), 43)
         for row in report["comparison"]["models"]:
             self.assertEqual(rows[row["requested_model"]], row)
-        self.assertEqual(rows["acme/acme-1"]["disposition"], "unmeasured")
-        self.assertEqual(rows["acme/acme-1"]["evidence_state"], "unmeasured")
+        assert_fields(self, rows, "acme/acme-1", disposition="unmeasured", evidence_state="unmeasured")
         self.assertFalse(rows["acme/acme-1"]["recommendation_eligibility"])
 
     def test_deterministic_union_preserves_all_identities(self):
@@ -91,8 +88,7 @@ class PortfolioTests(unittest.TestCase):
                 self.assertIn(row["calibration_coverage"], {"exact", "family", "generic", "missing", "intentional_exclusion"})
                 self.assertIn(row["evidence_state"], {"observed_role_evaluation", "editorial_not_measured", "unmeasured"})
                 self.assertTrue(row["reason"])
-                self.assertEqual(row["inventory_read_date"], "2026-09-13")
-                self.assertTrue(row["model_version_boundary"])
+                assert_field_checks(self, row, inventory_read_date="2026-09-13", model_version_boundary=TRUTHY)
                 self.assertEqual(set(row["evidence"]), {"quality", "tool_reliability", "latency", "cost"})
 
     def test_recognition_does_not_claim_unknown_is_recognized(self):
@@ -149,17 +145,13 @@ class PortfolioTests(unittest.TestCase):
                "nvidia/nemotron-3-super-120b-a12b", "sakana/fugu-ultra")
         for row in rows_for(*ids).values():
             self.assertEqual(row["calibration_coverage"], "intentional_exclusion")
-            self.assertEqual(row["disposition"], "unmeasured")
-            self.assertEqual(row["evidence_state"], "unmeasured")
+            assert_fields(self, row, disposition="unmeasured", evidence_state="unmeasured")
             self.assertEqual(row["calibration_resolution"], {"composition": "generic", "high_effort": "generic"})
-            self.assertEqual(row["decision"]["scope"], "qualification_hold")
-            self.assertEqual(row["decision"]["dimension"], "calibration_evidence")
-            self.assertTrue(row["decision"]["reason"])
-            self.assertTrue(row["decision"]["evidence_pointers"])
+            assert_fields(self, row, "decision", scope="qualification_hold", dimension="calibration_evidence")
+            assert_each_field(self.assertTrue, row, "reason", "evidence_pointers", path=("decision",))
             self.assertFalse(row["recommendation_eligibility"])
             for evidence in row["evidence"].values():
-                self.assertEqual(evidence["state"], "unmeasured")
-                self.assertEqual(evidence["evidence_pointers"], [])
+                assert_fields(self, evidence, state="unmeasured", evidence_pointers=[])
         required = build_model_portfolio_qualification({"models": list(ids)}, required_models=ids)
         self.assertTrue(required["blocking"])
         self.assertEqual(set(required["comparison"]["summary"]["required_gaps"]), set(ids))
@@ -183,8 +175,7 @@ class PortfolioTests(unittest.TestCase):
         self.assertTrue(tiers)
         for row in tiers:
             self.assertEqual(row["evidence"]["cost"]["state"], "documented_list")
-            self.assertEqual(row["disposition"], "unmeasured")
-            self.assertFalse(row["recommendation_eligibility"])
+            assert_field_checks(self, row, disposition="unmeasured", recommendation_eligibility=FALSY)
 
     def test_retirements_carry_successor_and_date_and_a_scoped_row_stays_recommended(self):
         successors = {
@@ -292,16 +283,10 @@ class PortfolioTests(unittest.TestCase):
     def test_every_full_retiree_is_out_of_both_lanes_recognized_and_priced(self):
         retirees = sorted(model for model, decision in RETIREMENT_DECISIONS.items()
                           if decision["scope"] == "all_shipped_chains")
-        self.assertIn("glm-5.3-flash", retirees)
-        self.assertIn("claude-opus-5", retirees)
-        self.assertIn("claude-opus-5-5", retirees)
-        self.assertIn("claude-sonnet-5-5", retirees)
-        self.assertIn("gpt-5.6-luna", retirees)
-        self.assertIn("gpt-5.6-sol", retirees)
-        self.assertIn("gpt-5.6-terra", retirees)
-        self.assertIn("claude-fable-5-1", retirees)
-        self.assertIn("gpt-6-astra", retirees)
-        self.assertIn("gpt-6.1-sol", retirees)
+        assert_contains(self, retirees,
+            "glm-5.3-flash", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-5.6-luna", "gpt-5.6-sol",
+            "gpt-5.6-terra", "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
+        )
         hermes = {candidate["model_alias"].rsplit("/", 1)[-1].casefold()
                   for section in SECTIONS for chain in SHIPPED_MODEL_RECOMMENDATIONS[section].values()
                   for candidate in chain}
@@ -353,8 +338,7 @@ class PortfolioTests(unittest.TestCase):
     def test_required_missing_is_reported_without_inventing_inventory_rows(self):
         report = build_model_portfolio_qualification({"models": []}, required_models=["acme/acme-1"])
         self.assertTrue(report["blocking"])
-        self.assertEqual(report["comparison"]["summary"]["total_models"], 0)
-        self.assertEqual(report["comparison"]["summary"]["required_gaps"], ["acme/acme-1"])
+        assert_fields(self, report, "comparison", "summary", total_models=0, required_gaps=["acme/acme-1"])
         report = build_model_portfolio_qualification({"models": ["acme/acme-1"]},
                                                     required_models=["acme/acme-1"],
                                                     intentional_exclusions={"acme/acme-1": "unsupported tools"})

@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mock, openApp, usePlatform } from "./term-find-helpers";
+import { mock, openApp, usePlatform, mockResetHook } from "./term-find-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
 // the recording without the terminal queries Claude Code sends at start (device attributes, version, keyboard mode)
@@ -42,9 +42,7 @@ async function claudeRow(page: Page, cwd = "/home/you/code/web-app"): Promise<{ 
 /** Clear the screen and draw the recorded dialog, as Claude Code does when it stops to ask. */
 const showDialog = (page: Page, pty: number) => out(page, pty, `\x1b[2J\x1b[H${DIALOG}`);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a Claude Code row's permission dialog is an ask: strip, Dock count, row mark; ⌘J focuses its terminal; answered, it leaves", async ({ page }) => {
   await openApp(page);
@@ -136,8 +134,7 @@ test("with the setting off nothing shows; turned off while one shows, it leaves"
 
 test("the Settings › Terminal switch is on by default", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const row = page.getByTestId("term-agent-asks-row");
   await expect(row).toContainText("Agent asks in Needs you");
   await expect(page.getByTestId("term-agent-asks").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

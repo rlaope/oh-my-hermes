@@ -359,19 +359,13 @@ describe("termOscTitleLabel & termDisplayTitle", () => {
   it("extracts concise command labels from live shell OSC titles while ignoring generic shells and raw paths", () => {
     expect(termOscTitleLabel("git log --oneline", "/w/oh-my-hermes")).toBe("git log --oneline");
     expect(termOscTitleLabel("vitest run", "/w/oh-my-hermes")).toBe("vitest run");
-    expect(termOscTitleLabel("zsh", "/w/oh-my-hermes")).toBe("");
-    expect(termOscTitleLabel("-zsh", "/w/oh-my-hermes")).toBe("");
-    expect(termOscTitleLabel("Terminal", "/w/oh-my-hermes")).toBe("");
-    expect(termOscTitleLabel("~/Desktop/khope/oh-my-hermes", "/w/oh-my-hermes")).toBe("");
-    expect(termOscTitleLabel("khope@mac:~/code", "/w/oh-my-hermes")).toBe("");
-    expect(termOscTitleLabel("oh-my-hermes", "/w/oh-my-hermes")).toBe("");
+    for (const title of ["zsh", "-zsh", "Terminal", "~/Desktop/khope/oh-my-hermes", "khope@mac:~/code", "oh-my-hermes"])
+      expect(termOscTitleLabel(title, "/w/oh-my-hermes")).toBe("");
     // Windows PowerShell / Administrator / Git Bash / forward-slash drive paths
-    expect(termOscTitleLabel("Windows PowerShell", "C:\\Users\\Alice\\repo")).toBe("");
-    expect(termOscTitleLabel("Administrator: Windows PowerShell", "C:\\Users\\Alice\\repo")).toBe("");
-    expect(termOscTitleLabel("Administrator: Command Prompt", "C:\\Users\\Alice\\repo")).toBe("");
-    expect(termOscTitleLabel("PowerShell 7.4.1", "C:\\Users\\Alice\\repo")).toBe("");
-    expect(termOscTitleLabel("MINGW64:/c/Users/Alice/repo", "C:\\Users\\Alice\\repo")).toBe("");
-    expect(termOscTitleLabel("C:/Users/Alice/repo", "C:\\Users\\Alice\\repo")).toBe("");
+    for (const title of [
+      "Windows PowerShell", "Administrator: Windows PowerShell", "Administrator: Command Prompt",
+      "PowerShell 7.4.1", "MINGW64:/c/Users/Alice/repo", "C:/Users/Alice/repo",
+    ]) expect(termOscTitleLabel(title, "C:\\Users\\Alice\\repo")).toBe("");
   });
 
   it("handles Windows drive roots, UNC shares, and mixed-case tilde paths cleanly", () => {

@@ -1,6 +1,8 @@
 // Cards: approval (Allow once / Allow for session / Deny) and clarify (choices or a small input). Answered cards
 // collapse to one gray line.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory as open, sendComposer as send } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { join } from "node:path";
 import { answer } from "./answer";
 
@@ -11,23 +13,7 @@ const SHOTS = process.env.CARDS_SHOTS || "test-results";
 test.use({ colorScheme: "dark" });
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls). */
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 /** Every bridge event the page receives, in order. */
 function recordEvents(page: Page): any[] {
@@ -45,22 +31,9 @@ function recordEvents(page: Page): any[] {
   return events;
 }
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
-async function send(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.getByTestId("composer").press("Enter");
-}
-
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const ask = (request_id: string, command: string, more: Record<string, unknown> = {}) =>
   ({ event: "approval.request", bot: "kami", request_id, title: "Run shell command", command, choices: ["deny", "once", "session"], ...more });
@@ -463,8 +436,7 @@ test("interview: a digit picks within the focused question only", async ({ page 
   await page.keyboard.press("2");
   await expect(q1.getByRole("radio", { name: "Developers" })).toHaveAttribute("aria-checked", "true");
   await q2.getByRole("checkbox", { name: "Fixes" }).click();
-  await page.keyboard.press("1");
-  await page.keyboard.press("4");
+  for (const key of ["1", "4"]) await page.keyboard.press(key);
   await expect(q2.getByRole("checkbox", { name: "Highlights" })).toHaveAttribute("aria-checked", "true");
   await expect(q2.getByRole("checkbox", { name: "Thanks" })).toHaveAttribute("aria-checked", "true");
   await expect(q2.getByRole("checkbox", { name: "Fixes" })).toHaveAttribute("aria-checked", "true"); // the click

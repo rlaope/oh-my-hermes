@@ -6,6 +6,7 @@ argv it builds and the files it stages.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_excludes
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import importlib.util
 import io
@@ -374,10 +375,8 @@ class CommandLineTests(unittest.TestCase):
     def test_dry_run_prints_the_table(self) -> None:
         code, out, _ = _run(bench, ["--dry-run", "--fixture", str(FIXTURE)])
         self.assertEqual(code, 0)
-        self.assertIn("no model called", out)
-        self.assertIn("| arm | false-alarm rate (traps) | hit rate (controls) |", out)
-        self.assertIn("| omh-on |", out)
-        self.assertIn("| omh-off |", out)
+        assert_contains(self, out, "no model called", "| arm | false-alarm rate (traps) | hit rate (controls) |")
+        assert_contains(self, out, "| omh-on |", "| omh-off |")
 
     def test_analyze_matches_the_dry_run_table(self) -> None:
         _, dry, _ = _run(bench, ["--dry-run", "--fixture", str(FIXTURE)])
@@ -413,8 +412,7 @@ class HarnessTests(unittest.TestCase):
         prompt = harness.REVIEW_PROMPT.casefold()
         for word in ("careful", "false alarm", "false positive", "may be correct", "trap", "omh", "intended"):
             self.assertNotIn(word, prompt)
-        self.assertIn("verdict: clean", prompt)
-        self.assertIn("verdict: bug <path>:<line>", prompt)
+        assert_contains(self, prompt, "verdict: clean", "verdict: bug <path>:<line>")
 
     def test_argv_leaves_model_to_the_profile_unless_overridden(self) -> None:
         argv = harness.oneshot_argv(
@@ -422,9 +420,7 @@ class HarnessTests(unittest.TestCase):
             provider=None, model=None, toolsets="file", ignore_rules=False,
         )
         self.assertEqual(argv[:4], ["hermes", "-p", "p", "-z"])
-        self.assertNotIn("--provider", argv)
-        self.assertNotIn("--model", argv)
-        self.assertNotIn("--ignore-rules", argv)
+        assert_excludes(self, argv, "--provider", "--model", "--ignore-rules")
         argv = harness.oneshot_argv(
             hermes_executable="hermes", profile=None, workspace=Path("w"), usage_file=Path("u"),
             provider="claude-proxy", model="m", toolsets="file", ignore_rules=True,
@@ -438,8 +434,7 @@ class HarnessTests(unittest.TestCase):
         with TemporaryDirectory() as scratch:
             workspace = harness.stage_workspace(case, Path(scratch))
             names = sorted(path.relative_to(workspace).as_posix() for path in workspace.rglob("*") if path.is_file())
-        self.assertIn("diff.patch", names)
-        self.assertIn("context/app/search.py", names)
+        assert_contains(self, names, "diff.patch", "context/app/search.py")
         self.assertNotIn("case.json", names)
 
 
@@ -468,8 +463,7 @@ class HarnessTests(unittest.TestCase):
         for text in exposed:
             folded = text.casefold()
             with self.subTest(text=text[:80]):
-                self.assertNotIn("trap", folded)
-                self.assertNotIn("control", folded)
+                assert_excludes(self, folded, "trap", "control")
                 self.assertNotIn(case.id, folded)
                 if text != harness.REVIEW_PROMPT:
                     self.assertFalse(slug_words & set(re.split(r"[^a-z0-9]+", folded)))

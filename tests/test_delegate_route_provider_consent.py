@@ -12,6 +12,7 @@ developer's own `~/.hermes` or `~/.omh`.
 
 from __future__ import annotations
 
+from _fixture_files import write_json_fixture
 import json
 import tempfile
 import unittest
@@ -40,9 +41,7 @@ SESSION_CONFIG = (
 
 class ProviderConsentTest(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.hermes_home = root / "hermes"
         self.omh_home = root / "omh"
         self.hermes_home.mkdir()
@@ -62,7 +61,7 @@ class ProviderConsentTest(unittest.TestCase):
     def write_routing(self, name: str, document: dict) -> None:
         path = self.omh_home / "routing" / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(document), encoding="utf-8")
+        write_json_fixture(path, document)
 
     def test_an_unconfigured_explicit_provider_is_refused_and_nothing_is_written(self) -> None:
         before = self.config.read_bytes()
@@ -96,9 +95,9 @@ class ProviderConsentTest(unittest.TestCase):
             # The session's own provider.
             "anthropic": SESSION_CONFIG,
         }
-        (self.hermes_home / "auth.json").write_text(
-            json.dumps({"providers": {"openai-codex": {"tokens": {"access_token": "x"}}}}),
-            encoding="utf-8",
+        write_json_fixture(
+            self.hermes_home / "auth.json",
+            {"providers": {"openai-codex": {"tokens": {"access_token": "x"}}}},
         )
         for provider, config in cases.items():
             with self.subTest(provider=provider):
@@ -215,10 +214,10 @@ class RouteOnlyProviderConsentTest(unittest.TestCase):
     def record(self, **document: object) -> None:
         path = provider_entitlements_path(self.omh_home)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, **document}), encoding="utf-8")
+        write_json_fixture(path, {"schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, **document})
 
     def auth(self, **store: object) -> None:
-        (self.hermes_home / "auth.json").write_text(json.dumps({"version": 1, **store}), encoding="utf-8")
+        write_json_fixture(self.hermes_home / "auth.json", {"version": 1, **store})
 
     def pool(self, source: str, provider: str = "") -> None:
         self.auth(credential_pool={provider or self.PROVIDER: [{"source": source}]})
@@ -363,15 +362,10 @@ class RouteOnlyProviderConsentTest(unittest.TestCase):
         aliases = sorted({alias for chain in chains.values() for alias, _effort in chain if not alias_is_served(alias, anthropic_only)})
         path = model_provider_routes_path(self.omh_home)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "schema_version": MODEL_PROVIDER_ROUTES_SCHEMA_VERSION,
-                    "models": {alias: {"provider": self.PROVIDER, "model": f"vendor/{alias}"} for alias in aliases},
-                }
-            ),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, {
+            "schema_version": MODEL_PROVIDER_ROUTES_SCHEMA_VERSION,
+            "models": {alias: {"provider": self.PROVIDER, "model": f"vendor/{alias}"} for alias in aliases},
+        })
         original = self.config.read_bytes()
         for label, key_line in (("key", f"{self.KEY_NAME}=placeholder-key\n"), ("no key", "")):
             with self.subTest(label):

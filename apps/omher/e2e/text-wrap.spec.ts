@@ -9,6 +9,7 @@
 // still wraps inside the bubble. A Korean reply keeps its words whole in any UI language (the bubble says lang="ko").
 // Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default).
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -24,24 +25,11 @@ const CJK_REPLY = {
   zh: "今天先在Grafana里检查了Kubernetes的配置，再用Terraform修好了Prometheus的告警，然后让Kubernetes的CronJob每晚备份Elasticsearch和PostgreSQL，最后把Cloudflare和Datadog的仪表盘也一起更新了。详情请看 https://example.com/runbooks/kubernetes/cronjob-backup-and-restore-0123456789abcdef0123456789abcdef 。",
 } as const;
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "tw1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "tw1", "with-params");
 
 test.use({ colorScheme: "dark" });
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, lang: string) {
   await page.addInitScript((l) => {
@@ -133,10 +121,8 @@ for (const lang of LANGS) {
     // a remote bot whose SSH marker has a long label, offline too: the marker gives way, never the status word
     await mock("peers.attach", { peer: "build-box", label: "Build server in the hall closet", host: "you@build-box.local", url: `ws://127.0.0.1:5999/?token=${"0".repeat(32)}` });
     await mock("mock.botStatus", { bot: "build-box:mini", status: "offline" });
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-bots").click();
-    await expect(page.getByTestId("bot-card-default")).toBeVisible();
-    await expect(page.getByTestId("bot-addlist-friren")).toBeVisible();
+    for (const id of ["nav-settings", "settings-nav-bots"]) await page.getByTestId(id).click();
+    for (const id of ["bot-card-default", "bot-addlist-friren"]) await expect(page.getByTestId(id)).toBeVisible();
     for (const b of ["omh-tui", "build-box:mini"])
       await expect(page.getByTestId(`bot-status-${b}`)).toHaveText({ en: "Not connected", ko: "연결 안 됨", ja: "未接続", zh: "未连接" }[lang]);
     await expect(page.getByTestId("card-ssh-build-box:mini")).toBeVisible();

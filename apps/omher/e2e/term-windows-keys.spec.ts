@@ -142,8 +142,7 @@ test("AltGr (Ctrl+Alt) with C or V neither copies nor pastes, and the key is lef
     });
   });
   const before = await typed(page);
-  await page.keyboard.press("Control+Alt+KeyC");
-  await page.keyboard.press("Control+Alt+KeyV");
+  for (const key of ["Control+Alt+KeyC", "Control+Alt+KeyV"]) await page.keyboard.press(key);
   await settle(page);
   expect(await clipWrites(page)).toEqual([]);
   expect(await hasSelection(page)).toBe(true);
@@ -161,13 +160,10 @@ test("a key pressed while a copying Ctrl+C is held lets no C through; a copy the
   await selectAll(page);
   let before = await typed(page);
   // Ctrl+C copies (the selection goes); Shift pressed and let go meanwhile; then C and Ctrl let go
-  await page.keyboard.down("Control");
-  await page.keyboard.down("KeyC");
+  for (const key of ["Control", "KeyC"]) await page.keyboard.down(key);
   await expect.poll(() => hasSelection(page)).toBe(false);
   await page.keyboard.down("Shift");
-  await page.keyboard.up("Shift");
-  await page.keyboard.up("KeyC");
-  await page.keyboard.up("Control");
+  for (const key of ["Shift", "KeyC", "Control"]) await page.keyboard.up(key);
   await settle(page);
   expect(await clipWrites(page)).toEqual([expect.stringContaining("held-copy-4410")]);
   expect(await sentSince(page, before)).not.toMatch(/\x03|\x1b\[99;5/);

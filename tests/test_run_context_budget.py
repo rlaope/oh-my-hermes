@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_root
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, run_cli
 from omh.paths import resolve_paths
 from omh.runtime.context_budget import (
     RUN_CONTEXT_BUDGET_BYTES,
@@ -22,8 +22,7 @@ from omh.runtime.context_budget import (
 
 class RunContextBudgetTests(unittest.TestCase):
     def test_concurrent_emissions_preserve_exact_counts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             def record(index: int) -> None:
                 record_context_emission(
@@ -37,22 +36,18 @@ class RunContextBudgetTests(unittest.TestCase):
                 list(pool.map(record, range(8)))
 
             report = run_context_budget(paths, "run-1")
-            self.assertEqual(report["observe_call_count"], 8)
-            self.assertEqual(report["emitted_bytes"], 80)
+            assert_fields(self, report, observe_call_count=8, emitted_bytes=80)
     def test_fresh_run_has_full_budget_and_is_not_exhausted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             budget = run_context_budget(paths, "run-1", surface="runtime_show")
 
-            self.assertFalse(budget["exhausted"])
-            self.assertEqual(budget["emitted_bytes"], 0)
+            assert_field_checks(self, budget, exhausted=FALSY, emitted_bytes=0)
             self.assertEqual(budget["remaining_bytes"], RUN_CONTEXT_BUDGET_BYTES)
             self.assertEqual(budget["observe_call_count"], 0)
 
     def test_emissions_accumulate_per_run_and_per_surface(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             record_context_emission(paths, "run-1", surface="runtime_show", byte_count=1000)
             record_context_emission(paths, "run-1", surface="fanout_show", byte_count=500)
@@ -60,14 +55,12 @@ class RunContextBudgetTests(unittest.TestCase):
             budget = run_context_budget(paths, "run-1")
 
             self.assertEqual(budget["emitted_bytes"], 1500)
-            self.assertEqual(budget["observe_call_count"], 2)
-            self.assertEqual(budget["surfaces"], {"runtime_show": 1, "fanout_show": 1})
+            assert_fields(self, budget, observe_call_count=2, surfaces={"runtime_show": 1, "fanout_show": 1})
             self.assertEqual(run_context_budget(paths, "run-2")["emitted_bytes"], 7)
             self.assertTrue(context_budget_ledger_path(paths).exists())
 
     def test_budget_exhausts_only_past_the_limit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             record_context_emission(paths, "run-1", surface="runtime_show", byte_count=RUN_CONTEXT_BUDGET_BYTES - 1)
             self.assertFalse(run_context_budget(paths, "run-1")["exhausted"])
@@ -109,47 +102,36 @@ class RunContextBudgetTests(unittest.TestCase):
                 ledger_path.write_bytes(payload)
 
                 budget = run_context_budget(paths, "run-1", surface="runtime_show")
-                self.assertFalse(budget["exhausted"])
-                self.assertEqual(budget["emitted_bytes"], 0)
+                assert_field_checks(self, budget, exhausted=FALSY, emitted_bytes=0)
                 self.assertEqual(budget["remaining_bytes"], RUN_CONTEXT_BUDGET_BYTES)
-                self.assertEqual(budget["observe_call_count"], 0)
-                self.assertEqual(budget["surfaces"], {})
+                assert_fields(self, budget, observe_call_count=0, surfaces={})
 
                 updated = record_context_emission(paths, "run-1", surface="runtime_show", byte_count=42)
-                self.assertEqual(updated["emitted_bytes"], 42)
-                self.assertEqual(updated["observe_call_count"], 1)
-                self.assertEqual(updated["surfaces"], {"runtime_show": 1})
+                assert_fields(self, updated, emitted_bytes=42, observe_call_count=1, surfaces={"runtime_show": 1})
 
     def test_malformed_entry_field_types_do_not_crash_budget_reads_or_writes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             ledger_path = context_budget_ledger_path(paths)
             ledger_path.parent.mkdir(parents=True, exist_ok=True)
-            ledger_path.write_text(
-                json.dumps(
-                    {
-                        "runs": {
-                            "run-1": {
-                                "emitted_bytes": "not-a-number",
-                                "call_count": True,
-                                "surfaces": {
-                                    "runtime_show": "bad",
-                                    "bool_surface": True,
-                                    "nested_surface": {"count": 1},
-                                    "negative_surface": -5,
-                                    "valid_surface": 2,
-                                },
-                                "payload_fingerprints": "not-a-dict",
-                            }
-                        }
+            write_json_fixture(ledger_path, {
+                "runs": {
+                    "run-1": {
+                        "emitted_bytes": "not-a-number",
+                        "call_count": True,
+                        "surfaces": {
+                            "runtime_show": "bad",
+                            "bool_surface": True,
+                            "nested_surface": {"count": 1},
+                            "negative_surface": -5,
+                            "valid_surface": 2,
+                        },
+                        "payload_fingerprints": "not-a-dict",
                     }
-                ),
-                encoding="utf-8",
-            )
+                }
+            })
 
             budget = run_context_budget(paths, "run-1", surface="runtime_show")
-            self.assertEqual(budget["emitted_bytes"], 0)
-            self.assertEqual(budget["observe_call_count"], 0)
+            assert_fields(self, budget, emitted_bytes=0, observe_call_count=0)
             self.assertEqual(
                 budget["surfaces"],
                 {
@@ -163,10 +145,8 @@ class RunContextBudgetTests(unittest.TestCase):
             self.assertEqual(budget["last_payload_fingerprint"], "")
 
             updated = record_context_emission(paths, "run-1", surface="runtime_show", byte_count=15)
-            self.assertEqual(updated["emitted_bytes"], 15)
-            self.assertEqual(updated["observe_call_count"], 1)
-            self.assertEqual(updated["surfaces"]["runtime_show"], 1)
-            self.assertEqual(updated["surfaces"]["valid_surface"], 2)
+            assert_fields(self, updated, emitted_bytes=15, observe_call_count=1)
+            assert_fields(self, updated, "surfaces", runtime_show=1, valid_surface=2)
 
 
 class RunContextBudgetCliTests(unittest.TestCase):
@@ -177,48 +157,34 @@ class RunContextBudgetCliTests(unittest.TestCase):
         return json.loads(stdout)["run"]["run_id"]
 
     def test_runtime_show_records_emission_and_degrades_past_budget(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = self._recorded_run(base)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            first = json.loads(stdout)
+            first = assert_cli_clean_json(self, run_cli(base + ["runtime", "show", run_id]))
             self.assertFalse(first["context_budget"]["exhausted"])
             self.assertNotIn("degraded", first)
             self.assertGreater(run_context_budget(paths, run_id)["emitted_bytes"], 0)
 
             record_context_emission(paths, run_id, surface="runtime_show", byte_count=RUN_CONTEXT_BUDGET_BYTES)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            degraded = json.loads(stdout)
-            self.assertTrue(degraded["degraded"])
-            self.assertEqual(degraded["degraded_reason"], "run_context_budget_exhausted")
+            degraded = assert_cli_clean_json(self, run_cli(base + ["runtime", "show", run_id]))
+            assert_field_checks(self, degraded, degraded=TRUTHY, degraded_reason="run_context_budget_exhausted")
             self.assertNotIn("events", degraded)
             self.assertIn("lifecycle", degraded)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id, "--full"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            full = json.loads(stdout)
+            full = assert_cli_clean_json(self, run_cli(base + ["runtime", "show", run_id, "--full"]))
             self.assertNotIn("degraded", full)
             self.assertIn("events", full)
             self.assertIsNone(full["history"]["limit"])
 
     def test_runtime_show_limit_is_bounded_and_validated(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             run_id = self._recorded_run(base)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "show", run_id, "--limit", "1"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            stdout = assert_cli_clean(self, run_cli(base + ["runtime", "show", run_id, "--limit", "1"]))
             self.assertEqual(json.loads(stdout)["history"]["limit"], 1)
 
             status, _, stderr = run_cli(base + ["runtime", "show", run_id, "--limit", "0"])

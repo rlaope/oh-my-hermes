@@ -10,11 +10,10 @@ and live-page and historical-capture evidence kept apart.
 
 from __future__ import annotations
 
+from _assertions import IS_NONE, assert_field_checks, assert_fields
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.render import agent_skill_templates, builtin_skill_templates
 from omh.workflows.research_source_recovery import (
     CLAIM_BOUNDARY,
@@ -79,16 +78,14 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
         for failure_class in RECOVERABLE_FAILURE_CLASSES:
             with self.subTest(failure_class=failure_class):
                 plan = _plan(failure_class=failure_class, freshness_constraint="published after 2026-01-01")
-                self.assertEqual(plan["action"], "handoff")
-                self.assertIsNone(plan["record"])
+                assert_field_checks(self, plan, action="handoff", record=IS_NONE)
                 handoff = plan["handoff"]
                 self.assertEqual(tuple(sorted(handoff)), HANDOFF_KEYS)
                 self.assertEqual(handoff["capability"], RECOVERY_CAPABILITY)
                 self.assertEqual(handoff["capability"], "blocked-page-recovery")
                 self.assertEqual(handoff["canonical_url"], _URL)
                 self.assertEqual(handoff["failure_class"], failure_class)
-                self.assertEqual(handoff["retrieval_budget_remaining"], 3)
-                self.assertEqual(handoff["max_attempts"], 1)
+                assert_fields(self, handoff, retrieval_budget_remaining=3, max_attempts=1)
 
     def test_unrecoverable_states_produce_explicit_gaps(self) -> None:
         cases = (
@@ -106,15 +103,12 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
         for overrides, reason in cases:
             with self.subTest(overrides=overrides):
                 plan = _plan(**overrides)
-                self.assertEqual(plan["action"], "unresolved_gap")
-                self.assertIsNone(plan["handoff"])
+                assert_field_checks(self, plan, action="unresolved_gap", handoff=IS_NONE)
                 record = plan["record"]
                 self.assertEqual(validate_research_source_recovery(record), [])
                 self.assertEqual(record["outcome"], "unresolved_gap")
                 self.assertEqual(record["gap_reason"], reason)
-                self.assertEqual(record["route"], "none")
-                self.assertEqual(record["recovery_attempts"], 0)
-                self.assertEqual(record["evidence_class"], "none")
+                assert_fields(self, record, route="none", recovery_attempts=0, evidence_class="none")
                 self.assertIn(reason, record["residual_uncertainty"])
 
     def test_every_failure_class_has_exactly_one_planned_action(self) -> None:
@@ -128,8 +122,7 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
         record = _failed()
         self.assertEqual(record["gap_reason"], "recovery_failed")
         self.assertEqual(record["route"], RECOVERY_CAPABILITY)
-        self.assertEqual(record["recovery_attempts"], 1)
-        self.assertEqual(record["evidence_class"], "none")
+        assert_fields(self, record, recovery_attempts=1, evidence_class="none")
         with self.assertRaises(ResearchSourceRecoveryError):
             _failed(evidence_class="historical_capture", captured_at="2026-09-20T12:00:00Z")
         with self.assertRaises(ResearchSourceRecoveryError):
@@ -198,8 +191,7 @@ class RecordContractTests(unittest.TestCase):
         self.assertEqual(record["failure_class"], "http_403")
         self.assertEqual(record["route"], RECOVERY_CAPABILITY)
         self.assertEqual(record["retrieved_at"], "2026-10-01T09:00:00Z")
-        self.assertEqual(record["evidence_class"], "historical_capture")
-        self.assertEqual(record["outcome"], "recovered")
+        assert_fields(self, record, evidence_class="historical_capture", outcome="recovered")
         self.assertTrue(record["residual_uncertainty"])
         self.assertEqual(record["claim_boundary"], CLAIM_BOUNDARY)
 

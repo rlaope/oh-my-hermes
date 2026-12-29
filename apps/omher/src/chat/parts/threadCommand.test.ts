@@ -23,13 +23,8 @@ describe("threadCommand", () => {
   });
 
   it("is the whole word only, as written", () => {
-    expect(threadCommand("./threads")).toBeNull();
-    expect(threadCommand("./thread.sh")).toBeNull();
-    expect(threadCommand("./thread-x")).toBeNull();
-    expect(threadCommand("./Thread x")).toBeNull();
-    expect(threadCommand("/thread x")).toBeNull();
-    expect(threadCommand("$thread x")).toBeNull();
-    expect(threadCommand("`./thread` x")).toBeNull();
+    for (const text of ["./threads", "./thread.sh", "./thread-x", "./Thread x", "/thread x", "$thread x", "`./thread` x"])
+      expect(threadCommand(text)).toBeNull();
   });
 });
 
@@ -42,11 +37,7 @@ describe("threadFragment", () => {
   });
 
   it("stays shut on paths, other words, and once the message goes on", () => {
-    expect(threadFragment("./b")).toBeNull();
-    expect(threadFragment("./build.sh")).toBeNull();
-    expect(threadFragment("./threads")).toBeNull();
-    expect(threadFragment("./thread x")).toBeNull();
-    expect(threadFragment("see ./th")).toBeNull();
-    expect(threadFragment("")).toBeNull();
+    for (const text of ["./b", "./build.sh", "./threads", "./thread x", "see ./th", ""])
+      expect(threadFragment(text)).toBeNull();
   });
 });

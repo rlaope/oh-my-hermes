@@ -23,9 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import build_parser
 from omh.install.installer import RECONCILE_CONTEXT_COST_NOTE, _context_cost_warning
@@ -1136,8 +1134,6 @@ class PreLlmCallScenarioTests(unittest.TestCase):
 
     def test_the_plan_acceptance_scenario_measures_the_follow_on_line(self) -> None:
         from omh.plugin_bundle.omh import plan_follow_on
-        from omh.plugin_bundle.omh.hooks import llm_hooks
-
         with_line = per_turn_context.pre_llm_call_context_scenario_chars()["plan_acceptance"]
         with mock.patch.object(llm_hooks, "acceptance_line", lambda *args: ""):
             without_line = per_turn_context.pre_llm_call_context_scenario_chars()["plan_acceptance"]
@@ -1145,8 +1141,6 @@ class PreLlmCallScenarioTests(unittest.TestCase):
 
     def test_the_defect_fix_scenario_measures_the_method_block(self) -> None:
         from omh.plugin_bundle.omh.defect_fix_method import METHOD_BLOCK
-        from omh.plugin_bundle.omh.hooks import llm_hooks
-
         with_block = per_turn_context.pre_llm_call_context_scenario_chars()
         with mock.patch.object(llm_hooks, "asks_to_fix_code", lambda _message: False):
             without_block = per_turn_context.pre_llm_call_context_scenario_chars()
@@ -1160,8 +1154,6 @@ class PreLlmCallScenarioTests(unittest.TestCase):
 
     def test_the_console_scenarios_measure_the_console_choices_lines(self) -> None:
         from omh.plugin_bundle.omh import console_choices
-        from omh.plugin_bundle.omh.hooks import llm_hooks
-
         with_line = per_turn_context.pre_llm_call_context_scenario_chars()
         with mock.patch.object(llm_hooks, "console_choices_line", lambda *args, **kwargs: ""):
             without_line = per_turn_context.pre_llm_call_context_scenario_chars()

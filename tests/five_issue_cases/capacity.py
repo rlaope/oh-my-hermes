@@ -25,7 +25,7 @@ from omh.coding.fanout_dispatch import build_dispatch_argv, dispatch_fanout, sig
 from omh.coding.fanout_journal import read_fanout_run_journal
 from omh.coding.fanout_status import project_fanout_status
 from omh.system.paths import OmhPaths
-from . import CaseResult, JsonValue
+from . import CaseResult, JsonValue, seed_repository
 from .sessions import decode, record, rows_of, text
 from omh.coding.fanout_output import FanoutOutput
 
@@ -140,18 +140,7 @@ def run_case(case_id: str) -> CaseResult:
     observations: dict[str, JsonValue] = {}
     with TemporaryDirectory(prefix='five-capacity-') as directory, ExitStack() as resources:
         root = Path(directory).resolve()
-        repo = root / 'repo'
-        repo.mkdir()
-        def git(*args: str) -> str:
-            command = ['git', *args]
-            commands.append(command)
-            return subprocess.run(command, cwd=repo, capture_output=True, text=True,
-                                  check=True).stdout.strip()
-        _ = git('init', '-q')
-        _ = (repo / 'seed').write_text('seed\n')
-        _ = git('add', 'seed')
-        _ = git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
-        base = git('rev-parse', 'HEAD')
+        repo, base, _ = seed_repository(root, commands)
         paths = OmhPaths(omh_home=root / 'omh', hermes_home=root / 'hermes')
         env = {**fixture_system_environment(), 'PATH': os.environ.get('PATH', ''), 'HOME': str(root / 'home'),
                'CODEX_HOME': str(root / 'codex'), 'CLAUDE_CONFIG_DIR': str(root / 'claude')}
@@ -166,15 +155,17 @@ def run_case(case_id: str) -> CaseResult:
         control_token = uuid4().hex
         child_control: socket.socket | None = None
         executor_argv = write_fixture_executable(root / 'executor',
-            'import sys,json,re,socket\nfrom pathlib import Path\n' +
+            'import sys\n' +
             "if '--version' in sys.argv: print('codex 0.0.0'); raise SystemExit(0)\n" +
             "if '--help' in sys.argv: print('--json resume --output-format stream-json --verbose --resume'); raise SystemExit(0)\n" +
             "if '--held' in sys.argv:\n" +
+            " import socket\n" +
             " i=sys.argv.index('--held')\n" +
             " with socket.create_connection(('127.0.0.1',int(sys.argv[i+1])),timeout=" + str(FIXTURE_DEADLINE) + ") as control:\n" +
             "  control.sendall((sys.argv[i+2]+'\\n').encode())\n" +
             "  with control.makefile('rb') as incoming: assert incoming.readline(64)==b'finish\\n'\n" +
             "if '--reject' in sys.argv:\n" +
+            " import json\n" +
             " sys.stdout.buffer.write((json.dumps({'type':'thread.started','thread_id':'11111111-1111-4111-8111-111111111111'})+'\\n').encode('utf-8'))\n" +
             ' sys.stderr.buffer.write(' + repr(ERROR_LINE.encode('utf-8')) + "); raise SystemExit(1)\n" +
             "if '--ordinary' in sys.argv: sys.stderr.write('compiler failed\\n'); raise SystemExit(3)\n" +

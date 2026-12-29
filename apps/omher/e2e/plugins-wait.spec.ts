@@ -3,40 +3,17 @@
 // with Retry, and the page reads again by itself, once, when the bot comes online or the bridge comes back; one
 // bridge-side install (plugin.added + plugins.update) is one read, and writes made while a read runs queue one more;
 // an action's error stays with its bot; no bot yet and the bridge away each say so.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { openKami as open } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook, trackRequests } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "x1", "checked-result");
 
 const lists = async (bot: string): Promise<number> =>
   ((await mock("mock.calls")).calls as { op: string; params: { bot?: string } }[]).filter((c) => c.op === "plugins.list" && c.params.bot === bot)
     .length;
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a slow first read says what it waits for and how long, then shows the list", async ({ page }) => {
   await mock("mock.pluginsList", { ms: 7000 });
@@ -63,8 +40,7 @@ test("a slow first read says what it waits for and how long, then shows the list
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed");
   await expect(page.getByTestId("plug-grid-installed")).toBeVisible({ timeout: 8000 });
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4");
-  await expect(page.getByTestId("plug-loading")).toHaveCount(0);
-  await expect(page.getByTestId("plug-empty")).toHaveCount(0);
+  for (const id of ["plug-loading", "plug-empty"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect(await lists("kami")).toBe(1);
 });
 
@@ -87,12 +63,10 @@ test("a revisit shows the bot's last list at once and refreshes it behind; so do
 
   // another bot and straight back, before that bot answers: Kami's list is there at once, and the other bot's late
   // answer does not replace it
-  await page.getByTestId("plug-scope").click();
-  await page.getByTestId("plug-scope-friren").click();
+  for (const id of ["plug-scope", "plug-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("plug-scope")).toHaveText("Friren's plugins");
   await expect(page.getByTestId("plug-loading")).toBeVisible();
-  await page.getByTestId("plug-scope").click();
-  await page.getByTestId("plug-scope-kami").click();
+  for (const id of ["plug-scope", "plug-scope-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4", { timeout: 1500 });
   await expect.poll(() => lists("friren")).toBe(1);
   await page.waitForTimeout(3000); // past Friren's answer (2.5 s) and Kami's refresh
@@ -101,8 +75,7 @@ test("a revisit shows the bot's last list at once and refreshes it behind; so do
   await expect(page.getByTestId("plug-card-homeassistant")).toBeVisible();
   await expect(page.getByTestId("plug-refreshing")).toHaveCount(0);
   // Friren's answer was kept for Friren: back there, it shows at once
-  await page.getByTestId("plug-scope").click();
-  await page.getByTestId("plug-scope-friren").click();
+  for (const id of ["plug-scope", "plug-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed0", { timeout: 1500 });
 });
 
@@ -112,8 +85,7 @@ test("a failed read is a failure with Retry, not an empty list, and Retry reads 
   await page.getByTestId("nav-plugins").click();
   const fail = page.getByTestId("plug-list-error");
   await expect(fail.getByRole("alert")).toHaveText("Kami is offline. Start its gateway, then try again.");
-  await expect(page.getByTestId("plug-empty")).toHaveCount(0);
-  await expect(page.getByTestId("plug-loading")).toHaveCount(0);
+  for (const id of ["plug-empty", "plug-loading"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed");
   // a retry that fails again leaves focus on Retry
   const retry = page.getByTestId("plug-retry");
@@ -141,12 +113,10 @@ test("an action's error stays with its bot: switching bots clears it", async ({ 
   await mock("mock.offline", { bot: "kami" });
   await page.getByTestId("plug-toggle-homeassistant").click();
   await expect(page.getByTestId("page-error")).toHaveText("Kami is offline. Start its gateway, then try again.");
-  await page.getByTestId("plug-scope").click();
-  await page.getByTestId("plug-scope-friren").click();
+  for (const id of ["plug-scope", "plug-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("plug-scope")).toHaveText("Friren's plugins");
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed0");
-  await expect(page.getByTestId("page-error")).toHaveCount(0);
-  await expect(page.getByTestId("plug-list-error")).toHaveCount(0);
+  for (const id of ["page-error", "plug-list-error"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("writes made on the page while a read runs queue one more read, not one each", async ({ page }) => {
@@ -156,8 +126,7 @@ test("writes made on the page while a read runs queue one more read, not one eac
   await mock("mock.pluginsList", { ms: 2500 });
   await mock("mock.emit", { events: [{ event: "plugins.update", bot: "kami" }] });
   await expect.poll(() => lists("kami")).toBe(2); // the event's read is running
-  await page.getByTestId("plug-toggle-homeassistant").click();
-  await page.getByTestId("plug-menu-homeassistant").click();
+  for (const id of ["plug-toggle-homeassistant", "plug-menu-homeassistant"]) await page.getByTestId(id).click();
   await page.getByTestId("plug-update").click();
   await expect(page.getByTestId("page-note")).toBeVisible();
   // the read running answers, then one more for both writes
@@ -171,13 +140,7 @@ test("writes made on the page while a read runs queue one more read, not one eac
 test("no bot yet says so, then the list loads once bots arrive", async ({ page }) => {
   let none = true;
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (none && ops.get(msg.id) === "bots.list" && msg.ok) {

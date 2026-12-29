@@ -14,9 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import omh.workflows.web_qa_motion_capture_store as motion_store
 from omh.commands.web_qa_observations import add_web_qa_observation_commands
@@ -95,9 +93,7 @@ def motion_receipt(plan: dict[str, object], cell: dict[str, object] | None = Non
 
 class MotionCaptureStoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name) / "project"
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "project"
         self.root.mkdir()
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"]
         subprocess.run([*git, "init", "-q"], cwd=self.root, check=True)
@@ -307,9 +303,7 @@ class MotionEvidenceGateTests(unittest.TestCase):
 
 class MotionGateStoredRunTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name) / "project"
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "project"
         self.root.mkdir()
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"]
         subprocess.run([*git, "init", "-q"], cwd=self.root, check=True)

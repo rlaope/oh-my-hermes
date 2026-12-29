@@ -488,9 +488,7 @@ def _group_of(unit_id: str, *, level: str, depth: int) -> str:
     if unit_id in (ROOT_UNIT_ID, OTHER_UNIT_ID):
         return ""
     parts = unit_id.split("/")
-    if level == "package" and depth <= 1:
-        return ""
-    if len(parts) <= 1:
+    if (level == "package" and depth <= 1) or len(parts) <= 1:
         return ""
     return parts[0]
 

@@ -42,37 +42,18 @@ MODEL_CONTRACT_COVERAGE_STATUSES: Final[tuple[str, ...]] = (
 _INVENTORY_STATUSES: Final[frozenset[str]] = frozenset({"observed", "cold", "unavailable"})
 _SERVICE_TIER_MULTIPLIERS: Final[dict[str, float]] = {"fast": 2.0, "flex": 0.5}
 _SOURCE_LINEAGE_KEY: Final[str] = "provenance"
-_MODEL_DOCS: Final[dict[str, tuple[str, ...]]] = {
-    "gpt-6-astra": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6-sol": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6.1-sol": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6.3-astra": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6.2-astra": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6.2-sol": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6.1-terra": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6-cyber": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gpt-6-luna": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "claude-opus-5-5": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "claude-opus-5-6": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "claude-sonnet-5-5": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "claude-sonnet-5-6": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "claude-haiku-5-5": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "deepseek-v4.1-flash": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "kimi-k3.1-pro": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "kimi-k3.1-pro-highspeed": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gemini-4-argon": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gemini-helium": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gemini-4-hydrogen": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gemini-4-neon": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gemini-4-carbon": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "gemini-3.5-flash-lite": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "claude-fable-5-1": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "claude-fable-5-2": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "grok-4.7": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "qwen4-max": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "qwen4-35b-a3b": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-    "jev-1.13.0": ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
-}
+# Keep an explicit inventory. A future contract needs its own docs check.
+_MODEL_DOCS: Final[dict[str, tuple[str, ...]]] = dict.fromkeys(
+    (
+        "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol",
+        "gpt-6.1-terra", "gpt-6-cyber", "gpt-6-luna",
+        "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5",
+        "deepseek-v4.1-flash", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed",
+        "gemini-4-argon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite",
+        "claude-fable-5-1", "claude-fable-5-2", "grok-4.7", "qwen4-max", "qwen4-35b-a3b", "jev-1.13.0",
+    ),
+    ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
+)
 
 
 def _stable_json(value: object) -> str:
@@ -333,52 +314,37 @@ def _inventory_record(
     }
 
 
-def _contract_key(alias: str) -> str:
-    """A shipped chain names the id a vendor serves; resolve it to its contract key."""
-    return contract_model_id(alias).casefold()
-
-
-def _recommendation_metadata(contract_id: str) -> tuple[list[str], list[str]]:
-    categories: list[str] = []
+def _recommendation_metadata(contract_id: str, keys: dict[str, str]) -> tuple[list[str], list[str]]:
+    categories: set[str] = set()
     providers: list[str] = []
-    catalog = SHIPPED_MODEL_RECOMMENDATIONS
-    raw_categories = catalog.get("categories", {})
-    if isinstance(raw_categories, Mapping):
-        for category, chain in raw_categories.items():
+    target = contract_id.casefold()
+    for section_name in ("categories", "role_suggestions", "domain_affinities", "last_resort"):
+        section = SHIPPED_MODEL_RECOMMENDATIONS.get(section_name, {})
+        if not isinstance(section, Mapping):
+            continue
+        for name, chain in section.items():
             if not isinstance(chain, (list, tuple)):
                 continue
             for candidate in chain:
                 if not isinstance(candidate, Mapping):
                     continue
-                if _contract_key(str(candidate.get("model_alias", ""))) != contract_id.casefold():
+                alias = str(candidate.get("model_alias", ""))
+                if alias not in keys:
+                    keys[alias] = contract_model_id(alias).casefold()
+                if keys[alias] != target:
                     continue
-                categories.append(str(category))
+                if section_name == "categories":
+                    categories.add(str(name))
                 if not providers:
-                    raw_providers = candidate.get("preferred_provider_families", ())
-                    if isinstance(raw_providers, (list, tuple)):
-                        providers = [str(value) for value in raw_providers]
+                    raw = candidate.get("preferred_provider_families", ())
+                    if isinstance(raw, (list, tuple)):
+                        providers = [str(value) for value in raw]
                 break
-    if not providers:
-        for section_name in ("role_suggestions", "domain_affinities", "last_resort"):
-            section = catalog.get(section_name, {})
-            if not isinstance(section, Mapping):
-                continue
-            for chain in section.values():
-                if not isinstance(chain, (list, tuple)):
-                    continue
-                for candidate in chain:
-                    if not isinstance(candidate, Mapping):
-                        continue
-                    if _contract_key(str(candidate.get("model_alias", ""))) == contract_id.casefold():
-                        raw_providers = candidate.get("preferred_provider_families", ())
-                        if isinstance(raw_providers, (list, tuple)):
-                            providers = [str(value) for value in raw_providers]
-                        break
-                if providers:
-                    break
-            if providers:
+            if section_name != "categories" and providers:
                 break
-    return sorted(set(categories)), list(dict.fromkeys(providers))
+        if providers:
+            break
+    return sorted(categories), list(dict.fromkeys(providers))
 
 
 def _price_dimension(contract: Mapping[str, object] | None, projection: Mapping[str, str] | None) -> dict[str, object]:
@@ -418,10 +384,11 @@ def _covered_dimensions(
     requested_model: str,
     contract: Mapping[str, object],
     projection: Mapping[str, str],
+    recommendation_keys: dict[str, str],
 ) -> dict[str, object]:
     contract_id = str(projection["contract_model_id"])
     family = str(contract.get("family", "")) or model_family(requested_model)
-    categories, providers = _recommendation_metadata(contract_id)
+    categories, providers = _recommendation_metadata(contract_id, recommendation_keys)
     docs = list(_MODEL_DOCS.get(contract_id, ()))
     raw_sources = contract.get("sources", ())
     sources = (
@@ -526,6 +493,7 @@ def _coverage_row(
     required: frozenset[str],
     recommended: frozenset[str],
     exclusions: frozenset[str],
+    recommendation_keys: dict[str, str],
 ) -> dict[str, object]:
     key = requested_model.casefold()
     excluded = key in exclusions
@@ -556,7 +524,7 @@ def _coverage_row(
         ),
         "contract_model_id": str(projection["contract_model_id"]) if projection is not None else None,
         "dimensions": (
-            _covered_dimensions(requested_model, contract, projection)
+            _covered_dimensions(requested_model, contract, projection, recommendation_keys)
             if contract is not None and projection is not None
             else _missing_dimensions(requested_model, excluded=excluded)
         ),
@@ -602,6 +570,8 @@ def build_model_contract_coverage(
     required = frozenset(value.casefold() for value in required_refs)
     recommended = frozenset(value.casefold() for value in recommended_refs)
     exclusions = frozenset(value.casefold() for value in exclusion_refs)
+    # Resolve each encountered editorial spelling once per report.
+    recommendation_keys: dict[str, str] = {}
     rows = [
         _coverage_row(
             model_id,
@@ -611,6 +581,7 @@ def build_model_contract_coverage(
             required=required,
             recommended=recommended,
             exclusions=exclusions,
+            recommendation_keys=recommendation_keys,
         )
         for model_id in all_models
     ]

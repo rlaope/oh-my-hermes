@@ -6,11 +6,10 @@ import threading
 import time
 import unittest
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
-from _delegation_graphs import dag_export_run  # noqa: E402
+from _assertions import assert_contains
+from _delegation_graphs import dag_export_run, saved_attempt, saved_run, saved_step  # noqa: E402
 from _delegation_state import PARENT, homes  # noqa: E402
 from _tui_lines import lines_text  # noqa: E402
 from omh.plugin_bundle.omh.dag_run import DAG_SCHEMA_VERSION, record_path  # noqa: E402
@@ -41,37 +40,31 @@ def _write_dag_record(
     nodes = []
     for idx in range(1, node_count + 1):
         nodes.append(
-            {
-                "id": f"step-{idx}",
-                "label": f"Step {idx}",
-                "prompt": f"Do step {idx}",
-                "category": "quick",
-                "depends_on": [f"step-{idx - 1}"] if idx > 1 and node_count <= 4 else [],
-                "write_scope": [],
-                "attempts": [
-                    {
-                        "n": 1,
-                        "handed_out_at": updated_at - 5.0,
-                        "settled_at": updated_at,
-                        "outcome": "accepted",
-                        "token": f"tok-{idx}",
-                    }
-                ],
-            }
+            saved_step(
+                f"step-{idx}", f"Step {idx}", f"Do step {idx}",
+                depends_on=[f"step-{idx - 1}"] if idx > 1 and node_count <= 4 else [],
+                attempts=[saved_attempt(updated_at - 5.0, updated_at, f"tok-{idx}")],
+            )
         )
-    record = {
-        "schema_version": DAG_SCHEMA_VERSION,
-        "run": run_id,
-        "session_id": session_id,
-        "name": name,
-        "created_at": updated_at - 10.0,
-        "updated_at": updated_at,
-        "repairs": {},
-        "nodes": nodes,
-    }
+    record = saved_run(DAG_SCHEMA_VERSION, run_id, session_id, name, updated_at, nodes)
     import json
 
     path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def _resume_app(home):
+    return make_app(
+        rows=40,
+        cols=110,
+        environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
+    )
+
+
+def _resume_payload(home, live_id: str, stored_id: str, messages: list) -> dict:
+    return {
+        "session_id": live_id, "stored_session_id": stored_id,
+        "messages": messages, "info": {"cwd": str(home.omh.parent)},
+    }
 
 
 def _dag_tool_msg(
@@ -100,6 +93,21 @@ def _wait_and_step(app, *, timeout: float = 2.0) -> None:
             return
         time.sleep(0.01)
     app._take_dag_resume()
+
+
+def _resume_dag(app, home, session, *, live_id, message, call_id, run_id):
+    return app._on_session_resumed(
+        session,
+        _resume_payload(
+            home,
+            live_id,
+            session,
+            [
+                {"role": "user", "text": message},
+                _dag_tool_msg(call_id, "define", run_id, owner_session_id=session),
+            ],
+        ),
+    )
 
 
 class DagResumeAppTests(unittest.TestCase):
@@ -132,12 +140,7 @@ class DagResumeAppTests(unittest.TestCase):
                 ]
                 def fake_call(method, params=None, **_kw):
                     if method == "session.resume":
-                        return {
-                            "session_id": "live-resumed-1",
-                            "stored_session_id": PARENT,
-                            "messages": messages,
-                            "info": {"cwd": str(home.omh.parent)},
-                        }
+                        return _resume_payload(home, "live-resumed-1", PARENT, messages)
                     return {}
 
                 client.call = fake_call  # type: ignore[method-assign]
@@ -161,10 +164,7 @@ class DagResumeAppTests(unittest.TestCase):
 
                 rendered = "\n".join(screen(app))
                 self.assertIn(dag_block.SAVED_PREFIX, rendered)
-                self.assertIn("r-alpha", rendered)
-                self.assertIn("r-beta", rendered)
-                self.assertIn("Col A", rendered)
-                self.assertIn("Col B", rendered)
+                assert_contains(self, rendered, "r-alpha", "r-beta", "Col A", "Col B")
             finally:
                 if app.dag_resume_reader is not None:
                     app.dag_resume_reader.close()
@@ -189,43 +189,17 @@ class DagResumeAppTests(unittest.TestCase):
 
                 return _default_build_graph(omh_home, hermes_home, session_id, **kwargs)
 
-            app, _client = make_app(
-                rows=40,
-                cols=110,
-                environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
-            )
+            app, _client = _resume_app(home)
             app.make_dag_resume_reader = lambda *, clock=time.time: DagResumeReader(
                 clock=clock, build_graph=gated_build
             )
             try:
                 # Enter session A with slow/gated read.
-                app._on_session_resumed(
-                    sess_a,
-                    {
-                        "session_id": "live-a",
-                        "stored_session_id": sess_a,
-                        "messages": [
-                            {"role": "user", "text": "Session A"},
-                            _dag_tool_msg("tc-a", "define", "r-a", owner_session_id=sess_a),
-                        ],
-                        "info": {"cwd": str(home.omh.parent)},
-                    },
-                )
+                _resume_dag(app, home, sess_a, live_id="live-a", message="Session A", call_id="tc-a", run_id="r-a")
                 self.assertTrue(started_a.wait(timeout=2.0))
 
                 # Switch to session B while A's read is blocked.
-                app._on_session_resumed(
-                    sess_b,
-                    {
-                        "session_id": "live-b",
-                        "stored_session_id": sess_b,
-                        "messages": [
-                            {"role": "user", "text": "Session B"},
-                            _dag_tool_msg("tc-b", "define", "r-b", owner_session_id=sess_b),
-                        ],
-                        "info": {"cwd": str(home.omh.parent)},
-                    },
-                )
+                _resume_dag(app, home, sess_b, live_id="live-b", message="Session B", call_id="tc-b", run_id="r-b")
                 gate_a.set()
                 _wait_and_step(app)
 
@@ -254,28 +228,19 @@ class DagResumeAppTests(unittest.TestCase):
 
                 return _default_build_graph(omh_home, hermes_home, session_id, **kwargs)
 
-            app, _client = make_app(
-                rows=40,
-                cols=110,
-                environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
-            )
+            app, _client = _resume_app(home)
             app.make_dag_resume_reader = lambda *, clock=time.time: DagResumeReader(
                 clock=clock, build_graph=gated_build
             )
             try:
                 app._on_session_resumed(
                     PARENT,
-                    {
-                        "session_id": "live-resumed-1",
-                        "stored_session_id": PARENT,
-                        "messages": [
-                            {"role": "user", "text": "Turn 1"},
-                            _dag_tool_msg("tc-1", "define", "r-kept", owner_session_id=PARENT),
-                            {"role": "user", "text": "Turn 2"},
-                            _dag_tool_msg("tc-2", "define", "r-cut", owner_session_id=PARENT),
-                        ],
-                        "info": {"cwd": str(home.omh.parent)},
-                    },
+                    _resume_payload(home, "live-resumed-1", PARENT, [
+                        {"role": "user", "text": "Turn 1"},
+                        _dag_tool_msg("tc-1", "define", "r-kept", owner_session_id=PARENT),
+                        {"role": "user", "text": "Turn 2"},
+                        _dag_tool_msg("tc-2", "define", "r-cut", owner_session_id=PARENT),
+                    ]),
                 )
                 self.assertTrue(started.wait(timeout=2.0))
 
@@ -300,11 +265,7 @@ class DagResumeAppTests(unittest.TestCase):
         with homes() as home:
             home.session(PARENT, "claude-opus-5-5")
             _write_dag_record(home.omh, PARENT, "r-epoch", name="Epoch")
-            app, _client = make_app(
-                rows=40,
-                cols=110,
-                environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
-            )
+            app, _client = _resume_app(home)
             try:
                 app._on_session_resumed(
                     PARENT,
@@ -330,23 +291,11 @@ class DagResumeAppTests(unittest.TestCase):
         with homes() as home:
             home.session(PARENT, "claude-opus-5-5")
             _write_dag_record(home.omh, PARENT, "r-live", name="LiveRun")
-            app, _client = make_app(
-                rows=40,
-                cols=110,
-                environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
-            )
+            app, _client = _resume_app(home)
             try:
-                app._on_session_resumed(
-                    PARENT,
-                    {
-                        "session_id": "live-resumed-1",
-                        "stored_session_id": PARENT,
-                        "messages": [
-                            {"role": "user", "text": "Turn 1"},
-                            _dag_tool_msg("tc-1", "define", "r-live", owner_session_id=PARENT),
-                        ],
-                        "info": {"cwd": str(home.omh.parent)},
-                    },
+                _resume_dag(
+                    app, home, PARENT, live_id="live-resumed-1", message="Turn 1", call_id="tc-1",
+                    run_id="r-live",
                 )
                 # Hold behind pager first.
                 app.pager = Pager("help", ["line"])
@@ -397,26 +346,14 @@ class DagResumeAppTests(unittest.TestCase):
 
                 return _default_build_graph(omh_home, hermes_home, session_id, **kwargs)
 
-            app, _client = make_app(
-                rows=40,
-                cols=110,
-                environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
-            )
+            app, _client = _resume_app(home)
             app.make_dag_resume_reader = lambda *, clock=time.time: DagResumeReader(
                 clock=clock, build_graph=slow_build
             )
             try:
-                app._on_session_resumed(
-                    PARENT,
-                    {
-                        "session_id": "live-resumed-1",
-                        "stored_session_id": PARENT,
-                        "messages": [
-                            {"role": "user", "text": "Turn 1"},
-                            _dag_tool_msg("tc-1", "define", "r-slow", owner_session_id=PARENT),
-                        ],
-                        "info": {"cwd": str(home.omh.parent)},
-                    },
+                _resume_dag(
+                    app, home, PARENT, live_id="live-resumed-1", message="Turn 1", call_id="tc-1",
+                    run_id="r-slow",
                 )
                 self.assertTrue(started.wait(timeout=2.0))
                 t0 = time.monotonic()
@@ -461,23 +398,11 @@ class DagResumeAppTests(unittest.TestCase):
             home.session(PARENT, "claude-opus-5-5")
             _write_dag_record(home.omh, PARENT, "r-view", name="Deferred View")
 
-            app, _client = make_app(
-                rows=40,
-                cols=110,
-                environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
-            )
+            app, _client = _resume_app(home)
             try:
-                app._on_session_resumed(
-                    PARENT,
-                    {
-                        "session_id": "live-view-1",
-                        "stored_session_id": PARENT,
-                        "messages": [
-                            {"role": "user", "text": "Turn 1"},
-                            _dag_tool_msg("tc-1", "define", "r-view", owner_session_id=PARENT),
-                        ],
-                        "info": {"cwd": str(home.omh.parent)},
-                    },
+                _resume_dag(
+                    app, home, PARENT, live_id="live-view-1", message="Turn 1", call_id="tc-1",
+                    run_id="r-view",
                 )
                 assert app.dag_resume_reader is not None
                 app.viewing = object()

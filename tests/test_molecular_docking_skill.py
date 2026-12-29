@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from _module_patch import patch_modules
 from _toolkit_path_guard import (POSIX_ONLY, assert_alias_does_not_exempt_links_below,
                                  assert_only_system_aliases_trusted, assert_unsearchable_directory_is_refused)
@@ -37,8 +39,7 @@ class PrerequisiteTests(unittest.TestCase):
     def test_validated_inputs_are_not_a_docking_result(self):
         self.assertTrue(SCRIPT.is_file(), "missing prerequisite implementation")
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor = root / "receptor.pdbqt"
             ligand = root / "ligand.pdbqt"
             receptor.write_text(ATOM)
@@ -52,8 +53,7 @@ class PrerequisiteTests(unittest.TestCase):
             ])
             self.assertEqual(code, 0)
             manifest = json.loads((output / "preflight.json").read_text())
-            self.assertEqual(manifest["execution_status"], "not_observed")
-            self.assertEqual(manifest["status"], "prerequisites_validated")
+            assert_fields(self, manifest, execution_status="not_observed", status="prerequisites_validated")
             self.assertEqual(manifest["backend"], "standalone-autodock-vina-python")
             self.assertFalse(manifest["tooluniverse_execution"])
             self.assertNotIn("scores", manifest)
@@ -72,8 +72,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_default_execution_fails_closed_without_vina(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             output = root / "not-created"
             with patch_modules({"vina": None}), contextlib.redirect_stderr(io.StringIO()) as stderr:
@@ -120,8 +119,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_malformed_formats_and_atom_caps(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             bad_ligands = (
                 ATOM, "ROOT\nENDROOT\nTORSDOF 0\n", "ROOT\n" + ATOM,
@@ -153,8 +151,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_path_refusals_preserve_existing_files(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             missing = root / "missing.pdbqt"
             wrong = root / "wrong.pdb"
@@ -180,8 +177,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_receptor_and_ligand_must_be_different_files_however_spelled(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             (root / "sub").mkdir()
             hard_link = root / "hard-link.pdbqt"
@@ -222,8 +218,7 @@ class PrerequisiteTests(unittest.TestCase):
     def test_malformed_engine_pose_refuses_without_success_manifest(self):
         # Corrupted backend output fixture only: never evidence of native execution.
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             output = root / "failed"
             engine = MagicMock()
@@ -241,8 +236,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_engine_nonfinite_energies_refuse_before_pose_write(self):
         helper = load_helper()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             receptor, ligand = self.inputs(root)
             for energies in ([], [[float("nan")] * 5], [[float("inf")] * 5], [[0.0]]):
                 with self.subTest(energies=energies):
@@ -416,15 +410,13 @@ class NativeDockingTests(unittest.TestCase):
             self.assertFalse(manifest["tooluniverse_execution"])
             self.assertEqual(manifest["backend_version"], "1.2.7")
             self.assertEqual(manifest["platform"], platform.platform())
-            self.assertEqual(manifest["settings"]["seed"], 20261022)
-            self.assertEqual(manifest["settings"]["cpu"], 1)
+            assert_fields(self, manifest, "settings", seed=20261022, cpu=1)
             self.assertIn("--output-dir", manifest["replay_argv"])
             scores = json.loads((output / "scores.json").read_text())
             self.assertEqual(scores["units"], "kcal/mol")
             self.assertTrue(all(math.isfinite(n) for row in scores["energies"] for n in row))
             pose = (output / "poses.pdbqt").read_text()
-            self.assertIn("ENDMDL", pose)
-            self.assertIn("ATOM", pose)
+            assert_contains(self, pose, "ENDMDL", "ATOM")
             pose_score = float(next(line.split()[3] for line in pose.splitlines() if line.startswith("REMARK VINA RESULT:")))
             self.assertAlmostEqual(pose_score, scores["energies"][0][0], places=3)
             for name, record in manifest["outputs"].items():

@@ -118,14 +118,9 @@ describe("after a restart", () => {
     expect(withHarness?.sessions[0]).toMatchObject({ remoteAgent: "claude", remoteCwd: "~/work/app" });
     expect(withHarness?.sessions[1]?.remoteAgent).toBeUndefined();
     expect(withHarness?.sessions[1]?.remoteCwd).toBeUndefined();
-    expect(isRemoteAgent("claude")).toBe(true);
-    expect(isRemoteAgent("agy")).toBe(true);
-    expect(isRemoteAgent("omh")).toBe(true);
-    expect(isRemoteAgent("omo")).toBe(true);
+    for (const agent of ["claude", "agy", "omh", "omo"]) expect(isRemoteAgent(agent)).toBe(true);
     expect(isRemoteAgent("dsh")).toBe(false);
-    expect(validRemoteCwd("~")).toBe(true);
-    expect(validRemoteCwd("~/work/app")).toBe(true);
-    expect(validRemoteCwd("/Users/demo/code")).toBe(true);
+    for (const path of ["~", "~/work/app", "/Users/demo/code"]) expect(validRemoteCwd(path)).toBe(true);
     expect(validRemoteCwd("../etc")).toBe(false);
     expect(termMarkAgent({ agent: RTERM, fgAgent: null, remoteAgent: "agy" })).toBe("agy");
     expect(termFallbackName({ agent: RTERM, on: "mini", onLabel: "Mac mini", fgAgent: null, remoteAgent: "claude" }, null)).toBe("Claude Code");

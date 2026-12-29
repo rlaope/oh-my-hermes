@@ -99,6 +99,7 @@ from typing import Any, Final
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_store_line,
     closed_vocabulary_value,
     mint_record_id,
@@ -110,6 +111,7 @@ from ..system.append_only_store import (
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths
+from . import _execution_claim_keys
 
 
 RUN_LINEAGE_CHECKPOINT_SCHEMA_VERSION: Final[str] = "run_lineage_checkpoint/v1"
@@ -296,32 +298,7 @@ ARTIFACT_REF_LIMIT: Final[int] = 12
 # `workspace_bindings.EXECUTION_CLAIM_KEYS` rather than importing across two
 # unrelated record families; `tests/test_run_lineage_checkpoint.py` pins them
 # equal so the two cannot drift.
-EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "applied",
-        "attempted",
-        "completed",
-        "dispatched",
-        "effect_applied",
-        "enforced",
-        "executed",
-        "execution",
-        "execution_result",
-        "exit_code",
-        "external_ref",
-        "host_applied",
-        "observed",
-        "observed_at",
-        "observed_result",
-        "outcome",
-        "performed",
-        "ran",
-        "result",
-        "status",
-        "succeeded",
-        "success",
-    }
-)
+EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = _execution_claim_keys()
 
 # Why a reconstruction stopped. Closed ids rather than sentences, for the reason
 # `workspace_bindings.RECOVERY_ACTIONS` is: localized copy is then a lookup per
@@ -507,22 +484,12 @@ def validate_run_lineage_checkpoint(record: dict[str, Any]) -> list[str]:
             f"{_LABEL} must not carry execution-claim keys: "
             f"{claims_execution}; a position in history is not a dispatch and not an outcome"
         )
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"{_LABEL} must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(
-        set(record) - set(RUN_LINEAGE_CHECKPOINT_KEYS) - set(claims_execution) - set(forbidden)
+    _append_record_shape_errors(
+        errors, record, RUN_LINEAGE_CHECKPOINT_KEYS, RUN_LINEAGE_CHECKPOINT_SCHEMA_VERSION,
+        label=_LABEL, raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_execution,
+        string_fields=_CHECKPOINT_STRING_FIELDS,
     )
-    if extra_keys:
-        errors.append(f"{_LABEL} has unsupported keys: {extra_keys}")
-    missing = sorted(set(RUN_LINEAGE_CHECKPOINT_KEYS) - set(record))
-    if missing:
-        errors.append(f"{_LABEL} is missing keys: {missing}")
-    if record.get("schema_version") != RUN_LINEAGE_CHECKPOINT_SCHEMA_VERSION:
-        errors.append(f"{_LABEL} schema_version must be {RUN_LINEAGE_CHECKPOINT_SCHEMA_VERSION}")
-    for key in _CHECKPOINT_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"{_LABEL} {key} must be a string")
     errors.extend(_sequence_errors(record.get("sequence")))
     errors.extend(_artifact_ref_errors(record.get("artifact_refs")))
     if record.get("transition") not in TRANSITION_EVIDENCE_CLASS:
@@ -739,9 +706,7 @@ def checkpoint_implies_evidence_class(checkpoint: Mapping[str, Any], evidence_cl
     the observation behind a class and is never that observation itself;
     `CLAIM_BOUNDARY` is on every record and says so.
     """
-    if evidence_class not in LINEAGE_EVIDENCE_CLASSES:
-        return False
-    if not isinstance(checkpoint, Mapping):
+    if evidence_class not in LINEAGE_EVIDENCE_CLASSES or not isinstance(checkpoint, Mapping):
         return False
     return str(checkpoint.get("evidence_class", "")) == evidence_class
 

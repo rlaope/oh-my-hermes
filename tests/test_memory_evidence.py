@@ -20,6 +20,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_profile_paths, temporary_profile_workspace, temporary_project_from_name
 from _cli_harness import run_cli
 from omh.paths import OmhPaths
 from omh.quality.memory_evidence import (
@@ -214,8 +215,7 @@ class MemoryEvidenceCountTests(unittest.TestCase):
         self.assertEqual(state_db["sessions_with_omh_memory_write"], {"total": 3, "by_source": {"(none)": 1, "cli": 1, "tui": 1}})
 
     def test_lifecycle_actions_are_labelled_and_only_correct_and_retire_count_as_writes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             paths.hermes_home.mkdir(parents=True)
             connection = sqlite3.connect(paths.hermes_home / "state.db")
             with connection:
@@ -309,8 +309,7 @@ class MemoryEvidenceCountTests(unittest.TestCase):
         self.assertFalse(files["USER.md"]["exists"])
 
     def test_the_window_boundary_includes_its_start_and_drops_older_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             wide = build_memory_evidence(paths, days=10, now=NOW)
             narrow = build_memory_evidence(paths, days=7, now=NOW)
             exact = build_memory_evidence(paths, days=9, now=NOW)  # since == OUT_OF_WINDOW exactly
@@ -381,8 +380,7 @@ class MemoryEvidenceJournalTests(unittest.TestCase):
                 self.assertEqual(_memory_evidence_exit_code(payload), 3)
 
     def test_an_unparsed_record_file_marks_the_store_partial(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             (paths.omh_home / "memory" / "records" / "broken.json").write_text("{not json", encoding="utf-8")
             payload = build_memory_evidence(paths, now=NOW)
 
@@ -394,9 +392,7 @@ class MemoryEvidenceJournalTests(unittest.TestCase):
 
 class MemoryEvidenceReadFailureTests(unittest.TestCase):
     def test_an_empty_but_readable_home_is_an_honest_zero(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             paths.hermes_home.mkdir()
             # Closed before the temp dir is removed: Windows will not unlink an open database.
             connection = sqlite3.connect(paths.hermes_home / "state.db")
@@ -416,9 +412,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
         self.assertEqual(_memory_evidence_exit_code(payload), 0)
 
     def test_a_missing_or_unreadable_state_db_is_named_and_not_a_zero(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             paths.hermes_home.mkdir()
             missing = build_memory_evidence(paths, now=NOW)
             (paths.hermes_home / "state.db").write_bytes(b"not a database" * 100)
@@ -435,8 +429,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs POSIX permissions")
     def test_an_unreadable_journal_marks_the_store_partial(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             journal = paths.omh_home / "memory" / "write_journal.jsonl"
             journal.chmod(0)
             try:
@@ -462,8 +455,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
             ("hermes MEMORY.md", lambda paths: paths.hermes_home / "memories" / "MEMORY.md", "hermes_memory_files", "unreadable"),
         )
         for label, directory_of, section, state in cases:
-            with self.subTest(directory=label), TemporaryDirectory() as tmp:
-                paths = _home(tmp)
+            with self.subTest(directory=label), temporary_project_from_name(_home) as paths:
                 directory = directory_of(paths)
                 directory.chmod(0)
                 try:
@@ -476,8 +468,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
                 self.assertEqual(_memory_evidence_exit_code(payload), 3)
 
     def test_an_unreadable_prefetch_receipt_marks_the_store_partial(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             prefetch_receipt_path(paths.omh_home).write_text("{not a receipt", encoding="utf-8")
             payload = build_memory_evidence(paths, now=NOW)
             text = format_memory_evidence_summary(payload)
@@ -489,16 +480,14 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
         self.assertNotIn("None", text)
 
     def test_a_bad_window_is_a_named_error(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             with self.assertRaises(MemoryEvidenceError):
                 build_memory_evidence(paths, days=0, now=NOW)
             with self.assertRaises(MemoryEvidenceError):
                 build_memory_evidence(paths, since="last tuesday", now=NOW)
 
     def test_since_sets_the_window_like_session_usage(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             by_iso = build_memory_evidence(paths, since=_iso(OUT_OF_WINDOW), now=NOW)
             by_epoch = build_memory_evidence(paths, since=str(NOW - 7 * DAY), now=NOW)
 
@@ -510,8 +499,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
 
 class MemoryEvidenceCliTests(unittest.TestCase):
     def test_cli_prints_json_and_text_and_exits_on_what_it_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(tmp)
+        with temporary_project_from_name(_home) as paths:
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "quality-evidence", "memory"]
             json_status, json_stdout, _ = run_cli([*base, "--json"], output_json=False)
             text_status, text_stdout, _ = run_cli(base, output_json=False)

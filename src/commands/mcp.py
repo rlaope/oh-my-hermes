@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import argparse
-import json
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..mcp.host_config import MCP_HOST_CONFIG_INSTALL_HOSTS, install_mcp_host_config
 from ..mcp_bridge import (
     MCP_HOST_CONFIG_RECIPE_HOSTS,
@@ -15,7 +14,7 @@ from ..mcp_bridge import (
     record_mcp_host_session,
     run_stdio_mcp_server,
 )
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_mcp_manifest(args: argparse.Namespace) -> int:
@@ -24,22 +23,18 @@ def cmd_mcp_manifest(args: argparse.Namespace) -> int:
         command=args.command,
         include_absolute_homes=not args.portable,
     )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_mcp_config_recipe(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = build_mcp_host_config_recipe(
             _paths(args),
             host=args.host,
             command=args.command,
             include_absolute_homes=not args.portable,
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_mcp_install(args: argparse.Namespace) -> int:
@@ -47,7 +42,7 @@ def cmd_mcp_install(args: argparse.Namespace) -> int:
     command = str(raw_command or "").strip()
     if not command:
         raise OmhError("mcp install requires a non-empty --command")
-    try:
+    with command_errors(ValueError, OSError):
         payload = install_mcp_host_config(
             _paths(args),
             host=args.host,
@@ -57,10 +52,7 @@ def cmd_mcp_install(args: argparse.Namespace) -> int:
             dry_run=bool(args.dry_run),
             portable=args.portable,
         )
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
@@ -68,7 +60,7 @@ def cmd_mcp_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_mcp_observe_host(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         observation = record_mcp_host_session(
             _paths(args),
             host=args.host,
@@ -80,10 +72,7 @@ def cmd_mcp_observe_host(args: argparse.Namespace) -> int:
             source=args.source or "wrapper",
             tool=args.tool or "",
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"observation": observation})
-    return 0
+    return _json_ok({"observation": observation})
 
 
 def cmd_mcp_sessions(args: argparse.Namespace) -> int:
@@ -91,7 +80,7 @@ def cmd_mcp_sessions(args: argparse.Namespace) -> int:
     if limit < 1:
         raise OmhError("--limit must be at least 1")
     sessions, errors = read_mcp_host_sessions(_paths(args), limit=limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_mcp_host_sessions/v1",
             "sessions": sessions,
@@ -102,35 +91,25 @@ def cmd_mcp_sessions(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def _add_mcp_commands(sub) -> None:
-    mcp = sub.add_parser(
-        "mcp",
-        help="Expose the optional OMH MCP bridge manifest or stdio server for capable hosts.",
-    )
-    mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
+    mcp_sub = add_group(sub, "mcp", help="Expose the optional OMH MCP bridge manifest or stdio server for capable hosts.")
 
-    manifest = mcp_sub.add_parser(
-        "manifest",
-        help="Print the OMH MCP bridge manifest/config snippet for a host that supports stdio MCP servers.",
+    manifest = add_command(
+        mcp_sub, "manifest", cmd_mcp_manifest,
+        "Print the OMH MCP bridge manifest/config snippet for a host that supports stdio MCP servers.",
     )
     manifest.add_argument(
         "--command",
         default="omh",
         help="Command path the MCP host should launch. Use an absolute installed omh path when needed.",
     )
-    manifest.add_argument(
-        "--portable",
-        action="store_true",
-        help="Omit absolute --omh-home/--hermes-home args so the host inherits its environment.",
-    )
-    manifest.set_defaults(func=cmd_mcp_manifest)
+    add_flag(manifest, "--portable", "Omit absolute --omh-home/--hermes-home args so the host inherits its environment.")
 
-    config_recipe = mcp_sub.add_parser(
-        "config-recipe",
-        help="Print a host-specific copy-paste MCP config recipe without mutating host files.",
+    config_recipe = add_command(
+        mcp_sub, "config-recipe", cmd_mcp_config_recipe,
+        "Print a host-specific copy-paste MCP config recipe without mutating host files.",
     )
     config_recipe.add_argument(
         "--host",
@@ -142,17 +121,9 @@ def _add_mcp_commands(sub) -> None:
         default="omh",
         help="Command path the MCP host should launch. Use an absolute installed omh path when needed.",
     )
-    config_recipe.add_argument(
-        "--portable",
-        action="store_true",
-        help="Omit absolute --omh-home/--hermes-home args so the host inherits its environment.",
-    )
-    config_recipe.set_defaults(func=cmd_mcp_config_recipe)
+    add_flag(config_recipe, "--portable", "Omit absolute --omh-home/--hermes-home args so the host inherits its environment.")
 
-    install = mcp_sub.add_parser(
-        "install",
-        help="Write or preview the OMH MCP stdio server entry in a supported host config.",
-    )
+    install = add_command(mcp_sub, "install", cmd_mcp_install, "Write or preview the OMH MCP stdio server entry in a supported host config.")
     install.add_argument(
         "--host",
         choices=MCP_HOST_CONFIG_INSTALL_HOSTS,
@@ -185,22 +156,13 @@ def _add_mcp_commands(sub) -> None:
             "Defaults to true for --scope project and false for --scope user."
         ),
     )
-    install.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview the install result without writing the target config file.",
-    )
-    install.set_defaults(func=cmd_mcp_install)
+    add_flag(install, "--dry-run", "Preview the install result without writing the target config file.")
 
-    serve = mcp_sub.add_parser(
-        "serve",
-        help="Run the stdio MCP bridge. This writes only JSON-RPC messages to stdout.",
-    )
-    serve.set_defaults(func=cmd_mcp_serve)
+    add_command(mcp_sub, "serve", cmd_mcp_serve, "Run the stdio MCP bridge. This writes only JSON-RPC messages to stdout.")
 
-    observe_host = mcp_sub.add_parser(
-        "observe-host",
-        help="Record host-observed MCP bridge load or session evidence without claiming execution.",
+    observe_host = add_command(
+        mcp_sub, "observe-host", cmd_mcp_observe_host,
+        "Record host-observed MCP bridge load or session evidence without claiming execution.",
     )
     observe_host.add_argument("--host", required=True, help="Host or wrapper name that observed the MCP bridge.")
     observe_host.add_argument("--session", dest="session_id", required=True, help="Host session id or stable session reference.")
@@ -210,8 +172,6 @@ def _add_mcp_commands(sub) -> None:
     observe_host.add_argument("--tool", default="", help="Tool name for tool_call observations.")
     observe_host.add_argument("--evidence-ref", action="append", help="Required for observed records; use host log/session/tool refs.")
     observe_host.add_argument("--message", default="", help="Short metadata-only summary. Do not pass raw prompts.")
-    observe_host.set_defaults(func=cmd_mcp_observe_host)
 
-    sessions = mcp_sub.add_parser("sessions", help="List recent MCP host observation records.")
+    sessions = add_command(mcp_sub, "sessions", cmd_mcp_sessions, "List recent MCP host observation records.")
     sessions.add_argument("--limit", type=int, default=20)
-    sessions.set_defaults(func=cmd_mcp_sessions)

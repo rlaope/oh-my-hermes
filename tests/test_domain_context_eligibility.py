@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import json
 import unittest
 
+from _fixture_files import canonical_json_bytes as _canonical_bytes
 from omh.quality.skill_governance import build_skill_governance_policy
 from omh.routing.chat import route_chat_message
 from omh.routing.domain_context_eligibility import (
@@ -12,15 +12,6 @@ from omh.routing.domain_context_eligibility import (
     PROTECTED_ROUTE,
     classify_domain_context_eligibility,
 )
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
 
 
 class DomainContextEligibilityTests(unittest.TestCase):

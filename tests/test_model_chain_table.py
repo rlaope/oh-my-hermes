@@ -18,13 +18,12 @@ the reader diffing the whole document to find which chain moved.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.catalogs.model_chain_table import (
     CHAIN_SURFACE_PURPOSES,
     MODEL_CHAIN_TABLE_PATH,
@@ -78,6 +77,10 @@ def _documented_chain(order_cell: str) -> list[tuple[str, str]]:
     return entries
 
 
+def _assert_documented_chain(case, rows, row_id, section, key):
+    return case.assertEqual(_documented_chain(rows[row_id].order), _catalog_chain(section, key))
+
+
 class GeneratedChainTableTests(unittest.TestCase):
     def test_checked_in_region_is_current(self) -> None:
         text = _installation_text()
@@ -104,25 +107,13 @@ class GeneratedChainTableTests(unittest.TestCase):
         renderer equals the catalog, alias and effort included."""
         by_id = {row.row_id: row for row in chain_table_rows()}
         for slot in HERMES_MODEL_SETUP_ROLE_SLOTS:
-            self.assertEqual(
-                _documented_chain(by_id[f"role.{slot}"].order),
-                _catalog_chain("role_suggestions", slot),
-            )
+            _assert_documented_chain(self, by_id, f"role.{slot}", "role_suggestions", slot)
         for category in MODEL_CATEGORIES:
-            self.assertEqual(
-                _documented_chain(by_id[category].order),
-                _catalog_chain("categories", category),
-            )
+            _assert_documented_chain(self, by_id, category, "categories", category)
         for domain in MODEL_RECOMMENDATION_DOMAINS:
-            self.assertEqual(
-                _documented_chain(by_id[f"domain.{domain}"].order),
-                _catalog_chain("domain_affinities", domain),
-            )
+            _assert_documented_chain(self, by_id, f"domain.{domain}", "domain_affinities", domain)
         for slot in MODEL_RECOMMENDATION_LAST_RESORT_SLOTS:
-            self.assertEqual(
-                _documented_chain(by_id[f"last_resort.{slot}"].order),
-                _catalog_chain("last_resort", slot),
-            )
+            _assert_documented_chain(self, by_id, f"last_resort.{slot}", "last_resort", slot)
 
     def test_undeclared_effort_prints_no_token(self) -> None:
         """`role.main` mixes declared and undeclared effort, which is exactly
@@ -159,8 +150,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
         )
         findings = model_chain_table_drift(text)
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn("`ultrabrain`", findings[0])
-        self.assertIn("GPT-5.6 Sol (`xhigh`)", findings[0])
+        assert_contains_at(self, findings, (0,), "`ultrabrain`", "GPT-5.6 Sol (`xhigh`)")
         self.assertIn(
             "GPT-6.3 Astra (`xhigh`), Claude Fable 5.2 (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`)",
             findings[0],
@@ -172,9 +162,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
         )
         findings = model_chain_table_drift(text)
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn("`quick`", findings[0])
-        self.assertIn("Tiny tasks", findings[0])
-        self.assertIn("Short tasks", findings[0])
+        assert_contains_at(self, findings, (0,), "`quick`", "Tiny tasks", "Short tasks")
 
     def test_missing_row_is_reported_as_a_missing_surface(self) -> None:
         text = _installation_text()
@@ -212,9 +200,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 chain_table_rows()
         message = str(caught.exception)
-        self.assertIn("'quick'", message)
-        self.assertIn("CHAIN_SURFACE_PURPOSES", message)
-        self.assertIn("src/catalogs/model_chain_table.py", message)
+        assert_contains(self, message, "'quick'", "CHAIN_SURFACE_PURPOSES", "src/catalogs/model_chain_table.py")
 
     def test_model_without_a_display_label_names_the_alias(self) -> None:
         labels = dict(MODEL_DISPLAY_LABELS)
@@ -224,8 +210,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
                 chain_table_rows()
         message = str(caught.exception)
         self.assertIn("'kimi-k3.1-pro'", message)
-        self.assertIn("MODEL_DISPLAY_LABELS", message)
-        self.assertIn("src/catalogs/model_chain_table.py", message)
+        assert_contains(self, message, "MODEL_DISPLAY_LABELS", "src/catalogs/model_chain_table.py")
 
     def test_generated_region_keeps_the_document_around_it(self) -> None:
         text = _installation_text()

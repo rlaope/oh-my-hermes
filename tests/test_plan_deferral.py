@@ -37,17 +37,15 @@ deferral; the matcher deleted in #1549 does not return in this shape.
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import todo_reconciliation
-from omh.plugin_bundle.omh.hooks import nudge_budget, verify_hooks
+from _turn_plan_home import SESSION, DeferrablePlanHomeTest
+from omh.plugin_bundle.omh.hooks import verify_hooks
 from omh.plugin_bundle.omh.runtime_reader import read_omh_todo
 from omh.plugin_bundle.omh.todo_reconciliation import (
     TODO_CONTINUATION_RULE,
@@ -70,44 +68,11 @@ from omh.plugin_bundle.omh.todo_store import (
 )
 from omh.plugin_bundle.omh.tools.todo_tool import OMH_TODO_SCHEMA, omh_todo_handler
 
-SESSION = "tui-session"
 REDIRECTED = "the person asked for the release notes first"
 
 
-class _PlanHomeTest(unittest.TestCase):
+class _PlanHomeTest(DeferrablePlanHomeTest):
     """A real OMH home with one session's plan in it."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "omh"
-        self.hermes = Path(self._tmp.name) / "hermes"
-        self.hermes.mkdir(parents=True, exist_ok=True)
-        # The turn-end budget keeps its last-nudge baseline in a process-global
-        # map and the CI shard planner reorders tests run to run, so a baseline
-        # left behind here surfaces as a failure in whichever test runs next.
-        # Cleared through the module's named seam on the way in and out.
-        nudge_budget.reset_nudge_budget()
-        self.addCleanup(nudge_budget.reset_nudge_budget)
-
-    def _write_plan(self, items, *, deferred_reason="", session_ref=SESSION):
-        """`items` is a list of `(text, state)` pairs, or `(text, state, blocked_reason)`."""
-        record = build_todo_record(
-            "plan",
-            [
-                {
-                    "text": item[0],
-                    "state": item[1],
-                    "blocked_reason": item[2] if len(item) > 2 else "",
-                }
-                for item in items
-            ],
-            source="test",
-            session_ref=session_ref,
-            deferred_reason=deferred_reason,
-        )
-        _ = write_todo(self.home, record)
-        return record
 
     def _rewrite(self, record):
         """Put a record on disk exactly as given, bypassing the builder's validation."""
@@ -346,14 +311,16 @@ class PlanDeferralLapseTest(_PlanHomeTest):
         self.assertIsNone(self._directive())
 
 
+def _open_pr_plan(**options):
+    return build_todo_record("plan", [{"text": "open the PR", "state": "active"}], source="test", **options)
+
+
 class PlanDeferralRecordTest(_PlanHomeTest):
     def test_a_record_without_a_deferral_is_byte_identical_to_today(self):
         # Additive-optional. Neither key is written unless a reason was
         # declared, so a CLI write and a reader that predates the field are
         # both unaffected.
-        record = build_todo_record(
-            "plan", [{"text": "open the PR", "state": "active"}], source="test", session_ref=SESSION
-        )
+        record = _open_pr_plan(session_ref=SESSION)
 
         self.assertEqual(
             set(record),
@@ -364,12 +331,7 @@ class PlanDeferralRecordTest(_PlanHomeTest):
     def test_the_reason_and_its_digest_are_written_together(self):
         # A reason without a digest would be a deferral nothing can lapse --
         # the hand-cleared flag this field exists instead of.
-        record = build_todo_record(
-            "plan",
-            [{"text": "open the PR", "state": "active"}],
-            source="test",
-            deferred_reason=REDIRECTED,
-        )
+        record = _open_pr_plan(deferred_reason=REDIRECTED)
 
         self.assertEqual(record["deferred_reason"], REDIRECTED)
         self.assertEqual(record["deferred_items_digest"], todo_items_digest(record["items"]))
@@ -384,13 +346,7 @@ class PlanDeferralRecordTest(_PlanHomeTest):
         # to send characters and here they sent none.
         for blank in (" ", "\t", "\n\n", "     "):
             with self.subTest(blank=repr(blank)):
-                record = build_todo_record(
-                    "plan",
-                    [{"text": "open the PR", "state": "active"}],
-                    source="test",
-                    session_ref=SESSION,
-                    deferred_reason=blank,
-                )
+                record = _open_pr_plan(session_ref=SESSION, deferred_reason=blank)
                 _ = write_todo(self.home, record)
 
                 self.assertNotIn("deferred_reason", record)
@@ -404,24 +360,14 @@ class PlanDeferralRecordTest(_PlanHomeTest):
         for reason in (7, 0.5, {"a": 1}, ["x"], True):
             with self.subTest(reason=reason):
                 with self.assertRaises(TodoValidationError):
-                    _ = build_todo_record(
-                        "plan",
-                        [{"text": "open the PR", "state": "active"}],
-                        source="test",
-                        deferred_reason=reason,
-                    )
+                    _ = _open_pr_plan(deferred_reason=reason)
 
     def test_a_reason_past_its_cap_is_refused_rather_than_cut(self):
         # Matching `blocked_reason`: a reason silently cut at its cap can read
         # as something the writer did not say, and the tool surfaces the error
         # so the writer can shorten it.
         with self.assertRaises(TodoValidationError):
-            _ = build_todo_record(
-                "plan",
-                [{"text": "open the PR", "state": "active"}],
-                source="test",
-                deferred_reason="x" * (MAX_TODO_DEFERRED_REASON_CHARS + 1),
-            )
+            _ = _open_pr_plan(deferred_reason="x" * (MAX_TODO_DEFERRED_REASON_CHARS + 1))
 
     def test_the_tool_writes_a_deferral_and_says_it_clears_itself(self):
         schema = OMH_TODO_SCHEMA["parameters"]["properties"]["deferred_reason"]

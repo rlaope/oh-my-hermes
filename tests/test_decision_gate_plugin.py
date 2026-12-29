@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 from _standalone_bundle import run_in_no_package_host
@@ -21,26 +22,26 @@ from omh.workflows.decision_gate_receipts import CONNECTOR_DECISION_STATUSES  # 
 from omh.wrapper_sessions import create_or_resume_wrapper_session, open_wrapper_session_decision_gate  # noqa: E402
 
 
+def _open_plugin_gate(paths, session, *, approver, now):
+    return open_wrapper_session_decision_gate(
+        paths, session_id=str(session["session_id"]), approver=approver,
+        safety_profile_revision="safety-plugin", now=now,
+    )
+
+
 class DecisionGatePluginTests(unittest.TestCase):
     def test_given_a_missing_binding_when_called_then_the_plugin_returns_a_bounded_invalid_result(self) -> None:
         payload = json.loads(omh_decision_gate_handler({"gate_id": "gate-1"}))
 
         self.assertEqual(OMH_DECISION_GATE_SCHEMA["name"], "omh_decision_gate")
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "invalid_payload")
+        assert_fields(self, payload, status="invalid", reason_code="invalid_payload")
 
     def test_given_a_bound_event_when_called_then_the_plugin_uses_the_shared_answer_operation(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"OMH_HOME": str(Path(tmp) / ".omh")}, clear=False):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             current = utc_now()
-            gate = open_wrapper_session_decision_gate(
-                paths,
-                session_id=str(session["session_id"]),
-                approver="actor-plugin",
-                safety_profile_revision="safety-plugin",
-                now=current,
-            )
+            gate = _open_plugin_gate(paths, session, approver="actor-plugin", now=current)
             args = {"gate_id": gate["gate_id"], "expected_resume_digest": gate["resume_digest"], "choice": "approve", "actor": "actor-plugin", "connector": "discord", "channel_ref": "channel-plugin", "thread_ref": "thread-plugin", "interaction_ref": "interaction-plugin", "authentication_method": "host_authenticated", "observed_at": current, "event_id": "event-plugin", "wrapper_session_ref": session["session_id"], "wrapper_expected_revision": session["record_revision"]}
             payload = json.loads(omh_decision_gate_handler(args, trusted_connector_event=dict(args)))
 
@@ -50,21 +51,14 @@ class DecisionGatePluginTests(unittest.TestCase):
     def test_given_unknown_or_raw_fields_when_called_then_the_plugin_refuses_before_opening_a_store(self) -> None:
         payload = json.loads(omh_decision_gate_handler({"gate_id": "gate-1", "body": "approve"}))
 
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "invalid_payload")
+        assert_fields(self, payload, status="invalid", reason_code="invalid_payload")
 
     def test_given_no_host_connector_event_when_model_args_are_complete_then_the_plugin_refuses(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"OMH_HOME": str(Path(tmp) / ".omh")}, clear=False):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             current = utc_now()
-            gate = open_wrapper_session_decision_gate(
-                paths,
-                session_id=str(session["session_id"]),
-                approver="actor-no-host",
-                safety_profile_revision="safety-plugin",
-                now=current,
-            )
+            gate = _open_plugin_gate(paths, session, approver="actor-no-host", now=current)
             args = {
                 "gate_id": gate["gate_id"], "expected_resume_digest": gate["resume_digest"], "choice": "approve",
                 "actor": "actor-no-host", "connector": "discord", "channel_ref": "channel-plugin",
@@ -75,8 +69,7 @@ class DecisionGatePluginTests(unittest.TestCase):
 
             payload = json.loads(omh_decision_gate_handler(args))
 
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "untrusted_host_context")
+        assert_fields(self, payload, status="invalid", reason_code="untrusted_host_context")
 
     def test_given_host_context_that_disagrees_with_model_args_when_called_then_the_plugin_refuses(self) -> None:
         args = {
@@ -89,21 +82,14 @@ class DecisionGatePluginTests(unittest.TestCase):
 
         payload = json.loads(omh_decision_gate_handler(args, trusted_connector_event={**args, "choice": "decline"}))
 
-        self.assertEqual(payload["status"], "invalid")
-        self.assertEqual(payload["reason_code"], "host_context_mismatch")
+        assert_fields(self, payload, status="invalid", reason_code="host_context_mismatch")
 
     def test_given_matching_host_connector_event_when_called_then_the_plugin_applies_and_replays(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"OMH_HOME": str(Path(tmp) / ".omh")}, clear=False):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             session = create_or_resume_wrapper_session(paths, "make a plan for the checkout migration", source="discord")["session"]
             current = utc_now()
-            gate = open_wrapper_session_decision_gate(
-                paths,
-                session_id=str(session["session_id"]),
-                approver="actor-host",
-                safety_profile_revision="safety-plugin",
-                now=current,
-            )
+            gate = _open_plugin_gate(paths, session, approver="actor-host", now=current)
             args = {
                 "gate_id": gate["gate_id"], "expected_resume_digest": gate["resume_digest"], "choice": "approve",
                 "actor": "actor-host", "connector": "discord", "channel_ref": "channel-plugin",

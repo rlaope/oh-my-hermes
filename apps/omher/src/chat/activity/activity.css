@@ -561,9 +561,7 @@
   .act-pulse {
     animation: none !important;
   }
-  .act-now {
-    transition: none;
-  }
+  .act-now,
   .act-chev,
   .act-grp .act-chev,
   .sa-chev {
@@ -799,29 +797,27 @@
 .sa-face .hn-mk img {
   border-radius: var(--r-sm);
 }
-.sa-face-m {
+.sa-face-m,
+.sa-face-end {
   position: absolute;
-  right: -4px;
-  bottom: -4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: 50%;
+}
+.sa-face-m {
+  right: -4px;
+  bottom: -4px;
   width: 13px;
   height: 13px;
-  border-radius: 50%;
   background: var(--bg);
   box-shadow: 0 0 0 1px var(--line);
 }
 .sa-face-end {
-  position: absolute;
   left: -4px;
   bottom: -4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 12px;
   height: 12px;
-  border-radius: 50%;
   font-size: 8px;
   font-weight: 700;
   line-height: 1;
@@ -1080,7 +1076,8 @@
   font-size: 10.5px;
   color: var(--quiet);
 }
-.sa-task {
+.sa-task,
+.sa-step code {
   color: var(--body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1094,9 +1091,6 @@
   font-size: 11px;
   background: none;
   padding: 0;
-  color: var(--body);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 /* a subagent's file edit: a borderless row that opens to its diff, its chevron turning as an activity step's does */
 .sa-edit {

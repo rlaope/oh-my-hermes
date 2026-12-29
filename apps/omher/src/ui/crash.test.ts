@@ -15,10 +15,7 @@ describe("crashDetails: what Copy details puts on the clipboard after a part of 
     const e = new Error("connect failed: https://omher.example.org/pair?code=8f3a#k=Zm9vYmFyYmF6cXV4cXV1eHF1dXhxdXV4");
     const { text } = crashDetails("main", e, "at Remote (https://omher.example.org/app.js?t=1#token=abcdefabcdefabcdefabcdefabcdef12)");
     expect(text).toContain("https://omher.example.org/pair");
-    expect(text).not.toContain("code=8f3a");
-    expect(text).not.toContain("Zm9vYmFy");
-    expect(text).not.toContain("abcdefabcdefabcdefabcdef");
-    expect(text).not.toContain("#");
+    for (const fragment of ["code=8f3a", "Zm9vYmFy", "abcdefabcdefabcdefabcdef", "#"]) expect(text).not.toContain(fragment);
     const bare = crashDetails("main", new Error("bad token 3f9c2a7be1d04c55a9e6f0b8c1d2e3f4a5b6c7d8"), "").text;
     expect(bare).not.toMatch(/[0-9a-f]{24}/);
     expect(bare).toContain("bad token …");

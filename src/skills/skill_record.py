@@ -236,7 +236,7 @@ def _procedure_reference_templates() -> list[SkillReferenceTemplate]:
     ]
 
 
-def _full_contract_reference_templates() -> list[SkillReferenceTemplate]:
+def _full_contract_reference_templates(owner: str | None = None) -> list[SkillReferenceTemplate]:
     return [
         SkillReferenceTemplate(
             definition.name,
@@ -244,7 +244,7 @@ def _full_contract_reference_templates() -> list[SkillReferenceTemplate]:
             workflow_full_contract_reference(definition, definition.name),
         )
         for definition in workflow_reference_definitions()
-        if definition.progressive_disclosure
+        if definition.progressive_disclosure and (owner is None or definition.name == owner)
     ]
 
 
@@ -448,7 +448,8 @@ def _skill_references(name: str) -> tuple[SkillReferenceTemplate, ...]:
     return tuple(
         template
         for producer in _reference_producers_by_skill().get(name, ())
-        for template in producer()
+        # Discovery and packaging need all contracts, a record only its own.
+        for template in (_full_contract_reference_templates(name) if producer is _full_contract_reference_templates else producer())
         if template.skill_name == name
     )
 
@@ -483,12 +484,8 @@ def _project_hermes(skill: SkillRecord) -> ProjectedFiles:
         return {}
     body = skill.body()
     files = {f"{omh_skill_display_name(body.name)}/SKILL.md": body.content}
-    files.update(
-        {
-            f"{omh_skill_display_name(template.skill_name)}/{template.relative_path}": template.content
-            for template in (*skill.references(), *skill.support())
-        }
-    )
+    for template in (*skill.references(), *skill.support()):
+        files[f"{omh_skill_display_name(template.skill_name)}/{template.relative_path}"] = template.content
     return files
 
 
@@ -496,17 +493,17 @@ def _project_agent_skills(skill: SkillRecord) -> ProjectedFiles:
     from .catalog_portable import portable_skill_names
     from .support_files import agent_skill_support_templates
 
-    if skill.display_name not in portable_skill_names():
+    display_name = skill.display_name
+    if display_name not in portable_skill_names():
         return {}
     body = agent_skill_template(skill.definition)
     files = {f"{body.name}/SKILL.md": body.content}
-    files.update(
-        {
-            f"{template.skill_name}/{template.relative_path}": template.content
-            for template in (*portable_reference_templates(skill.references()), *agent_skill_detail_templates([skill.definition]))
-        }
-    )
-    files.update({f"{t.skill_name}/{t.relative_path}": t.content for t in agent_skill_support_templates() if t.skill_name == skill.display_name})
+    references = portable_reference_templates(skill.references())
+    for template in (*references, *agent_skill_detail_templates([skill.definition])):
+        files[f"{template.skill_name}/{template.relative_path}"] = template.content
+    for support in agent_skill_support_templates():
+        if support.skill_name == display_name:
+            files[f"{support.skill_name}/{support.relative_path}"] = support.content
     return files
 
 

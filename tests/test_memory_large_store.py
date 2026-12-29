@@ -8,9 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import GLOBAL, reviewed  # noqa: E402
 from omh.plugin_bundle.omh import hermes_memory
 from omh.plugin_bundle.omh import _governance_safety as safety  # noqa: E402
@@ -48,8 +47,7 @@ class StoreSafetyCostTests(unittest.TestCase):
 
 class LiveExclusionTests(unittest.TestCase):
     def test_live_miss_preserves_receipt_without_audit_objects_per_discard(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             for i in range(32):
                 _write(root, *reviewed(f"mem-{i}", scope=GLOBAL, summary=f"The eucalyptus grove is at parcel {i}."))
             live = provider(root)
@@ -69,8 +67,7 @@ class LiveExclusionTests(unittest.TestCase):
 
 class StoreReuseTests(unittest.TestCase):
     def test_owner_rechecks_both_directories_and_never_reuses_a_missing_review(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             record, review = reviewed("mem-scale", scope=GLOBAL, summary="The amberquartz service ships on Mondays.")
             _write(root, record, review)
             live = provider(root)
@@ -86,8 +83,7 @@ class StoreReuseTests(unittest.TestCase):
                 self.assertNotIn("mem-scale", str(live.latest_prefetch_receipt()["selection"]["selected_record_ids"]))
 
     def test_unchanged_approval_is_reused_but_crossing_deadline_still_expires(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             deadline = NOW + timedelta(hours=2)
             _write(root, *reviewed("mem-evergreen", scope=GLOBAL, summary="Glacier stores cold reports.", revalidation={}))
             _write(root, *reviewed("mem-soon", scope=GLOBAL, summary="Glacier also stores warm reports.",
@@ -113,8 +109,7 @@ class StoreReuseTests(unittest.TestCase):
             self.assertFalse(live._read_window._homes)
 
     def test_unrelated_queries_do_not_retokenize_unchanged_eligible_summaries(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             summary = "The RFC/ADR reference is filed under sundial."
             _write(root, *reviewed("reference", scope=GLOBAL, summary=summary))
             live = provider(root)
@@ -148,8 +143,7 @@ class StoreReuseTests(unittest.TestCase):
     def test_source_dependent_record_is_never_cached_as_timeless(self):
         import hashlib
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = root / "decision.md"
             source.write_text("blue", encoding="utf-8")
             _write(root, *reviewed(
@@ -166,8 +160,7 @@ class StoreReuseTests(unittest.TestCase):
 
 class ExpiryReadTests(unittest.TestCase):
     def test_attended_turn_skips_body_reads_only_while_no_deadline_can_fire(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _write(root, *reviewed("stable", scope=GLOBAL, summary="Stable quartzservice routing."))
             live = provider(root)
             directory = root / ".omh/memory/records"
@@ -196,8 +189,7 @@ class ExpiryReadTests(unittest.TestCase):
             live.shutdown()
 
     def test_impossible_utc_deadline_cannot_abort_the_other_reminders(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             directory = root / "memory/records"
             directory.mkdir(parents=True)
             for key, expiry in (("over", "0001-01-01T00:00:00+09:00"), ("due", "2026-01-01T00:00:00Z")):
@@ -208,8 +200,7 @@ class ExpiryReadTests(unittest.TestCase):
             self.assertEqual(hermes_memory.count_record_expiry(root, now=NOW), {"expired": 1, "expiring_soon": 0})
 
     def test_due_or_repaired_records_recheck_approval_and_live_deadlines(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             now = datetime.now(timezone.utc)
             record, review = reviewed(
                 "due", scope=GLOBAL, summary="Pending renewal for quartzservice.",

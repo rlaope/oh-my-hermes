@@ -1,6 +1,22 @@
+import { testBot, testConnection } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, initialState, reduce, type BridgeLike } from "./store";
 import type { BridgeEvent, ModelOptions } from "../lib/protocol";
+
+function workspaceReply(op: string, { includeFriren }: { includeFriren: boolean }) {
+  if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
+  if (op === "bots.list") {
+    const bots = [testBot({ model: "m1", provider: "openrouter" })];
+    if (includeFriren) bots.push(testBot({ name: "friren", display_name: "Friren", model: "m1", provider: "openrouter" }));
+    return { bots };
+  }
+  if (op === "chat.open") return { session_id: "s1", messages: [], running: false, model: "m1", provider: "openrouter", reasoning: "high" };
+  if (op === "elsewhere.list") return { sessions: [] };
+  if (op === "routines.list") return { routines: [] };
+  if (op === "automations.list") return { automations: [] };
+  if (op === "thread.list") return { threads: [] };
+  return {};
+}
 
 const OPTS_V1: ModelOptions = {
   providers: [{ slug: "openrouter", name: "OpenRouter", models: ["m1"] }],
@@ -43,28 +59,10 @@ it("refreshes models.options for the selected bot after bot.restarted(ok: true)"
   let emit!: (e: BridgeEvent) => void;
   let version = 1;
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      emit = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (emit = h)),
     request: (async (op: string) => {
-      if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
-      if (op === "bots.list")
-        return {
-          bots: [
-            { name: "kami", display_name: "Kami", is_default: false, model: "m1", provider: "openrouter", description: "", status: "online", running: false },
-            { name: "friren", display_name: "Friren", is_default: false, model: "m1", provider: "openrouter", description: "", status: "online", running: false },
-          ],
-        };
-      if (op === "chat.open") return { session_id: "s1", messages: [], running: false, model: "m1", provider: "openrouter", reasoning: "high" };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "thread.list") return { threads: [] };
       if (op === "models.options") return version === 1 ? OPTS_V1 : OPTS_V2;
-      return {};
+      return workspaceReply(op, { includeFriren: true });
     }) as BridgeLike["request"],
   };
 
@@ -83,31 +81,13 @@ it("drops stale out-of-order loadModels replies and pre-restart in-flight replie
   let emit!: (e: BridgeEvent) => void;
   const pending: Array<(v: ModelOptions) => void> = [];
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      emit = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (emit = h)),
     request: (async (op: string) => {
-      if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
-      if (op === "bots.list")
-        return {
-          bots: [
-            { name: "kami", display_name: "Kami", is_default: false, model: "m1", provider: "openrouter", description: "", status: "online", running: false },
-            { name: "friren", display_name: "Friren", is_default: false, model: "m1", provider: "openrouter", description: "", status: "online", running: false },
-          ],
-        };
-      if (op === "chat.open") return { session_id: "s1", messages: [], running: false, model: "m1", provider: "openrouter", reasoning: "high" };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "thread.list") return { threads: [] };
       if (op === "models.options")
         return await new Promise<ModelOptions>((resolve) => {
           pending.push(resolve);
         });
-      return {};
+      return workspaceReply(op, { includeFriren: true });
     }) as BridgeLike["request"],
   };
 
@@ -146,28 +126,13 @@ it("loadModels with maxAgeMs skips fresh fetches, coalesces in-flight, and inval
   let calls = 0;
   let clock = 1_000;
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (h) => {
-      emit = h;
-      return () => {};
-    },
-    onStatus: () => () => {},
+    ...testConnection((h) => (emit = h)),
     request: (async (op: string) => {
-      if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
-      if (op === "bots.list")
-        return {
-          bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m1", provider: "openrouter", description: "", status: "online", running: false }],
-        };
-      if (op === "chat.open") return { session_id: "s1", messages: [], running: false, model: "m1", provider: "openrouter", reasoning: "high" };
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "thread.list") return { threads: [] };
       if (op === "models.options") {
         calls += 1;
         return calls === 1 ? OPTS_V1 : OPTS_V2;
       }
-      return {};
+      return workspaceReply(op, { includeFriren: false });
     }) as BridgeLike["request"],
   };
 

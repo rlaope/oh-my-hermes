@@ -203,6 +203,7 @@ _JOURNAL_UNIT_KEYS = (
     "side_effect",
     "blocked_on",
 )
+_CARRY_FORWARD_KEYS = (*_JOURNAL_UNIT_KEYS, "attempt_id", "clarification_state")
 
 
 class FanoutJournalError(ValueError):
@@ -454,7 +455,7 @@ def plan_fanout_resume(
         decision = _unit_resume_decision(unit_id, row, unresolved)
         carry: object = decision.get("carry_forward")
         fanout_id = _journal_fanout_id(journal)
-        if is_string_map(row) and is_string_map(carry):
+        if is_string_map(carry) and is_string_map(row):
             carry.update(_journal_diagnostic_fields(row, fanout_id=str(fanout_id)))
         decisions.append(decision)
         if decision["action"] in RESUME_RERUN_ACTIONS:
@@ -495,122 +496,78 @@ def _unit_resume_decision(
         )
     prior_state = str(row.get("terminal_state", ""))
     if prior_state == TERMINAL_SUCCEEDED:
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_HOLD_SUCCEEDED,
-            reason="the prior run observed this unit's process succeed; a resume never re-runs it",
-            row=row,
-        )
-    if prior_state == TERMINAL_DECLINED:
+        action = RESUME_HOLD_SUCCEEDED
+        reason = "the prior run observed this unit's process succeed; a resume never re-runs it"
+    elif prior_state == TERMINAL_DECLINED:
         # Checked ahead of replay-safety and `unresolved` on purpose: the
         # unit already answered this question, conclusively and negatively,
         # and a resume re-asking it would spend a whole agent-CLI run to
         # relearn what the journal already states -- regardless of whether
         # replaying it would also be safe, and regardless of whether its
         # blockers have since cleared.
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_HOLD_DECLINED,
-            reason=(
-                f"the unit reported a negative-conclusive outcome ({row.get('decline_reason') or 'unspecified'}): "
-                "resuming does not re-dispatch it because a retry cannot answer the question differently; "
-                "act on the recorded reason or supersede it by hand"
-            ),
-            row=row,
+        action = RESUME_HOLD_DECLINED
+        reason = (
+            f"the unit reported a negative-conclusive outcome ({row.get('decline_reason') or 'unspecified'}): "
+            "resuming does not re-dispatch it because a retry cannot answer the question differently; "
+            "act on the recorded reason or supersede it by hand"
         )
-    if prior_state == TERMINAL_INPUT_REQUIRED:
+    elif prior_state == TERMINAL_INPUT_REQUIRED:
         state = str(row.get("clarification_state", "prepared_not_answered"))
         action = "rerun_answered" if state == "answered" else (
             "hold_input_required" if state == "prepared_not_answered" else "hold_input_" + state)
         if action not in RESUME_INPUT_HOLDS and action != "rerun_answered":
             action = "hold_input_stale"
-        return _decision(unit_id, prior_state=prior_state, action=action,
-            reason="parent decision " + state + "; original workspace must remain unchanged", row=row)
-    if not bool(row.get("replay_safe")):
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_HOLD_REPLAY_UNSAFE,
-            reason=(
-                f"replay refused ({row.get('replay_verdict') or 'unknown'}, "
-                f"side effect: {row.get('side_effect') or 'unknown'}): re-dispatching rebuilds the "
-                "worktree and destroys the work the failure left behind; continue it through the recovery record"
-            ),
-            row=row,
+        reason = "parent decision " + state + "; original workspace must remain unchanged"
+    elif not bool(row.get("replay_safe")):
+        action = RESUME_HOLD_REPLAY_UNSAFE
+        reason = (
+            f"replay refused ({row.get('replay_verdict') or 'unknown'}, "
+            f"side effect: {row.get('side_effect') or 'unknown'}): re-dispatching rebuilds the "
+            "worktree and destroys the work the failure left behind; continue it through the recovery record"
         )
-    if unresolved:
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_HOLD_BLOCKED_DEPENDENCY,
-            reason=(
-                "held because "
-                + ", ".join(unresolved)
-                + " is not being re-dispatched, so this unit would only block again"
-            ),
-            row=row,
+    elif unresolved:
+        action = RESUME_HOLD_BLOCKED_DEPENDENCY
+        reason = (
+            "held because "
+            + ", ".join(unresolved)
+            + " is not being re-dispatched, so this unit would only block again"
         )
-    if row.get("awaiting_retry"):
+    elif row.get("awaiting_retry"):
         # Reached only after replay-safety and the blocker check have both
         # passed: "wait for the provider window" is a reason to re-attempt a
         # unit, never a licence to rebuild a worktree over work a failure left
         # behind. A deferred unit that IS replay-unsafe is held above, with the
         # side effect named, exactly like any other.
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_RERUN_AWAITING_RETRY,
-            reason=(
-                "the operator deferred this unit in the dispatch recovery interview after a "
-                f"{row.get('awaiting_retry_kind') or row.get('failure_kind') or 'recoverable'} failure; "
-                "this resume is the retry that was asked for"
-            ),
-            row=row,
+        action = RESUME_RERUN_AWAITING_RETRY
+        reason = (
+            "the operator deferred this unit in the dispatch recovery interview after a "
+            f"{row.get('awaiting_retry_kind') or row.get('failure_kind') or 'recoverable'} failure; "
+            "this resume is the retry that was asked for"
         )
-    if prior_state == TERMINAL_SKIPPED_BY_DEPENDENCY:
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_UNSKIP_DEPENDENT,
-            reason="every unit it was blocked on is being attempted again, so it is no longer skipped",
-            row=row,
-        )
-    if prior_state == TERMINAL_NOT_ATTEMPTED:
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_RERUN_NOT_ATTEMPTED,
-            reason=f"never attempted in the prior run (status {row.get('status') or 'unknown'})",
-            row=row,
-        )
-    if prior_state == TERMINAL_CANCELLED:
+    elif prior_state == TERMINAL_SKIPPED_BY_DEPENDENCY:
+        action = RESUME_UNSKIP_DEPENDENT
+        reason = "every unit it was blocked on is being attempted again, so it is no longer skipped"
+    elif prior_state == TERMINAL_NOT_ATTEMPTED:
+        action = RESUME_RERUN_NOT_ATTEMPTED
+        reason = f"never attempted in the prior run (status {row.get('status') or 'unknown'})"
+    elif prior_state == TERMINAL_CANCELLED:
         # After the replay-safety and blocker gates above, which apply to a
         # cancelled unit exactly as they apply to a failed one: a unit killed
         # mid-write is held with its side effect named, not re-dispatched over
         # the work it left behind.
-        return _decision(
-            unit_id,
-            prior_state=prior_state,
-            action=RESUME_RERUN_CANCELLED,
-            reason=(
-                f"the prior run was stopped while this unit was in flight (status "
-                f"{row.get('status') or 'unknown'}) with no observed side effect, so re-dispatching "
-                "it destroys nothing"
-            ),
-            row=row,
+        action = RESUME_RERUN_CANCELLED
+        reason = (
+            f"the prior run was stopped while this unit was in flight (status "
+            f"{row.get('status') or 'unknown'}) with no observed side effect, so re-dispatching "
+            "it destroys nothing"
         )
-    return _decision(
-        unit_id,
-        prior_state=prior_state,
-        action=RESUME_RERUN_FAILED,
-        reason=(
+    else:
+        action = RESUME_RERUN_FAILED
+        reason = (
             f"failed as {row.get('failure_class') or 'unclassified'} with no observed side effect, "
             "so re-dispatching it destroys nothing"
-        ),
-        row=row,
-    )
+        )
+    return _decision(unit_id, prior_state=prior_state, action=action, reason=reason, row=row)
 
 
 def _decision(
@@ -632,7 +589,7 @@ def _decision(
         # only record a skip for it. Its prior verdict rides along so the next
         # journal restates it instead of downgrading a refused replay to
         # "never attempted".
-        decision["carry_forward"] = {key: row[key] for key in (*_JOURNAL_UNIT_KEYS, "attempt_id", "clarification_state") if key in row}
+        decision["carry_forward"] = {key: row[key] for key in _CARRY_FORWARD_KEYS if key in row}
     return decision
 
 

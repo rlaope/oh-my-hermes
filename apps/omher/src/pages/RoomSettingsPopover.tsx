@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { Avatar } from "../ui";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
 import type { Bot } from "../lib/protocol";
+import { guardedButton } from "../ui/actionButton";
 
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
 type RoomContext = NonNullable<OpMap["rooms.state"]["result"]["context"]>;
@@ -325,28 +326,20 @@ export function RoomSettingsPopover({
       </div>
 
       <div className="rm-set-foot">
-        <button
-          type="button"
-          className={`pg-btn${confirmDelete ? " danger" : ""}`}
-          disabled={deleting}
-          onClick={() => void handleDelete()}
-          data-testid="room-disband-btn"
-        >
-          {confirmDelete ? t("rooms.deleteConfirm") : t("rooms.delete")}
-        </button>
+        {guardedButton(
+          `pg-btn${confirmDelete ? " danger" : ""}`, deleting,
+          () => void handleDelete(),
+          "room-disband-btn", confirmDelete ? t("rooms.deleteConfirm") : t("rooms.delete"),
+        )}
         <div className="rm-head-actions">
           <button type="button" className="pg-btn" onClick={onClose}>
             {t("page.cancel")}
           </button>
-          <button
-            type="button"
-            className="pg-btn pri"
-            disabled={saving || !nameDraft.trim() || membersBlocked}
-            onClick={() => void saveAll()}
-            data-testid="room-settings-save"
-          >
-            {saving ? t("rooms.saving") : t("rooms.save")}
-          </button>
+          {guardedButton(
+            "pg-btn pri", saving || !nameDraft.trim() || membersBlocked,
+            () => void saveAll(),
+            "room-settings-save", saving ? t("rooms.saving") : t("rooms.save"),
+          )}
         </div>
       </div>
     </div>

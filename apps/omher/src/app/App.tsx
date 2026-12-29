@@ -57,6 +57,7 @@ import { OpsTopBar } from "../layout/OpsTopBar";
 import { KanbanView } from "../layout/KanbanView";
 import { usePreview } from "../preview/state";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
+import { actionButton } from "../ui/actionButton";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
 const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ default: m.SessionView })));
@@ -311,14 +312,7 @@ export function App() {
         {layout.error && (
           <div className="layout-err-banner" role="alert" data-testid="layout-error-banner">
             <span className="layout-err-text">{t("layout.errBanner", { error: layout.error })}</span>
-            <button
-              type="button"
-              className="layout-err-reset"
-              onClick={() => void layout.resetLayout()}
-              data-testid="layout-error-reset"
-            >
-              {t("layout.resetShort")}
-            </button>
+            {actionButton("layout-err-reset", () => void layout.resetLayout(), "layout-error-reset", t("layout.resetShort"))}
           </div>
         )}
         {layout.config.topBar.enabled && (
@@ -335,28 +329,18 @@ export function App() {
               <span className="ops-bar-dot" aria-hidden="true" />
               {t("layout.viewFocus")}
             </span>
-            <button
-              type="button"
-              className="focus-bar-exit"
-              onClick={exitFocusTerminals}
-              data-testid="focus-terminals-exit"
-            >
-              {t("layout.focusExit")}
-            </button>
+            {actionButton("focus-bar-exit", exitFocusTerminals, "focus-terminals-exit", t("layout.focusExit"))}
           </div>
         )}
         <div className="main-split">
           <div className="main-primary">
             {showKanbanReturn && (
               <div className="kb-return-bar" data-testid="kanban-return-bar">
-                <button
-                  type="button"
-                  className="kb-return-btn"
-                  onClick={s.ui.view === "rooms" ? s.closeSettings : () => s.setKanbanBoard(true)}
-                  data-testid="kanban-return-btn"
-                >
-                  {t("layout.kanbanBack")}
-                </button>
+                {actionButton(
+                  "kb-return-btn",
+                  s.ui.view === "rooms" ? s.closeSettings : () => s.setKanbanBoard(true),
+                  "kanban-return-btn", t("layout.kanbanBack"),
+                )}
               </div>
             )}
             {s.ui.view === "home" ? (
@@ -420,22 +404,8 @@ export function App() {
       </main>
       {showSidebarEscape && (
         <div className="layout-escape" data-testid="layout-escape-pill">
-          <button
-            type="button"
-            className="layout-escape-btn"
-            onClick={showSidebarAgain}
-            data-testid="layout-escape-sidebar"
-          >
-            {t("layout.showSidebar")}
-          </button>
-          <button
-            type="button"
-            className="layout-escape-btn"
-            onClick={() => void layout.resetLayout()}
-            data-testid="layout-escape-reset"
-          >
-            {t("layout.resetShort")}
-          </button>
+          {actionButton("layout-escape-btn", showSidebarAgain, "layout-escape-sidebar", t("layout.showSidebar"))}
+          {actionButton("layout-escape-btn", () => void layout.resetLayout(), "layout-escape-reset", t("layout.resetShort"))}
         </div>
       )}
       {/* inert while closed: the off-screen panel takes no focus and no clicks */}

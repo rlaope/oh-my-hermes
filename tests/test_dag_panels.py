@@ -25,9 +25,7 @@ import json
 import time
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from omh.plugin_bundle.omh.runtime_reader import read_omh_hud  # noqa: E402

@@ -4,19 +4,16 @@ import argparse
 import os
 import sys
 
-from ..core.errors import OmhError
 from ..quickstart import build_quickstart_card
 from ..surfaces.natural_language_starters import natural_language_starters
-from .common import _paths, _print_json, _print_wrapped, _terminal_columns, _wants_json
+from .common import _paths, _print_json, _print_wrapped, _terminal_columns, _wants_json, add_command, add_flag, command_errors
 from .language import LANGUAGE_CODES, language_from_env, normalize_language, tr
 
 
 def _resolve_language(args: argparse.Namespace) -> str:
     raw = getattr(args, "language", None)
-    try:
+    with command_errors(ValueError):
         return normalize_language(raw) if raw else language_from_env()
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
 
 
 def cmd_quickstart(args: argparse.Namespace) -> int:
@@ -233,11 +230,8 @@ def _color(text: str, code: str, enabled: bool) -> str:
 
 
 def _add_quickstart_commands(sub) -> None:
-    quickstart = sub.add_parser(
-        "quickstart",
-        help="Show the first-use OMH/Hermes path and current evidence boundaries.",
-    )
-    quickstart.add_argument("--json", action="store_true", help="Print the full machine-readable quickstart card.")
+    quickstart = add_command(sub, "quickstart", cmd_quickstart, "Show the first-use OMH/Hermes path and current evidence boundaries.")
+    add_flag(quickstart, "--json", "Print the full machine-readable quickstart card.")
     quickstart.add_argument(
         "--source",
         default="hermes",
@@ -249,4 +243,3 @@ def _add_quickstart_commands(sub) -> None:
         default=None,
         help=f"Human output language ({', '.join(LANGUAGE_CODES)}).",
     )
-    quickstart.set_defaults(func=cmd_quickstart)

@@ -66,8 +66,7 @@ async function session(page: Page) {
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   // the preview is wide enough here for its second pane
   await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("api-server");
 }

@@ -4,9 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.lifecycle_growth_contracts import validate_lifecycle_growth_artifact
 from test_lifecycle_growth_exposure import exposure_inputs
 from _lifecycle_configuration import at, bind, configuration_input, operation, sequence

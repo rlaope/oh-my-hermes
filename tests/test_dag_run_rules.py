@@ -15,15 +15,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
-from test_dag_tool import PROMPT, call, child_started, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import PROMPT, accept_handoff, call, child_started, handoff, node, slots_table  # noqa: E402
 
 
 def calls_by_node(result: dict) -> dict[str, dict]:
@@ -44,8 +43,7 @@ class SavedGoalLifecycleTests(unittest.TestCase):
 
     def test_retry_repair_reverification_and_extend_keep_the_saved_goal(self) -> None:
         goal = "Retain executable engine and output quality; compare the same task before accepting."
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             definitions = [node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))]
             call(action="define", run="feat", goal=goal, nodes=definitions)
             # A repeated definition does not replace the immutable saved goal.
@@ -54,20 +52,16 @@ class SavedGoalLifecycleTests(unittest.TestCase):
             self.assertEqual(retried["calls"][0]["route"]["action"], "fallback")
             call(action="settle", run="feat", node="api", outcome="failed")
             repaired = call(action="repair", run="feat", node="api", nodes=[node("api-fix", scope=("a.py",))])
-            handoff(home, "feat", "api-fix")
-            verified = call(action="settle", run="feat", node="api-fix", outcome="accepted")
+            verified = accept_handoff(home, "api-fix")
             self.assertIn("api-fix.md", calls_by_node(verified)["verify"]["context"])
             call(action="settle", run="feat", node="verify", outcome="failed")
             verify_repair = call(action="repair", run="feat", node="verify", nodes=[node("fix", scope=("a.py",))])
-            handoff(home, "feat", "fix")
-            reverified = call(action="settle", run="feat", node="fix", outcome="accepted")
-            handoff(home, "feat", "verify")
-            done = call(action="settle", run="feat", node="verify", outcome="accepted")
+            reverified = accept_handoff(home, "fix")
+            done = accept_handoff(home, "verify")
             self.assertEqual(done["state"], "done")
             extended = call(action="extend", run="feat", nodes=[node("craft", depends_on=("verify",), scope=("craft.py",)),
                             node("verify-output", role="verify", depends_on=("craft",))])
-            handoff(home, "feat", "craft")
-            extend_verified = call(action="settle", run="feat", node="craft", outcome="accepted")
+            extend_verified = accept_handoff(home, "craft")
             for result, node_id in ((retried, "api"), (repaired, "api-fix"), (verified, "verify"),
                                     (verify_repair, "fix"), (reverified, "verify"), (extended, "craft"),
                                     (extend_verified, "verify-output")):
@@ -82,8 +76,7 @@ class SavedGoalLifecycleTests(unittest.TestCase):
 
     def test_ready_reoffers_reloaded_legacy_records_without_inventing_a_goal(self) -> None:
         for legacy in (None, "", "   "):
-            with self.subTest(goal=legacy), homes() as home:
-                slots_table(home)
+            with self.subTest(goal=legacy), homes(with_slots=True) as home:
                 call(action="define", run="feat", nodes=[node("api")])
                 path = dag_run.record_path(home.omh, PARENT, "feat")
                 record = record_of(home)
@@ -95,14 +88,12 @@ class SavedGoalLifecycleTests(unittest.TestCase):
                 with patch.object(dag_tool.time, "time", return_value=time.time() + dag_run.HANDOUT_STALE_SECONDS + 1):
                     ready = call(action="ready", run="feat")
                 task = calls_by_node(ready)["api"]
-                self.assertNotIn("Run goal (saved):", task["context"])
-                self.assertNotIn("None", task["context"])
+                assert_excludes_at(self, task, ("context",), "Run goal (saved):", "None")
                 self.assertEqual(task["goal"], "Node api [dag:feat/api]")
 
     def test_ready_reoffers_saved_goal_at_its_existing_limit(self) -> None:
         goal = "Q" * dag_run.MAX_GOAL_CHARS
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", goal=goal, nodes=[node("api")])
             with patch.object(dag_tool.time, "time", return_value=time.time() + dag_run.HANDOUT_STALE_SECONDS + 1):
                 ready = call(action="ready", run="feat")
@@ -127,8 +118,7 @@ class BaselineNodeTests(unittest.TestCase):
         ], time.time())
         derived = dag_run.derive(record, [], time.time())
         self.assertEqual([unit["unit_id"] for unit in dag_tool.export_units(record, derived, "codex")], ["api"])
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             note_turn_owners(PARENT, "/dag-ulw build it with codex")
             result = call(action="define", run="feat", nodes=[
                 node("baseline", role="baseline", scope=("baseline.txt",)),
@@ -159,8 +149,7 @@ class BaselineNodeTests(unittest.TestCase):
     def test_verify_held_when_baseline_failed(self) -> None:
         for outcome in ("failed", "blocked"):
             for indirect in (False, True):
-                with self.subTest(outcome=outcome, indirect=indirect), homes() as home:
-                    slots_table(home)
+                with self.subTest(outcome=outcome, indirect=indirect), homes(with_slots=True) as home:
                     definitions = [node("baseline", role="baseline"), node("side")]
                     if indirect:
                         definitions.append(node("api", depends_on=("baseline",)))
@@ -200,8 +189,7 @@ class BaselineNodeTests(unittest.TestCase):
             self.assertEqual(len(baseline_lines), 2)
             for baseline_id, line in zip(("baseline", "old-tests"), baseline_lines):
                 self.assertIn(dag_run.node_handoff(record, home.omh, baseline_id), line)
-                self.assertIn("Read", line)
-                self.assertIn("same test id and assertion/error signature", line)
+                assert_contains(self, line, "Read", "same test id and assertion/error signature")
             self.assertNotIn("unrelated-baseline.md", "\n".join(baseline_lines))
             producer = dag_run.task_for(record, record["nodes"][-2], home.omh,
                                         dag_run.derive(record, [], time.time()))["context"]
@@ -258,8 +246,7 @@ class ParkedNodeTests(unittest.TestCase):
             self.assertIn(phrase, reference)
 
     def test_short_park_does_not_rebind_the_previous_child(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             moment = time.time()
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a")])
@@ -272,8 +259,7 @@ class ParkedNodeTests(unittest.TestCase):
 
     def test_cancel_turns_parked_cancelled(self) -> None:
         for elapsed in (0, 61):
-            with self.subTest(elapsed=elapsed), homes() as home:
-                slots_table(home)
+            with self.subTest(elapsed=elapsed), homes(with_slots=True) as home:
                 moment = time.time()
                 with patch.object(dag_tool.time, "time", return_value=moment):
                     call(action="define", run="feat", nodes=[node("a")])
@@ -341,8 +327,7 @@ class ParkedNodeTests(unittest.TestCase):
 
     def test_park_limit_requires_settle(self) -> None:
         for outcome in ("accepted", "failed", "blocked"):
-            with self.subTest(outcome=outcome), homes() as home:
-                slots_table(home)
+            with self.subTest(outcome=outcome), homes(with_slots=True) as home:
                 moment = time.time()
                 with patch.object(dag_tool.time, "time", return_value=moment):
                     call(action="define", run="feat", nodes=[node("a")])
@@ -367,8 +352,7 @@ class ParkedNodeTests(unittest.TestCase):
                 self.assertEqual(dag_run.cycles_left(record_of(home), "a"), dag_run.MAX_REPAIR_CYCLES)
 
     def test_parked_reoffered_after_wake_at(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             moment = time.time()
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
@@ -389,12 +373,10 @@ class ParkedNodeTests(unittest.TestCase):
             attempts = record_of(home)["nodes"][0]["attempts"]
             self.assertEqual(len(attempts), 2)
             self.assertEqual(attempts[0]["outcome"], "parked")
-            self.assertEqual(attempts[1]["n"], 2)
-            self.assertEqual(attempts[1]["outcome"], "")
+            assert_fields(self, attempts, 1, n=2, outcome="")
 
     def test_parked_does_not_spend_repair_cycle(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
             deadline = time.time() + 60
             parked = call(action="settle", run="feat", node="a", outcome="parked",
@@ -404,8 +386,7 @@ class ParkedNodeTests(unittest.TestCase):
             self.assertEqual(dag_run.cycles_left(stored, "a"), dag_run.MAX_REPAIR_CYCLES)
             self.assertEqual(parked["state"], "running")
             self.assertEqual(states(parked), {"a": "parked", "b": "waiting"})
-            self.assertEqual(parked["counts"]["failed"], 0)
-            self.assertEqual(parked["counts"]["parked"], 1)
+            assert_fields(self, parked, "counts", failed=0, parked=1)
             self.assertIn("1 parked", parked["status_line"])
             row = next(row for row in parked["nodes"] if row["id"] == "a")
             self.assertEqual((row["handle"], row["wake_at"]), ("proc:123", deadline))
@@ -416,8 +397,7 @@ class ParkedNodeTests(unittest.TestCase):
             self.assertEqual(record_of(home), stored)
 
     def test_provider_retry_after_wake_keeps_the_resume_handle(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             moment = time.time()
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a")])
@@ -488,8 +468,7 @@ class ComposedDagLifecycleTests(unittest.TestCase):
                 self.assertFalse(call(action="ready", run="feat")["calls"])
 
     def test_marked_baseline_park_wake_producer_verifier_and_cancel(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             moment = time.time()
             definitions = [node("baseline", role="baseline", label="Capture baseline", scope=("baseline.txt",)),
                            node("api", depends_on=("baseline",), scope=("api.py",)),
@@ -522,8 +501,7 @@ class ComposedDagLifecycleTests(unittest.TestCase):
                 self.assertEqual(set(calls_by_node(accepted)), {"api"})
                 self.assertIn(str(baseline_path), calls_by_node(accepted)["api"]["context"])
                 self.assertNotIn("Baseline:", calls_by_node(accepted)["api"]["context"])
-                handoff(home, "feat", "api")
-                produced = call(action="settle", run="feat", node="api", outcome="accepted")
+                produced = accept_handoff(home, "api")
                 self.assertEqual(set(calls_by_node(produced)), {"verify"})
                 verify_context = calls_by_node(produced)["verify"]["context"]
                 lines = [line for line in verify_context.splitlines() if line.startswith("Baseline:")]
@@ -546,14 +524,12 @@ class ComposedDagLifecycleTests(unittest.TestCase):
 
 class RepairDataFlowTests(unittest.TestCase):
     def test_a_dependent_reads_the_repair_groups_handoff_not_the_failed_nodes(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a", scope=("a.py",)), node("b", depends_on=("a",)),
                                                      node("verify", role="verify", depends_on=("b",), label="Verify")])
             call(action="settle", run="feat", node="a", outcome="blocked", reason="no key")
             call(action="repair", run="feat", node="a", nodes=[node("a-fix", scope=("a.py",))])
-            handoff(home, "feat", "a-fix")
-            result = call(action="settle", run="feat", node="a-fix", outcome="accepted")
+            result = accept_handoff(home, "a-fix")
             context = calls_by_node(result)["b"]["context"]
         read_first = next(line for line in context.splitlines() if line.startswith("Read first:"))
         paths = read_first.removeprefix("Read first: ").split(". A missing file")[0].split(", ")
@@ -561,8 +537,7 @@ class RepairDataFlowTests(unittest.TestCase):
 
     def test_a_repair_may_write_what_the_failed_nodes_dependents_write(self) -> None:
         # b waits for a, and a waits for its repair group: the order is already there, so the scope is not refused.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=[node("a", scope=("x.py",)),
                                                      node("b", depends_on=("a",), scope=("x.py",))])
             call(action="settle", run="feat", node="a", outcome="failed")
@@ -576,8 +551,7 @@ class ReVerificationTests(unittest.TestCase):
 
     def test_verifier_receives_whole_goal_acceptance_instructions_after_reload(self) -> None:
         goal = "Keep the source engine and craft quality, not only a working package."
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", goal=goal, nodes=[node("api", scope=("a.py",)),
                  node("verify", role="verify", depends_on=("api",), label="Verify the feature")])
             handoff(home, "feat", "api", "Package tests pass; output comparison not run.")
@@ -592,19 +566,16 @@ class ReVerificationTests(unittest.TestCase):
         slots_table(home)
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                  node("verify", role="verify", depends_on=("api",), label="Verify the feature")])
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
+        accept_handoff(home, "api")
         call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
 
     def test_a_repaired_verification_runs_again_before_the_run_is_done(self) -> None:
         with homes() as home:
             self._failed_verify(home)
             repaired = call(action="repair", run="feat", node="verify", nodes=[node("fix", scope=("a.py",))])
-            handoff(home, "feat", "fix")
-            fixed = call(action="settle", run="feat", node="fix", outcome="accepted")
+            fixed = accept_handoff(home, "fix")
             rerun = calls_by_node(fixed).get("verify")
-            handoff(home, "feat", "verify")
-            done = call(action="settle", run="feat", node="verify", outcome="accepted")
+            done = accept_handoff(home, "verify")
             stored = record_of(home)
         self.assertNotIn("verification_misses:fix", repaired["lint"])
         self.assertEqual(fixed["state"], "running")
@@ -620,34 +591,28 @@ class ReVerificationTests(unittest.TestCase):
         with homes() as home:
             self._failed_verify(home)
             call(action="repair", run="feat", node="verify", nodes=[node("fix", scope=("a.py",))])
-            handoff(home, "feat", "fix")
-            call(action="settle", run="feat", node="fix", outcome="accepted")
+            accept_handoff(home, "fix")
             again = call(action="settle", run="feat", node="verify", outcome="failed", reason="1 test red")
             call(action="repair", run="feat", node="verify", nodes=[node("fix2", scope=("a.py",))])
-            handoff(home, "feat", "fix2")
-            call(action="settle", run="feat", node="fix2", outcome="accepted")
+            accept_handoff(home, "fix2")
             last = call(action="settle", run="feat", node="verify", outcome="failed", reason="still red")
             refused = call(action="repair", run="feat", node="verify", nodes=[node("fix3")])
         self.assertEqual(again["state"], "needs_repair")
-        self.assertEqual(last["state"], "stopped")
-        self.assertEqual(last["open"], ["verify"])
+        assert_fields(self, last, state="stopped", open=["verify"])
         self.assertEqual(refused["reason"], "repair_limit_reached")
 
     def test_a_repaired_producer_still_stands_in_for_its_node(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("verify", role="verify", depends_on=("api",), label="Verify")])
             call(action="settle", run="feat", node="api", outcome="failed")
             call(action="repair", run="feat", node="api", nodes=[node("api-fix", scope=("a.py",))])
-            handoff(home, "feat", "api-fix")
-            result = call(action="settle", run="feat", node="api-fix", outcome="accepted")
+            result = accept_handoff(home, "api-fix")
         self.assertEqual(states(result)["api"], "repaired")
         self.assertEqual(list(calls_by_node(result)), ["verify"])
 
     def test_repair_and_extend_return_the_lint(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("verify", role="verify", depends_on=("api",), label="Verify")])
             call(action="settle", run="feat", node="api", outcome="failed")
@@ -662,18 +627,15 @@ class ReVerificationTests(unittest.TestCase):
         """Mutation: compute `no_judgement_node` on every lint, so a round over settled nodes raises it."""
         three = [node("api", scope=("a.py",)), node("ui", category="unspecified-low", scope=("u.py",)),
                  node("verify", role="verify", depends_on=("api", "ui"), label="Verify")]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             defined = call(action="define", run="feat", nodes=three)
             call(action="settle", run="feat", node="api", outcome="failed")
             repaired = call(action="repair", run="feat", node="api", nodes=[node("api-fix", scope=("a.py",))])
             repaired_record = record_of(home)
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=three)
             for node_id in ("api", "ui", "verify"):
-                handoff(home, "feat", node_id)
-                call(action="settle", run="feat", node=node_id, outcome="accepted")
+                accept_handoff(home, node_id)
             extended = call(action="extend", run="feat", nodes=[
                 node("craft", depends_on=("verify",), scope=("craft.py",)),
                 node("verify-output", role="verify", depends_on=("craft",), label="Verify output")])
@@ -690,16 +652,13 @@ class ReVerificationTests(unittest.TestCase):
 
 class BlockedNodeTests(unittest.TestCase):
     def test_a_blocked_node_is_never_counted_done_and_holds_everything_below_it(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a", scope=("a.py",)), node("b", depends_on=("a",)),
                                                      node("c", depends_on=("b",)), node("side")])
-            handoff(home, "feat", "side")
-            call(action="settle", run="feat", node="side", outcome="accepted")
+            accept_handoff(home, "side")
             blocked = call(action="settle", run="feat", node="a", outcome="blocked", reason="no key")
         rows = {row["id"]: row for row in blocked["nodes"]}
-        self.assertEqual(blocked["counts"]["done"], 1)
-        self.assertEqual(blocked["counts"]["failed"], 1)
+        assert_fields(self, blocked, "counts", done=1, failed=1)
         self.assertEqual(blocked["state"], "needs_repair")
         self.assertEqual((rows["b"]["state"], rows["b"]["held_by"]), ("held", ["a"]))
         # Held through b: the failed node is an ancestor, not a parent.
@@ -709,8 +668,7 @@ class BlockedNodeTests(unittest.TestCase):
 
 class AttemptBindingTests(unittest.TestCase):
     def test_a_retry_does_not_take_the_child_of_the_attempt_before_it(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             moment = time.time()
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a", scope=("a.py",))])
@@ -724,8 +682,7 @@ class AttemptBindingTests(unittest.TestCase):
 
 class ProviderErrorTests(unittest.TestCase):
     def test_provider_error_is_a_bool_or_its_two_words(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=[node("a"), node("b"), node("c")])
             word_false = call(action="settle", run="feat", node="a", outcome="failed", provider_error="false")
             word_true = call(action="settle", run="feat", node="b", outcome="failed", provider_error="true")
@@ -762,8 +719,7 @@ class TaskBudgetTests(unittest.TestCase):
 
 class RecordStorageTests(unittest.TestCase):
     def test_the_record_is_private_from_its_first_byte(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             # chmod never runs: the file must still be created 0600, not widened by the umask and narrowed later.
             with patch.object(dag_run.os, "chmod"):
                 call(action="define", run="feat", nodes=[node("a")])
@@ -772,8 +728,7 @@ class RecordStorageTests(unittest.TestCase):
             self.assertEqual(mode, 0o600)
 
     def test_a_record_too_large_or_holding_a_cycle_is_not_read(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
             path = dag_run.record_path(home.omh, PARENT, "feat")
             good = json.loads(path.read_text(encoding="utf-8"))
@@ -788,8 +743,7 @@ class RecordStorageTests(unittest.TestCase):
             self.assertIsNone(dag_run.read_run(path))
 
     def test_a_full_session_drops_its_oldest_finished_run_for_a_new_one(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             for index in range(dag_run.MAX_RUNS_PER_SESSION):
                 call(action="define", run=f"r{index}", nodes=[node("a")])
                 if index == 0:
@@ -802,8 +756,7 @@ class RecordStorageTests(unittest.TestCase):
         self.assertIn("newest", runs)
 
     def test_a_full_session_with_no_finished_run_refuses(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             for index in range(dag_run.MAX_RUNS_PER_SESSION):
                 call(action="define", run=f"r{index}", nodes=[node("a")])
             refused = call(action="define", run="newest", nodes=[node("a")])
@@ -812,8 +765,7 @@ class RecordStorageTests(unittest.TestCase):
 
 class LimitTests(unittest.TestCase):
     def test_forty_eight_nodes_fit_and_forty_nine_do_not(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             fits = call(action="define", run="big", nodes=[node(f"n{index}") for index in range(dag_run.MAX_NODES)])
             over = call(action="define", run="bigger",
                         nodes=[node(f"n{index}") for index in range(dag_run.MAX_NODES + 1)])
@@ -844,6 +796,14 @@ MEASURED_LABELS = (
 )
 
 
+def feature_record(nodes: list[dict]) -> dict:
+    return dag_run.new_record(PARENT, "feat", "", "", nodes, time.time())
+
+
+def api_check_record() -> dict:
+    return feature_record([node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify")])
+
+
 def stored(definition: dict) -> dict:
     """A node as a record written before nodes carried a role holds it: the validated shape without ``role``."""
     validated = dag_run.new_record(PARENT, "old", "", "", [{**definition, "role": "build"}], time.time())["nodes"][0]
@@ -870,9 +830,9 @@ class NodeRoleTests(unittest.TestCase):
     def test_a_declared_role_classifies_each_measured_label(self) -> None:
         for node_id, label, meant, _guess in MEASURED_LABELS:
             with self.subTest(label=label):
-                declared = dag_run.new_record(PARENT, "feat", "", "", [
+                declared = feature_record([
                     node(node_id, label=label, scope=() if meant == "verify" else ("a.py",), role=meant),
-                ], time.time())["nodes"][0]
+                ])["nodes"][0]
                 self.assertEqual(dag_run.node_role(declared), meant)
                 self.assertEqual(dag_run.is_verification(declared), meant == "verify")
                 self.assertEqual(dag_run.is_coding(declared), meant == "build")
@@ -892,17 +852,17 @@ class NodeRoleTests(unittest.TestCase):
         # A node that reads like a check and writes files is refused (`role_required`); these write nothing.
         definitions = [node(node_id, label=label, scope=() if guess == "verify" else (f"{node_id}.py",))
                        for node_id, label, _m, guess in MEASURED_LABELS]
-        record = dag_run.new_record(PARENT, "feat", "", "", definitions, time.time())
+        record = feature_record(definitions)
         self.assertEqual({dag_run.node_role(item) for item in record["nodes"]}, {"build"})
         self.assertEqual([item for item in record["lint"] if item.startswith("role_guess:")],
                          [f"role_guess:{node_id}={guess}" for node_id, _l, _m, guess in MEASURED_LABELS
                           if guess != "build"])
         self.assertIn("no_verification_node", record["lint"])
         # The parent named the role: no hint, whatever the label reads like.
-        named = dag_run.new_record(PARENT, "feat", "", "", [
+        named = feature_record([
             node("frontend", label="frontend observe-each-change + visual-qa", scope=("ui.py",), role="build"),
             node("check", label="typecheck + pnpm test on the fix branch", depends_on=("frontend",), role="verify"),
-        ], time.time())
+        ])
         self.assertEqual(named["lint"], ["no_review_node", "no_review_focus:frontend"])
 
     def test_a_file_writing_node_that_reads_like_a_check_must_name_its_role(self) -> None:
@@ -910,23 +870,22 @@ class NodeRoleTests(unittest.TestCase):
                              ("Review the diff", "review")):
             with self.subTest(label=label):
                 with self.assertRaises(dag_run.DagRefusal) as refused:
-                    dag_run.new_record(PARENT, "feat", "", "", [node("ui", label=label, scope=("ui.tsx",))], time.time())
+                    feature_record([node("ui", label=label, scope=("ui.tsx",))])
                 self.assertEqual(refused.exception.reason, "role_required")
                 self.assertIn(f"Node ui writes files and its label opens like a {guess} node", refused.exception.say)
-                built = dag_run.new_record(PARENT, "feat", "", "", [
-                    node("ui", label=label, scope=("ui.tsx",), role="build")], time.time())
-                checked = dag_run.new_record(PARENT, "feat", "", "", [
-                    node("ui", label=label, scope=("ui.tsx",), role=guess)], time.time())
+                built = feature_record([
+                    node("ui", label=label, scope=("ui.tsx",), role="build")])
+                checked = feature_record([
+                    node("ui", label=label, scope=("ui.tsx",), role=guess)])
                 self.assertEqual([unit["unit_id"] for unit in dag_tool.export_units(
                     built, dag_run.derive(built, [], time.time()), "codex")], ["ui"])
                 with self.assertRaises(dag_run.DagRefusal) as native:
                     dag_tool.export_units(checked, dag_run.derive(checked, [], time.time()), "codex")
                 self.assertEqual(native.exception.reason, "nothing_to_export")
         # Without a write scope it runs as a build node, and the lint names what the label reads like.
-        quiet = dag_run.new_record(PARENT, "feat", "", "", [node("ui", label="Review the diff")], time.time())
+        quiet = feature_record([node("ui", label="Review the diff")])
         self.assertIn("role_guess:ui=review", quiet["lint"])
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             first = call(action="define", run="feat", nodes=[node("check", label="Verify the build", scope=("r.md",))])
             self.assertEqual((first["status"], first["reason"]), ("refused", "role_required"))
             self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat").exists())
@@ -947,17 +906,15 @@ class NodeRoleTests(unittest.TestCase):
                              ("Implement audit log table", "verify"), ("Add QA fixtures", "verify"),
                              ("frontend observe-each-change + visual-qa", "verify")):
             with self.subTest(label=label):
-                record = dag_run.new_record(PARENT, "feat", "", "", [node("ui", label=label, scope=("ui.py",))],
-                                            time.time())
+                record = feature_record([node("ui", label=label, scope=("ui.py",))])
                 self.assertEqual(dag_run.node_role(record["nodes"][0]), "build")
                 self.assertIn(f"role_guess:ui={guess}", record["lint"])
 
     def test_an_unknown_role_is_refused_and_the_record_is_untouched(self) -> None:
         with self.assertRaises(dag_run.DagRefusal) as refused:
-            dag_run.new_record(PARENT, "feat", "", "", [node("api", role="tester")], time.time())
+            feature_record([node("api", role="tester")])
         self.assertEqual(refused.exception.reason, "invalid_role")
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             first = call(action="define", run="feat", nodes=[node("api", role="verifier")])
             self.assertEqual((first["status"], first["reason"]), ("refused", "invalid_role"))
             self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat").exists())
@@ -973,8 +930,7 @@ class NodeRoleTests(unittest.TestCase):
                     self.assertEqual(dag_run.record_path(home.omh, PARENT, "feat").read_bytes(), before)
 
     def test_a_stored_record_with_an_unknown_role_is_not_read(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api")])
             path = dag_run.record_path(home.omh, PARENT, "feat")
             record = json.loads(path.read_text(encoding="utf-8"))
@@ -984,8 +940,7 @@ class NodeRoleTests(unittest.TestCase):
 
     def test_a_run_stored_without_roles_defined_again_unchanged_is_the_same_run(self) -> None:
         definitions = [node("api", scope=("a.py",)), node("docs", depends_on=("api",), scope=("d.md",))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=definitions)
             path = dag_run.record_path(home.omh, PARENT, "feat")
             record = json.loads(path.read_text(encoding="utf-8"))
@@ -998,8 +953,7 @@ class NodeRoleTests(unittest.TestCase):
     def test_a_stored_run_with_a_check_labelled_writer_defined_again_unchanged_is_reused(self) -> None:
         definitions = [node("api", scope=("a.py",)),
                        node("verify", label="Verify the feature", depends_on=("api",), scope=("report.md",))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             # Stored before nodes carried a role: written here as build (left out of the digest), then stripped.
             stored_as = [{**item, "role": "build"} for item in definitions]
             self.assertEqual(call(action="define", run="feat", nodes=stored_as)["status"], "ok")
@@ -1014,12 +968,12 @@ class NodeRoleTests(unittest.TestCase):
         self.assertEqual((fresh["status"], fresh["reason"]), ("refused", "role_required"))
 
     def test_the_external_owner_takes_build_nodes_by_role_never_a_verify_node(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("motion", label="visual-qa motion continuity reference", scope=("motion.ts",), role="build"),
             node("frontend", label="frontend observe-each-change + visual-qa", scope=("ui.tsx",), role="build"),
             node("check", label="Typecheck the branch", scope=("report.md",), role="verify"),
             node("diff", label="Look over the diff", scope=("notes.md",), role="review"),
-        ], time.time())
+        ])
         derived = dag_run.derive(record, [], time.time())
         self.assertEqual([unit["unit_id"] for unit in dag_tool.export_units(record, derived, "codex")],
                          ["motion", "frontend"])
@@ -1052,27 +1006,27 @@ class CheckLabelledWriterTests(unittest.TestCase):
     def test_a_role_less_writer_that_reads_like_a_check_stays_native_and_is_still_a_producer(self) -> None:
         for label, guess in CHECK_LABELLED_WRITERS:
             with self.subTest(label=label):
-                record = dag_run.new_record(PARENT, "feat", "", "", [
+                record = feature_record([
                     node("api", scope=("a.py",)), node("check", label=label, depends_on=("api",), scope=("c.py",)),
-                ], time.time())
+                ])
                 check = record["nodes"][1]
                 self.assertEqual((dag_run.node_role(check), check.get("role_guess")), ("build", guess))
                 self.assertFalse(dag_run.is_coding(check))
                 self.assertTrue(dag_run.is_producer(check))
                 self.assertIn(f"role_guess:check={guess}", record["lint"])
                 self.assertEqual(exported(record), ["api"])
-                named = dag_run.new_record(PARENT, "feat", "", "", [
+                named = feature_record([
                     node("api", scope=("a.py",)),
                     node("check", label=label, depends_on=("api",), scope=("c.py",), role="build"),
-                ], time.time())
+                ])
                 self.assertNotIn("role_guess", named["nodes"][1])
                 self.assertEqual(exported(named), ["api", "check"])
 
     def test_a_failed_writer_guessed_as_verify_runs_again_after_its_repair(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("check", label="Re-verify the fix", depends_on=("api",), scope=("c.py",)),
             node("gate", depends_on=("check",), role="verify"),
-        ], time.time())
+        ])
         settled(record, "api", "accepted")
         settled(record, "check", "failed")
         dag_run.repair(record, dag_run.derive(record, [], time.time()), "check",
@@ -1086,9 +1040,9 @@ class CheckLabelledWriterTests(unittest.TestCase):
         # A failed build or a role-less writer guessed as review is repaired, not run again.
         for label in ("Node check", "Re-review the diff"):
             with self.subTest(label=label):
-                other = dag_run.new_record(PARENT, "feat", "", "", [
+                other = feature_record([
                     node("api", scope=("a.py",)), node("check", label=label, depends_on=("api",), scope=("c.py",)),
-                ], time.time())
+                ])
                 settled(other, "api", "accepted")
                 settled(other, "check", "failed")
                 dag_run.repair(other, dag_run.derive(other, [], time.time()), "check",
@@ -1099,10 +1053,10 @@ class CheckLabelledWriterTests(unittest.TestCase):
     def test_a_repair_stored_before_the_rerun_rule_keeps_the_guessed_root_repaired(self) -> None:
         # Stored between #2476 and this rule: the node carried role_guess verify and its accepted repair group made it
         # repaired, so the run was done. Its groups carry no ``reruns_root`` stamp.
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("check", label="Re-verify the fix", depends_on=("api",), scope=("c.py",)),
             node("gate", depends_on=("check",), role="verify"),
-        ], time.time())
+        ])
         settled(record, "api", "accepted")
         settled(record, "check", "failed")
         dag_run.repair(record, dag_run.derive(record, [], time.time()), "check",
@@ -1120,13 +1074,11 @@ class CheckLabelledWriterTests(unittest.TestCase):
     def test_the_rerun_stamp_survives_the_record_and_stays_out_of_the_digest(self) -> None:
         definitions = [node("api", scope=("a.py",)),
                        node("check", label="Re-verify the fix", depends_on=("api",), scope=("c.py",))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=definitions)
             path = dag_run.record_path(home.omh, PARENT, "feat")
             digest = dag_run.read_run(path)["digest"]
-            handoff(home, "feat", "api")
-            call(action="settle", run="feat", node="api", outcome="accepted")
+            accept_handoff(home, "api")
             call(action="settle", run="feat", node="check", outcome="failed")
             repaired = call(action="repair", run="feat", node="check",
                             nodes=[node("fix", depends_on=("api",), scope=("a.py",))])
@@ -1135,8 +1087,7 @@ class CheckLabelledWriterTests(unittest.TestCase):
             self.assertIs(next(item for item in stored_run["nodes"] if item["id"] == "fix")["reruns_root"], True)
             self.assertEqual(stored_run["digest"], digest)
             again = call(action="define", run="feat", nodes=definitions)
-            handoff(home, "feat", "fix")
-            rerun = call(action="settle", run="feat", node="fix", outcome="accepted")
+            rerun = accept_handoff(home, "fix")
             self.assertEqual([call_row["nodes"] for call_row in rerun["calls"]], [["check"]])
             handoff(home, "feat", "check")
             self.assertEqual(call(action="settle", run="feat", node="check", outcome="accepted")["state"], "done")
@@ -1146,9 +1097,9 @@ class CheckLabelledWriterTests(unittest.TestCase):
         self.assertEqual((again["status"], again.get("reused")), ("ok", True))
 
     def test_a_writer_guessed_as_verify_alone_leaves_the_goal_unverified(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("check", label="Re-verify the fix", depends_on=("api",), scope=("c.py",)),
-        ], time.time())
+        ])
         settled(record, "api", "accepted")
         settled(record, "check", "accepted")
         self.assertEqual(finished(record), ("done", "unverified", ["no_verification_node"]))
@@ -1159,9 +1110,9 @@ class CheckLabelledWriterTests(unittest.TestCase):
         self.assertTrue(dag_run.is_coding(old))
 
     def test_a_stored_build_node_without_the_guess_reads_exactly_as_before(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("check", label="Re-verify the fix", depends_on=("api",), scope=("c.py",)),
-        ], time.time())
+        ])
         record["nodes"][1].pop("role_guess")
         self.assertTrue(dag_run.is_coding(record["nodes"][1]))
         self.assertEqual(exported(record), ["api", "check"])
@@ -1169,14 +1120,12 @@ class CheckLabelledWriterTests(unittest.TestCase):
     def test_the_guess_leaves_the_digest_alone_and_a_redefine_is_reused(self) -> None:
         definitions = [node("api", scope=("a.py",)),
                        node("check", label="Re-verify the fix", depends_on=("api",), scope=("c.py",))]
-        record = dag_run.new_record(PARENT, "feat", "", "", definitions, time.time())
+        record = feature_record(definitions)
         bare = [{key: value for key, value in item.items() if key != "role_guess"} for item in record["nodes"]]
         self.assertEqual(record["digest"], dag_run.definition_digest(bare))
-        named = dag_run.new_record(PARENT, "feat", "", "", [{**item, "role": "build"} for item in definitions],
-                                   time.time())
+        named = feature_record([{**item, "role": "build"} for item in definitions])
         self.assertEqual(record["digest"], named["digest"])
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             self.assertEqual(call(action="define", run="feat", nodes=definitions)["status"], "ok")
             # A record stored before the guess kept the node native: the same node, without the field.
             path = dag_run.record_path(home.omh, PARENT, "feat")
@@ -1198,9 +1147,9 @@ class ReviewLintTests(unittest.TestCase):
         for scope in (("src/api.py",), ("src/",), ("docs/api.md", "src/api.py"), ("src/docs_parser.py",),
                       ("src/docs",), ("/repo/docsite/app.py",), ("changelog.py",)):
             with self.subTest(scope=scope):
-                record = dag_run.new_record(PARENT, "feat", "", "", [
+                record = feature_record([
                     node("api", scope=scope), node("check", depends_on=("api",), role="verify"),
-                ], time.time())
+                ])
                 self.assertIn("no_review_node", record["lint"])
                 settled(record, "api", "accepted")
                 settled(record, "check", "accepted")
@@ -1227,8 +1176,16 @@ class ReviewLintTests(unittest.TestCase):
         }
         for name, definitions in cases.items():
             with self.subTest(case=name):
-                record = dag_run.new_record(PARENT, "feat", "", "", definitions, time.time())
+                record = feature_record(definitions)
                 self.assertNotIn("no_review_node", record["lint"])
+
+
+def model_map_yaml(*rows: tuple[str, str, str]) -> str:
+    lines = ["delegation:", "  backend: model_map", "  backends:", "    model_map:",
+             f"      default: {rows[-1][0]}", "      options:"]
+    for name, model, effort in rows:
+        lines += [f"        - name: {name}", f"          model: {model}", f"          reasoning_effort: {effort}"]
+    return "\n".join(lines) + "\n"
 
 
 class ReviewCategoryLintTests(unittest.TestCase):
@@ -1250,11 +1207,11 @@ class ReviewCategoryLintTests(unittest.TestCase):
         # (one build node, one review, one verify) could have run fast, which only the reply says.
         self.assertEqual(result["lint"],
                          ["review_not_review_category:diff", "no_review_focus:api", "no_goal_criteria", "fast_eligible"])
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("src/api.py",)),
             node("diff", category="unspecified-high", depends_on=("api",), role="review"),
             node("check", depends_on=("api", "diff"), role="verify"),
-        ], time.time())
+        ])
         for node_id in ("api", "diff", "check"):
             settled(record, node_id, "accepted")
         self.assertEqual(finished(record), ("done", "verified", []))
@@ -1276,7 +1233,7 @@ class ReviewCategoryLintTests(unittest.TestCase):
         }
         for name, definitions in cases.items():
             with self.subTest(case=name):
-                record = dag_run.new_record(PARENT, "feat", "", "", definitions, time.time())
+                record = feature_record(definitions)
                 # The code-writing build node names no review focus: that advice only, no category finding.
                 self.assertEqual(record["lint"], ["no_review_focus:api"])
 
@@ -1297,23 +1254,15 @@ class ReviewCategoryLintTests(unittest.TestCase):
 
     def test_a_model_map_backend_with_no_review_option_drops_the_finding_from_the_reply(self) -> None:
         """Mutation: keep the finding when `review` has no option, or drop it when `review` has one."""
-        def options(*rows: tuple[str, str, str]) -> str:
-            lines = ["delegation:", "  backend: model_map", "  backends:", "    model_map:",
-                     f"      default: {rows[-1][0]}", "      options:"]
-            for name, model, effort in rows:
-                lines += [f"        - name: {name}", f"          model: {model}", f"          reasoning_effort: {effort}"]
-            return "\n".join(lines) + "\n"
-
-        unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
-                           ("flash", "deepseek-flash", "low"))
-        served = options(("sol", "openai/gpt-6.1-sol", "medium"), ("sol-x", "openai/gpt-6.1-sol", "xhigh"),
-                         ("flash", "deepseek-flash", "low"))
+        unserved = model_map_yaml(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
+                                  ("flash", "deepseek-flash", "low"))
+        served = model_map_yaml(("sol", "openai/gpt-6.1-sol", "medium"), ("sol-x", "openai/gpt-6.1-sol", "xhigh"),
+                                ("flash", "deepseek-flash", "low"))
         definitions = [node("api", scope=("src/api.py",)),
                        node("diff", category="unspecified-high", depends_on=("api",), role="review"),
                        node("check", depends_on=("api", "diff"), role="verify")]
         for name, config, shown in (("review unserved", unserved, False), ("review served", served, True)):
-            with self.subTest(case=name), homes() as home:
-                slots_table(home)
+            with self.subTest(case=name), homes(with_slots=True) as home:
                 (home.hermes / "config.yaml").write_text(config, encoding="utf-8")
                 result = call(action="define", run="feat", nodes=definitions)
                 self.assertEqual(result["status"], "ok", result)
@@ -1326,29 +1275,21 @@ class ReviewCategoryLintTests(unittest.TestCase):
         An `architect` or `forensics` option alone does not keep it: the advice names `ultrabrain`, and an
         `ultrabrain` node with no matching option runs on the backend's default.
         """
-        def options(*rows: tuple[str, str, str]) -> str:
-            lines = ["delegation:", "  backend: model_map", "  backends:", "    model_map:",
-                     f"      default: {rows[-1][0]}", "      options:"]
-            for name, model, effort in rows:
-                lines += [f"        - name: {name}", f"          model: {model}", f"          reasoning_effort: {effort}"]
-            return "\n".join(lines) + "\n"
-
         # Astra at xhigh is on the `ultrabrain` chain; Kimi K3.1 Pro at xhigh is on `architect` and `forensics`
         # only, and Opus at medium serves only the ladder.
-        unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
-                           ("flash", "deepseek-flash", "low"))
-        architect_only = options(("sol", "openai/gpt-6.1-sol", "medium"), ("kimi-x", "kimi-k3.1-pro", "xhigh"),
-                                 ("flash", "deepseek-flash", "low"))
-        served = options(("sol", "openai/gpt-6.1-sol", "medium"), ("astra", "openai/gpt-6.3-astra", "xhigh"),
-                         ("flash", "deepseek-flash", "low"))
+        unserved = model_map_yaml(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
+                                  ("flash", "deepseek-flash", "low"))
+        architect_only = model_map_yaml(("sol", "openai/gpt-6.1-sol", "medium"), ("kimi-x", "kimi-k3.1-pro", "xhigh"),
+                                        ("flash", "deepseek-flash", "low"))
+        served = model_map_yaml(("sol", "openai/gpt-6.1-sol", "medium"), ("astra", "openai/gpt-6.3-astra", "xhigh"),
+                                ("flash", "deepseek-flash", "low"))
         definitions = [node("api", scope=("src/api.py",)), node("ui", category="unspecified-low", scope=("src/ui.py",)),
                        node("diff", category="review", depends_on=("api", "ui"), role="review"),
                        node("check", category="unspecified-high", depends_on=("api", "ui", "diff"), role="verify")]
         for name, config, shown in (("judgement unserved", unserved, False),
                                     ("architect and forensics only", architect_only, False),
                                     ("ultrabrain served", served, True), ("default backend", "", True)):
-            with self.subTest(case=name), homes() as home:
-                slots_table(home)
+            with self.subTest(case=name), homes(with_slots=True) as home:
                 if config:
                     (home.hermes / "config.yaml").write_text(config, encoding="utf-8")
                 result = call(action="define", run="feat", nodes=definitions)
@@ -1357,18 +1298,18 @@ class ReviewCategoryLintTests(unittest.TestCase):
                 self.assertIn("no_judgement_node", record_of(home)["lint"])
 
     def test_a_run_with_no_review_node_keeps_only_no_review_node(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", category="unspecified-high", scope=("src/api.py",)),
             node("check", category="unspecified-high", depends_on=("api",), role="verify"),
-        ], time.time())
+        ])
         self.assertEqual(record["lint"], ["no_review_node", "no_review_focus:api"])
 
 
 class GoalVerdictTests(unittest.TestCase):
     def test_a_run_with_no_verify_node_is_done_and_unverified(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("ui", scope=("u.py",)),
-        ], time.time())
+        ])
         for node_id in ("api", "ui"):
             settled(record, node_id, "accepted")
         self.assertEqual(finished(record), ("done", "unverified", ["no_verification_node"]))
@@ -1377,28 +1318,26 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(lone), ("done", "unverified", ["no_verification_node"]))
 
     def test_a_producer_no_verify_node_follows_leaves_the_goal_unverified(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("ui", scope=("u.py",)),
             node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        ])
         for node_id in ("api", "ui", "check"):
             settled(record, node_id, "accepted")
         self.assertEqual(finished(record), ("done", "unverified", ["verification_misses:ui"]))
 
     def test_a_verify_node_whose_handoff_was_not_checked_does_not_verify(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
-            node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        record = api_check_record()
         settled(record, "api", "accepted")
         settled(record, "check", "accepted", unread="docker terminal not up")
         self.assertEqual(finished(record), ("done", "unverified", ["handoff_not_checked:check"]))
 
     def test_every_producer_under_a_passing_verify_node_is_verified(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("base", role="baseline", scope=("base.txt",)), node("api", depends_on=("base",), scope=("a.py",)),
             node("ui", scope=("u.py",)), node("diff", depends_on=("api", "ui"), role="review"),
             node("check", depends_on=("diff",), role="verify"),
-        ], time.time())
+        ])
         for node_id in ("base", "api", "ui", "diff"):
             settled(record, node_id, "accepted")
         self.assertEqual(finished(record), ("running", "unverified",
@@ -1407,9 +1346,7 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(record), ("done", "verified", []))
 
     def test_a_failed_verify_repaired_and_run_again_to_acceptance_is_verified(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
-            node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        record = api_check_record()
         settled(record, "api", "accepted")
         settled(record, "check", "failed")
         self.assertEqual(finished(record), ("needs_repair", "verify_failed", ["verify_failed:check"]))
@@ -1424,9 +1361,9 @@ class GoalVerdictTests(unittest.TestCase):
         # The subview run (2026-11-23): verify failed; its group's re-review failed, and that repair became the root's
         # second group. The root ran again once the second group passed and the parent settled it blocked. Counting
         # one more group than failures handed the root out again with no repair left: open 40 hours, no child.
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("verify", depends_on=("api",), role="verify"),
-        ], time.time())
+        ])
         settled(record, "api", "accepted")
         settled(record, "verify", "failed")
         dag_run.repair(record, dag_run.derive(record, [], time.time()), "verify", [
@@ -1451,9 +1388,9 @@ class GoalVerdictTests(unittest.TestCase):
 
     def test_a_group_stored_without_its_answer_is_dated_by_when_it_went_out(self) -> None:
         # Records written before `repair` stamped ``answers`` (the subview and omher-term-parity runs on disk).
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("verify", depends_on=("api",), role="verify"),
-        ], time.time())
+        ])
         settled(record, "api", "accepted")
         settled(record, "verify", "failed")
         dag_run.repair(record, dag_run.derive(record, [], time.time()), "verify",
@@ -1476,9 +1413,7 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(record)[0], "stopped")
 
     def test_a_verify_node_failing_past_its_repair_cycles_is_verify_failed(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
-            node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        record = api_check_record()
         settled(record, "api", "accepted")
         for cycle in range(1, dag_run.MAX_REPAIR_CYCLES + 1):
             settled(record, "check", "failed")
@@ -1489,9 +1424,9 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(record), ("stopped", "verify_failed", ["verify_failed:check"]))
 
     def test_a_stored_run_without_roles_keeps_its_verification_node(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("api", scope=("a.py",)), node("verify", depends_on=("api",), label="Verify the feature"),
-        ], time.time())
+        ])
         for item in record["nodes"]:
             item.pop("role")
             item.pop("role_guess", None)
@@ -1506,14 +1441,11 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(record), ("done", "verified", []))
 
     def test_the_tool_says_the_verdict_and_asks_for_a_verify_node_while_rounds_are_left(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("ui", scope=("u.py",))])
-            handoff(home, "feat", "api")
-            call(action="settle", run="feat", node="api", outcome="accepted")
+            accept_handoff(home, "api")
             running = call(action="status", run="feat")
-            handoff(home, "feat", "ui")
-            done = call(action="settle", run="feat", node="ui", outcome="accepted")
+            done = accept_handoff(home, "ui")
             status = call(action="status", run="feat")
             self.assertNotIn("verdict", running)
             for result in (done, status):
@@ -1526,33 +1458,27 @@ class GoalVerdictTests(unittest.TestCase):
             extended = call(action="extend", run="feat", nodes=[
                 node("check", depends_on=("api", "ui"), role="verify")])
             self.assertEqual(extended["status"], "ok", extended)
-            handoff(home, "feat", "check")
-            verified = call(action="settle", run="feat", node="check", outcome="accepted")
+            verified = accept_handoff(home, "check")
         self.assertEqual((verified["state"], verified["verdict"], verified["verdict_reasons"]), ("done", "verified", []))
         self.assertIn("report the goal met", verified["say"])
 
     def test_with_no_round_left_the_tool_says_to_report_the_goal_unverified(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",))])
-            handoff(home, "feat", "api")
-            call(action="settle", run="feat", node="api", outcome="accepted")
+            accept_handoff(home, "api")
             for round_number in range(dag_run.MAX_EXTEND_ROUNDS):
                 extra = f"more{round_number}"
                 call(action="extend", run="feat", nodes=[node(extra, depends_on=("api",))])
-                handoff(home, "feat", extra)
-                done = call(action="settle", run="feat", node=extra, outcome="accepted")
+                done = accept_handoff(home, extra)
         self.assertEqual((done["state"], done["verdict"], done["extend_rounds_left"]), ("done", "unverified", 0))
         self.assertIn("Report the goal as unverified", done["say"])
         self.assertNotIn("action=extend", done["say"])
 
     def test_a_stopped_run_carries_its_verdict(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("check", depends_on=("api",), role="verify")])
-            handoff(home, "feat", "api")
-            call(action="settle", run="feat", node="api", outcome="accepted")
+            accept_handoff(home, "api")
             for cycle in range(1, dag_run.MAX_REPAIR_CYCLES + 1):
                 call(action="settle", run="feat", node="check", outcome="failed")
                 call(action="repair", run="feat", node="check", nodes=[node(f"fix{cycle}", scope=("a.py",))])
@@ -1562,9 +1488,7 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual((stopped["state"], stopped["verdict"]), ("stopped", "verify_failed"))
 
     def test_a_checked_verify_node_added_by_extend_clears_an_unread_one(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
-            node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        record = api_check_record()
         settled(record, "api", "accepted")
         settled(record, "check", "accepted", unread="docker terminal not up")
         self.assertEqual(finished(record), ("done", "unverified", ["handoff_not_checked:check"]))
@@ -1583,9 +1507,7 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(other), ("done", "unverified", ["handoff_not_checked:check-ui"]))
 
     def test_a_superseded_verify_node_of_an_older_repair_group_does_not_fail_the_goal(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
-            node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        record = api_check_record()
         settled(record, "api", "failed")
         dag_run.repair(record, dag_run.derive(record, [], time.time()), "api", [
             node("fix1", scope=("a.py",)), node("vfix1", depends_on=("fix1",), role="verify")], time.time())
@@ -1600,9 +1522,7 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(record), ("done", "verified", []))
 
     def test_a_repaired_producer_counts_through_its_repair_and_a_superseded_one_not_at_all(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
-            node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        record = api_check_record()
         settled(record, "api", "failed")
         dag_run.repair(record, dag_run.derive(record, [], time.time()), "api",
                        [node("api-fix", scope=("a.py",))], time.time())
@@ -1626,10 +1546,10 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertEqual(finished(loose), ("done", "unverified", ["verification_misses:api,fix2"]))
 
     def test_baseline_and_review_writers_are_work_a_verify_node_follows(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("base", role="baseline", scope=("base.txt",)), node("notes", role="review", scope=("notes.md",)),
             node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
-        ], time.time())
+        ])
         for node_id in ("base", "notes", "api", "check"):
             settled(record, node_id, "accepted")
         self.assertEqual(finished(record), ("done", "unverified", ["verification_misses:base,notes"]))
@@ -1641,18 +1561,18 @@ class GoalVerdictTests(unittest.TestCase):
             exportable, dag_run.derive(exportable, [], time.time()), "codex")], ["api"])
 
     def test_a_run_of_checks_alone_is_judged_by_its_checks(self) -> None:
-        passed = dag_run.new_record(PARENT, "feat", "", "", [node("suite", role="verify")], time.time())
+        passed = feature_record([node("suite", role="verify")])
         settled(passed, "suite", "accepted")
         self.assertEqual(finished(passed), ("done", "verified", []))
-        unread = dag_run.new_record(PARENT, "feat", "", "", [node("suite", role="verify")], time.time())
+        unread = feature_record([node("suite", role="verify")])
         settled(unread, "suite", "accepted", unread="docker terminal not up")
         self.assertEqual(finished(unread), ("done", "unverified", ["handoff_not_checked:suite"]))
-        failed = dag_run.new_record(PARENT, "feat", "", "", [node("suite", role="verify")], time.time())
+        failed = feature_record([node("suite", role="verify")])
         settled(failed, "suite", "failed")
         self.assertEqual(finished(failed), ("needs_repair", "verify_failed", ["verify_failed:suite"]))
 
     def test_an_unread_check_in_a_run_of_checks_is_cleared_by_a_read_one(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [node("suite", role="verify")], time.time())
+        record = feature_record([node("suite", role="verify")])
         settled(record, "suite", "accepted", unread="docker terminal not up")
         unread = json.loads(dag_tool._result("status", record, dag_run.derive(record, [], time.time()), None))
         self.assertEqual((unread["verdict"], unread["verdict_reasons"]), ("unverified", ["handoff_not_checked:suite"]))
@@ -1670,38 +1590,31 @@ class GoalVerdictTests(unittest.TestCase):
         self.assertNotIn("()", said)
 
     def test_a_run_that_built_nothing_is_unverified_and_not_sent_to_extend(self) -> None:
-        record = dag_run.new_record(PARENT, "feat", "", "", [
+        record = feature_record([
             node("survey", label="Survey the options"), node("summary", depends_on=("survey",)),
-        ], time.time())
+        ])
         for node_id in ("survey", "summary"):
             settled(record, node_id, "accepted")
         self.assertEqual(finished(record), ("done", "unverified", ["no_producers"]))
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("survey", label="Survey the options")])
-            handoff(home, "feat", "survey")
-            done = call(action="settle", run="feat", node="survey", outcome="accepted")
+            done = accept_handoff(home, "survey")
         self.assertEqual((done["state"], done["verdict"], done["verdict_reasons"]), ("done", "unverified", ["no_producers"]))
         self.assertIn("no declared producers or verification node", done["say"])
-        self.assertNotIn("No node wrote files", done["say"])
-        self.assertNotIn("extend", done["say"])
+        assert_excludes_at(self, done, ("say",), "No node wrote files", "extend")
 
     def test_the_graph_names_a_verdict_only_for_a_finished_run(self) -> None:
         from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
 
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("check", depends_on=("api",), role="verify")])
-            handoff(home, "feat", "api")
-            call(action="settle", run="feat", node="api", outcome="accepted")
+            accept_handoff(home, "api")
             failed = call(action="settle", run="feat", node="check", outcome="failed")
             open_graph = build_delegation_graph(home.omh, home.hermes, PARENT)
             call(action="repair", run="feat", node="check", nodes=[node("fix", scope=("a.py",))])
-            handoff(home, "feat", "fix")
-            call(action="settle", run="feat", node="fix", outcome="accepted")
-            handoff(home, "feat", "check")
-            call(action="settle", run="feat", node="check", outcome="accepted")
+            accept_handoff(home, "fix")
+            accept_handoff(home, "check")
             done_graph = build_delegation_graph(home.omh, home.hermes, PARENT)
         self.assertEqual(failed["state"], "needs_repair")
         self.assertNotIn("verdict", failed)
@@ -1773,24 +1686,20 @@ class VerifyAttributionAndRepairLeftoversTests(unittest.TestCase):
         self.assertNotIn("Scopes:", context)
 
     def test_an_upstream_producers_repair_is_in_the_downstream_verify_map(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("verify", role="verify", depends_on=("api",))])
             call(action="settle", run="feat", node="api", outcome="failed", reason="red")
             call(action="repair", run="feat", node="api", nodes=[node("api-fix", scope=("b.py",))])
-            handoff(home, "feat", "api-fix")
-            ready = call(action="settle", run="feat", node="api-fix", outcome="accepted")
+            ready = accept_handoff(home, "api-fix")
         line = line_with(calls_by_node(ready)["verify"]["context"], ATTRIBUTION)
         self.assertTrue(line.endswith("Scopes: api: a.py; api-fix: b.py"), line)
 
     def test_a_rerun_verify_maps_its_own_repair_which_is_told_its_scope_may_carry_earlier_edits(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("verify", role="verify", depends_on=("api",))])
-            handoff(home, "feat", "api")
-            call(action="settle", run="feat", node="api", outcome="accepted")
+            accept_handoff(home, "api")
             call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
             repaired = call(action="repair", run="feat", node="verify", nodes=[node("fix", scope=("b c.py",))])
             fix_context = calls_by_node(repaired)["fix"]["context"]
@@ -1801,12 +1710,10 @@ class VerifyAttributionAndRepairLeftoversTests(unittest.TestCase):
                       "wrong in your SCOPE.", fix_context)
         self.assertNotIn("The failed attempt's edits", fix_context)
         self.assertTrue(line_with(rerun["context"], ATTRIBUTION).endswith("Scopes: api: a.py; fix: b c.py"))
-        self.assertNotIn("may still be on disk", rerun["context"])
-        self.assertNotIn("may already carry", rerun["context"])
+        assert_excludes_at(self, rerun, ("context",), "may still be on disk", "may already carry")
 
     def test_cycle_one_and_the_replan_cycle_both_carry_the_leftovers_line(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             original = call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",))])
             call(action="settle", run="feat", node="api", outcome="failed", reason="tests red")
             first = call(action="repair", run="feat", node="api", nodes=[node("fix", scope=("src/fix.py",))])
@@ -1823,18 +1730,15 @@ class VerifyAttributionAndRepairLeftoversTests(unittest.TestCase):
         self.assertLess(last_context.index("Stay inside your SCOPE"), last_context.index("Handoff:"))
 
     def test_a_scopeless_node_in_a_repair_group_gets_no_leftovers_line(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",))])
             call(action="settle", run="feat", node="api", outcome="failed", reason="tests red")
             call(action="repair", run="feat", node="api", nodes=[
                 node("fix", scope=("src/api.py",)), node("recheck", role="verify", depends_on=("fix",))])
-            handoff(home, "feat", "fix")
-            ready = call(action="settle", run="feat", node="fix", outcome="accepted")
+            ready = accept_handoff(home, "fix")
         recheck = calls_by_node(ready)["recheck"]["context"]
         self.assertIn(ATTRIBUTION, recheck)
-        self.assertNotIn("git status", recheck)
-        self.assertNotIn("git diff", recheck)
+        assert_excludes(self, recheck, "git status", "git diff")
 
     def test_the_leftover_paths_are_bounded_and_never_empty(self) -> None:
         with homes() as home:
@@ -2061,7 +1965,7 @@ class DepthSpikeTests(unittest.TestCase):
         head = b"# Report\n- ESCALATE: Postgres or SQLite for the queue?\n```\nESCALATE: quoted\n```\n"
         self.assertEqual(escalation(head), "Postgres or SQLite for the queue?")
         self.assertIsNone(escalation(b"```\nESCALATE: quoted\n```\n"))
-        record = dag_run.new_record(PARENT, "feat", "", "", [node("api", scope=("a.py",))], time.time())
+        record = feature_record([node("api", scope=("a.py",))])
         now = time.time()
         target = record["nodes"][0]
         dag_run.hand_out(target, dag_run.derive(record, [], now)["api"]["state"], now)
@@ -2085,7 +1989,7 @@ class DepthSpikeTests(unittest.TestCase):
             with self.subTest(example=example):
                 self.assertIsNone(escalation(example))
                 self.assertEqual(signal(example), "")
-                record = dag_run.new_record(PARENT, "feat", "", "", [node("api", scope=("a.py",))], time.time())
+                record = feature_record([node("api", scope=("a.py",))])
                 now = time.time()
                 target = record["nodes"][0]
                 dag_run.hand_out(target, dag_run.derive(record, [], now)["api"]["state"], now)

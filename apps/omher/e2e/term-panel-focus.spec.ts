@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { mock, openApp, platformIsMac, mockResetHook } from "./term-find-helpers";
 import { dragRowOnto, openFromSidebar } from "./split-drag-helpers";
 
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -48,9 +48,7 @@ async function twoClaudes(page: Page): Promise<[string, string]> {
   return [a, b];
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("on a split of two Claude Code shells the header's panel button opens what the focused one runs; a focus switch follows it", async ({ page }) => {
   test.setTimeout(60_000);
@@ -111,9 +109,8 @@ test("a plain shell's panel shows its folder, program and running time, and no h
   await expect(page.getByTestId("session-details-folder")).toHaveText("~/code/notes");
   await expect(page.getByTestId("session-details-program")).not.toBeEmpty();
   await expect(page.getByTestId("session-details-time")).toHaveText(/^\d+s$/);
-  await expect(page.getByTestId("session-details-model")).toHaveCount(0);
-  await expect(page.getByTestId("session-details-title")).toHaveCount(0);
-  await expect(page.getByTestId("split-map")).toHaveCount(0);
+  for (const id of ["session-details-model", "session-details-title", "split-map"])
+    await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("plans-empty")).toHaveText("No subagents in this session yet.");
 });
 

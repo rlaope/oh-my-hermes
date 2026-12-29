@@ -1,5 +1,7 @@
 // Settings node: model + reasoning pill/popover, the settings view, and the add-bot popover.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { openKamiWithHistory as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,36 +12,12 @@ const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 test.use({ colorScheme: "dark" });
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls). */
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 const callsOf = async (op: string) =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op);
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("model pill: single composer model control (none in header), popover lists providers and models with the current one checked", async ({ page }) => {
   await open(page);
@@ -51,8 +29,7 @@ test("model pill: single composer model control (none in header), popover lists 
   await expect(pill).toHaveCount(1);
   // the model's company mark sits before the name (Opus -> Claude)
   await expect(pill.locator('svg.model-ic[data-mark="claude"]')).toBeVisible();
-  await expect(pill).toContainText("Opus 5.5");
-  await expect(pill).toContainText("high");
+  for (const text of ["Opus 5.5", "high"]) await expect(pill).toContainText(text);
 
   await pill.click();
   const pop = page.getByTestId("model-pop");
@@ -209,15 +186,12 @@ test("settings opens and closes; theme Light sets data-theme; bot and provider p
   await page.getByTestId("settings-nav-bot-friren").click();
   const body = page.getByTestId("settings-page-bot-friren");
   await expect(body.locator(".st-gh")).toHaveText(["Messaging", "Where to reply", "Role and speech style", /^Persona/, "Memory", /^Automations/, "Elsewhere", "Open threads", "Profile", "Model", "Work"]);
-  await expect(body).toContainText("Sonnet 5.5");
-  await expect(body).toContainText("medium");
-  await expect(body).toContainText("friren");
+  for (const text of ["Sonnet 5.5", "medium", "friren"]) await expect(body).toContainText(text);
 
   // Providers: read-only list from models.options
   await page.getByTestId("settings-nav-providers").click();
   const list = page.getByTestId("providers-list");
-  await expect(list).toContainText("Claude (proxy)");
-  await expect(list).toContainText("OpenAI");
+  for (const text of ["Claude (proxy)", "OpenAI"]) await expect(list).toContainText(text);
   await expect(list.locator("input, select, textarea")).toHaveCount(0);
 
   await page.getByTestId("settings-nav-computer").click();
@@ -275,8 +249,7 @@ test("add bot: lists the profiles not in the list; Add attaches one, re-reads bo
   // OMH's own runtime profile is never offered
   await expect(page.getByTestId("addbot-omh-tui")).toHaveCount(0);
   // Kami is in the list already: not offered; no "Create a new bot (soon)" row
-  await expect(page.getByTestId("addbot-kami")).toHaveCount(0);
-  await expect(page.getByTestId("addbot-create")).toHaveCount(0);
+  for (const id of ["addbot-kami", "addbot-create"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("addbot-default")).toContainText("Haiku 5");
 
   await page.getByTestId("addbot-default").getByRole("button", { name: "Add" }).click();
@@ -294,8 +267,7 @@ test("screenshots: settings in dark and light", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => localStorage.removeItem("omher.theme"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("Opus 5.5");
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("2 routines");
   await page.mouse.move(700, 600);

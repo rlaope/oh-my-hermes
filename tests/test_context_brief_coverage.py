@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_excludes, assert_fields
 from _cli_harness import run_cli
 from omh.quality.context_brief_coverage import build_context_brief_coverage_demo
 
@@ -11,13 +12,11 @@ class ContextBriefCoverageTests(unittest.TestCase):
     def test_context_brief_coverage_demo_checks_hermes_facing_context(self) -> None:
         payload = build_context_brief_coverage_demo(source="discord")
 
-        self.assertEqual(payload["schema_version"], "context_brief_coverage/v1")
-        self.assertEqual(payload["source"], "discord")
+        assert_fields(self, payload, schema_version="context_brief_coverage/v1", source="discord")
         self.assertTrue(payload["summary"]["all_passing"])
-        self.assertEqual(payload["summary"]["case_count"], 12)
-        self.assertEqual(payload["summary"]["passing_count"], 12)
-        self.assertEqual(payload["summary"]["route_hint_count"], 11)
-        self.assertEqual(payload["summary"]["catalog_question_count"], 1)
+        assert_fields(self, payload, "summary",
+            case_count=12, passing_count=12, route_hint_count=11, catalog_question_count=1,
+        )
         self.assertIn("metadata-only", payload["check_basis"][0])
         self.assertIn("does not prove live Hermes chat rendering", payload["claim_boundary"])
 
@@ -56,8 +55,7 @@ class ContextBriefCoverageTests(unittest.TestCase):
             "catalog -> opening the workflow picker",
             stdout,
         )
-        self.assertNotIn("(`prepare_visual_prompt_card`)", stdout)
-        self.assertNotIn("(`show_workflow_picker`)", stdout)
+        assert_excludes(self, stdout, "(`prepare_visual_prompt_card`)", "(`show_workflow_picker`)")
 
         status, stdout, stderr = run_cli(["demo", "context-brief-coverage", "--json"], output_json=False)
 

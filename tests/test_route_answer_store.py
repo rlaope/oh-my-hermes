@@ -15,12 +15,10 @@ from __future__ import annotations
 
 import json
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.route_answer_store import (  # noqa: E402
     ANSWER_ROW_SCHEMA_VERSION,
     FITS_CLARIFY_THRESHOLD,
@@ -93,11 +91,15 @@ class ParityWithTheScorerTests(unittest.TestCase):
                 self.assertEqual(resolve_action(fits, choice), expected)
 
 
+def _model_answer(digest, choice, **options):
+    return build_route_answer_record(
+        question_digest=digest, answered_by="main_model", route_choice=choice, **options,
+    )
+
+
 class RouteAnswerRecordTests(unittest.TestCase):
     def test_a_main_model_answer_is_self_reported(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="plan"
-        )
+        record = _model_answer("ab12", "plan")
 
         self.assertEqual(record["confidence_source"], "self_reported")
         self.assertEqual(confidence_source_for("main_model"), "self_reported")
@@ -111,9 +113,7 @@ class RouteAnswerRecordTests(unittest.TestCase):
         self.assertNotIn("calibrated", json.dumps(record))
 
     def test_the_claim_boundary_refuses_execution_evidence(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="none"
-        )
+        record = _model_answer("ab12", "none")
 
         self.assertIn("not execution, review, CI, or merge evidence", record["claim_boundary"])
         self.assertIn("does not change the route", record["claim_boundary"])
@@ -124,20 +124,13 @@ class RouteAnswerRecordTests(unittest.TestCase):
         to the wrong corpus item. The row repeats the hash because a row read
         out of a JSONL file arrives without the record around it."""
         digest = message_digest(UNDECIDABLE_MESSAGE)
-        record = build_route_answer_record(
-            question_digest="ab12",
-            answered_by="main_model",
-            route_choice="plan",
-            message_sha256=digest,
-        )
+        record = _model_answer("ab12", "plan", message_sha256=digest)
 
         self.assertEqual(record["message_sha256"], digest)
         self.assertEqual(record["answer"]["message_sha256"], digest)
 
     def test_an_unidentified_request_is_an_empty_hash_and_not_a_hash_of_nothing(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="none"
-        )
+        record = _model_answer("ab12", "none")
 
         self.assertEqual(record["message_sha256"], "")
         self.assertEqual(record["answer"]["message_sha256"], "")
@@ -148,35 +141,22 @@ class RouteAnswerRecordTests(unittest.TestCase):
         for value in ("abc123", "Z" * 64, "ab" * 33, "AB" * 32):
             with self.subTest(value=value):
                 with self.assertRaises(RouteAnswerValidationError):
-                    build_route_answer_record(
-                        question_digest="ab12",
-                        answered_by="main_model",
-                        route_choice="none",
-                        message_sha256=value,
-                    )
+                    _model_answer("ab12", "none", message_sha256=value)
 
     def test_the_embedded_row_carries_both_question_kinds(self) -> None:
-        record = build_route_answer_record(
-            question_digest="ab12",
-            answered_by="main_model",
-            route_choice="plan",
-            fits={"plan": 0.9, "deep-interview": 0.1},
+        record = _model_answer(
+            "ab12", "plan", fits={"plan": 0.9, "deep-interview": 0.1},
             choice_probabilities={"plan": 0.8, "none": 0.2},
         )
         answers = record["answer"]["answers"]
 
-        self.assertEqual(answers["route_choice"]["choice"], "plan")
-        self.assertEqual(answers["route_choice"]["probabilities"], {"plan": 0.8, "none": 0.2})
+        assert_fields(self, answers, "route_choice", choice="plan", probabilities={"plan": 0.8, "none": 0.2})
         self.assertEqual(answers["fits::plan"], {"noul": 0.9})
         self.assertEqual(record["action"], "dispatch")
 
     def test_a_weak_fit_records_a_clarify_and_a_weaker_one_records_none(self) -> None:
-        clarify = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="plan", fits={"plan": 0.6}
-        )
-        nothing = build_route_answer_record(
-            question_digest="ab12", answered_by="main_model", route_choice="plan", fits={"plan": 0.1}
-        )
+        clarify = _model_answer("ab12", "plan", fits={"plan": 0.6})
+        nothing = _model_answer("ab12", "plan", fits={"plan": 0.1})
 
         self.assertEqual(clarify["action"], "clarify")
         self.assertEqual(nothing["action"], "none")
@@ -222,8 +202,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
     def test_two_questions_in_one_session_are_two_records(self) -> None:
         """A per-session filename would have the second answer overwrite the
         first, and a session that hits two undecidable routes is ordinary."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(home, self._record(question_digest="ab12"))
             write_route_answer(home, self._record(question_digest="cd34"))
             written = sorted(path.name for path in route_answer_dir(home).glob("*.json"))
@@ -231,8 +210,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
         self.assertEqual(len(written), 2)
 
     def test_the_same_question_answered_twice_replaces_its_own_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(home, self._record(route_choice="plan"))
             write_route_answer(home, self._record(route_choice="deep-interview"))
             written = sorted(route_answer_dir(home).glob("*.json"))
@@ -242,8 +220,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
         self.assertEqual(latest["route_choice"], "deep-interview")
 
     def test_two_sessions_answering_one_question_keep_their_own_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(home, self._record(session_ref="session-a"))
             write_route_answer(home, self._record(session_ref="session-b"))
             written = sorted(path.name for path in route_answer_dir(home).glob("*.json"))
@@ -255,8 +232,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
         inside the seven-day window: the digest is a caller-chosen field, so a
         caller can add a file per call. Evicting for room would discard the
         measurement the record exists for, so the write is refused instead."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             directory = route_answer_dir(home)
             directory.mkdir(parents=True)
             for index in range(MAX_ROUTE_ANSWER_RECORDS):
@@ -272,8 +248,7 @@ class RouteAnswerWriteTests(unittest.TestCase):
     def test_a_full_directory_still_lets_an_answerer_revise_its_own_record(self) -> None:
         """Replacing a record changes no count, and an answerer correcting
         itself is ordinary; only a NEW file is refused."""
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             first = write_route_answer(home, self._record(route_choice="plan"))
             directory = route_answer_dir(home)
             for index in range(MAX_ROUTE_ANSWER_RECORDS):
@@ -298,16 +273,14 @@ class RouteAnswerWriteTests(unittest.TestCase):
         )
 
     def test_the_file_is_written_with_sorted_keys(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             destination = write_route_answer(home, self._record())
             text = destination.read_text(encoding="utf-8")
 
         self.assertEqual(text, json.dumps(json.loads(text), sort_keys=True) + "\n")
 
     def test_a_symlinked_destination_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home = root / ".omh"
             (home / "runtime").mkdir(parents=True)
             try:
@@ -329,8 +302,7 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             for entry in corpus["items"]
             if entry["corpus"] == "intervention" and entry["expected"]["choice"] != "none"
         )
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(
                 home,
                 build_route_answer_record(
@@ -345,9 +317,7 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             score = score_routing_question_answers(corpus, rows)
 
         self.assertEqual([row.error for row in rows], [""])
-        self.assertEqual(score["arms"]["jev_plugin"]["answered"], 1)
-        self.assertEqual(score["arms"]["jev_plugin"]["malformed"], 0)
-        self.assertEqual(score["arms"]["jev_plugin"]["wrong_workflow"], 0)
+        assert_fields(self, score, "arms", "jev_plugin", answered=1, malformed=0, wrong_workflow=0)
         self.assertEqual(score["unmatched"], [])
 
     def test_a_record_written_from_a_live_route_joins_to_its_corpus_item(self) -> None:
@@ -371,15 +341,11 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             self.fail("no corpus item whose live route reproduces its question digest")
 
         choice = item["expected"]["choice"]
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
+        with temporary_root(resolve=True) as home:
             write_route_answer(
                 home,
-                build_route_answer_record(
-                    question_digest=question["question_digest"],
-                    answered_by="main_model",
-                    route_choice=choice,
-                    fits={choice: 0.95} if choice != "none" else {},
+                _model_answer(
+                    question["question_digest"], choice, fits={choice: 0.95} if choice != "none" else {},
                     session_ref="session-live",
                     message_sha256=routing_record_payload(live, item["message"])["message_sha256"],
                 ),
@@ -389,8 +355,7 @@ class TheScorerReadsTheRecordsTests(unittest.TestCase):
             )
 
         self.assertEqual(score["unmatched"], [])
-        self.assertEqual(score["arms"]["main_model"]["answered"], 1)
-        self.assertEqual(score["arms"]["main_model"]["malformed"], 0)
+        assert_fields(self, score, "arms", "main_model", answered=1, malformed=0)
 
 
 if __name__ == "__main__":

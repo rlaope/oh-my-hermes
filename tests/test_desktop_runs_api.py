@@ -15,9 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, route  # noqa: E402
 from _standalone_bundle import bundle_dir  # noqa: E402
@@ -62,8 +60,7 @@ class RunListTests(unittest.TestCase):
     def test_the_list_is_newest_first_and_bounded(self) -> None:
         """Mutation: sort oldest first, or ignore `limit`: the page shows stale runs or every run at once."""
         now = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             for offset, run in enumerate(("old", "mid", "new")):
                 define(run, at=now + offset)
                 touch(home, run, now + offset)
@@ -86,8 +83,7 @@ class RunListTests(unittest.TestCase):
     def test_the_scan_stops_at_its_file_cap_and_says_so(self) -> None:
         """Mutation: drop `MAX_FILES_EXAMINED`: a store full of runs is read whole on every poll."""
         now = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             for offset, run in enumerate(("one", "two", "three")):
                 define(run, at=now + offset)
             loaded = _runs_module()
@@ -104,8 +100,7 @@ class RunListTests(unittest.TestCase):
     def test_a_session_filter_keeps_that_session_s_runs(self) -> None:
         """Mutation: ignore `session`: another chat's runs show under this one."""
         now = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             define("mine", at=now)
             define("theirs", at=now + 1, session=OTHER)
             mine = plugin_api.runs_payload(home.hermes, PARENT, bundle_root=BUNDLE)
@@ -213,8 +208,7 @@ class RunDetailTests(unittest.TestCase):
 
     def test_a_handoff_past_the_cap_is_cut_and_flagged(self) -> None:
         """Mutation: read the handoff whole, or drop `truncated`: a huge report rides every poll unannounced."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a", scope=("src/a.py",))])
             handoff(home, "feat", "a", "y" * (HANDOFF_BYTES + 500))
             call(action="settle", run="feat", node="a", outcome="accepted")
@@ -230,8 +224,7 @@ class RunDetailTests(unittest.TestCase):
         import threading
 
         answers: list[dict[str, object]] = []
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a", scope=("src/a.py",))])
             path = handoff(home, "feat", "a")
             call(action="settle", run="feat", node="a", outcome="accepted")
@@ -252,8 +245,7 @@ class RunDetailTests(unittest.TestCase):
     def test_criteria_come_with_their_verdicts(self) -> None:
         """Mutation: leave out the criteria or the verdict: the page cannot say whether the goal was checked."""
         criteria = [{"id": "api", "text": "The export API returns CSV"}, {"id": "docs", "text": "The docs name it"}]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", goal="Ship the export API", criteria=criteria,
                  nodes=[node("build", scope=("src/api.py",)), node("check", depends_on=("build",), role="verify")])
             handoff(home, "feat", "build")
@@ -282,8 +274,7 @@ class RunReferenceTests(unittest.TestCase):
         bad_keys = ["", "..", "../" + KEY, KEY + "/..", KEY + "\\x", "a/b", f"{KEY}/../{KEY}", "C:" + KEY,
                     KEY + ".json", "x" * 80 + "-" + "0" * 16, "/etc", "CON"]
         bad_runs = ["", "..", "../feat", "feat/..", "a\\b", "Feat", "feat.json", "-x", "x" * 33, "con", "nul", "\x00"]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a")])
             for key in bad_keys:
                 with self.subTest(key=key):
@@ -297,8 +288,7 @@ class RunReferenceTests(unittest.TestCase):
     def test_a_linked_session_folder_or_record_is_refused(self) -> None:
         """Mutation: drop the root check, or `lstat` the resolved path: a link is read through to where it points,
         out of the dag root or onto another session's folder."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a")])
             root = dag_run.record_path(home.omh, PARENT, "feat").parent.parent
             outside = home.omh.parent / "outside"
@@ -321,8 +311,7 @@ class RunReferenceTests(unittest.TestCase):
 
     def test_a_record_that_fails_authentication_is_an_error_record(self) -> None:
         """Mutation: skip `_authentic`: a record copied under another session's key is shown as that session's."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a")])
             source = dag_run.record_path(home.omh, PARENT, "feat")
             stranger = ledger_key(OTHER)
@@ -379,8 +368,7 @@ class MultiProfileResolutionTests(unittest.TestCase):
                     self.assertIsNone(plugin_api.resolve_hermes_home("other"))
 
     def test_an_unbound_sibling_cannot_read_the_launch_store(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             define("private", at=time.time())
             other = home.hermes / "profiles" / "other"
             other.mkdir(parents=True)

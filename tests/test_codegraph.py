@@ -6,7 +6,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_contains_at, assert_fields
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_ok, run_cli
 from omh.codegraph.scanner import build_codegraph
 from omh.codegraph.schema import write_codegraph_artifact
 from omh.commands.main import build_parser
@@ -78,16 +80,14 @@ def demo_tool_handler(args):
 
 class CodegraphTests(unittest.TestCase):
     def test_build_graph_json_shape_and_internal_edges(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _sample_repo(repo)
 
             from omh.codegraph import build_codegraph
 
             graph = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
 
-        self.assertEqual(graph["schema_version"], "omh_codegraph/v1")
-        self.assertEqual(graph["generated_at"], "2026-01-01T00:00:00Z")
+        assert_fields(self, graph, schema_version="omh_codegraph/v1", generated_at="2026-01-01T00:00:00Z")
         self.assertEqual(graph["stats"]["parse_error_count"], 0)
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", graph["claim_boundary"])
 
@@ -99,10 +99,8 @@ class CodegraphTests(unittest.TestCase):
         self.assertIn("test", files["tests/test_core.py"]["entrypoint_tags"])
 
         cli_imports = {(item["kind"], item["module"], item.get("name")) for item in files["pkg/cli.py"]["imports"]}
-        self.assertIn(("import", "os", None), cli_imports)
-        self.assertIn(("from_import", "pkg.core", "Runner"), cli_imports)
-        self.assertIn("pkg.cli.amain", files["pkg/cli.py"]["defines"])
-        self.assertIn("pkg.cli.Cli.execute", files["pkg/cli.py"]["defines"])
+        assert_contains(self, cli_imports, ("import", "os", None), ("from_import", "pkg.core", "Runner"))
+        assert_contains_at(self, files, ("pkg/cli.py", "defines"), "pkg.cli.amain", "pkg.cli.Cli.execute")
 
         symbols = {record["qualified_name"]: record for record in graph["symbols"]}
         self.assertEqual(symbols["pkg.core.Runner"]["kind"], "class")
@@ -116,22 +114,18 @@ class CodegraphTests(unittest.TestCase):
         self.assertIn(("pkg/cli.py", "pkg/core.py"), internal_imports)
 
     def test_written_artifact_store_ignores_itself(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             _sample_repo(repo)
             # Only oh-my-hermes' own .gitignore lists `.omh/`. In any other
             # repository the artifact was untracked, so `git add -A` after a
             # codegraph build committed it.
             (repo / ".git").mkdir()
 
-            status, _, stderr = run_cli(["codegraph", "build", "--repo", str(repo), "--write"])
-
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(["codegraph", "build", "--repo", str(repo), "--write"]))
             self.assertEqual((repo / ".omh" / ".gitignore").read_text(encoding="utf-8"), "*\n")
 
     def test_written_artifact_outside_a_repository_gets_no_ignore_file(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp).resolve()
+        with temporary_root(resolve=True) as repo:
             _sample_repo(repo)
 
             with patch("omh.system.paths.find_project_root", return_value=None):
@@ -141,8 +135,7 @@ class CodegraphTests(unittest.TestCase):
             self.assertFalse((repo / ".omh" / ".gitignore").exists())
 
     def test_build_command_writes_artifact_and_prints_json(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _sample_repo(repo)
 
             status, stdout, stderr = run_cli(["codegraph", "build", "--repo", str(repo), "--write", "--json"])
@@ -160,21 +153,18 @@ class CodegraphTests(unittest.TestCase):
         self.assertEqual(written["artifact_path"], str(artifact_path))
 
     def test_summary_human_output_keeps_boundary_visible(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _sample_repo(repo)
 
             status, stdout, stderr = run_cli(["codegraph", "summary", "--repo", str(repo)], output_json=False)
 
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
-        self.assertIn("OMH codegraph summary", stdout)
-        self.assertIn("Files:", stdout)
+        assert_contains(self, stdout, "OMH codegraph summary", "Files:")
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", stdout)
 
     def test_handoff_context_is_compact_prepared_context(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _sample_repo(repo)
 
             status, stdout, stderr = run_cli(
@@ -185,8 +175,7 @@ class CodegraphTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "omh_codegraph_context/v1")
-        self.assertEqual(payload["task"], "update runner command")
+        assert_fields(self, payload, schema_version="omh_codegraph_context/v1", task="update runner command")
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", payload["claim_boundary"])
         candidate_paths = {item["path"] for item in payload["focus_files"]}
         self.assertIn("pkg/core.py", candidate_paths)
@@ -194,8 +183,7 @@ class CodegraphTests(unittest.TestCase):
         self.assertLessEqual(len(payload["focus_symbols"]), 20)
 
     def test_parse_errors_are_file_warnings_not_command_failures(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(repo / "good.py", "def ok():\n    return True\n")
             _write(repo / "broken.py", "def bad(:\n")
 
@@ -211,8 +199,7 @@ class CodegraphTests(unittest.TestCase):
         self.assertIn("good.ok", files["good.py"]["defines"])
 
     def test_src_layout_package_dir_does_not_invent_omh_modules(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(
                 repo / "pyproject.toml",
                 """
@@ -240,8 +227,7 @@ realpkg = "src/realpkg"
         )
 
     def test_package_dir_name_is_canonical_before_src_alias(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(
                 repo / "pyproject.toml",
                 """
@@ -269,8 +255,7 @@ omh = "src"
         )
 
     def test_relative_imports_from_top_level_module_and_root_init(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(repo / "helper.py", "def run():\n    return 1\n")
             _write(repo / "app.py", "from .helper import run\n\ndef main():\n    return run()\n")
             _write(repo / "__init__.py", "from .helper import run\n")
@@ -288,8 +273,7 @@ omh = "src"
             for edge in graph["edges"]
             if edge["kind"] == "imports_internal"
         }
-        self.assertIn(("app.py", "helper.py"), internal_imports)
-        self.assertIn(("__init__.py", "helper.py"), internal_imports)
+        assert_contains(self, internal_imports, ("app.py", "helper.py"), ("__init__.py", "helper.py"))
 
     def test_scanner_skips_python_symlink_files(self) -> None:
         with TemporaryDirectory() as tmp, TemporaryDirectory() as outside_tmp:
@@ -314,8 +298,7 @@ omh = "src"
         self.assertTrue(any("skipped_symlink: linked.py" in warning for warning in graph["warnings"]))
 
     def test_build_write_filesystem_error_is_cli_error_not_traceback(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(repo / "keep.py", "def keep():\n    return True\n")
             (repo / ".omh").write_text("not a directory", encoding="utf-8")
 
@@ -327,8 +310,7 @@ omh = "src"
         self.assertNotIn("Traceback", stderr)
 
     def test_scanner_excludes_runtime_and_build_directories(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(repo / "keep.py", "def keep():\n    return True\n")
             for rel_path in (
                 ".git/ignored.py",
@@ -355,8 +337,7 @@ omh = "src"
     def test_codegraph_command_is_wired_into_root_help(self) -> None:
         help_text = build_parser().format_help()
 
-        self.assertIn("codegraph", help_text)
-        self.assertIn("Build static local codegraph artifacts", help_text)
+        assert_contains(self, help_text, "codegraph", "Build static local codegraph artifacts")
 
 
 class TestPathNoiseTests(unittest.TestCase):
@@ -365,8 +346,7 @@ class TestPathNoiseTests(unittest.TestCase):
     def test_summary_lists_production_entrypoints_before_test_entrypoints_under_the_cap(self) -> None:
         from omh.codegraph import summarize_codegraph
 
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(repo / "src" / "commands" / "demo.py", "def cmd_demo(args):\n    return 0\n")
             # Sorted by path these test files come first and fill the 20-entry
             # cap, pushing the only production entrypoint out of the summary.
@@ -387,8 +367,7 @@ class TestPathNoiseTests(unittest.TestCase):
     def test_uniform_handoff_ranks_production_ahead_of_a_test_module(self) -> None:
         from omh.codegraph import build_handoff_context
 
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(repo / "pkg" / "core.py", "def persist(value):\n    return value\n")
             _write(repo / "pkg" / "app.py", "import pkg.core\n\ndef run():\n    return pkg.core.persist(1)\n")
             _write(repo / "tests" / "test_fixtures.py", "def build():\n    return 1\n")
@@ -415,8 +394,7 @@ class TestPathNoiseTests(unittest.TestCase):
     def test_e2e_directory_counts_as_a_test_path_in_the_uniform_ranking(self) -> None:
         from omh.codegraph import build_handoff_context
 
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+        with temporary_root() as repo:
             _write(repo / "src" / "cli" / "__init__.py", "def main():\n    return 0\n")
             _write(repo / "e2e" / "helpers.py", "def drive():\n    return 1\n")
             _write(repo / "e2e" / "flow_a.py", "import e2e.helpers\n\ndef flow():\n    return e2e.helpers.drive()\n")

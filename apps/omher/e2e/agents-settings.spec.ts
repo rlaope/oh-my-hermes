@@ -4,29 +4,16 @@
 // adapter emits), whose view says once that approvals follow the agent's own settings; Remove asks once, then ends
 // its open session. Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default).
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, sendComposer } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, args: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...args }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Call = { op: string; agent?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -45,15 +32,12 @@ async function open(page: Page, opts: { theme?: string; lang?: string; file?: un
     },
     [opts.theme ?? "dark", opts.lang ?? "", opts.file ?? null] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function agentsPage(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
-  await expect(page.getByTestId("agents-page")).toBeVisible();
-  await expect(page.getByTestId("agents-row-cline")).toBeVisible();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
+  for (const id of ["agents-page", "agents-row-cline"]) await expect(page.getByTestId(id)).toBeVisible();
 }
 
 async function fill(page: Page, label: string, program: string, args = "acp") {
@@ -147,8 +131,7 @@ test.skip("Add writes it; it appears in the + menu after the generic ACP agents 
   await page.getByTestId("session-agent-stub-acp").click();
   await expect(page.getByTestId("session-agent-fixed")).toContainText("Stub ACP");
   await expect(page.getByTestId("session-own-approvals")).toHaveText("Approvals follow this agent's own settings");
-  await page.getByTestId("composer").fill("hello");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "hello");
   await expect(page.locator("[data-testid=timeline]")).toContainText("(mock Stub ACP) You said: hello", { timeout: 10_000 });
   expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "stub-acp" });
   // said once in the session view
@@ -156,8 +139,7 @@ test.skip("Add writes it; it appears in the + menu after the generic ACP agents 
   const session = await page.evaluate(() => document.querySelector("[data-testid=session-chat]")?.getAttribute("data-pane"));
 
   // remove: one confirm, then gone; its open session ends cleanly
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await page.getByTestId("agents-remove-stub-acp").click();
   await expect(page.getByTestId("agents-remove-confirm")).toContainText("Remove Stub ACP? Its open sessions end.");
   await page.getByTestId("agents-remove-yes").click();
@@ -182,10 +164,8 @@ test.skip("a broken entry of the file is listed as broken, never offered, and ca
   await expect(page.getByTestId("session-agent-evil")).toHaveCount(0);
   await expect(page.getByTestId("session-agent-cursor")).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
-  await page.getByTestId("agents-remove-evil").click();
-  await page.getByTestId("agents-remove-yes").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
+  for (const id of ["agents-remove-evil", "agents-remove-yes"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-broken-evil")).toHaveCount(0);
   expect(await file(page)).toEqual([{ id: "cursor", label: "Cursor", program: "cursor-agent", args: ["acp"], install: "" }]);
 });

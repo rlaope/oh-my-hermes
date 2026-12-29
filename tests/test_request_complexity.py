@@ -5,7 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.coding.coding_delegation import build_coding_delegation_payload
 from omh.coding.model_routing import MODEL_CATEGORIES, REASONING_EFFORT_LADDER
 from omh.coding.request_complexity import (
@@ -69,9 +71,7 @@ class SignalTests(unittest.TestCase):
 
     def test_an_empty_request_scores_zero_with_no_signals(self) -> None:
         result = score_request_complexity("")
-        self.assertEqual(result["score"], 0)
-        self.assertEqual(result["signals"], [])
-        self.assertEqual(result["tier"], "light")
+        assert_fields(self, result, score=0, signals=[], tier="light")
         self.assertEqual(result["schema_version"], REQUEST_COMPLEXITY_SCHEMA_VERSION)
 
     def test_scoring_is_deterministic_byte_for_byte(self) -> None:
@@ -163,8 +163,7 @@ class ChainResolutionTests(unittest.TestCase):
         )
         recommendation = recommend_model_for_complexity(complexity, chains=_USER_CHAINS)
         self.assertEqual(recommendation["schema_version"], COMPLEXITY_MODEL_RECOMMENDATION_SCHEMA_VERSION)
-        self.assertEqual(recommendation["model_class"], "deep")
-        self.assertEqual(recommendation["chain_status"], "resolved")
+        assert_fields(self, recommendation, model_class="deep", chain_status="resolved")
         self.assertEqual(recommendation["resolved"], {"model": "user-large", "reasoning_effort": "xhigh"})
         self.assertEqual(
             recommendation["chain"],
@@ -184,16 +183,14 @@ class ChainResolutionTests(unittest.TestCase):
     def test_no_chain_config_reports_the_class_without_inventing_a_model(self) -> None:
         complexity = score_request_complexity("fix a typo in README.md")
         recommendation = recommend_model_for_complexity(complexity)
-        self.assertEqual(recommendation["chain_status"], "no_chain_config")
-        self.assertEqual(recommendation["chain"], [])
-        self.assertEqual(recommendation["resolved"], {})
-        self.assertEqual(recommendation["model_class"], "quick")
+        assert_fields(self, recommendation,
+            chain_status="no_chain_config", chain=[], resolved={}, model_class="quick",
+        )
 
     def test_a_class_missing_from_the_users_chains_is_named_not_substituted(self) -> None:
         complexity = score_request_complexity("fix a typo in README.md")
         recommendation = recommend_model_for_complexity(complexity, chains={"deep": (("user-large", "high"),)})
-        self.assertEqual(recommendation["chain_status"], "class_not_in_chains")
-        self.assertEqual(recommendation["resolved"], {})
+        assert_fields(self, recommendation, chain_status="class_not_in_chains", resolved={})
 
     def test_every_reported_status_is_in_its_closed_vocabulary(self) -> None:
         complexity = score_request_complexity("fix a typo in README.md")
@@ -235,16 +232,14 @@ class OverridePrecedenceTests(unittest.TestCase):
             chains=_USER_CHAINS,
             requested_effort="minimal",
         )
-        self.assertEqual(recommendation["status"], "superseded_by_user_override")
-        self.assertEqual(recommendation["reasoning_effort"], "minimal")
+        assert_fields(self, recommendation, status="superseded_by_user_override", reasoning_effort="minimal")
         self.assertEqual(recommendation["resolved"]["reasoning_effort"], "minimal")
 
     def test_no_override_leaves_the_block_a_plain_recommendation(self) -> None:
         complexity = score_request_complexity("fix a typo in README.md")
         recommendation = recommend_model_for_complexity(complexity, chains=_USER_CHAINS)
         self.assertEqual(recommendation["status"], "recommended")
-        self.assertNotIn("user_override", recommendation)
-        self.assertNotIn("override_note", recommendation)
+        assert_excludes(self, recommendation, "user_override", "override_note")
 
 
 class GuardCorpusTests(unittest.TestCase):
@@ -321,8 +316,7 @@ class DelegationPayloadTests(unittest.TestCase):
             explicit_owner_choice=True,
         )
         rendered = json.dumps(payload["request_complexity"]) + json.dumps(payload["complexity_model_recommendation"])
-        self.assertNotIn("hushhush", rendered)
-        self.assertNotIn("private_thing", rendered)
+        assert_excludes(self, rendered, "hushhush", "private_thing")
 
     def test_the_routed_skill_reaches_the_scorer_from_the_delegation(self) -> None:
         payload = build_coding_delegation_payload(
@@ -342,8 +336,7 @@ class DelegationPayloadTests(unittest.TestCase):
             explicit_owner_choice=True,
         )
         recommendation = payload["complexity_model_recommendation"]
-        self.assertEqual(recommendation["chain_status"], "no_chain_config")
-        self.assertEqual(recommendation["model_class"], "quick")
+        assert_fields(self, recommendation, chain_status="no_chain_config", model_class="quick")
 
 
 _HEAVY_REQUEST = "Refactor the authentication layer across every service and migrate the session schema."
@@ -358,52 +351,36 @@ class ComplexityCliTests(unittest.TestCase):
         self.omh_home = ["--omh-home", self._home.name]
 
     def test_the_cli_reports_the_tier_its_signals_and_the_recommendation(self) -> None:
-        status, stdout, stderr = run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"])
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"]))
         self.assertEqual(payload["schema_version"], "coding_complexity_report/v1")
         self.assertEqual(payload["complexity"]["tier"], "deep")
-        self.assertEqual(payload["recommendation"]["model_class"], "deep")
-        self.assertEqual(payload["recommendation"]["chain_status"], "resolved")
+        assert_fields(self, payload, "recommendation", model_class="deep", chain_status="resolved")
 
     def test_the_cli_marks_an_explicit_model_as_the_winner(self) -> None:
-        status, stdout, stderr = run_cli(
+        payload = assert_cli_json(self, run_cli(
             [*self.omh_home, "coding", "complexity", "fix a typo in README.md", "--model", "operator-choice", "--json"]
-        )
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        ))
         self.assertEqual(payload["recommendation"]["status"], "superseded_by_user_override")
         self.assertEqual(payload["recommendation"]["user_override"]["model"], "operator-choice")
 
     def test_the_cli_reads_the_users_own_chain_override(self) -> None:
         overrides = Path(self._home.name) / "routing" / "model-chains.json"
         overrides.parent.mkdir(parents=True, exist_ok=True)
-        overrides.write_text(
-            json.dumps(
-                {
-                    "schema_version": "mixture_chain_overrides/v1",
-                    "categories": {"deep": [{"model": "my-own-model", "reasoning_effort": "high"}]},
-                }
-            ),
-            encoding="utf-8",
-        )
-        status, stdout, stderr = run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"])
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        write_json_fixture(overrides, {
+            "schema_version": "mixture_chain_overrides/v1",
+            "categories": {"deep": [{"model": "my-own-model", "reasoning_effort": "high"}]},
+        })
+        payload = assert_cli_json(self, run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"]))
         self.assertEqual(payload["recommendation"]["resolved"]["model"], "my-own-model")
 
     def test_the_plain_text_output_names_every_contributing_signal(self) -> None:
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*self.omh_home, "coding", "complexity", _HEAVY_REQUEST], output_json=False
-        )
-        self.assertEqual(status, 0, stderr)
-        self.assertIn("Complexity: deep", stdout)
-        self.assertIn("architecture_keywords", stdout)
-        self.assertIn("impact_system_wide", stdout)
+        ))
+        assert_contains(self, stdout, "Complexity: deep", "architecture_keywords", "impact_system_wide")
 
     def test_the_cli_refuses_an_empty_request(self) -> None:
-        status, _, _ = run_cli([*self.omh_home, "coding", "complexity"])
-        self.assertNotEqual(status, 0)
+        assert_cli_error(self, run_cli([*self.omh_home, "coding", "complexity"]))
 
 
 if __name__ == "__main__":

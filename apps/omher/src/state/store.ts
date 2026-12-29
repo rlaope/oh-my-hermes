@@ -1,3 +1,4 @@
+import { enabledUnlessOff, readPreference, saveIfAvailable, saveSwitch } from "../lib/localPrefs";
 import type { ChatPreview } from "../preview/chatPreview";
 import type { GenuiTaskCard } from "../lib/protocol";
 // The whole app view model: one reducer, one store, one React hook. UI nodes only read this and call
@@ -1283,11 +1284,7 @@ export function seedRoster(bots: readonly Bot[], resumeBot: string | null, pinne
 }
 
 function saveList(key: string, v: string[]): void {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-    /* no storage */
-  }
+  saveIfAvailable(key, () => JSON.stringify(v));
 }
 
 export function readTheme(): Theme {
@@ -2300,11 +2297,8 @@ export function briefNoticed(): string[] {
   }
 }
 function saveBriefNoticed(bots: string[]): void {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem("omher.briefNoticed", JSON.stringify([...new Set(bots)]));
-  } catch {
-    /* storage is best effort */
-  }
+  /* storage is best effort */
+  saveIfAvailable("omher.briefNoticed", () => JSON.stringify([...new Set(bots)]));
 }
 
 /** An ask Hermes sends again (chat.open replays the ones still waiting) while it runs the chat's turn, whose card here
@@ -7079,11 +7073,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     clarifyLimit: (bot) => bridge.request("clarify.limit", { bot }),
     clarifyLimitSet: (bot, seconds) => bridge.request("clarify.limit_set", { bot, seconds }),
     setLanguage(lang) {
-      try {
-        if (typeof localStorage !== "undefined") localStorage.setItem(LANG_KEY, lang);
-      } catch {
-        /* no storage */
-      }
+      saveIfAvailable(LANG_KEY, () => lang);
       setLang(lang);
       dispatch({ type: "ui.lang", lang });
     },
@@ -7141,22 +7131,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (state.selectedBot) void actions.draftTo(state.selectedBot, text);
     },
     setTheme(theme) {
-      try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("omher.theme", theme);
-      } catch {
-        /* no storage */
-      }
+      saveIfAvailable("omher.theme", () => theme);
       dispatch({ type: "ui.theme", theme });
     },
     setLook(look) {
       // before the listeners hear of it: one that draws a terminal in the same tick reads the new set
       if (look.palette) setPagePalette(look.palette);
       dispatch({ type: "ui.look", look });
-      try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("omher.look", JSON.stringify(state.ui.look));
-      } catch {
-        /* no storage */
-      }
+      saveIfAvailable("omher.look", () => JSON.stringify(state.ui.look));
     },
     openSettings: (page) => dispatch({ type: "ui.settings", page }),
     closeSettings: () => dispatch({ type: "ui.closeSettings" }),
@@ -7727,37 +7709,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
 /** "Notify me" (Settings > General). On unless turned off; saved on this computer. */
 export function notifyEnabled(): boolean {
-  try {
-    return typeof localStorage === "undefined" || localStorage.getItem("omher.notify") !== "off";
-  } catch {
-    return true;
-  }
+  return enabledUnlessOff("omher.notify");
 }
 
 export function setNotifyEnabled(on: boolean): void {
-  try {
-    localStorage.setItem("omher.notify", on ? "on" : "off");
-  } catch {
-    /* no storage */
-  }
+  saveSwitch("omher.notify", on);
 }
 
 /** "Also notify on errors" (Settings > General): a turn that ends with an error raises a notification too. Off unless
  *  turned on: an error only marks its chat. */
 export function notifyErrorsEnabled(): boolean {
-  try {
-    return typeof localStorage !== "undefined" && localStorage.getItem("omher.notifyErrors") === "on";
-  } catch {
-    return false;
-  }
+  return readPreference("omher.notifyErrors", (raw) => raw === "on", () => false);
 }
 
 export function setNotifyErrorsEnabled(on: boolean): void {
-  try {
-    localStorage.setItem("omher.notifyErrors", on ? "on" : "off");
-  } catch {
-    /* no storage */
-  }
+  saveSwitch("omher.notifyErrors", on);
 }
 
 let singleton: Store | null = null;
@@ -7771,11 +7737,7 @@ export function getStore(): Store {
     onAction: (a, state) => soundOf(a, state, appSounds()),
     onSettled: () => appSounds().settle(),
     resume: () => {
-      try {
-        return parseResume(typeof localStorage !== "undefined" ? localStorage.getItem(RESUME_KEY) : null);
-      } catch {
-        return null;
-      }
+      return readPreference(RESUME_KEY, parseResume, () => null);
     },
     hiddenBots: () => readList("omher.hidden"),
     threadCache: typeof localStorage !== "undefined" ? localThreadCache() : undefined,

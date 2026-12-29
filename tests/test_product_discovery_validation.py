@@ -5,9 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.product_discovery_validation import (  # noqa: E402
     append_product_discovery_artifact,
     build_assumption_test_portfolio,

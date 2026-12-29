@@ -28,6 +28,11 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The UI checks read the API contract and the top-level changelog.
+          sparse-checkout: |
+            apps/omher
+            docs/omher
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -55,7 +60,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck
         working-directory: apps/omher
-        run: pnpm typecheck
+        # The following Tauri build rechecks this tree with tsc -b in the same job.
+        run: pnpm typecheck --incremental
       - name: Unit tests (vitest)
         working-directory: apps/omher
         run: pnpm test

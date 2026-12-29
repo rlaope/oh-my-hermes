@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import argparse
 import unittest
+from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+from _test_temp_root import temporary_omh_paths, temporary_path
+import _load_local_omh  # noqa: F401
 from omh.install.guidance_projection import (
     DRIFT_STATES,
     GUIDANCE_PROJECTION_STATUS_KEYS,
@@ -35,6 +35,9 @@ from omh.manifest import SkillRecord, new_manifest, skill_records
 from omh.paths import resolve_paths
 from omh.skill_pack import builtin_skill_templates
 from omh.skills.catalog import omh_skill_install_path
+
+
+_registered_projection = partial(build_guidance_projection_status, registered=True, host_observed=False)
 
 
 def _install_projection(skills_dir: Path) -> dict[str, object]:
@@ -77,8 +80,7 @@ class CatalogRevisionTests(unittest.TestCase):
         self.assertEqual(len(set(projected_skill_paths())), len(projected_skill_paths()))
 
     def test_a_manifest_records_the_revision_it_was_rendered_from(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
             self.assertEqual(manifest["catalog_revision"], catalog_revision())
 
@@ -87,31 +89,23 @@ class ProjectionStatusTests(unittest.TestCase):
     """AC1: a fresh projection matches the catalog revision and the checksums."""
 
     def test_a_freshly_installed_projection_is_fresh_and_clean(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
 
-            status = build_guidance_projection_status(
-                skills_dir, manifest, registered=True, host_observed=False
-            )
+            status = _registered_projection(skills_dir, manifest)
 
             self.assertEqual(validate_guidance_projection_status(status), [])
-            self.assertEqual(status["projection"], "fresh")
-            self.assertEqual(status["drift"], "clean")
-            self.assertEqual(status["locally_modified"], [])
+            assert_fields(self, status, projection="fresh", drift="clean", locally_modified=[])
             self.assertEqual(status["catalog_revision"], status["installed_revision"])
 
     def test_a_projection_rendered_from_an_older_catalog_is_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
             # What an older release's manifest looks like from here: it names a
             # catalog revision this package does not carry.
             aged = {**manifest, "catalog_revision": "0" * 64}
 
-            status = build_guidance_projection_status(
-                skills_dir, aged, registered=True, host_observed=False
-            )
+            status = _registered_projection(skills_dir, aged)
 
             self.assertEqual(status["projection"], "stale")
             self.assertIn("omh update", str(status["next_action"]))
@@ -119,15 +113,12 @@ class ProjectionStatusTests(unittest.TestCase):
     def test_a_manifest_written_before_revisions_falls_back_to_checksums(self) -> None:
         # AC1 has to hold for stores that predate the revision field, and the
         # only comparison available there is per-file content.
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
             legacy = {key: value for key, value in manifest.items() if key != "catalog_revision"}
 
             self.assertEqual(
-                build_guidance_projection_status(
-                    skills_dir, legacy, registered=True, host_observed=False
-                )["projection"],
+                _registered_projection(skills_dir, legacy)["projection"],
                 "fresh",
             )
 
@@ -135,32 +126,24 @@ class ProjectionStatusTests(unittest.TestCase):
             first.write_text("content an older release rendered\n", encoding="utf-8")
 
             self.assertEqual(
-                build_guidance_projection_status(
-                    skills_dir, legacy, registered=True, host_observed=False
-                )["projection"],
+                _registered_projection(skills_dir, legacy)["projection"],
                 "stale",
             )
 
     def test_a_missing_projection_is_missing_rather_than_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
             (skills_dir / projected_skill_paths()[0]).unlink()
 
-            status = build_guidance_projection_status(
-                skills_dir, manifest, registered=True, host_observed=False
-            )
+            status = _registered_projection(skills_dir, manifest)
 
             self.assertEqual(status["projection"], "missing")
 
     def test_a_local_source_install_is_not_comparable_to_the_packaged_catalog(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = {**_install_projection(skills_dir), "source": "/some/local/checkout"}
 
-            status = build_guidance_projection_status(
-                skills_dir, manifest, registered=True, host_observed=False
-            )
+            status = _registered_projection(skills_dir, manifest)
 
             # Not "stale": no `omh update` resolves a difference from a catalog
             # the projection was never rendered from.
@@ -182,8 +165,7 @@ class GuidanceProjectionProfileTests(unittest.TestCase):
 
     def test_the_default_profile_is_read_from_the_installer_not_from_prose(self) -> None:
         args = argparse.Namespace(full=False, core=False)
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             resolved = setup_commands._resolved_skill_profile(args, paths)
 
         # Whatever the default is, it is the installer's value; nothing here
@@ -192,8 +174,7 @@ class GuidanceProjectionProfileTests(unittest.TestCase):
         self.assertIn(resolved, SKILL_PROFILES)
 
     def test_a_core_profile_install_reads_fresh_while_holding_a_subset(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             manifest = install_skill_pack(paths, profile="core")
 
             # The premise of the rule: a correct install that is not the whole
@@ -202,9 +183,7 @@ class GuidanceProjectionProfileTests(unittest.TestCase):
             self.assertEqual(manifest["skill_profile"], "core")
             self.assertLess(len(manifest["skills"]), len(builtin_skill_templates()))
 
-            status = build_guidance_projection_status(
-                paths.skills_dir, manifest, registered=True, host_observed=False
-            )
+            status = _registered_projection(paths.skills_dir, manifest)
             self.assertEqual(status["projection"], "fresh")
 
 
@@ -212,15 +191,12 @@ class LocalModificationTests(unittest.TestCase):
     """AC2: modified files are detected and never imported into canonical data."""
 
     def test_an_edited_projected_file_is_reported_as_drift(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
             edited = projected_skill_paths()[0]
             (skills_dir / edited).write_text("hand edit\n", encoding="utf-8")
 
-            status = build_guidance_projection_status(
-                skills_dir, manifest, registered=True, host_observed=False
-            )
+            status = _registered_projection(skills_dir, manifest)
 
             self.assertEqual(status["drift"], "locally_modified")
             self.assertEqual(status["locally_modified"], [edited])
@@ -230,8 +206,7 @@ class LocalModificationTests(unittest.TestCase):
         # The one-way boundary. Editing a projected file must not change what
         # the package says it would render, or a hand edit would silently
         # become canonical on the next install.
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             _install_projection(skills_dir)
             before = catalog_revision()
 
@@ -242,9 +217,7 @@ class LocalModificationTests(unittest.TestCase):
             reinstalled = _install_projection(skills_dir)
             self.assertEqual(reinstalled["catalog_revision"], before)
             self.assertEqual(
-                build_guidance_projection_status(
-                    skills_dir, reinstalled, registered=True, host_observed=False
-                )["locally_modified"],
+                _registered_projection(skills_dir, reinstalled)["locally_modified"],
                 [],
             )
 
@@ -252,33 +225,25 @@ class LocalModificationTests(unittest.TestCase):
         # A file the operator edited and a file an older release left behind
         # both differ from the catalog, and they need different repairs. One
         # axis could not say which.
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
             (skills_dir / projected_skill_paths()[0]).write_text("hand edit\n", encoding="utf-8")
 
-            status = build_guidance_projection_status(
-                skills_dir, manifest, registered=True, host_observed=False
-            )
+            status = _registered_projection(skills_dir, manifest)
 
-            self.assertEqual(status["projection"], "fresh")
-            self.assertEqual(status["drift"], "locally_modified")
+            assert_fields(self, status, projection="fresh", drift="locally_modified")
 
 
 class RegistrationAndObservationTests(unittest.TestCase):
     """AC3: status is explained without file export or config edits."""
 
     def test_registration_and_observed_use_are_separate_axes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
 
-            registered = build_guidance_projection_status(
-                skills_dir, manifest, registered=True, host_observed=False
-            )
+            registered = _registered_projection(skills_dir, manifest)
             # Registered is where Hermes would look, not proof that it did.
-            self.assertEqual(registered["registration"], "registered")
-            self.assertEqual(registered["host_observation"], "not_observed")
+            assert_fields(self, registered, registration="registered", host_observation="not_observed")
 
             observed = build_guidance_projection_status(
                 skills_dir, manifest, registered=True, host_observed=True
@@ -286,8 +251,7 @@ class RegistrationAndObservationTests(unittest.TestCase):
             self.assertEqual(observed["host_observation"], "observed")
 
     def test_an_unreadable_config_is_unknown_and_not_unregistered(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
 
             status = build_guidance_projection_status(
@@ -298,40 +262,31 @@ class RegistrationAndObservationTests(unittest.TestCase):
             self.assertIn("--hermes-home", str(status["next_action"]))
 
     def test_the_claim_boundary_denies_runtime_use(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
 
             boundary = str(
-                build_guidance_projection_status(
-                    skills_dir, manifest, registered=True, host_observed=False
-                )["claim_boundary"]
+                _registered_projection(skills_dir, manifest)["claim_boundary"]
             )
 
             self.assertIn("not evidence that Hermes loaded", boundary)
             self.assertIn("Registration is where Hermes would look", boundary)
 
     def test_an_absent_manifest_is_missing_with_unknown_drift(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
 
             status = build_guidance_projection_status(
                 skills_dir, None, registered=False, host_observed=False
             )
 
             self.assertEqual(validate_guidance_projection_status(status), [])
-            self.assertEqual(status["projection"], "missing")
-            self.assertEqual(status["drift"], "unknown")
-            self.assertEqual(status["registration"], "not_registered")
+            assert_fields(self, status, projection="missing", drift="unknown", registration="not_registered")
 
 
 class ValidatorTests(unittest.TestCase):
     def test_the_key_set_is_closed_in_both_directions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
-            status = build_guidance_projection_status(
-                skills_dir, _install_projection(skills_dir), registered=True, host_observed=False
-            )
+        with temporary_path("skills") as skills_dir:
+            status = _registered_projection(skills_dir, _install_projection(skills_dir))
             self.assertEqual(tuple(sorted(status)), GUIDANCE_PROJECTION_STATUS_KEYS)
             self.assertEqual(status["schema_version"], GUIDANCE_PROJECTION_STATUS_SCHEMA_VERSION)
 
@@ -342,11 +297,8 @@ class ValidatorTests(unittest.TestCase):
             self.assertTrue(any("missing keys" in error for error in validate_guidance_projection_status(short)))
 
     def test_every_vocabulary_is_refused_outside_its_own_values(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
-            status = build_guidance_projection_status(
-                skills_dir, _install_projection(skills_dir), registered=True, host_observed=False
-            )
+        with temporary_path("skills") as skills_dir:
+            status = _registered_projection(skills_dir, _install_projection(skills_dir))
             for key, vocabulary in (
                 ("projection", PROJECTION_STATES),
                 ("drift", DRIFT_STATES),
@@ -361,11 +313,8 @@ class ValidatorTests(unittest.TestCase):
                     )
 
     def test_listed_modifications_cannot_be_reported_as_clean_drift(self) -> None:
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
-            status = build_guidance_projection_status(
-                skills_dir, _install_projection(skills_dir), registered=True, host_observed=False
-            )
+        with temporary_path("skills") as skills_dir:
+            status = _registered_projection(skills_dir, _install_projection(skills_dir))
             lying = {**status, "locally_modified": ["a/SKILL.md"], "drift": "clean"}
             self.assertTrue(
                 any("drift must be locally_modified" in error for error in validate_guidance_projection_status(lying))
@@ -382,8 +331,7 @@ class ManifestRecordTests(unittest.TestCase):
     def test_skill_records_still_carry_canonical_names(self) -> None:
         # The revision field is additive; it must not disturb what the manifest
         # already recorded, which other callers compare against the catalog.
-        with TemporaryDirectory() as tmp:
-            skills_dir = Path(tmp) / "skills"
+        with temporary_path("skills") as skills_dir:
             manifest = _install_projection(skills_dir)
             names = {str(record["name"]) for record in manifest["skills"]}
             self.assertTrue(names)
@@ -395,8 +343,7 @@ class DoctorSurfaceTests(unittest.TestCase):
     """AC3, at the surface a user actually reaches: `omh doctor`."""
 
     def test_doctor_reports_the_projection_as_one_grouped_check(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             checks = run_doctor(paths)
 
             by_name = {check.name: check for check in checks}
@@ -412,8 +359,7 @@ class DoctorSurfaceTests(unittest.TestCase):
             self.assertIn("guidance_projection", managed["failed"])
 
     def test_a_failing_projection_names_the_repair(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             check = next(item for item in run_doctor(paths) if item.name == "guidance_projection")
             # Nothing is installed in a bare home, so the projection is missing
             # and the check has to say what fixes it rather than only that it

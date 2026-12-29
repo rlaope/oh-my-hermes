@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.data_share_cues import data_share_request_admitted
 from omh.plugin_bundle.omh.hermes_session_commands import LOOP_TIMER_GOAL, LOOP_TIMER_NATIVE, loop_timer_verdict

@@ -15,7 +15,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli, turn_omh_on
+from _test_temp_root import temporary_path, temporary_root
+from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 
 from omh.maintenance.hermes_gateway import gateway_restart_hint, gateway_restart_hints, recorded_gateway_starts
 from omh.paths import OmhPaths
@@ -61,8 +62,7 @@ def _record(home: Path, **overrides: object) -> dict[str, object]:
 
 class GatewayRestartHintTests(unittest.TestCase):
     def test_a_gateway_started_before_the_bundle_was_installed_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "mbot"
+        with temporary_path("mbot") as home:
             _write_home(home, starts=[1789456697.382985, 1789551415.168149, 1789810555.531535], pid_record=_record(home))
 
             hint = gateway_restart_hint(home, label="profile mbot", restart_command="hermes --profile mbot gateway restart")
@@ -75,8 +75,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             )
 
     def test_a_gateway_started_after_the_install_needs_no_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "mbot"
+        with temporary_path("mbot") as home:
             _write_home(home, starts=[1789810555.531535, _INSTALLED_EPOCH + 60], pid_record=_record(home))
             self.assertIsNone(gateway_restart_hint(home, label="x", restart_command="y"))
 
@@ -91,8 +90,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             self.assertIsNone(gateway_restart_hint(fresh, label="x", restart_command="y"))
 
     def test_no_pid_record_means_no_running_gateway_to_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "primary"
+        with temporary_path("primary") as home:
             _write_home(home, starts=[_INSTALLED_EPOCH - 3600], pid_record=None)
             self.assertIsNone(gateway_restart_hint(home, label="x", restart_command="y"))
 
@@ -104,8 +102,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             self.assertIsNone(gateway_restart_hint(home, label="x", restart_command="y"))
 
     def test_a_legacy_record_without_a_home_is_read_as_this_home_s(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "primary"
+        with temporary_path("primary") as home:
             record = _record(home)
             del record["hermes_home"]
             _write_home(home, starts=[_INSTALLED_EPOCH - 3600], pid_record=record)
@@ -177,8 +174,7 @@ class GatewayRestartHintTests(unittest.TestCase):
                 self.assertIsNone(hint)
 
     def test_hints_cover_the_primary_home_and_every_profile_with_their_commands(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             _write_home(hermes_home, starts=[_INSTALLED_EPOCH - 3600], pid_record=_record(hermes_home))
             mbot = hermes_home / "profiles" / "mbot"
@@ -207,8 +203,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             )
 
     def test_a_home_whose_skill_refresh_failed_is_told_the_restart_also_reloads_skills(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             _write_home(hermes_home, starts=[_INSTALLED_EPOCH - 3600], pid_record=_record(hermes_home))
             mbot = hermes_home / "profiles" / "mbot"
@@ -232,8 +227,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             )
 
     def test_recorded_starts_cover_the_primary_home_and_profiles_on_the_hint_s_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            hermes_home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as hermes_home:
             _write_home(hermes_home, starts=[_INSTALLED_EPOCH - 3600, _INSTALLED_EPOCH - 7200], pid_record=_record(hermes_home))
             for name, pid_record in (("mbot", True), ("stopped", False)):
                 profile = hermes_home / "profiles" / name
@@ -249,14 +243,12 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
         return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
     def test_update_prints_the_hint_for_a_stale_gateway_and_stays_quiet_for_a_fresh_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
             mbot = hermes_home / "profiles" / "mbot"
             mbot.mkdir(parents=True)
             (mbot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             turn_omh_on(self._base(root))
             # Started well before the bundle setup installed above.
             stale_start = datetime.now(UTC).timestamp() - 86400
@@ -264,9 +256,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
             fresh_start = (datetime.now(UTC) + timedelta(days=1)).timestamp()
             _write_home(mbot, starts=[fresh_start], pid_record=_record(mbot), installed_at=None)
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"], output_json=False))
             self.assertIn(f"  Hermes gateway for {hermes_home.resolve()}: last recorded start ", stdout)
             self.assertIn("; OMH skills reload on their own, but the new OMH plugin code loads only after `hermes gateway restart`", stdout)
             self.assertNotIn("hermes --profile mbot gateway restart", stdout)
@@ -280,50 +270,40 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
             self.assertLess(stdout.index("Bot profiles:"), stdout.index("Hermes gateway for"))
 
     def test_update_json_carries_the_same_hints(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             _write_home(hermes_home, starts=[datetime.now(UTC).timestamp() - 86400], pid_record=_record(hermes_home),
                         installed_at=None)
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update"])
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"]))
             [hint] = json.loads(stdout)["gateway_restart_hints"]
             self.assertTrue(hint.startswith(f"Hermes gateway for {hermes_home.resolve()}: last recorded start "))
             self.assertTrue(hint.endswith("; OMH skills reload on their own, but the new OMH plugin code loads only after `hermes gateway restart`"))
 
     def test_update_json_says_none_when_it_did_not_compute_hints_and_a_list_when_it_did(self) -> None:
         # A dry run installs no bundle to compare, so it says "not computed" (null), never "no restart needed" ([]).
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             _write_home(hermes_home, starts=[datetime.now(UTC).timestamp() - 86400], pid_record=_record(hermes_home),
                         installed_at=None)
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update", "--dry-run"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update", "--dry-run"]))
             self.assertIn("gateway_restart_hints", json.loads(stdout))
             self.assertIsNone(json.loads(stdout)["gateway_restart_hints"])
 
             (hermes_home / "gateway.pid").unlink()
-            status, stdout, stderr = run_cli(self._base(root) + ["update"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"]))
             self.assertEqual(json.loads(stdout)["gateway_restart_hints"], [])
 
 
     def test_an_update_that_changes_no_bundle_file_asks_for_no_restart(self) -> None:
         # Every update used to restamp `installed_at`, so a gateway started
         # after the last real bundle change was told to restart anyway.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             hermes_home = root / ".hermes"
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             manifest_path = hermes_home / "plugins" / "omh" / ".omh-plugin-manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             installed = datetime.now(UTC) - timedelta(hours=1)
@@ -334,9 +314,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
                 hermes_home, starts=[installed.timestamp() + 60], pid_record=_record(hermes_home), installed_at=None
             )
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"], output_json=False))
             self.assertNotIn("Hermes gateway for", stdout)
             self.assertEqual(json.loads(manifest_path.read_text(encoding="utf-8"))["installed_at"], manifest["installed_at"])
 

@@ -2,23 +2,14 @@
 // button, the collapsed Needs-you strip names the newest ask, same-named folders show their parent, a clean exit
 // reads "Ended" in grey, and a missing agent's tooltip carries its install line.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "u1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "u1", "with-params");
 
 async function open(page: Page, installed = ["claude", "codex", "omh"]) {
   await page.addInitScript((agents) => {
@@ -27,27 +18,20 @@ async function open(page: Page, installed = ["claude", "codex", "omh"]) {
     localStorage.removeItem("omher.hidden");
     (window as unknown as { __omherMockAgents: string[] }).__omherMockAgents = agents;
   }, installed);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function start(page: Page, agent: string, folder: string) {
   await page.evaluate((f) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = f), folder);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill("/status");
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, "/status");
   await expect(page.getByTestId("session-chat")).not.toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
 const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
 test.skip("U10: the Terminal toggle is a 24px icon button named Open in Terminal, unlike the model chip", async ({ page }) => {
@@ -55,8 +39,7 @@ test.skip("U10: the Terminal toggle is a 24px icon button named Open in Terminal
   await start(page, "claude", "/home/you/code/web-app");
   const toggle = page.getByTestId("session-terminal-toggle");
   await expect(toggle).toHaveText("");
-  await expect(toggle).toHaveAttribute("aria-label", "Open in Terminal");
-  await expect(toggle).toHaveAttribute("title", "Open in Terminal");
+  for (const attr of ["aria-label", "title"]) await expect(toggle).toHaveAttribute(attr, "Open in Terminal");
   await expect(toggle.locator("svg")).toHaveCount(1);
   const box = (await toggle.boundingBox())!;
   expect([box.width, box.height]).toEqual([24, 24]);
@@ -122,8 +105,7 @@ test.skip("U12: two sessions in folders of the same name show their parent folde
 test.skip("U13: an agent that exits with code 0 reads Ended in grey, never Failed", async ({ page }) => {
   await open(page);
   await start(page, "claude", "/home/you/code/web-app");
-  await page.getByTestId("composer").fill("/exit");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/exit");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   const act = page.getByTestId("activity").last();
   await expect(act).toHaveAttribute("data-state", "ended");

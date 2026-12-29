@@ -66,9 +66,7 @@ def _bridge():
 
 class KanbanWordParity(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.hermes = self.root / ".hermes"
         self.omh = self.root / ".omh"
         self.hermes.mkdir()

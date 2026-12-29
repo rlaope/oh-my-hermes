@@ -1889,9 +1889,7 @@ def _verification_worktree_revision(
     if status is None:
         return None
     for line in status.splitlines():
-        if not line:
-            continue
-        if producer_head and _is_ignorable_producer_untracked(line):
+        if not line or (producer_head and _is_ignorable_producer_untracked(line)):
             continue
         return None
     revision = _git_text(runner, worktree, ["git", "rev-parse", "HEAD^{tree}"])

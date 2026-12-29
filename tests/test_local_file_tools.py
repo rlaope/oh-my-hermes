@@ -10,9 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import local_file_tools, local_middleware
 
@@ -165,9 +163,7 @@ class FileToolDescriptionsTests(unittest.TestCase):
 
 class LocalFileToolMiddlewareTests(unittest.TestCase):
     def setUp(self) -> None:
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        self.home = home.name
+        self.home = self.enterContext(tempfile.TemporaryDirectory())
         self.addCleanup(local_middleware.reset_local_session, session_id="file-guidance", hermes_home=self.home)
         self.request = {
             "model": "qwen3-4b-instruct-2507",

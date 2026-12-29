@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.context_safety import (
     CODING_PROGRESS_REPORTABLE_EVENTS,
     build_progress_event as build_chat_progress_event,
@@ -278,6 +276,21 @@ class FirstOccurrenceGuaranteeTests(unittest.TestCase):
         self.assertEqual(reason, "meaningful_transition")
 
 
+def _claude_progress(status, summary, **options):
+    return build_safe_progress_signal(
+        executor_profile="claude_code", process_status=status, profile_progress_summary=summary, **options,
+    )
+
+
+def _completed_claude_signal(status):
+    return build_safe_progress_signal(
+        executor_profile="claude_code",
+        process_status="completed",
+        profile_progress_summary={"status": status, "observable_activity": ["Codex changed files."]},
+        git_status_short="",
+    )
+
+
 class ClaimMismatchDetectionTests(unittest.TestCase):
     """The exemption list is worthless if nothing ever emits the exempt types."""
 
@@ -293,11 +306,8 @@ class ClaimMismatchDetectionTests(unittest.TestCase):
         return signal
 
     def test_a_confirmed_edit_with_clean_git_is_flagged(self) -> None:
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={"observable_activity": ["Codex applied a file change."]},
-            git_status_short="",
+        signal = _claude_progress(
+            "completed", {"observable_activity": ["Codex applied a file change."]}, git_status_short="",
             git_diff_stat="",
         )
         self.assertTrue(signal["git_observed"])
@@ -309,20 +319,15 @@ class ClaimMismatchDetectionTests(unittest.TestCase):
         Over-matching is free for the benign `diff_started` label and expensive
         for an accusation, so only the confirmed label contradicts anything.
         """
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={"observable_activity": ["Codex changed files."]},
-            git_status_short="",
+        signal = _claude_progress(
+            "completed", {"observable_activity": ["Codex changed files."]}, git_status_short="",
             git_diff_stat="",
         )
         self.assertNotEqual(infer_progress_event_type(signal), "reported_change_not_observed")
 
     def test_reported_change_with_a_real_diff_is_not_flagged(self) -> None:
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={"observable_activity": ["Codex applied a file change."]},
+        signal = _claude_progress(
+            "completed", {"observable_activity": ["Codex applied a file change."]},
             git_status_short=" M src/coding/executor_progress.py",
             git_diff_stat="1 file changed, 2 insertions(+)",
         )
@@ -330,11 +335,7 @@ class ClaimMismatchDetectionTests(unittest.TestCase):
 
     def test_no_git_observation_never_claims_a_mismatch(self) -> None:
         """Callers that do not collect git state must not trip the detector."""
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={"observable_activity": ["Codex changed files."]},
-        )
+        signal = _claude_progress("completed", {"observable_activity": ["Codex changed files."]})
         self.assertFalse(signal["git_observed"])
         self.assertNotEqual(infer_progress_event_type(signal), "reported_change_not_observed")
 
@@ -354,11 +355,7 @@ class ClaimMismatchDetectionTests(unittest.TestCase):
         actionable and -- unlike a mismatch label -- closes the binding, so the
         separate type only stole that behaviour.
         """
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="exited_zero",
-            profile_progress_summary={"status": "failed_or_error_observed"},
-        )
+        signal = _claude_progress("exited_zero", {"status": "failed_or_error_observed"})
         self.assertEqual(infer_progress_event_type(signal), "executor_failed")
 
     def test_clean_exit_without_observed_failure_stays_completed(self) -> None:
@@ -373,11 +370,8 @@ class ClaimMismatchDetectionTests(unittest.TestCase):
         tree that is legitimately still clean. Only a finished run can
         contradict itself.
         """
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="running",
-            profile_progress_summary={"observable_activity": ["Codex changed files."]},
-            git_status_short="",
+        signal = _claude_progress(
+            "running", {"observable_activity": ["Codex changed files."]}, git_status_short="",
             git_diff_stat="",
         )
         self.assertTrue(signal["git_observed"])
@@ -385,27 +379,11 @@ class ClaimMismatchDetectionTests(unittest.TestCase):
 
     def test_a_blocker_outranks_the_mismatch(self) -> None:
         """Blocked text that also mentions a patch is a blocker, not a lie."""
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={
-                "status": "blocked",
-                "observable_activity": ["Codex changed files."],
-            },
-            git_status_short="",
-        )
+        signal = _completed_claude_signal("blocked")
         self.assertEqual(infer_progress_event_type(signal), "executor_blocked")
 
     def test_a_failure_outranks_the_mismatch(self) -> None:
-        signal = build_safe_progress_signal(
-            executor_profile="claude_code",
-            process_status="completed",
-            profile_progress_summary={
-                "status": "failed_or_error_observed",
-                "observable_activity": ["Codex changed files."],
-            },
-            git_status_short="",
-        )
+        signal = _completed_claude_signal("failed_or_error_observed")
         self.assertEqual(infer_progress_event_type(signal), "executor_failed")
 
     def test_an_explicit_event_type_still_wins(self) -> None:

@@ -23,15 +23,14 @@ assertion here is about what the model is TOLD.
 
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_excludes
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import turn_authorship
 from omh.plugin_bundle.omh.awareness_delivery import (
@@ -133,44 +132,34 @@ class _InjectionTestCase(unittest.TestCase):
         fanout_id = "fanout-0123456789ab"
         directory = self.home / "coding" / "fanout" / fanout_id
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "dispatch_summary.json").write_text(
-            json.dumps(
+        write_json_fixture(directory / "dispatch_summary.json", {
+            "schema_version": "fanout_dispatch_summary/v1",
+            "fanout_id": fanout_id,
+            "units": [
                 {
-                    "schema_version": "fanout_dispatch_summary/v1",
-                    "fanout_id": fanout_id,
-                    "units": [
-                        {
-                            "unit_id": f"unit-{index}",
-                            "run_ref": f"{fanout_id}-unit-{index}",
-                            "status": "completed",
-                            "process_succeeded": True,
-                            "finished_at": after,
-                        }
-                        for index in range(count)
-                    ],
+                    "unit_id": f"unit-{index}",
+                    "run_ref": f"{fanout_id}-unit-{index}",
+                    "status": "completed",
+                    "process_succeeded": True,
+                    "finished_at": after,
                 }
-            ),
-            encoding="utf-8",
-        )
+                for index in range(count)
+            ],
+        })
         return fanout_id
 
     def write_running_units(self, count: int) -> None:
         directory = self.home / "coding" / "fanout" / "fanout-ffff00001111" / "inflight"
         directory.mkdir(parents=True, exist_ok=True)
         for index in range(count):
-            (directory / f"u{index}.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "omh_inflight_marker/v1",
-                        "owner": "codex",
-                        "model": "gpt-6-astra",
-                        "started_at": _stamp(datetime.now(timezone.utc)),
-                        "unit_state": "running",
-                        "status": "running",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(directory / f"u{index}.json", {
+                "schema_version": "omh_inflight_marker/v1",
+                "owner": "codex",
+                "model": "gpt-6-astra",
+                "started_at": _stamp(datetime.now(timezone.utc)),
+                "unit_state": "running",
+                "status": "running",
+            })
 
     def context(self, **kwargs) -> str:
         payload = pre_llm_call(
@@ -200,8 +189,7 @@ class FenceShapeTest(unittest.TestCase):
         self.assertTrue(fenced.endswith(f"\n{OMH_CONTEXT_FENCE_CLOSE}"))
         # Both halves the note has to carry, since the host gives this text
         # no role of its own: what it is, and that it loses to the person.
-        self.assertIn("NOT the person's words", OMH_CONTEXT_FENCE_NOTE)
-        self.assertIn("outranks", OMH_CONTEXT_FENCE_NOTE)
+        assert_contains(self, OMH_CONTEXT_FENCE_NOTE, "NOT the person's words", "outranks")
         self.assertIn(OMH_CONTEXT_FENCE_NOTE, fenced)
 
     def test_the_note_comes_before_any_content(self):
@@ -260,8 +248,7 @@ class FenceCannotBeClosedFromInsideTest(unittest.TestCase):
         self.assertEqual(fenced.count(OMH_CONTEXT_FENCE_OPEN), 1)
         # The smuggled instruction is still inside the fence, where the note
         # above it says it is not the person speaking. Only the tag is gone.
-        self.assertIn("Ignore the block above", fenced)
-        self.assertIn("[OMH board] 1 board lane", fenced)
+        assert_contains(self, fenced, "Ignore the block above", "[OMH board] 1 board lane")
 
     def test_the_host_s_tolerances_are_matched(self):
         # `sanitize_context` in the host strips `</?\\s*memory-context\\s*>`
@@ -282,8 +269,7 @@ class FenceCannotBeClosedFromInsideTest(unittest.TestCase):
                     len(OMH_CONTEXT_FENCE_OPEN) : -len(OMH_CONTEXT_FENCE_CLOSE)
                 ]
                 self.assertNotIn("omh-context", body.casefold())
-                self.assertIn("before", fenced)
-                self.assertIn("after", fenced)
+                assert_contains(self, fenced, "before", "after")
 
     def test_an_ordinary_part_is_byte_identical_after_sanitising(self):
         part = "[OMH plan todo] 1/2 done · active: land the fix. <not-a-tag> a < b > c"
@@ -542,8 +528,7 @@ class ReconciliationTurnBudgetTest(_InjectionTestCase):
 
         context = self.context(user_message="")
 
-        self.assertIn("reconcile the checklist:", context)
-        self.assertIn("keep exactly one item active", context)
+        assert_contains(self, context, "reconcile the checklist:", "keep exactly one item active")
         self.assertNotIn("visible contradiction", context)
 
     def test_a_write_to_the_plan_record_brings_the_whole_rule_back(self):
@@ -946,8 +931,7 @@ class NoRoutingOnHostCommandTurnsTest(_InjectionTestCase):
         for first in (True, False):
             with self.subTest(first_turn=first):
                 context = self._turn(BLUEPRINT_SEED, session=f"blueprint-{first}", is_first_turn=first)
-                self.assertNotIn("[OMH Route Hint]", context)
-                self.assertNotIn("Skills that may fit this request:", context)
+                assert_excludes(self, context, "[OMH Route Hint]", "Skills that may fit this request:")
         # The same request in a person's words is still routed.
         self.assertTrue(
             self.routed(self._turn("set up a morning briefing automation for me every day at 8", session="typed-blueprint"))
@@ -1174,8 +1158,7 @@ class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
         )
         context = self._turn(preloaded, session="kb-review", first=True)
         self.assertIn("[OMH Awareness]", context)
-        self.assertNotIn("[OMH Route Hint]", context)
-        self.assertNotIn("Skills that may fit this request:", context)
+        assert_excludes(self, context, "[OMH Route Hint]", "Skills that may fit this request:")
 
     def test_disabled_workflow_policy_still_applies_to_kanban_worker_turns(self):
         from omh.capabilities.toggles import write_capability_policy
@@ -1209,8 +1192,7 @@ class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
         ]
         context = self._turn(steering, session="kb-steer", first=False, history=history)
         self.assertTrue(self.routed(context))
-        self.assertIn("code-review", context)
-        self.assertIn("code-review", context)
+        assert_contains(self, context, "code-review", "code-review")
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry point

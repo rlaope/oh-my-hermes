@@ -32,9 +32,7 @@ def load_hermes_child_receipt(
 
 class HermesChildReceiptTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-paired-receipt-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-paired-receipt-")))
         self.omh_home = (self.root / ".omh").resolve()
 
     def test_public_writer_cannot_mint_terminal_receipt_from_mapping(self) -> None:
@@ -254,9 +252,7 @@ class HermesChildReceiptTests(unittest.TestCase):
 
 class ObservationKeyCreationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = TemporaryDirectory(prefix="omh-observation-key-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="omh-observation-key-")))
 
     def test_two_creators_at_one_home_read_the_same_whole_key(self) -> None:
         # Park one creator between drawing its key bytes and publishing them,

@@ -83,7 +83,24 @@ from ..wrapper.lifecycle import (
     report_codex_delegation_lifecycle,
     start_codex_delegation_lifecycle,
 )
-from .common import _chat_input_and_metadata, _command_hermes_session_id, _explicit_source_metadata, _paths, _print_json, _resolved_executor, _wants_json
+from .common import (
+    _chat_input_and_metadata,
+    _command_hermes_session_id,
+    _explicit_source_metadata,
+    _paths,
+    _json_ok,
+    _print_json,
+    _print_requested_json,
+    _resolved_executor,
+    _wants_json,
+    add_command,
+    add_event_input,
+    add_event_metadata,
+    add_flag,
+    add_group,
+    add_json_flag,
+    command_errors,
+)
 from .dynamic_workflow import _add_dynamic_workflow_command, cmd_coding_dynamic_workflow
 from .fanout_environment_parser import add_fanout_environment_arguments, child_environment_policy_from_args
 from .hermes_child import add_hermes_child_command
@@ -182,15 +199,13 @@ def cmd_coding_compile_dag(args: argparse.Namespace) -> int:
     from ..workflows.agent_board import compile_dag_plan
 
     spec = _read_dag_spec(args.spec)
-    try:
+    with command_errors(ValueError):
         plan = compile_dag_plan(spec, board=args.board, profile=args.profile)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if getattr(args, "register", False):
         paths = _paths(args)
         raw_bindings = plan.get("node_bindings")
         bindings = raw_bindings if isinstance(raw_bindings, dict) else {}
-        try:
+        with command_errors(OSError, ValueError):
             written = register_compiled_dag_contracts(
                 omh_home=paths.omh_home,
                 hermes_home=paths.hermes_home,
@@ -198,12 +213,8 @@ def cmd_coding_compile_dag(args: argparse.Namespace) -> int:
                 dag_id=str(plan["dag_id"]),
                 node_bindings=bindings,
             )
-        except (OSError, ValueError) as exc:
-            raise OmhError(str(exc)) from exc
         plan["contracts_registered"] = len(written)
-    if _wants_json(args):
-        _print_json(plan)
-    else:
+    if not _print_requested_json(args, plan):
         raw_order = plan.get("topo_order")
         raw_actions = plan.get("actions")
         topo_order = raw_order if isinstance(raw_order, list) else []
@@ -223,7 +234,7 @@ def cmd_coding_verify_task(args: argparse.Namespace) -> int:
     from ..plugin_bundle.omh.kanban_lifecycle import verify_kanban_task
 
     paths = _paths(args)
-    try:
+    with command_errors(OSError, ValueError):
         receipt = verify_kanban_task(
             omh_home=paths.omh_home,
             hermes_home=paths.hermes_home,
@@ -232,12 +243,8 @@ def cmd_coding_verify_task(args: argparse.Namespace) -> int:
             run_id=args.run_id,
             workdir_override=args.workdir,
         )
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     ok = bool(receipt.get("ok") is True and receipt.get("dirty") is False)
-    if _wants_json(args):
-        _print_json(receipt)
-    else:
+    if not _print_requested_json(args, receipt):
         status_word = "PASSED" if ok else "FAILED"
         commit_short = str(receipt.get("commit_sha") or "none")[:12]
         reason = str(receipt.get("refusal_reason") or "")
@@ -250,9 +257,9 @@ def cmd_coding_verify_task(args: argparse.Namespace) -> int:
 
 
 def add_coding_compile_dag_command(coding_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    compile_dag = coding_sub.add_parser(
-        "compile-dag",
-        help="Compile a declarative DAG JSON spec into deterministic kanban_create + kanban_link plan actions.",
+    compile_dag = add_command(
+        coding_sub, "compile-dag", cmd_coding_compile_dag,
+        "Compile a declarative DAG JSON spec into deterministic kanban_create + kanban_link plan actions.",
     )
     compile_dag.add_argument(
         "--spec",
@@ -261,41 +268,31 @@ def add_coding_compile_dag_command(coding_sub: argparse._SubParsersAction[argpar
     )
     compile_dag.add_argument("--board", required=True, help="Target Kanban board slug.")
     compile_dag.add_argument("--profile", required=True, help="Default assignee profile.")
-    compile_dag.add_argument(
-        "--register",
-        action="store_true",
-        help="Persist compiled per-node verification/lineage contracts into OMH's runtime ledger.",
-    )
-    compile_dag.add_argument("--json", action="store_true", help="Emit the compiled DAG plan JSON.")
-    compile_dag.set_defaults(func=cmd_coding_compile_dag)
+    add_flag(compile_dag, "--register", "Persist compiled per-node verification/lineage contracts into OMH's runtime ledger.")
+    add_flag(compile_dag, "--json", "Emit the compiled DAG plan JSON.")
 
-    verify_task = coding_sub.add_parser(
-        "verify-task",
-        help="Run a Kanban task's registered OMH verification contract and record a commit-bound receipt.",
+    verify_task = add_command(
+        coding_sub, "verify-task", cmd_coding_verify_task,
+        "Run a Kanban task's registered OMH verification contract and record a commit-bound receipt.",
     )
     verify_task.add_argument("--task-id", required=True, help="Hermes Kanban task id (for example t_1a2b3c4d).")
     verify_task.add_argument("--board", default="", help="Target Kanban board slug (defaults to Hermes current board).")
     verify_task.add_argument("--run-id", type=int, default=None, help="Explicit run id to bind the receipt to.")
     verify_task.add_argument("--workdir", default=None, help="Git worktree path (defaults to task workspace_path; Handover cards require that workspace).")
-    verify_task.add_argument("--json", action="store_true", help="Emit the verification receipt envelope JSON.")
-    verify_task.set_defaults(func=cmd_coding_verify_task)
+    add_flag(verify_task, "--json", "Emit the verification receipt envelope JSON.")
 
 
 def cmd_coding_model_contract_audit(args: argparse.Namespace) -> int:
     from ..coding.model_contract_coverage import build_model_contract_coverage, coverage_exit_code
 
-    try:
+    with command_errors(ValueError):
         report = build_model_contract_coverage(
             _read_model_contract_inventory(args.inventory),
             required_models=args.required_model,
             recommended_models=args.recommended_model,
             intentional_exclusions=args.intentional_exclusion,
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(report)
-    else:
+    if not _print_requested_json(args, report):
         comparison = report.get("comparison")
         summary = comparison.get("summary") if isinstance(comparison, dict) else None
         if not isinstance(summary, dict):
@@ -329,17 +326,13 @@ def cmd_coding_model_portfolio_qualification(args: argparse.Namespace) -> int:
         if key in exclusions and exclusions[key] != reason.strip():
             raise OmhError("conflicting intentional exclusion reasons")
         exclusions[key] = reason.strip()
-    try:
+    with command_errors(ValueError):
         report = build_model_portfolio_qualification(
             _read_model_contract_inventory(args.inventory),
             required_models=args.required_model,
             intentional_exclusions=exclusions,
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(report)
-    else:
+    if not _print_requested_json(args, report):
         summary = report["comparison"]["summary"]
         print(f"Model portfolio qualification: {summary['outcome']}")
         print(f"Comparison digest: {report['comparison_digest']}")
@@ -558,8 +551,7 @@ def cmd_coding_delegate(args: argparse.Namespace) -> int:
             _link_delegation_continuity_run(paths, payload, str(run["run_id"]))
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _record_coding_decision(paths: OmhPaths, payload: dict[str, object]) -> dict[str, object]:
@@ -979,7 +971,7 @@ def cmd_coding_lifecycle_start(args: argparse.Namespace) -> int:
         raise OmhError("coding lifecycle start requires --record")
     if args.executor != "codex":
         raise OmhError("coding lifecycle is Codex-only for run-backed tracking; use coding delegate for prompt-only or runtime handoffs")
-    try:
+    with command_errors(OSError, ValueError):
         event_or_message, source_metadata = _chat_input_and_metadata(args)
         message = extract_message_text(event_or_message)
         payload = start_codex_delegation_lifecycle(
@@ -993,10 +985,7 @@ def cmd_coding_lifecycle_start(args: argparse.Namespace) -> int:
             handoff_contract=_handoff_contract_declaration(args),
             hermes_session_id=_command_hermes_session_id(),
         )
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_coding_lifecycle_dispatch(args: argparse.Namespace) -> int:
@@ -1055,7 +1044,7 @@ def cmd_coding_lifecycle_report(args: argparse.Namespace) -> int:
 
 
 def cmd_coding_executor_readiness(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(
             probe_executor_readiness(
                 _paths(args),
@@ -1065,8 +1054,6 @@ def cmd_coding_executor_readiness(args: argparse.Namespace) -> int:
                 dry_run=bool(args.dry_run),
             )
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
@@ -1154,8 +1141,7 @@ def cmd_coding_executors_list(args: argparse.Namespace) -> int:
         "probed": False,
     }
     if bool(getattr(args, "json", False)):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     print(f"Built-in executors: {', '.join(payload['builtin'])}")
     print("Enabled user executors:" if enabled else "Enabled user executors: none")
     for entry in enabled:
@@ -1183,7 +1169,7 @@ def cmd_coding_executors_add(args: argparse.Namespace) -> int:
         spec = add_executor_preset(_executor_registry_home(args), args.preset, force=bool(args.force))
     except ExecutorConfigError as exc:
         raise _executor_config_error(exc) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "coding_executors_add/v1",
             "id": spec.id,
@@ -1192,7 +1178,6 @@ def cmd_coding_executors_add(args: argparse.Namespace) -> int:
             "claim_boundary": "Writes an opt-in reference only; nothing was installed, probed or dispatched.",
         }
     )
-    return 0
 
 
 def cmd_coding_executors_remove(args: argparse.Namespace) -> int:
@@ -1202,8 +1187,7 @@ def cmd_coding_executors_remove(args: argparse.Namespace) -> int:
         remove_user_executor(_executor_registry_home(args), args.executor_id)
     except ExecutorConfigError as exc:
         raise _executor_config_error(exc) from exc
-    _print_json({"schema_version": "coding_executors_remove/v1", "id": args.executor_id, "removed": True})
-    return 0
+    return _json_ok({"schema_version": "coding_executors_remove/v1", "id": args.executor_id, "removed": True})
 
 
 def cmd_coding_executors_check(args: argparse.Namespace) -> int:
@@ -1267,57 +1251,48 @@ def cmd_coding_executor_skills(args: argparse.Namespace) -> int:
         card = skill_selection_card(payload, unit_role)
         if card is not None:
             payload["selection_card"] = card
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_coding_capability_snapshot_prepare(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError):
         _print_json(_build_capability_snapshot(args))
-    except (ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_coding_capability_snapshot_record(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError):
         snapshot = _build_capability_snapshot(args)
         path = _capability_snapshot_path(args)
         persisted = write_executor_capability_snapshot(path, snapshot)
-    except (ExecutorCapabilitySnapshotError, OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "snapshot": persisted,
             "snapshot_path": str(path),
             "claim_boundary": _CAPABILITY_SNAPSHOT_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_coding_capability_snapshot_inspect(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ExecutorCapabilitySnapshotError, OSError, ValueError):
         path = _capability_snapshot_read_path(args)
         snapshot = read_executor_capability_snapshot(path)
         if snapshot is None:
             raise ValueError(f"executor capability snapshot not found: {path}")
         if snapshot.get("executor") != args.executor:
             raise ValueError(f"executor capability snapshot executor does not match --executor {args.executor}")
-    except (ExecutorCapabilitySnapshotError, OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "snapshot": snapshot,
             "snapshot_path": str(path),
             "claim_boundary": _CAPABILITY_SNAPSHOT_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_coding_capability_snapshot_validate(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         path = _capability_snapshot_read_path(args)
         raw = read_json_object(path)
         # Validated as the current release reads it: an old profile id is current.
@@ -1327,8 +1302,6 @@ def cmd_coding_capability_snapshot_validate(args: argparse.Namespace) -> int:
         errors = validate_executor_capability_snapshot(snapshot)
         if snapshot.get("executor") != args.executor:
             errors.append(f"snapshot executor does not match --executor {args.executor}")
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(
         {
             "valid": not errors,
@@ -1384,26 +1357,20 @@ def _capability_snapshot_path(args: argparse.Namespace) -> Path:
 
 
 def cmd_coding_governance_discover(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         _print_json(discover_project_governance(args.project_root, decision=args.governance_default))
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_coding_templates_show(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(product_family_template(args.family))
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_coding_quality_harness_show(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(product_quality_harness(args.family))
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
@@ -1541,17 +1508,14 @@ def cmd_coding_category_maestro(args: argparse.Namespace) -> int:
     if command == "interview":
         return category_maestro_interview(paths)
     if command == "set":
-        try:
+        with command_errors(ValueError):
             result = set_category_maestro_chain(
                 paths.omh_home,
                 args.profile,
                 args.category,
                 [_parsed_chain_entry(entry) for entry in args.chain],
             )
-        except ValueError as exc:
-            raise OmhError(str(exc)) from exc
-        if _wants_json(args):
-            _print_json(result)
+        if _print_requested_json(args, result):
             return 0
         chain_text = " > ".join(
             str(entry["model_id"]) + (f" {entry['reasoning_effort']}" if entry.get("reasoning_effort") else "")
@@ -1563,12 +1527,9 @@ def cmd_coding_category_maestro(args: argparse.Namespace) -> int:
         )
         return 0
     if command == "clear":
-        try:
+        with command_errors(ValueError):
             result = clear_category_maestro_chain(paths.omh_home, args.profile, args.category)
-        except ValueError as exc:
-            raise OmhError(str(exc)) from exc
-        if _wants_json(args):
-            _print_json(result)
+        if _print_requested_json(args, result):
             return 0
         state = "cleared (built-in chain applies)" if result["removed"] else "was not set (built-in chain already applies)"
         print(f"category-maestro: {result['profile']} {result['category']} {state}")
@@ -1620,8 +1581,7 @@ def cmd_coding_category_maestro(args: argparse.Namespace) -> int:
             "entitlement, or provider availability evidence."
         ),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     if rejected:
         lines.append("rejected config pieces:")
@@ -1692,8 +1652,7 @@ def cmd_coding_model_route(args: argparse.Namespace) -> int:
                 "execution, or provider availability evidence."
             ),
         }
-        if _wants_json(args):
-            _print_json(matrix)
+        if _print_requested_json(args, matrix):
             return 0
         lines = ["Effective model routes (profile x role):"] + cell_lines
         if catalogless:
@@ -1720,10 +1679,8 @@ def cmd_coding_model_route(args: argparse.Namespace) -> int:
     if recommendation_path:
         from ..coding.model_recommendations import load_recommendation_overrides
 
-        try:
+        with command_errors(OSError, ValueError):
             recommendation_overrides = load_recommendation_overrides(recommendation_path)
-        except (OSError, ValueError) as exc:
-            raise OmhError(str(exc)) from exc
     route = resolve_model_route(
         args.executor,
         requested_model=args.model or "",
@@ -1740,8 +1697,7 @@ def cmd_coding_model_route(args: argparse.Namespace) -> int:
         recommendation_overrides=recommendation_overrides,
         gemini_route=_recorded_gemini_route(args) if active_models is not None else "",
     )
-    if _wants_json(args):
-        _print_json(route)
+    if _print_requested_json(args, route):
         return 0
     provenance, _vocabulary = route_provenance(route)
     selected = str(route.get("selected_model", "") or "")
@@ -1801,8 +1757,7 @@ def cmd_coding_model_routing_status(args: argparse.Namespace) -> int:
         _paths(args),
         discovery_home=Path(args.discovery_home).expanduser() if args.discovery_home else None,
     )
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     models = payload["models"]
     hermes = payload["hermes"]
@@ -1849,15 +1804,13 @@ def cmd_coding_model_routing_reset(args: argparse.Namespace) -> int:
         previous_status = "present"
     else:
         state = empty_owner_preference_state()
-    try:
+    with command_errors(ValueError):
         reset = reset_owner_preference(
             state,
             route_family=args.route_family,
             reason=args.reason,
             occurred_at=utc_now(),
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     written = write_owner_preference(paths, reset)
     payload = {
         "schema_version": "model_routing_reset/v1",
@@ -1873,9 +1826,7 @@ def cmd_coding_model_routing_reset(args: argparse.Namespace) -> int:
             "provider credentials, recommendations, model availability, or execution state."
         ),
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(f"Reset owner preference for {args.route_family} ({previous_status} state).")
         print(str(payload["next_action"]))
         print(str(payload["claim_boundary"]))
@@ -1886,8 +1837,7 @@ def cmd_coding_model_inventory(args: argparse.Namespace) -> int:
     from ..coding.model_inventory import local_model_inventory
 
     inventory = local_model_inventory()
-    if _wants_json(args):
-        _print_json(inventory)
+    if _print_requested_json(args, inventory):
         return 0
     sources = inventory.get("sources", {})
     cli_presence = sources.get("cli_presence", {}) if isinstance(sources, dict) else {}
@@ -2055,8 +2005,7 @@ def cmd_coding_complexity(args: argparse.Namespace) -> int:
         "complexity": complexity,
         "recommendation": recommendation,
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(f"Complexity: {complexity['tier']} (score {complexity['score']})")
     print("Signals (score is their sum; no other input moves the tier):")
@@ -2103,8 +2052,7 @@ def cmd_coding_model_contract(args: argparse.Namespace) -> int:
         "effort_policy": dynamic_effort_guidance(model, executor),
         "data_handling": model_data_handling_verdict(model),
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     print(
         f"Requested `{projection['requested_model']}` resolves by "
@@ -2227,8 +2175,7 @@ def cmd_coding_composition_guide(args: argparse.Namespace) -> int:
         effort_policy = dynamic_effort_guidance(model, str(getattr(args, "executor", "") or ""))
         if effort_policy is not None:
             payload["effort_policy"] = effort_policy
-        if _wants_json(args):
-            _print_json(payload)
+        if _print_requested_json(args, payload):
             return 0
         print(f"Composition guidance for `{model}` ({payload['family']} family):")
         print(str(payload["calibration"]))
@@ -2250,8 +2197,7 @@ def cmd_coding_composition_guide(args: argparse.Namespace) -> int:
         "model_calibrations": dict(MODEL_COMPOSITION_CALIBRATIONS),
         "delegation_protocol": delegation_protocol,
     }
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     lines = ["Main-agent composition calibrations by model family:"]
     for family, block in MAIN_AGENT_COMPOSITION_CALIBRATIONS.items():
@@ -2280,8 +2226,7 @@ def cmd_coding_fanout_prepare(args: argparse.Namespace) -> int:
         units, spawn_plan = _read_fanout_payload(args.units)
         goal_text = " ".join(args.goal).strip()
     if is_degenerate_single_unit(units):
-        _print_json(single_unit_redirect(units))
-        return 0
+        return _json_ok(single_unit_redirect(units))
     # The inventory is observed only when some unit names a profile without a
     # built-in catalog — a codex/claude-only contract must stay byte-identical
     # across machines regardless of what local config exists.
@@ -2321,8 +2266,7 @@ def cmd_coding_fanout_prepare(args: argparse.Namespace) -> int:
         raise OmhError(str(exc)) from exc
     if args.record:
         contract = write_fanout_contract(paths, contract)
-    _print_json(contract)
-    return 0
+    return _json_ok(contract)
 
 
 def cmd_coding_fanout_validate(args: argparse.Namespace) -> int:
@@ -2367,7 +2311,7 @@ def cmd_coding_fanout_validate(args: argparse.Namespace) -> int:
             }
         )
         return 1
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "fanout_validation/v1",
             "ok": True,
@@ -2377,7 +2321,6 @@ def cmd_coding_fanout_validate(args: argparse.Namespace) -> int:
             "conflict_risk_notes": notes,
         }
     )
-    return 0
 
 
 def cmd_coding_fanout_show(args: argparse.Namespace) -> int:
@@ -2626,9 +2569,7 @@ def cmd_coding_fanout_brief(args: argparse.Namespace) -> int:
     fanout_id = getattr(args, "fanout_id", None)
     if not fanout_id:
         listing = _fanout_brief_listing(paths)
-        if _wants_json(args):
-            _print_json(listing)
-        else:
+        if not _print_requested_json(args, listing):
             print(_render_fanout_brief_listing_text(listing))
         return 0
     try:
@@ -2739,9 +2680,7 @@ def cmd_coding_fanout_brief(args: argparse.Namespace) -> int:
     }
     if summary_error:
         payload["summary_error"] = str(summary_error)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_fanout_brief_text(payload))
     _record_fanout_brief_emission(paths, watched_runs, payload)
     return 0
@@ -2752,9 +2691,8 @@ def cmd_coding_fanout_clarifications(args: argparse.Namespace) -> int:
     from ..coding.fanout_clarification import project_clarifications, answer_clarification, ClarificationAnswer
     try:
         if args.fanout_command == "answer":
-            _print_json(answer_clarification(_paths(args), args.fanout_id,
+            return _json_ok(answer_clarification(_paths(args), args.fanout_id,
                 ClarificationAnswer(args.unit, args.decision, args.attempt_id, args.round, args.answer)))
-            return 0
         result = project_clarifications(_paths(args), args.fanout_id)
     except (OSError, ValueError) as exc:
         raise OmhError(f"fanout clarification unavailable: {exc}") from exc
@@ -2831,9 +2769,7 @@ def cmd_coding_fanout_status(args: argparse.Namespace) -> int:
             raise
         traceback.print_exc()
         return FANOUT_STATUS_WAIT_CRASH_EXIT_CODE
-    if _wants_json(args):
-        _print_json(roster)
-    else:
+    if not _print_requested_json(args, roster):
         print(render_fanout_status_text(roster))
     return _fanout_status_wait_exit_code(roster) if wait else 0
 
@@ -3234,10 +3170,8 @@ def cmd_coding_fanout_dispatch(
         if args.diagnostics
         else None
     )
-    try:
+    with command_errors(ValueError):
         parallelism = read_parallelism_policy(paths)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     concurrency = resolve_fanout_concurrency(parallelism, args.concurrency)
     try:
         contract = read_fanout_contract(paths, args.fanout_id)
@@ -3277,7 +3211,7 @@ def cmd_coding_fanout_dispatch(
                 "--final-review requires --integration-worktree and "
                 "--integration-revision"
             )
-        try:
+        with command_errors(FinalReviewLocalEngineError):
             selected_final_review_engine = HermesFinalReviewEngine(
                 FinalReviewLocalEngineConfig(
                     worktree=integrated_worktree,
@@ -3288,10 +3222,8 @@ def cmd_coding_fanout_dispatch(
                     timeout_seconds=min(float(args.timeout), 900.0),
                 )
             )
-        except FinalReviewLocalEngineError as exc:
-            raise OmhError(str(exc)) from exc
     repo_root = Path(args.repo_root).expanduser().resolve()
-    try:
+    with command_errors(ValueError):
         preflight = fanout_dispatch_preflight(
             paths,
             contract,
@@ -3299,8 +3231,6 @@ def cmd_coding_fanout_dispatch(
             goal_text=goal_text,
             executor_entries=registry.entries,
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if preflight["invalid_selected"]:
         summary = dispatch_fanout(
             paths,
@@ -3344,7 +3274,7 @@ def cmd_coding_fanout_dispatch(
     )
     if resolved.returncode != 0:
         raise OmhError(f"could not resolve --base-ref {args.base_ref!r} in {repo_root}: {resolved.stderr.strip()}")
-    try:
+    with command_errors(ValueError):
         summary = dispatch_fanout(
             paths,
             contract,
@@ -3380,8 +3310,6 @@ def cmd_coding_fanout_dispatch(
             environment_policy=environment_policy,
             **recovery_kwargs,
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(summary)
     return _fanout_dispatch_exit_code(summary)
 
@@ -3508,13 +3436,11 @@ def cmd_coding_run(args: argparse.Namespace) -> int:
     )
     if resolved.returncode != 0:
         raise OmhError(f"could not resolve --base-ref {args.base_ref!r} in {repo_root}: {resolved.stderr.strip()}")
-    try:
+    with command_errors(ValueError):
         parallelism = read_parallelism_policy(paths)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     concurrency = resolve_fanout_concurrency(parallelism, None)
     environment_policy = child_environment_policy_from_args(args)
-    try:
+    with command_errors(ValueError):
         summary = dispatch_fanout(
             paths,
             contract,
@@ -3538,8 +3464,6 @@ def cmd_coding_run(args: argparse.Namespace) -> int:
             environment_policy=environment_policy,
             **_failure_recovery_kwargs(args, registry),
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     payload = {
         "schema_version": "coding_run/v1",
         "fanout_id": contract.get("fanout_id", ""),
@@ -3616,7 +3540,7 @@ def cmd_coding_fanout_migrate_legacy(args: argparse.Namespace) -> int:
                 f"legacy fanout provenance is invalid; migration refused: {exc}"
             ) from exc
     elif args.confirm_contract_sha256 != digest:
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": "fanout_legacy_migration_preview/v1",
                 "fanout_id": args.fanout_id,
@@ -3633,7 +3557,6 @@ def cmd_coding_fanout_migrate_legacy(args: argparse.Namespace) -> int:
                 ),
             }
         )
-        return 0
     migrated = deepcopy(contract)
     migrated["schema_version"] = FANOUT_CONTRACT_SCHEMA_VERSION
     migrated_units = migrated.get("units")
@@ -3702,8 +3625,7 @@ def cmd_coding_fanout_migrate_legacy(args: argparse.Namespace) -> int:
         recorded = write_fanout_contract(paths, migrated)
     except (OSError, ValueError) as exc:
         raise OmhError(f"could not migrate fanout contract: {exc}") from exc
-    _print_json(recorded)
-    return 0
+    return _json_ok(recorded)
 
 
 def _document_plan_units(args: argparse.Namespace) -> tuple[list[dict[str, object]], object, str]:
@@ -3804,8 +3726,7 @@ def cmd_coding_commit_plan(args: argparse.Namespace) -> int:
         raise OmhError(str(exc)) from exc
     except (OSError, ValueError, _subprocess.TimeoutExpired) as exc:
         raise OmhError(f"could not gather commit-plan inputs: {exc}") from exc
-    _print_json(plan)
-    return 0
+    return _json_ok(plan)
 
 
 def _add_failure_recovery_arguments(parser) -> None:
@@ -3824,18 +3745,11 @@ def _add_failure_recovery_arguments(parser) -> None:
             "interview when stdin is a terminal. A named mode is applied without prompting."
         ),
     )
-    parser.add_argument(
-        "--no-interactive",
-        action="store_true",
-        help="Never prompt, even on a terminal; --on-failure alone decides.",
-    )
-    parser.add_argument(
-        "--ignore-limit-signal",
-        action="store_true",
-        help=(
-            "Spawn even when this machine observed a fresh limit-shaped or auth-shaped failure for "
-            "the unit's owner, re-observing the provider's answer directly."
-        ),
+    add_flag(parser, "--no-interactive", "Never prompt, even on a terminal; --on-failure alone decides.")
+    add_flag(
+        parser, "--ignore-limit-signal",
+        "Spawn even when this machine observed a fresh limit-shaped or auth-shaped failure for "
+        "the unit's owner, re-observing the provider's answer directly.",
     )
     parser.add_argument("--hermes-model", default="", help="Hermes model alias for recovery or final-review lanes.")
     parser.add_argument("--hermes-provider", default="", help="Hermes provider alias for recovery or final-review lanes.")
@@ -3843,59 +3757,67 @@ def _add_failure_recovery_arguments(parser) -> None:
 
 
 def _add_executors_commands(coding_sub) -> None:
-    executors = coding_sub.add_parser(
-        "executors",
+    executors_sub = add_group(
+        coding_sub, "executors",
         help="List, opt in to, remove, and check user-declared or preset coding harness executors.",
     )
-    executors_sub = executors.add_subparsers(dest="executors_command", required=True)
 
-    listing = executors_sub.add_parser(
-        "list",
-        help="Built-ins, enabled entries, available presets and rejected entries with reasons. Never probes.",
+    listing = add_command(
+        executors_sub, "list", cmd_coding_executors_list,
+        "Built-ins, enabled entries, available presets and rejected entries with reasons. Never probes.",
     )
-    listing.add_argument("--json", action="store_true", help="Print the coding_executors/v1 payload.")
-    listing.set_defaults(func=cmd_coding_executors_list)
+    add_flag(listing, "--json", "Print the coding_executors/v1 payload.")
 
-    add = executors_sub.add_parser(
-        "add",
-        help="Opt in to one shipped preset by writing a reference into the OMH home. Installs nothing.",
+    add = add_command(
+        executors_sub, "add", cmd_coding_executors_add,
+        "Opt in to one shipped preset by writing a reference into the OMH home. Installs nothing.",
     )
     add.add_argument("preset", help="Preset id (see `omh coding executors list`).")
-    add.add_argument("--force", action="store_true", help="Re-write an existing reference to the same preset.")
-    add.set_defaults(func=cmd_coding_executors_add)
+    add_flag(add, "--force", "Re-write an existing reference to the same preset.")
 
-    remove = executors_sub.add_parser("remove", help="Remove one configured executor entry from the OMH home.")
+    remove = add_command(executors_sub, "remove", cmd_coding_executors_remove, "Remove one configured executor entry from the OMH home.")
     remove.add_argument("executor_id", help="Configured executor id to remove.")
-    remove.set_defaults(func=cmd_coding_executors_remove)
 
-    check = executors_sub.add_parser(
-        "check",
-        help="Validate and version-probe one configured executor (or all enabled ones). Probes local binaries only.",
+    check = add_command(
+        executors_sub, "check", cmd_coding_executors_check,
+        "Validate and version-probe one configured executor (or all enabled ones). Probes local binaries only.",
     )
     check.add_argument("executor_id", nargs="?", default=None, help="Configured executor id; omit to check all.")
-    check.set_defaults(func=cmd_coding_executors_check)
+
+
+def _add_coding_request(parser: argparse.ArgumentParser, message_help: str) -> None:
+    parser.add_argument("message", nargs="*", help=message_help)
+    parser.add_argument("--source", choices=CHAT_SOURCES, default="generic", help="Source surface that received the coding request.")
+    parser.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
+
+
+def _add_optional_executor(parser: argparse.ArgumentParser, description: str) -> None:
+    parser.add_argument("--executor", type=canonical_executor_profile, default=None, help=description)
 
 
 def _add_coding_commands(sub) -> None:
     from .paired_run import add_coding_paired_run_command
     from .work_campaign import add_work_campaign_command
 
-    coding = sub.add_parser("coding", help="Prepare executor-neutral or tracked coding handoff artifacts.")
-    coding_sub = coding.add_subparsers(dest="coding_command", required=True)
+    coding_sub = add_group(sub, "coding", help="Prepare executor-neutral or tracked coding handoff artifacts.")
     add_coding_paired_run_command(coding_sub)
     add_work_campaign_command(coding_sub)
     _add_executors_commands(coding_sub)
 
-    fanout = coding_sub.add_parser(
-        "fanout",
+    fanout_sub = add_group(
+        coding_sub, "fanout",
         help="Validate and freeze a proposed parallel work split into a fanout contract (agent/backend surface).",
     )
-    fanout_sub = fanout.add_subparsers(dest="fanout_command", required=True)
-    clarifications = fanout_sub.add_parser("clarifications", help="Root session: render one bounded delegated question.")
+    clarifications = add_command(
+        fanout_sub, "clarifications", cmd_coding_fanout_clarifications,
+        "Root session: render one bounded delegated question.",
+    )
     clarifications.add_argument("fanout_id")
-    clarifications.add_argument("--json", action="store_true")
-    clarifications.set_defaults(func=cmd_coding_fanout_clarifications)
-    answer = fanout_sub.add_parser("answer", help="Root session: record an answer without dispatch or approval.")
+    add_flag(clarifications, "--json")
+    answer = add_command(
+        fanout_sub, "answer", cmd_coding_fanout_clarifications,
+        "Root session: record an answer without dispatch or approval.",
+    )
     answer.add_argument("fanout_id")
     answer.add_argument("--unit", required=True)
     answer.add_argument("--decision", required=True)
@@ -3903,10 +3825,9 @@ def _add_coding_commands(sub) -> None:
     answer.add_argument("--round", required=True, type=int)
     answer_value = answer.add_mutually_exclusive_group(required=True)
     answer_value.add_argument("--answer")
-    answer_value.add_argument("--cancel", action="store_true")
-    answer.set_defaults(func=cmd_coding_fanout_clarifications)
+    add_flag(answer_value, "--cancel")
 
-    fanout_prepare = fanout_sub.add_parser("prepare")
+    fanout_prepare = add_command(fanout_sub, "prepare", cmd_coding_fanout_prepare)
     fanout_prepare.add_argument(
         "--goal",
         nargs="+",
@@ -3924,14 +3845,12 @@ def _add_coding_commands(sub) -> None:
     )
     fanout_prepare.add_argument("--owner", type=canonical_executor_profile, help="Coding owner for every derived unit (default unassigned).")
     fanout_prepare.add_argument("--source", choices=CHAT_SOURCES, default="generic")
-    fanout_prepare.add_argument("--record", action="store_true", help="Persist the contract under ~/.omh/coding/fanout/.")
-    fanout_prepare.set_defaults(func=cmd_coding_fanout_prepare)
+    add_flag(fanout_prepare, "--record", "Persist the contract under ~/.omh/coding/fanout/.")
 
-    fanout_validate = fanout_sub.add_parser("validate")
+    fanout_validate = add_command(fanout_sub, "validate", cmd_coding_fanout_validate)
     fanout_validate.add_argument("--units", required=True, help="JSON unit list path, or '-' for stdin.")
-    fanout_validate.set_defaults(func=cmd_coding_fanout_validate)
 
-    fanout_show = fanout_sub.add_parser("show")
+    fanout_show = add_command(fanout_sub, "show", cmd_coding_fanout_show)
     fanout_show.add_argument("fanout_id")
     fanout_show.add_argument(
         "--limit",
@@ -3940,12 +3859,7 @@ def _add_coding_commands(sub) -> None:
         default=None,
         help="Per-unit run history tail read while projecting the board (default: 20).",
     )
-    fanout_show.add_argument(
-        "--full",
-        action="store_true",
-        help="Read each unit's full run history. Expensive for agent context.",
-    )
-    fanout_show.set_defaults(func=cmd_coding_fanout_show)
+    add_flag(fanout_show, "--full", "Read each unit's full run history. Expensive for agent context.")
 
     fanout_dispatch = fanout_sub.add_parser(
         "dispatch",
@@ -3968,13 +3882,10 @@ def _add_coding_commands(sub) -> None:
             "to global_concurrency, and is the ceiling in adaptive mode."
         ),
     )
-    fanout_dispatch.add_argument(
-        "--adaptive-concurrency",
-        action="store_true",
-        help=(
-            "Use the --concurrency ceiling; start at 2 and grow after clean completions; "
-            "provider-limit pressure halves it, including recovered retries."
-        ),
+    add_flag(
+        fanout_dispatch, "--adaptive-concurrency",
+        "Use the --concurrency ceiling; start at 2 and grow after clean completions; "
+        "provider-limit pressure halves it, including recovered retries.",
     )
     fanout_dispatch.add_argument("--timeout", type=int, default=1800, help="Per-unit subprocess timeout in seconds.")
     fanout_dispatch.add_argument(
@@ -3984,29 +3895,19 @@ def _add_coding_commands(sub) -> None:
         help="Reserved for the remote PR lane; refused until that lane is available.",
     )
     fanout_dispatch.add_argument("--unit", action="append", default=None, help="Dispatch only these unit ids (repeatable).")
-    fanout_dispatch.add_argument("--dry-run", action="store_true", help="Resolve readiness, argv, and worktree paths; spawn nothing.")
-    fanout_dispatch.add_argument(
-        "--run-verification",
-        action="store_true",
-        help="Run each unit's contract verification_commands in its worktree after its sidecar validates.",
-    )
-    fanout_dispatch.add_argument(
-        "--allow-unconfined",
-        action="store_true",
-        help=(
-            "Run a unit and its checks even when no filesystem write fence can be proven on this host "
-            "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
-            "is refused before it spawns; with it the unit writes with your full access and the dispatch "
-            "summary lists it under unconfined_units."
-        ),
-    )
+    add_flag(fanout_dispatch, "--dry-run", "Resolve readiness, argv, and worktree paths; spawn nothing.")
+    for option, description in (
+        ("--run-verification", "Run each unit's contract verification_commands in its worktree after its sidecar validates."),
+        ("--allow-unconfined",
+         "Run a unit and its checks even when no filesystem write fence can be proven on this host "
+         "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
+         "is refused before it spawns; with it the unit writes with your full access and the dispatch "
+         "summary lists it under unconfined_units."),
+    ):
+        fanout_dispatch.add_argument(option, action="store_true", help=description)
     add_fanout_environment_arguments(fanout_dispatch)
     diagnostics = fanout_dispatch.add_mutually_exclusive_group()
-    diagnostics.add_argument(
-        "--diagnostics",
-        action="store_true",
-        help="Run optional allowlisted local post-GREEN diagnostics; an injected engine may override.",
-    )
+    add_flag(diagnostics, "--diagnostics", "Run optional allowlisted local post-GREEN diagnostics; an injected engine may override.")
     diagnostics.add_argument(
         "--no-diagnostics",
         dest="diagnostics",
@@ -4014,13 +3915,10 @@ def _add_coding_commands(sub) -> None:
         help="Disable the optional post-GREEN diagnostic hook (the default).",
     )
     fanout_dispatch.set_defaults(diagnostics=False)
-    fanout_dispatch.add_argument(
-        "--final-review",
-        action="store_true",
-        help=(
-            "Run four immutable read-only Hermes review lenses after "
-            "integration GREEN."
-        ),
+    add_flag(
+        fanout_dispatch, "--final-review",
+        "Run four immutable read-only Hermes review lenses after "
+        "integration GREEN.",
     )
     health_events = fanout_dispatch.add_mutually_exclusive_group()
     health_events.add_argument(
@@ -4036,26 +3934,17 @@ def _add_coding_commands(sub) -> None:
         help="Disable critical-path lifecycle evidence emission (the default).",
     )
     fanout_dispatch.set_defaults(health_events=False)
-    fanout_dispatch.add_argument(
-        "--integration-worktree",
-        default="",
-        help="Explicit clean checkout containing the integrated producer result for full gates.",
-    )
-    fanout_dispatch.add_argument(
-        "--integration-revision",
-        default="",
-        help="Exact HEAD^{tree} expected for --integration-worktree; required with it.",
-    )
+    for option, description in (
+        ("--integration-worktree", "Explicit clean checkout containing the integrated producer result for full gates."),
+        ("--integration-revision", "Exact HEAD^{tree} expected for --integration-worktree; required with it."),
+    ):
+        fanout_dispatch.add_argument(option, default="", help=description)
     fanout_dispatch.add_argument(
         "--goal-attempt-id",
         default="attempt-1",
         help="Stable identity for the current goal attempt (default: attempt-1).",
     )
-    fanout_dispatch.add_argument(
-        "--goal-attempt-progressed",
-        action="store_true",
-        help="Allow a new attempt id to reset review allowances after concrete progress.",
-    )
+    add_flag(fanout_dispatch, "--goal-attempt-progressed", "Allow a new attempt id to reset review allowances after concrete progress.")
     fanout_dispatch.add_argument(
         "--review-dispatch-budget",
         type=int,
@@ -4074,9 +3963,9 @@ def _add_coding_commands(sub) -> None:
     _add_failure_recovery_arguments(fanout_dispatch)
     fanout_dispatch.set_defaults(func=cmd_coding_fanout_dispatch)
 
-    fanout_migrate = fanout_sub.add_parser(
-        "migrate-legacy",
-        help="Convert a recorded fanout_contract/v1 into frozen-evidence v2 before dispatch.",
+    fanout_migrate = add_command(
+        fanout_sub, "migrate-legacy", cmd_coding_fanout_migrate_legacy,
+        "Convert a recorded fanout_contract/v1 into frozen-evidence v2 before dispatch.",
     )
     fanout_migrate.add_argument("fanout_id")
     fanout_migrate.add_argument(
@@ -4087,19 +3976,17 @@ def _add_coding_commands(sub) -> None:
             "digest printed by the preview."
         ),
     )
-    fanout_migrate.set_defaults(func=cmd_coding_fanout_migrate_legacy)
 
-    fanout_brief = fanout_sub.add_parser(
-        "brief",
-        help="Join the frozen contract with observed dispatch/journal metadata into one per-unit briefing.",
+    fanout_brief = add_command(
+        fanout_sub, "brief", cmd_coding_fanout_brief,
+        "Join the frozen contract with observed dispatch/journal metadata into one per-unit briefing.",
     )
     fanout_brief.add_argument("fanout_id", nargs="?", default=None, help="Fanout id; omit to list known fanouts.")
-    fanout_brief.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    fanout_brief.set_defaults(func=cmd_coding_fanout_brief)
+    add_json_flag(fanout_brief)
 
-    fanout_status = fanout_sub.add_parser(
-        "status",
-        help="Project a read-only per-unit roster for one fanout from observed journal events.",
+    fanout_status = add_command(
+        fanout_sub, "status", cmd_coding_fanout_status,
+        "Project a read-only per-unit roster for one fanout from observed journal events.",
     )
     fanout_status.add_argument(
         "--fanout-id",
@@ -4107,14 +3994,11 @@ def _add_coding_commands(sub) -> None:
         help="Fanout id whose unit roster is projected from the observation journal.",
     )
     fanout_status.add_argument('--unit', help='Select one observed unit for read-only session/resume projection.')
-    fanout_status.add_argument(
-        "--allow-unconfined",
-        action="store_true",
-        help=(
-            "Observe a unit worktree for its resume projection even when no filesystem write fence can be "
-            "proven on this host. Git there reads configuration the unit wrote; without this flag such a "
-            "worktree is not observed and its resume reads workspace_unfenced."
-        ),
+    add_flag(
+        fanout_status, "--allow-unconfined",
+        "Observe a unit worktree for its resume projection even when no filesystem write fence can be "
+        "proven on this host. Git there reads configuration the unit wrote; without this flag such a "
+        "worktree is not observed and its resume reads workspace_unfenced.",
     )
     fanout_status.add_argument(
         "--wait",
@@ -4141,11 +4025,10 @@ def _add_coding_commands(sub) -> None:
             f"minimum {FANOUT_STATUS_WAIT_MIN_INTERVAL_SECONDS}, maximum {FANOUT_STATUS_WAIT_MAX_INTERVAL_SECONDS})."
         ),
     )
-    fanout_status.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    fanout_status.set_defaults(func=cmd_coding_fanout_status)
+    add_json_flag(fanout_status)
 
-    fanout_reap = fanout_sub.add_parser(
-        "reap",
+    fanout_reap = add_command(
+        fanout_sub, "reap", cmd_coding_fanout_reap,
         help=(
             "Terminate marker-named unit process groups for one fanout. Verify the dispatcher is dead "
             "first — a live dispatcher's running units are equally marker-named. Refuses any pid the "
@@ -4159,10 +4042,9 @@ def _add_coding_commands(sub) -> None:
         action="append",
         help="Restrict to specific marker-named pids; default reaps every marker-named pid.",
     )
-    fanout_reap.set_defaults(func=cmd_coding_fanout_reap)
 
-    run_cmd = coding_sub.add_parser(
-        "run",
+    run_cmd = add_command(
+        coding_sub, "run", cmd_coding_run,
         help=(
             "Single-invocation bridge: build a one-unit fanout contract for an explicitly "
             "chosen coding owner and dispatch it immediately (isolated worktree, never merges; "
@@ -4195,12 +4077,8 @@ def _add_coding_commands(sub) -> None:
         default=False,
         help="Reserved for the remote PR lane; refused until that lane is available.",
     )
-    run_cmd.add_argument("--dry-run", action="store_true", help="Resolve readiness, argv, and worktree paths; spawn nothing.")
-    run_cmd.add_argument(
-        "--run-verification",
-        action="store_true",
-        help="Run the unit's contract verification_commands in its worktree after the process exits 0.",
-    )
+    add_flag(run_cmd, "--dry-run", "Resolve readiness, argv, and worktree paths; spawn nothing.")
+    add_flag(run_cmd, "--run-verification", "Run the unit's contract verification_commands in its worktree after the process exits 0.")
     run_cmd.add_argument(
         "--verification-command",
         action="append",
@@ -4212,103 +4090,64 @@ def _add_coding_commands(sub) -> None:
             "implies --run-verification. Without any, the unit can end `unverified`, never `verified`."
         ),
     )
-    run_cmd.add_argument(
-        "--allow-unconfined",
-        action="store_true",
-        help=(
-            "Run a unit and its checks even when no filesystem write fence can be proven on this host "
-            "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
-            "is refused before it spawns; with it the unit writes with your full access and the dispatch "
-            "summary lists it under unconfined_units."
-        ),
+    add_flag(
+        run_cmd, "--allow-unconfined",
+        "Run a unit and its checks even when no filesystem write fence can be proven on this host "
+        "(no sandbox backend, e.g. Windows or Linux without a trusted bwrap). Without it such a unit "
+        "is refused before it spawns; with it the unit writes with your full access and the dispatch "
+        "summary lists it under unconfined_units.",
     )
     add_fanout_environment_arguments(run_cmd)
-    run_cmd.add_argument(
-        "--model",
-        default=None,
-        help=(
-            "Explicit model id for this run; passes through unvalidated, except a `non_generative` "
-            "model, which is refused. Precedence: this flag beats a routed handoff model, which beats "
-            "the dispatch-models.json preference, which beats the executor CLI's own default."
-        ),
-    )
-    run_cmd.add_argument("--effort", default=None, help="Reasoning effort for profiles that support one.")
-    run_cmd.add_argument(
-        "--category",
-        default=None,
-        help=(
-            "ULW model category for this run (ultrabrain, deep, deep-work, architect, capable, "
-            "quick, simple-work, writing, visual-engineering, artistry, unspecified-high, "
-            "unspecified-low, google-search, x-search, review-deep, swarm, forensics, synthesize, "
-            "review-wide; `review` means review-deep); "
-            "resolved through the "
-            "category-maestro table when one is configured. --model still wins."
-        ),
-    )
-    run_cmd.add_argument(
-        "--identity",
-        default=None,
-        help=(
-            "Identity profile name from routing/identities.json; resolves the run's model "
-            "through that profile's declared chain. --model still wins over the chain head."
-        ),
-    )
+    for option, description in (
+        ("--model",
+         "Explicit model id for this run; passes through unvalidated, except a `non_generative` "
+         "model, which is refused. Precedence: this flag beats a routed handoff model, which beats "
+         "the dispatch-models.json preference, which beats the executor CLI's own default."),
+        ("--effort", "Reasoning effort for profiles that support one."),
+        ("--category",
+         "ULW model category for this run (ultrabrain, deep, deep-work, architect, capable, "
+         "quick, simple-work, writing, visual-engineering, artistry, unspecified-high, "
+         "unspecified-low, google-search, x-search, review-deep, swarm, forensics, synthesize, "
+         "review-wide; `review` means review-deep); "
+         "resolved through the "
+         "category-maestro table when one is configured. --model still wins."),
+        ("--identity",
+         "Identity profile name from routing/identities.json; resolves the run's model "
+         "through that profile's declared chain. --model still wins over the chain head."),
+    ):
+        run_cmd.add_argument(option, default=None, help=description)
     _add_failure_recovery_arguments(run_cmd)
-    run_cmd.set_defaults(func=cmd_coding_run)
 
-    model_route = coding_sub.add_parser(
-        "model-route",
-        help="Resolve the prepared model route for one executor profile (metadata only, never invocation).",
+    model_route = add_command(
+        coding_sub, "model-route", cmd_coding_model_route,
+        "Resolve the prepared model route for one executor profile (metadata only, never invocation).",
     )
-    model_route.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        default=None,
-        help="Executor profile, for example codex or claude-code. Required unless --explain is given.",
+    _add_optional_executor(
+        model_route,
+        "Executor profile, for example codex or claude-code. Required unless --explain is given.",
     )
-    model_route.add_argument(
-        "--model",
-        default=None,
-        help="Explicit model id; passes through unvalidated, except a `non_generative` model, which is refused.",
-    )
-    model_route.add_argument("--effort", default=None, help="Reasoning effort for profiles that support one.")
-    model_route.add_argument(
-        "--identity",
-        default=None,
-        help=(
-            "Identity profile name from routing/identities.json; resolves the route "
-            "through that profile's declared chain. --model still wins over the chain head."
-        ),
-    )
-    model_route.add_argument("--role", default=None, help="Subagent role: brain, implementation, design_visual, review, docs, research.")
-    model_route.add_argument(
-        "--category",
-        default=None,
-        help=(
-            "ULW model category, orthogonal to role: visual-engineering, ultrabrain, deep, "
-            "deep-work, architect, capable, artistry, quick, simple-work, unspecified-low, "
-            "unspecified-high, writing, google-search, x-search, review-deep, swarm, forensics, "
-            "synthesize, or review-wide; ulw-* aliases and `review` (review-deep) accepted."
-        ),
-    )
-    model_route.add_argument(
-        "--explain",
-        action="store_true",
-        help="Render the effective profile x role resolution matrix with full chains and provenance.",
-    )
-    model_route.add_argument(
-        "--domain",
-        default=None,
-        help=(
-            "Declared work domain (for example x_platform_data); advisorily reorders a "
-            "locally-derived chain toward affine families, recorded in the route, never a veto."
-        ),
-    )
-    model_route.add_argument(
-        "--depth",
-        default=None,
-        help="Research-lane depth dial: shallow, standard, or deep (explicit, never inferred).",
-    )
+    for option, description in (
+        ("--model", "Explicit model id; passes through unvalidated, except a `non_generative` model, which is refused."),
+        ("--effort", "Reasoning effort for profiles that support one."),
+        ("--identity",
+         "Identity profile name from routing/identities.json; resolves the route "
+         "through that profile's declared chain. --model still wins over the chain head."),
+        ("--role", "Subagent role: brain, implementation, design_visual, review, docs, research."),
+        ("--category",
+         "ULW model category, orthogonal to role: visual-engineering, ultrabrain, deep, "
+         "deep-work, architect, capable, artistry, quick, simple-work, unspecified-low, "
+         "unspecified-high, writing, google-search, x-search, review-deep, swarm, forensics, "
+         "synthesize, or review-wide; ulw-* aliases and `review` (review-deep) accepted."),
+    ):
+        model_route.add_argument(option, default=None, help=description)
+    add_flag(model_route, "--explain", "Render the effective profile x role resolution matrix with full chains and provenance.")
+    for option, description in (
+        ("--domain",
+         "Declared work domain (for example x_platform_data); advisorily reorders a "
+         "locally-derived chain toward affine families, recorded in the route, never a veto."),
+        ("--depth", "Research-lane depth dial: shallow, standard, or deep (explicit, never inferred)."),
+    ):
+        model_route.add_argument(option, default=None, help=description)
     model_route.add_argument(
         "--from-inventory",
         action="store_true",
@@ -4323,26 +4162,23 @@ def _add_coding_commands(sub) -> None:
         default=None,
         help="Optional model_recommendation_overrides/v2 JSON file for editable routing order.",
     )
-    model_route.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    model_route.set_defaults(func=cmd_coding_model_route)
+    add_json_flag(model_route)
 
-    category_maestro = coding_sub.add_parser(
-        "category-maestro",
+    category_maestro_sub = add_group(
+        coding_sub, "category-maestro",
         help=(
             "Operator category->model chains for the Maestro dispatch lane "
             "(the same category mixture the Hermes-native delegation lane routes by)."
         ),
     )
-    category_maestro_sub = category_maestro.add_subparsers(dest="category_maestro_command", required=True)
-    category_maestro_show = category_maestro_sub.add_parser(
-        "show",
-        help="Render the effective category table per dispatchable profile, operator overrides marked.",
+    category_maestro_show = add_command(
+        category_maestro_sub, "show", cmd_coding_category_maestro,
+        "Render the effective category table per dispatchable profile, operator overrides marked.",
     )
-    category_maestro_show.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    category_maestro_show.set_defaults(func=cmd_coding_category_maestro)
-    category_maestro_set = category_maestro_sub.add_parser(
-        "set",
-        help="Override one category's model chain for one profile (written to ~/.omh/routing/category-maestro.json).",
+    add_json_flag(category_maestro_show)
+    category_maestro_set = add_command(
+        category_maestro_sub, "set", cmd_coding_category_maestro,
+        "Override one category's model chain for one profile (written to ~/.omh/routing/category-maestro.json).",
     )
     category_maestro_set.add_argument("profile", help="Dispatchable profile: codex or claude-code.")
     category_maestro_set.add_argument(
@@ -4363,56 +4199,49 @@ def _add_coding_commands(sub) -> None:
             "high, xhigh, max, auto); other colon tags stay part of the model id."
         ),
     )
-    category_maestro_set.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    category_maestro_set.set_defaults(func=cmd_coding_category_maestro)
-    category_maestro_clear = category_maestro_sub.add_parser(
-        "clear",
-        help="Remove one category override so the built-in chain applies again.",
+    add_json_flag(category_maestro_set)
+    category_maestro_clear = add_command(
+        category_maestro_sub, "clear", cmd_coding_category_maestro,
+        "Remove one category override so the built-in chain applies again.",
     )
     category_maestro_clear.add_argument("profile", help="Dispatchable profile: codex or claude-code.")
     category_maestro_clear.add_argument("category", help="Model category to clear.")
-    category_maestro_clear.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    category_maestro_clear.set_defaults(func=cmd_coding_category_maestro)
-    category_maestro_interview_cmd = category_maestro_sub.add_parser(
-        "interview",
-        help="Walk each profile's categories with numbered choices on a terminal (Enter keeps the current chain).",
+    add_json_flag(category_maestro_clear)
+    add_command(
+        category_maestro_sub, "interview", cmd_coding_category_maestro,
+        "Walk each profile's categories with numbered choices on a terminal (Enter keeps the current chain).",
     )
-    category_maestro_interview_cmd.set_defaults(func=cmd_coding_category_maestro)
 
-    model_routing = coding_sub.add_parser(
-        "model-routing",
+    model_routing_sub = add_group(
+        coding_sub, "model-routing",
         help="Inspect local model routing readiness or reset stored owner-choice metadata.",
     )
-    model_routing_sub = model_routing.add_subparsers(dest="model_routing_command", required=True)
-    model_routing_status = model_routing_sub.add_parser(
-        "status",
-        help="Explain discovered/confirmed models, Hermes aliases, Maestro recommendations, and stored owner choices.",
+    model_routing_status = add_command(
+        model_routing_sub, "status", cmd_coding_model_routing_status,
+        "Explain discovered/confirmed models, Hermes aliases, Maestro recommendations, and stored owner choices.",
     )
     model_routing_status.add_argument(
         "--discovery-home",
         default=None,
         help="Local home whose allowlisted coding-agent metadata roots are scanned (default: Hermes home's parent).",
     )
-    model_routing_status.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    model_routing_status.set_defaults(func=cmd_coding_model_routing_status)
-    model_routing_reset = model_routing_sub.add_parser(
-        "reset",
-        help="Clear one route's stored coding-owner choices (they select no owner); no model/provider configuration is changed.",
+    add_json_flag(model_routing_status)
+    model_routing_reset = add_command(
+        model_routing_sub, "reset", cmd_coding_model_routing_reset,
+        "Clear one route's stored coding-owner choices (they select no owner); no model/provider configuration is changed.",
     )
     model_routing_reset.add_argument("--route-family", required=True, help="Opaque route-family id to reset.")
     model_routing_reset.add_argument("--reason", default="operator_reset", help="Opaque metadata reason for the reset.")
-    model_routing_reset.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    model_routing_reset.set_defaults(func=cmd_coding_model_routing_reset)
+    add_json_flag(model_routing_reset)
 
-    model_inventory = coding_sub.add_parser(
-        "model-inventory",
-        help="Report which coding models are locally activated (metadata-only, reporting-only).",
+    model_inventory = add_command(
+        coding_sub, "model-inventory", cmd_coding_model_inventory,
+        "Report which coding models are locally activated (metadata-only, reporting-only).",
     )
-    model_inventory.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    model_inventory.set_defaults(func=cmd_coding_model_inventory)
+    add_json_flag(model_inventory)
 
-    model_contract_audit = coding_sub.add_parser(
-        "model-contract-audit",
+    model_contract_audit = add_command(
+        coding_sub, "model-contract-audit", cmd_coding_model_contract_audit,
         help=(
             "Compare a bounded local JSON model inventory with shipped contracts; "
             "network-free and reporting-only."
@@ -4423,34 +4252,17 @@ def _add_coding_commands(sub) -> None:
         required=True,
         help="Local JSON inventory path, or - for stdin (maximum 1048576 bytes).",
     )
-    model_contract_audit.add_argument(
-        "--required-model",
-        action="append",
-        default=[],
-        help="Model id whose missing contract blocks the audit; repeatable.",
-    )
-    model_contract_audit.add_argument(
-        "--recommended-model",
-        action="append",
-        default=[],
-        help="Model id whose missing contract is advisory; repeatable.",
-    )
-    model_contract_audit.add_argument(
-        "--intentional-exclusion",
-        action="append",
-        default=[],
-        help="Model id intentionally outside OMH contract coverage; repeatable.",
-    )
-    model_contract_audit.add_argument(
-        "--json",
-        action="store_true",
-        help="Emit the stable model_contract_coverage/v1 payload.",
-    )
-    model_contract_audit.set_defaults(func=cmd_coding_model_contract_audit)
+    for option, description in (
+        ("--required-model", "Model id whose missing contract blocks the audit; repeatable."),
+        ("--recommended-model", "Model id whose missing contract is advisory; repeatable."),
+        ("--intentional-exclusion", "Model id intentionally outside OMH contract coverage; repeatable."),
+    ):
+        model_contract_audit.add_argument(option, action="append", default=[], help=description)
+    add_flag(model_contract_audit, "--json", "Emit the stable model_contract_coverage/v1 payload.")
 
-    portfolio = coding_sub.add_parser(
-        "model-portfolio-qualification",
-        help="Qualify every supplied model against reviewed metadata; network-free, reporting-only.",
+    portfolio = add_command(
+        coding_sub, "model-portfolio-qualification", cmd_coding_model_portfolio_qualification,
+        "Qualify every supplied model against reviewed metadata; network-free, reporting-only.",
     )
     portfolio.add_argument(
         "--inventory", required=True,
@@ -4464,78 +4276,58 @@ def _add_coding_commands(sub) -> None:
         "--intentional-exclusion", action="append", default=[], metavar="ID=REASON",
         help="Caller-declared runtime-contract exclusion with a reason; repeatable, not measured failure evidence.",
     )
-    portfolio.add_argument("--json", action="store_true", help="Emit model_portfolio_qualification/v1.")
-    portfolio.set_defaults(func=cmd_coding_model_portfolio_qualification)
+    add_flag(portfolio, "--json", "Emit model_portfolio_qualification/v1.")
 
-    complexity = coding_sub.add_parser(
-        "complexity",
-        help="Score a request's complexity and show the advisory model-class recommendation.",
+    complexity = add_command(
+        coding_sub, "complexity", cmd_coding_complexity,
+        "Score a request's complexity and show the advisory model-class recommendation.",
     )
     complexity.add_argument("message", nargs="*", help="Request text to score.")
-    complexity.add_argument("--stdin", action="store_true", help="Read the request text from standard input.")
-    complexity.add_argument("--skill", default=None, help="Routed workflow name, so its capability family can weigh in.")
-    complexity.add_argument(
-        "--model",
-        default=None,
-        help="Explicit model id; supersedes the recommendation, which is still printed for disclosure.",
-    )
-    complexity.add_argument(
-        "--effort",
-        default=None,
-        help="Explicit reasoning effort; supersedes the recommended effort.",
-    )
-    complexity.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    complexity.set_defaults(func=cmd_coding_complexity)
+    add_flag(complexity, "--stdin", "Read the request text from standard input.")
+    for option, description in (
+        ("--skill", "Routed workflow name, so its capability family can weigh in."),
+        ("--model", "Explicit model id; supersedes the recommendation, which is still printed for disclosure."),
+        ("--effort", "Explicit reasoning effort; supersedes the recommended effort."),
+    ):
+        complexity.add_argument(option, default=None, help=description)
+    add_json_flag(complexity)
 
-    composition_guide = coding_sub.add_parser(
-        "composition-guide",
-        help="Composition calibration for the MAIN agent's own model family (how to compose splits and unit prompts).",
+    composition_guide = add_command(
+        coding_sub, "composition-guide", cmd_coding_composition_guide,
+        "Composition calibration for the MAIN agent's own model family (how to compose splits and unit prompts).",
     )
     composition_guide.add_argument(
         "--model",
         default=None,
         help="The main agent's own model id (for example claude-fable-5-2, gpt-5.6-sol, kimi-k3); omit to list all families.",
     )
-    composition_guide.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        default=None,
-        help="Executor profile the composer prepares for; selects the per-turn or mid-conversation effort policy for models with a documented contract.",
+    _add_optional_executor(
+        composition_guide,
+        "Executor profile the composer prepares for; selects the per-turn or mid-conversation effort policy for models with a documented contract.",
     )
-    composition_guide.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    composition_guide.set_defaults(func=cmd_coding_composition_guide)
+    add_json_flag(composition_guide)
 
-    model_contract = coding_sub.add_parser(
-        "model-contract",
-        help="Print a vendor-documented exact contract or bounded declared projection (efforts, limits, tools, pricing, sources); metadata only.",
+    model_contract = add_command(
+        coding_sub, "model-contract", cmd_coding_model_contract,
+        "Print a vendor-documented exact contract or bounded declared projection (efforts, limits, tools, pricing, sources); metadata only.",
     )
     model_contract.add_argument(
         "--model",
         required=True,
         help="Exact or explicitly declared model id, provider prefix welcome (for example gpt-6.3-astra, openai/gpt-6-astra-pro-fast).",
     )
-    model_contract.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        default=None,
-        help="Executor profile to resolve the effort policy against; omit for the per-turn policy.",
+    _add_optional_executor(
+        model_contract,
+        "Executor profile to resolve the effort policy against; omit for the per-turn policy.",
     )
-    model_contract.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    model_contract.set_defaults(func=cmd_coding_model_contract)
+    add_json_flag(model_contract)
 
     add_hermes_child_command(coding_sub)
     add_coding_status_board_command(coding_sub)
     add_coding_compile_dag_command(coding_sub)
 
-    delegate = coding_sub.add_parser("delegate")
-    delegate.add_argument("message", nargs="*", help="Coding task description to prepare for executor delegation.")
-    delegate.add_argument(
-        "--source",
-        choices=CHAT_SOURCES,
-        default="generic",
-        help="Source surface that received the coding request.",
-    )
-    delegate.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
+    delegate = add_command(coding_sub, "delegate", cmd_coding_delegate)
+    _add_coding_request(delegate, "Coding task description to prepare for executor delegation.")
     delegate.add_argument(
         "--executor",
         type=canonical_executor_profile,
@@ -4543,65 +4335,37 @@ def _add_coding_commands(sub) -> None:
         default=None,
         help="Optional coding executor target for wrapper handoff payloads.",
     )
-    delegate.add_argument(
-        "--explicit-owner-choice",
-        action="store_true",
-        help=(
-            "The coding owner was named explicitly for THIS run (an operator/agent choice, "
-            "never a caller default) -- bypasses the retained-workflow genre veto for a "
-            "non-coding-shaped brief when combined with --executor; a bare --executor alone "
-            "never does."
-        ),
+    add_flag(
+        delegate, "--explicit-owner-choice",
+        "The coding owner was named explicitly for THIS run (an operator/agent choice, "
+        "never a caller default) -- bypasses the retained-workflow genre veto for a "
+        "non-coding-shaped brief when combined with --executor; a bare --executor alone "
+        "never does.",
     )
-    delegate.add_argument("--stdin", action="store_true", help="Read the raw coding task from stdin.")
-    delegate.add_argument(
-        "--event-json",
-        default=None,
-        help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.",
+    add_event_input(delegate, "Read the raw coding task from stdin.")
+    for option, description in (
+        ("--include-message", "Include bounded previews and artifact refs for the raw message and expanded delegation prompt."),
+        ("--include-message-full",
+         "Include the verbatim raw message and expanded prompts. For wrappers that dispatch the prompt directly."),
+    ):
+        delegate.add_argument(option, action="store_true", help=description)
+    add_flag(delegate, "--record", "Record a metadata-only coding delegation artifact under .omh/runtime.")
+    add_flag(
+        delegate, "--force-record",
+        "Override the meta/test readiness guard when an operator intentionally records a prepared Codex handoff.",
     )
-    delegate.add_argument(
-        "--include-message",
-        action="store_true",
-        help="Include bounded previews and artifact refs for the raw message and expanded delegation prompt.",
-    )
-    delegate.add_argument(
-        "--include-message-full",
-        action="store_true",
-        help="Include the verbatim raw message and expanded prompts. For wrappers that dispatch the prompt directly.",
-    )
-    delegate.add_argument("--record", action="store_true", help="Record a metadata-only coding delegation artifact under .omh/runtime.")
-    delegate.add_argument(
-        "--force-record",
-        action="store_true",
-        help="Override the meta/test readiness guard when an operator intentionally records a prepared Codex handoff.",
-    )
-    delegate.add_argument(
-        "--context-pack",
-        default=None,
-        help="Optional handoff_context_pack/v1 JSON to attach to the prepared executor prompt when conflict-free.",
-    )
-    delegate.add_argument(
-        "--handoff-contract",
-        default=None,
-        help=(
-            "Optional handoff_contract/v1 declaration JSON (inputs, postconditions, output_shape, "
-            "forbidden_actions) to attach to the prepared handoff; refused when an input is unused or a "
-            "template variable is undeclared."
-        ),
-    )
-    delegate.add_argument(
-        "--from-plan",
-        default=None,
-        help="Read an accepted hermes_plan/v1 Markdown artifact and use it as executor context.",
-    )
-    delegate.add_argument(
-        "--allow-draft-plan",
-        action="store_true",
-        help="Allow --from-plan to use a draft plan. Intended only for explicit operator overrides.",
-    )
-    delegate.add_argument("--source-event-id", default="", help="Optional source message/event id to store as metadata.")
-    delegate.add_argument("--channel-ref", default="", help="Optional channel reference to store as metadata.")
-    delegate.add_argument("--user-ref", default="", help="Optional user reference to store as metadata.")
+    for option, description in (
+        ("--context-pack",
+         "Optional handoff_context_pack/v1 JSON to attach to the prepared executor prompt when conflict-free."),
+        ("--handoff-contract",
+         "Optional handoff_contract/v1 declaration JSON (inputs, postconditions, output_shape, "
+         "forbidden_actions) to attach to the prepared handoff; refused when an input is unused or a "
+         "template variable is undeclared."),
+        ("--from-plan", "Read an accepted hermes_plan/v1 Markdown artifact and use it as executor context."),
+    ):
+        delegate.add_argument(option, default=None, help=description)
+    add_flag(delegate, "--allow-draft-plan", "Allow --from-plan to use a draft plan. Intended only for explicit operator overrides.")
+    add_event_metadata(delegate, verb="store")
     delegate.add_argument("--project-root", default="", help="Explicit project root for read-only governance discovery.")
     delegate.add_argument(
         "--governance-default",
@@ -4615,25 +4379,15 @@ def _add_coding_commands(sub) -> None:
     # chose, so the recommendation is reported as superseded rather than
     # silently dropped. They do not route -- `omh coding run --model/--effort`
     # is the flag pair that reaches a dispatch argv.
-    delegate.add_argument(
-        "--model",
-        default=None,
-        help="Model already chosen for this request; supersedes the prepared complexity recommendation.",
-    )
-    delegate.add_argument(
-        "--effort",
-        default=None,
-        help="Reasoning effort already chosen for this request; supersedes the recommended effort.",
-    )
-    delegate.add_argument(
-        "--identity",
-        default=None,
-        help=(
-            "Identity profile name from routing/identities.json; resolves a bounded "
-            "model_route for this handoff through that profile's declared chain. "
-            "--model still wins over the chain head."
-        ),
-    )
+    for option, description in (
+        ("--model", "Model already chosen for this request; supersedes the prepared complexity recommendation."),
+        ("--effort", "Reasoning effort already chosen for this request; supersedes the recommended effort."),
+        ("--identity",
+         "Identity profile name from routing/identities.json; resolves a bounded "
+         "model_route for this handoff through that profile's declared chain. "
+         "--model still wins over the chain head."),
+    ):
+        delegate.add_argument(option, default=None, help=description)
     delegate.add_argument(
         "--input-representation",
         action="append",
@@ -4650,30 +4404,23 @@ def _add_coding_commands(sub) -> None:
         default=None,
         help="JSON object with kind, status, and evidence_ref for an ocr_output or transcript handoff.",
     )
-    delegate.set_defaults(func=cmd_coding_delegate)
 
-    governance = coding_sub.add_parser("governance", help="Discover explicit-root project governance for prepared handoffs.")
-    governance_sub = governance.add_subparsers(dest="governance_command", required=True)
-    discover = governance_sub.add_parser("discover")
+    governance_sub = add_group(coding_sub, "governance", help="Discover explicit-root project governance for prepared handoffs.")
+    discover = add_command(governance_sub, "discover", cmd_coding_governance_discover)
     discover.add_argument("--project-root", required=True, help="Explicit project root to inspect read-only.")
     discover.add_argument("--governance-default", choices=("not_applicable", "accept", "decline"), default="not_applicable")
-    discover.set_defaults(func=cmd_coding_governance_discover)
 
-    templates = coding_sub.add_parser("templates", help="Show prepared product-family coding templates.")
-    templates_sub = templates.add_subparsers(dest="templates_command", required=True)
-    show_template = templates_sub.add_parser("show")
+    templates_sub = add_group(coding_sub, "templates", help="Show prepared product-family coding templates.")
+    show_template = add_command(templates_sub, "show", cmd_coding_templates_show)
     show_template.add_argument("--family", choices=PRODUCT_FAMILIES, required=True)
-    show_template.set_defaults(func=cmd_coding_templates_show)
 
-    quality_harness = coding_sub.add_parser("quality-harness", help="Show prepared product-family quality harness guidance.")
-    quality_harness_sub = quality_harness.add_subparsers(dest="quality_harness_command", required=True)
-    show_quality_harness = quality_harness_sub.add_parser("show")
+    quality_harness_sub = add_group(coding_sub, "quality-harness", help="Show prepared product-family quality harness guidance.")
+    show_quality_harness = add_command(quality_harness_sub, "show", cmd_coding_quality_harness_show)
     show_quality_harness.add_argument("--family", choices=PRODUCT_FAMILIES, required=True)
-    show_quality_harness.set_defaults(func=cmd_coding_quality_harness_show)
 
-    commit_plan = coding_sub.add_parser(
-        "commit-plan",
-        help="Prepare a deterministic commit-split plan from observed working-tree metadata (read-only; never commits).",
+    commit_plan = add_command(
+        coding_sub, "commit-plan", cmd_coding_commit_plan,
+        "Prepare a deterministic commit-split plan from observed working-tree metadata (read-only; never commits).",
     )
     commit_plan.add_argument("--repo-root", default=".", help="Git checkout root to read status metadata from.")
     commit_plan.add_argument(
@@ -4681,66 +4428,41 @@ def _add_coding_commands(sub) -> None:
         default="",
         help="Pre-captured `git status --porcelain=v1 -z` output ('-' for stdin) instead of probing --repo-root.",
     )
-    commit_plan.set_defaults(func=cmd_coding_commit_plan)
 
     _add_dynamic_workflow_command(coding_sub)
     _add_capability_snapshot_commands(coding_sub)
 
-    lifecycle = coding_sub.add_parser("lifecycle")
-    lifecycle_sub = lifecycle.add_subparsers(dest="lifecycle_command", required=True)
+    lifecycle_sub = add_group(coding_sub, "lifecycle")
 
-    lifecycle_start = lifecycle_sub.add_parser("start")
-    lifecycle_start.add_argument("message", nargs="*", help="Coding task description to prepare for Codex lifecycle tracking.")
-    lifecycle_start.add_argument(
-        "--source",
-        choices=CHAT_SOURCES,
-        default="generic",
-        help="Source surface that received the coding request.",
-    )
-    lifecycle_start.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
+    lifecycle_start = add_command(lifecycle_sub, "start", cmd_coding_lifecycle_start)
+    _add_coding_request(lifecycle_start, "Coding task description to prepare for Codex lifecycle tracking.")
     lifecycle_start.add_argument("--executor", type=canonical_executor_profile, choices=CODING_EXECUTOR_TARGETS, default="codex", help="Coding executor target.")
-    lifecycle_start.add_argument("--record", action="store_true", help="Record a metadata-only prepared lifecycle run.")
-    lifecycle_start.add_argument("--stdin", action="store_true", help="Read the raw coding task from stdin.")
-    lifecycle_start.add_argument(
-        "--event-json",
-        default=None,
-        help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.",
+    add_flag(lifecycle_start, "--record", "Record a metadata-only prepared lifecycle run.")
+    add_event_input(lifecycle_start, "Read the raw coding task from stdin.")
+    add_flag(
+        lifecycle_start, "--include-message",
+        "Include raw message and expanded executor prompt in stdout for immediate wrapper dispatch.",
     )
-    lifecycle_start.add_argument(
-        "--include-message",
-        action="store_true",
-        help="Include raw message and expanded executor prompt in stdout for immediate wrapper dispatch.",
-    )
-    lifecycle_start.add_argument(
-        "--context-pack",
-        default=None,
-        help="Optional handoff_context_pack/v1 JSON to attach to the prepared Codex lifecycle handoff when conflict-free.",
-    )
-    lifecycle_start.add_argument(
-        "--handoff-contract",
-        default=None,
-        help=(
-            "Optional handoff_contract/v1 declaration JSON; with one, `lifecycle verify` needs a "
-            "--postcondition-exit for every declared postcondition before verification is observed."
-        ),
-    )
-    lifecycle_start.add_argument("--source-event-id", default="", help="Optional source message/event id to store as metadata.")
-    lifecycle_start.add_argument("--channel-ref", default="", help="Optional channel reference to store as metadata.")
-    lifecycle_start.add_argument("--user-ref", default="", help="Optional user reference to store as metadata.")
-    lifecycle_start.set_defaults(func=cmd_coding_lifecycle_start)
+    for option, description in (
+        ("--context-pack",
+         "Optional handoff_context_pack/v1 JSON to attach to the prepared Codex lifecycle handoff when conflict-free."),
+        ("--handoff-contract",
+         "Optional handoff_contract/v1 declaration JSON; with one, `lifecycle verify` needs a "
+         "--postcondition-exit for every declared postcondition before verification is observed."),
+    ):
+        lifecycle_start.add_argument(option, default=None, help=description)
+    add_event_metadata(lifecycle_start, verb="store")
 
-    lifecycle_dispatch = lifecycle_sub.add_parser("dispatch")
+    lifecycle_dispatch = add_command(lifecycle_sub, "dispatch", cmd_coding_lifecycle_dispatch)
     lifecycle_dispatch.add_argument("--run", dest="run_id", required=True)
-    lifecycle_dispatch.set_defaults(func=cmd_coding_lifecycle_dispatch)
 
-    lifecycle_result = lifecycle_sub.add_parser("result")
+    lifecycle_result = add_command(lifecycle_sub, "result", cmd_coding_lifecycle_result)
     lifecycle_result.add_argument("--run", dest="run_id", required=True)
     lifecycle_result.add_argument("--result", choices=OBSERVED_RESULTS, required=True)
     lifecycle_result.add_argument("--participants", default="codex")
     lifecycle_result.add_argument("--evidence-ref", action="append")
-    lifecycle_result.set_defaults(func=cmd_coding_lifecycle_result)
 
-    lifecycle_verify = lifecycle_sub.add_parser("verify")
+    lifecycle_verify = add_command(lifecycle_sub, "verify", cmd_coding_lifecycle_verify)
     lifecycle_verify.add_argument("--run", dest="run_id", required=True)
     lifecycle_verify.add_argument("--completion-status", choices=tuple(v for v in WRAPPER_COMPLETION_STATUSES if v != "started"), default="completed")
     lifecycle_verify.add_argument("--gap", action="append")
@@ -4749,23 +4471,20 @@ def _add_coding_commands(sub) -> None:
         action="append",
         help="ID=STATUS: the integer exit status the executor or host observed for one declared postcondition; repeat per postcondition.",
     )
-    lifecycle_verify.set_defaults(func=cmd_coding_lifecycle_verify)
 
-    lifecycle_report = lifecycle_sub.add_parser("report")
+    lifecycle_report = add_command(lifecycle_sub, "report", cmd_coding_lifecycle_report)
     lifecycle_report.add_argument("--run", dest="run_id", required=True)
-    lifecycle_report.set_defaults(func=cmd_coding_lifecycle_report)
 
-    readiness = coding_sub.add_parser(
-        "executor-readiness",
-        help="Probe or preview first-use coding agent readiness for wrapper fallback decisions.",
+    readiness = add_command(
+        coding_sub, "executor-readiness", cmd_coding_executor_readiness,
+        "Probe or preview first-use coding agent readiness for wrapper fallback decisions.",
     )
     readiness.add_argument("--executor", type=canonical_executor_profile, required=True, help="A built-in profile or a configured executor id.")
-    readiness.add_argument("--force", action="store_true", help="Run the probe even if a first-use result is already cached.")
-    readiness.add_argument("--dry-run", action="store_true", help="Return the probe contract without running or caching it.")
-    readiness.set_defaults(func=cmd_coding_executor_readiness)
+    add_flag(readiness, "--force", "Run the probe even if a first-use result is already cached.")
+    add_flag(readiness, "--dry-run", "Return the probe contract without running or caching it.")
 
-    executor_skills = coding_sub.add_parser(
-        "executor-skills",
+    executor_skills = add_command(
+        coding_sub, "executor-skills", cmd_coding_executor_skills,
         help=(
             "Report locally discovered skills for one coding-agent profile (read-only, metadata-only; "
             "declared, not observed)."
@@ -4786,43 +4505,44 @@ def _add_coding_commands(sub) -> None:
         default="",
         help="Optional unit role; also returns a suggested skill sequence and, when a real choice exists, a selection card.",
     )
-    executor_skills.add_argument("--json", action="store_true", help="Emit the machine payload (the default output).")
-    executor_skills.set_defaults(func=cmd_coding_executor_skills)
+    add_flag(executor_skills, "--json", "Emit the machine payload (the default output).")
 
 
 def _add_capability_snapshot_commands(coding_sub) -> None:
-    snapshots = coding_sub.add_parser(
-        "capability-snapshot",
+    snapshot_sub = add_group(
+        coding_sub, "capability-snapshot",
         help="Prepare, persist, inspect, or validate metadata-only executor capability snapshots.",
     )
-    snapshot_sub = snapshots.add_subparsers(dest="capability_snapshot_command", required=True)
 
-    prepare = snapshot_sub.add_parser("prepare", help="Build a capability snapshot without writing it.")
+    prepare = add_command(snapshot_sub, "prepare", cmd_coding_capability_snapshot_prepare, "Build a capability snapshot without writing it.")
     _add_capability_snapshot_build_arguments(prepare)
-    prepare.set_defaults(func=cmd_coding_capability_snapshot_prepare)
 
-    record = snapshot_sub.add_parser("record", help="Persist a capability snapshot under .omh or an explicit local path.")
+    record = add_command(
+        snapshot_sub, "record", cmd_coding_capability_snapshot_record,
+        "Persist a capability snapshot under .omh or an explicit local path.",
+    )
     _add_capability_snapshot_build_arguments(record)
     record.add_argument("--path", dest="snapshot_path", default="", help="Optional local output path for this snapshot.")
-    record.set_defaults(func=cmd_coding_capability_snapshot_record)
 
-    inspect = snapshot_sub.add_parser("inspect", help="Read one locally persisted capability snapshot.")
+    inspect = add_command(snapshot_sub, "inspect", cmd_coding_capability_snapshot_inspect, "Read one locally persisted capability snapshot.")
     _add_capability_snapshot_read_arguments(inspect)
-    inspect.set_defaults(func=cmd_coding_capability_snapshot_inspect)
 
-    validate = snapshot_sub.add_parser("validate", help="Validate one locally persisted capability snapshot.")
+    validate = add_command(
+        snapshot_sub, "validate", cmd_coding_capability_snapshot_validate,
+        "Validate one locally persisted capability snapshot.",
+    )
     _add_capability_snapshot_read_arguments(validate)
-    validate.set_defaults(func=cmd_coding_capability_snapshot_validate)
+
+
+def _add_capability_snapshot_executor(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--executor", type=canonical_executor_profile, choices=_CAPABILITY_SNAPSHOT_EXECUTOR_TARGETS,
+        required=True, help="Selected coding executor profile.",
+    )
 
 
 def _add_capability_snapshot_build_arguments(parser) -> None:
-    parser.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        choices=_CAPABILITY_SNAPSHOT_EXECUTOR_TARGETS,
-        required=True,
-        help="Selected coding executor profile.",
-    )
+    _add_capability_snapshot_executor(parser)
     parser.add_argument(
         "--capabilities-json",
         required=True,
@@ -4832,11 +4552,5 @@ def _add_capability_snapshot_build_arguments(parser) -> None:
 
 
 def _add_capability_snapshot_read_arguments(parser) -> None:
-    parser.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        choices=_CAPABILITY_SNAPSHOT_EXECUTOR_TARGETS,
-        required=True,
-        help="Selected coding executor profile.",
-    )
+    _add_capability_snapshot_executor(parser)
     parser.add_argument("--path", dest="snapshot_path", default="", help="Optional local snapshot path to inspect or validate.")

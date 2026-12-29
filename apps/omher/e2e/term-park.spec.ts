@@ -18,12 +18,11 @@
 //      the twin.
 // Chromium (Playwright's headless shell) on the mock host; nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, newTerminal, openApp } from "./term-find-helpers";
+import { show } from "./terminal-actions";
+import { mock, newTerminal, openApp, mockResetHook } from "./term-find-helpers";
 import { S, webkit2Set } from "./ime-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 type Flow = { op: "feed" | "ack"; id: number; bytes: number };
 type Call = { op: string; id?: number };
@@ -34,11 +33,6 @@ const sum = (steps: Flow[], op: Flow["op"], id: number) => steps.filter((f) => f
 const fast = (page: Page) =>
   page.evaluate(() => (window as unknown as { __omherPark: { set(l: object): void } }).__omherPark.set({ hiddenMs: 200, idleMs: 200, sweepMs: 100 }));
 const parkedCount = (page: Page) => page.evaluate(() => (window as unknown as { __omherPark: { parked(): number } }).__omherPark.parked());
-
-const show = async (page: Page, id: string) => {
-  await page.getByTestId(`session-${id}`).locator(".ss-open").click();
-  await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", id);
-};
 
 /** A new terminal session. Its element (where xterm opens, and where a parked one is made again) is tagged with the
  *  session id, so the terminal can be found whichever xterm it is now. */
@@ -317,8 +311,7 @@ test("the bottom panel's terminal parks while hidden and shows its shell's outpu
   await expect.poll(() => parkedCount(page)).toBe(0);
   await page.keyboard.press("Control+Backquote");
   await expect(page.getByTestId("termpanel")).toBeVisible();
-  await expect(shown).toContainText("login shell in");
-  await expect(shown).toContainText("printed while parked");
+  for (const text of ["login shell in", "printed while parked"]) await expect(shown).toContainText(text);
 });
 
 test("a terminal in a mode the snapshot cannot restore (mouse tracking) is not parked", async ({ page }) => {
@@ -363,8 +356,7 @@ test("a parked terminal whose CLI ends goes on as the shell in the remade xterm,
   await out(page, sp, "shell output after the CLI ended\r\n");
   await show(page, a);
   const rows = page.locator('[data-testid="terminal"] .xterm-rows');
-  await expect(rows).toContainText("login shell in");
-  await expect(rows).toContainText("shell output after the CLI ended");
+  for (const text of ["login shell in", "shell output after the CLI ended"]) await expect(rows).toContainText(text);
   const text = (await stateOf(page, a)).lines.join("\n");
   const at = (s: string) => text.indexOf(s);
   expect(at("printed before parking")).toBeGreaterThanOrEqual(0);
@@ -375,9 +367,7 @@ test("a parked terminal whose CLI ends goes on as the shell in the remade xterm,
 
 test("Korean typed into a terminal made again after parking reaches its shell exactly once", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  for (const id of ["session-new", "session-folder", "session-choose"]) await page.getByTestId(id).click();
   await page.getByTestId("session-agent-shell").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows')).toContainText("login shell in");
   const a = (await page.getByTestId("terminal").getAttribute("data-session"))!;

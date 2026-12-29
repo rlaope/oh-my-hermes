@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { createStore, type BridgeLike, type SplitTaskItem } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
-import type { BridgeStatus } from "../lib/bridge";
+import { connectedBridge } from "./__fixtures__/bridge";
 import { threadKey } from "../threads/types";
 import { askedMessageId } from "../chat/cards/SplitTask";
 
@@ -14,13 +14,8 @@ const TASK = "로그에서 502 원인을 찾는다.";
 const ASK = "같은 요청을 다시 보냄";
 
 function fake(opens: Record<string, unknown>[], main: Record<string, unknown>[] = []) {
-  let anyH: ((ev: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
   let sends = 0;
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h) => ((anyH = h), () => {}),
-    onStatus: (h) => ((statusH = h), () => {}),
+  const { bridge, emit } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>) => {
       switch (op) {
         case "hello":
@@ -41,8 +36,8 @@ function fake(opens: Record<string, unknown>[], main: Record<string, unknown>[] 
           return {};
       }
     }) as BridgeLike["request"],
-  };
-  return { bridge, emit: (ev: BridgeEvent) => anyH!(ev) };
+  });
+  return { bridge, emit };
 }
 
 async function started(opens: Record<string, unknown>[], main: Record<string, unknown>[] = []) {

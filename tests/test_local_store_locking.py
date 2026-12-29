@@ -8,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import assert_each_field, assert_fields
+from _test_temp_root import temporary_path
 from _local_package import load_local_package
 from _platform_support import HAS_FCNTL, requires_enforced_file_lock
 
@@ -61,8 +63,7 @@ class LocalStoreLockingTests(unittest.TestCase):
     @requires_enforced_file_lock
     def test_concurrent_locked_updates_do_not_lose_writes(self) -> None:
         worker_count = 24
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
+        with temporary_path("state.json") as path:
             barrier = threading.Barrier(worker_count)
 
             def worker(index: int) -> None:
@@ -108,8 +109,7 @@ class LocalStoreLockingTests(unittest.TestCase):
 
     @requires_enforced_file_lock
     def test_file_lock_times_out_when_already_held(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "contended.json"
+        with temporary_path("contended.json") as path:
             with file_lock(path, timeout_seconds=5.0) as acquired:
                 self.assertTrue(acquired["locked"])
                 with self.assertRaises(FileLockTimeout):
@@ -118,11 +118,9 @@ class LocalStoreLockingTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_FCNTL, "fcntl advisory locking is POSIX-only")
     def test_fcntl_lock_reports_itself_as_enforced(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
+        with temporary_path("state.json") as path:
             with file_lock(path) as acquired:
-                self.assertTrue(acquired["locked"])
-                self.assertTrue(acquired["enforced"])
+                assert_each_field(self.assertTrue, acquired, "locked", "enforced")
                 self.assertEqual(acquired["mechanism"], "fcntl")
 
 
@@ -142,8 +140,7 @@ class WindowsFileLockTests(unittest.TestCase):
                 mock.patch("omh.system.local_store.msvcrt", fake),
             ):
                 with file_lock(path) as acquired:
-                    self.assertTrue(acquired["locked"])
-                    self.assertTrue(acquired["enforced"])
+                    assert_each_field(self.assertTrue, acquired, "locked", "enforced")
                     self.assertEqual(acquired["mechanism"], "msvcrt")
                     self.assertEqual(fake.modes, ["lock"])
 
@@ -152,8 +149,7 @@ class WindowsFileLockTests(unittest.TestCase):
 
     def test_msvcrt_lock_is_exclusive_and_times_out(self) -> None:
         fake = FakeMsvcrt()
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "contended.json"
+        with temporary_path("contended.json") as path:
             with (
                 mock.patch("omh.system.local_store.fcntl", None),
                 mock.patch("omh.system.local_store.msvcrt", fake),
@@ -167,8 +163,7 @@ class WindowsFileLockTests(unittest.TestCase):
     def test_msvcrt_lock_serializes_concurrent_updates(self) -> None:
         fake = FakeMsvcrt()
         worker_count = 16
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
+        with temporary_path("state.json") as path:
             barrier = threading.Barrier(worker_count)
 
             def worker(index: int) -> None:
@@ -203,10 +198,8 @@ class WindowsFileLockTests(unittest.TestCase):
                 mock.patch("omh.system.local_store.msvcrt", None),
             ):
                 with file_lock(path, timeout_seconds=0.2) as acquired:
-                    self.assertFalse(acquired["locked"])
-                    self.assertFalse(acquired["enforced"])
-                    self.assertEqual(acquired["mechanism"], "none")
-                    self.assertEqual(acquired["reason"], "no_os_file_lock")
+                    assert_each_field(self.assertFalse, acquired, "locked", "enforced")
+                    assert_fields(self, acquired, mechanism="none", reason="no_os_file_lock")
 
             # A lock that was never taken leaves no sidecar behind either.
             self.assertFalse((Path(tmp) / ".state.json.lock").exists())
@@ -230,8 +223,7 @@ class WindowsFileLockTests(unittest.TestCase):
                     raise PermissionError(32, "used by another process")
             real_chmod(self_path, mode, *args, **kwargs)
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
+        with temporary_path("state.json") as path:
             with (
                 mock.patch.object(local_store.os, "name", "nt"),
                 mock.patch.object(Path, "chmod", denied_twice),
@@ -250,8 +242,7 @@ class WindowsFileLockTests(unittest.TestCase):
                 raise PermissionError(13, "permission denied")
             real_chmod(self_path, mode, *args, **kwargs)
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
+        with temporary_path("state.json") as path:
             with (
                 mock.patch.object(local_store.os, "name", "posix"),
                 mock.patch.object(Path, "chmod", denied),

@@ -3,6 +3,7 @@
 // texts, both still out minutes after the parent's turn ended, each on a raw tool step; then one goes quiet (stalled)
 // and one returns.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -11,22 +12,7 @@ const DIR = process.env.SUBCARD_SHOTS || "";
 const TAG = process.env.SUBCARD_TAG || "after";
 const VARIANT = process.env.SUBCARD_VARIANT || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const out = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return out.result;
-}
+const mock = mockReply(MOCK, "x1", "result");
 
 const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
 const KIDS = [

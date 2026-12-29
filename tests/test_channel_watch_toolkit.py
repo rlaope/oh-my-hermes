@@ -131,9 +131,7 @@ class DiscordStampTest(unittest.TestCase):
 
 class CollectorTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "profile"
+        self.home = Path(self.enterContext(TemporaryDirectory())) / "profile"
         (self.home / "channel_watch").mkdir(parents=True)
         self.api = FakeApi()
         self.outputs: list[str] = []
@@ -609,9 +607,7 @@ class BriefCollectorTest(unittest.TestCase):
     """Brief mode end to end: the script run as Hermes runs it, against FakeSlack on 127.0.0.1, with `--now`."""
 
     def setUp(self):
-        self.tmp = TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "profile"
+        self.home = Path(self.enterContext(TemporaryDirectory())) / "profile"
         (self.home / "channel_watch").mkdir(parents=True)
         (self.home / "scripts").mkdir()
         self.script = self.home / "scripts" / "channel_watch_omher-brief.py"

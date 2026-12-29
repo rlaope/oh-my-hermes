@@ -25,12 +25,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _assertions import TRUTHY, assert_contains_at, assert_excludes, assert_excludes_at, assert_field_checks, assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 
 load_local_package()
 
-from _delegation_state import PARENT, homes, start, stop  # noqa: E402
+from _delegation_state import PARENT, SLOTS_TABLE, homes, start, stop  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_contracts import FANOUT_SPAWN_PLAN_FIELDS, FANOUT_SPAWN_PLAN_THRESHOLD  # noqa: E402
 from omh.coding.executors import EXTERNAL_CLI_PROFILES  # noqa: E402
@@ -78,6 +79,11 @@ def handoff(home, run: str, node_id: str, text: str = "done") -> Path:
     return path
 
 
+def accept_handoff(home, node_id: str) -> dict:
+    handoff(home, "feat", node_id)
+    return call(action="settle", run="feat", node=node_id, outcome="accepted")
+
+
 def child_started(home, run: str, node_id: str, *, now: float | None = None) -> None:
     start(home, f"child-{node_id}", f"sa-{node_id}", f"Node {node_id} [dag:{run}/{node_id}]",
           now=time.time() if now is None else now)
@@ -86,8 +92,7 @@ def child_started(home, run: str, node_id: str, *, now: float | None = None) -> 
 def slots_table(home, *, running: list[tuple[str, int]] = ()) -> None:
     """Hermes' `async_delegations` rows with the owner pid the pool belongs to."""
     home.execute("DROP TABLE async_delegations")
-    home.execute("CREATE TABLE async_delegations (delegation_id TEXT PRIMARY KEY, parent_session_id TEXT, "
-                 "state TEXT, dispatched_at REAL, task_json TEXT, owner_pid INTEGER)")
+    home.execute(SLOTS_TABLE)
     for delegation_id, pid in running:
         home.execute("INSERT INTO async_delegations VALUES (?, ?, 'running', 0, '{}', ?)",
                      (delegation_id, PARENT, pid))
@@ -238,8 +243,7 @@ def terminal_env(value: str | None = None) -> Iterator[None]:
 class DefineTests(unittest.TestCase):
     def test_saved_run_goal_reaches_every_native_builder_without_changing_its_assignment(self) -> None:
         goal = "Adapt the renderer: preserve motion, typography and audio; package tests alone are not parity."
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             defined = call(action="define", run="feat", goal=goal, nodes=FEATURE)
             for call_row in defined["calls"]:
                 for node_id, task in zip(call_row["nodes"], call_row["tasks"]):
@@ -250,16 +254,14 @@ class DefineTests(unittest.TestCase):
                         self.assertEqual(task["goal"], f"Node {node_id} [dag:feat/{node_id}]")
                         self.assertIn("The run goal is acceptance context, not permission to widen your SCOPE.",
                                       task["context"])
-            handoff(home, "feat", "api")
-            later = call(action="settle", run="feat", node="api", outcome="accepted")
+            later = accept_handoff(home, "api")
             self.assertIn(f"Run goal (saved):\n{goal}\n", later["calls"][0]["tasks"][0]["context"])
             stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
             self.assertEqual(stored["goal"], goal)
             self.assertEqual(stored["nodes"][0]["prompt"], PROMPT)
 
     def test_define_records_topology_and_hands_out_the_first_layer(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             result = call(action="define", run="feat", name="export feature", goal="export works", nodes=FEATURE)
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(result["state"], "running")
@@ -299,8 +301,7 @@ class DefineTests(unittest.TestCase):
     def test_read_only_is_stored_only_when_true_and_refused_beside_a_write_scope(self) -> None:
         """A read_only node changes nothing but its handoff (`dag_scope_guard`), so a write scope contradicts it."""
         explore = {**node("explore", label="Explore the parser", role="review"), "read_only": True}
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             plain = dag_run.new_record(PARENT, "plain", "", "", [node("explore", label="Explore the parser",
                                                                       role="review")], 0)
             sent_false = dag_run.new_record(PARENT, "off", "", "", [
@@ -323,8 +324,7 @@ class DefineTests(unittest.TestCase):
                 self.assertEqual((result["status"], result["reason"]), ("refused", reason), result)
                 self.assertIn("Node explore", result["say"])
         # A write scope with read_only false is an ordinary build node.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             ok = call(action="define", run="feat", nodes=[{**node("api", scope=("src/x.py",)), "read_only": False}])
         self.assertEqual(ok["status"], "ok", ok)
 
@@ -394,8 +394,7 @@ class DefineTests(unittest.TestCase):
             result = call(action="define", run="feat", nodes=nodes)
         self.assertEqual(result["status"], "ok", result)
         self.assertIn("missing_markers:a:DELIVERABLE,SCOPE,VERIFY,STOP_WHEN", result["lint"])
-        self.assertIn("no_verification_node", result["lint"])
-        self.assertIn("ultrabrain_more_than_once", result["lint"])
+        assert_contains_at(self, result, ("lint",), "no_verification_node", "ultrabrain_more_than_once")
         with homes():
             deep = call(action="define", run="deep", nodes=[node("a", category="deep"), node("b", category="deep-work")])
         self.assertIn("all_nodes_deep", deep["lint"])
@@ -441,8 +440,7 @@ class DefineTests(unittest.TestCase):
     def test_define_preserves_unreadable_run_until_restored(self) -> None:
         args = dict(action="define", run="feat", nodes=[node("api")])
         for damage in ("truncated", "empty", "unsupported", "invalid_id"):
-            with self.subTest(damage=damage), homes() as home:
-                slots_table(home)
+            with self.subTest(damage=damage), homes(with_slots=True) as home:
                 self.assertEqual(len(call(**args)["calls"]), 1)
                 path = dag_run.record_path(home.omh, PARENT, "feat")
                 original = path.read_bytes()
@@ -457,8 +455,7 @@ class DefineTests(unittest.TestCase):
                 path.write_bytes(damaged)
                 with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
                     result = call(**args)
-                self.assertEqual(result["status"], "refused")
-                self.assertEqual(result["reason"], "dag_store_unreadable")
+                assert_fields(self, result, status="refused", reason="dag_store_unreadable")
                 self.assertFalse(result.get("calls"))
                 self.assertNotIn(str(home.omh), json.dumps(result))
                 for phrase in ("preserve", "restore", "prior work", "fresh run id"):
@@ -471,8 +468,7 @@ class DefineTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), original)
 
     def test_define_refuses_a_foreign_session_before_deriving_handoffs(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             path = dag_run.record_path(home.omh, PARENT, "feat")
             path.parent.mkdir(parents=True, exist_ok=True)
             record = dag_run.new_record("foreign", "feat", None, None, [node("api")], time.time())
@@ -499,8 +495,7 @@ class DefineTests(unittest.TestCase):
                 destination = dag_run.record_path(home.omh, session, "feat")
                 with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
                     result = json.loads(dag_tool.omh_dag_handler(args, session_id=session))
-                self.assertEqual(result["status"], "refused")
-                self.assertEqual(result["reason"], "dag_store_unreadable")
+                assert_fields(self, result, status="refused", reason="dag_store_unreadable")
                 make_room.assert_not_called()
                 self.assertEqual(path.read_bytes(), saved)
                 self.assertFalse(destination.exists())
@@ -525,8 +520,7 @@ class DefineTests(unittest.TestCase):
             self.assertFalse(destination.with_suffix("").exists())
 
     def test_define_preserves_a_dangling_record_link(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             path = dag_run.record_path(home.omh, PARENT, "feat")
             path.parent.mkdir(parents=True, exist_ok=True)
             target = path.with_name("missing")
@@ -622,8 +616,7 @@ class DefineTests(unittest.TestCase):
 
     def test_define_rechecks_under_lock_before_pruning_or_creating_handoffs(self) -> None:
         for valid in (False, True):
-            with self.subTest(valid=valid), homes() as home:
-                slots_table(home)
+            with self.subTest(valid=valid), homes(with_slots=True) as home:
                 call(action="define", run="old", nodes=[node("api")])
                 call(action="cancel", run="old")
                 omh = home.omh.resolve()
@@ -736,8 +729,7 @@ class DefineTests(unittest.TestCase):
 
     def test_define_rechecks_the_retention_victim_and_keeps_cleanup_locked(self) -> None:
         for change in ("unreadable", "run", "session_id", "name", "unchanged"):
-            with self.subTest(change=change), homes() as home:
-                slots_table(home)
+            with self.subTest(change=change), homes(with_slots=True) as home:
                 call(action="define", run="old", nodes=[node("api")])
                 call(action="cancel", run="old")
                 omh = home.omh.resolve()
@@ -772,8 +764,7 @@ class DefineTests(unittest.TestCase):
                     self.assertEqual(report.read_text(), "keep")
 
     def test_define_preserves_a_record_restored_during_make_room(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             path = dag_run.record_path(home.omh, PARENT, "feat")
             make_room = dag_run.make_room
 
@@ -785,14 +776,12 @@ class DefineTests(unittest.TestCase):
             with patch.object(dag_run, "make_room", restore), patch.object(dag_tool, "_workspace_root") as workspace:
                 result = call(action="define", run="feat", nodes=[node("api")])
             workspace.assert_not_called()
-            self.assertEqual(result["status"], "refused")
-            self.assertEqual(result["reason"], "dag_store_unreadable")
+            assert_fields(self, result, status="refused", reason="dag_store_unreadable")
             self.assertEqual(path.read_bytes(), b"partial")
             self.assertFalse(path.with_suffix("").exists())
 
     def test_define_rechecks_after_workspace_resolution(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             path = dag_run.record_path(home.omh, PARENT, "feat")
             incoming = dag_run.new_record(PARENT, "feat", None, None, [node("other")], time.time())
 
@@ -802,8 +791,7 @@ class DefineTests(unittest.TestCase):
 
             with patch.object(dag_tool, "_workspace_root", resolve):
                 result = call(action="define", run="feat", nodes=[node("api")])
-            self.assertEqual(result["status"], "refused")
-            self.assertEqual(result["reason"], "run_exists")
+            assert_fields(self, result, status="refused", reason="run_exists")
             self.assertEqual(dag_run.read_run(path), incoming)
             self.assertFalse(path.with_suffix("").exists())
 
@@ -873,8 +861,7 @@ class IdentityNodeTests(unittest.TestCase):
     }
 
     def test_define_hands_out_both_origins_with_their_digests(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             self._identities(home, self.DOCUMENT)
             result = call(action="define", run="feat", nodes=[
                 {**node("a", scope=("a.py",)), "identity": "custom:qa"},
@@ -887,14 +874,12 @@ class IdentityNodeTests(unittest.TestCase):
         self.assertIsNotNone(record)
         calls = {row["nodes"][0]: row for row in result["calls"]}
         self.assertEqual(calls["a"]["identity"], "custom:qa")
-        self.assertEqual(calls["a"]["route"]["identity"], "custom:qa")
-        self.assertEqual(calls["a"]["route"]["attempt"], 0)
+        assert_fields(self, calls, "a", "route", identity="custom:qa", attempt=0)
         self.assertEqual(calls["b"]["identity"], "builtin:builder")
         self.assertNotIn("identity", calls["c"])
         # Same category, different selection: grouped by identity as well.
         attempts = {item["id"]: item["attempts"][-1] for item in record["nodes"]}
-        self.assertEqual(attempts["a"]["identity"], "custom:qa")
-        self.assertTrue(attempts["a"]["identity_digest"])
+        assert_field_checks(self, attempts, "a", identity="custom:qa", identity_digest=TRUTHY)
         self.assertEqual(attempts["b"]["identity"], "builtin:builder")
         self.assertNotIn("identity", attempts["c"])
         rows = {row["id"]: row for row in status["nodes"]}
@@ -904,15 +889,13 @@ class IdentityNodeTests(unittest.TestCase):
     def test_unqualified_or_unknown_selection_is_refused(self) -> None:
         for identity, reason in ((("qa", "invalid_identity"), ("custom:ghost", "identity_unavailable"),
                                  ("builtin:ghost", "identity_unavailable"), ("QA:LOUD", "invalid_identity"))):
-            with self.subTest(identity=identity), homes() as home:
-                slots_table(home)
+            with self.subTest(identity=identity), homes(with_slots=True) as home:
                 self._identities(home, self.DOCUMENT)
                 result = call(action="define", run="feat", nodes=[{**node("a"), "identity": identity}])
             self.assertEqual((result["status"], result["reason"]), ("refused", reason), result)
 
     def test_each_node_retries_from_its_own_chain_position(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             self._identities(home, self.DOCUMENT)
             call(action="define", run="feat", nodes=[
                 {**node("a", scope=("a.py",)), "identity": "custom:qa"},
@@ -938,8 +921,7 @@ class IdentityNodeTests(unittest.TestCase):
             (lambda doc: doc["identities"]["qa"].update(enabled=False), "identity_unavailable"),
             (lambda doc: doc["identities"]["qa"].update(prompt="edited"), "identity_config_changed"),
         ):
-            with self.subTest(reason=reason), homes() as home:
-                slots_table(home)
+            with self.subTest(reason=reason), homes(with_slots=True) as home:
                 document = json.loads(json.dumps(self.DOCUMENT))
                 self._identities(home, document)
                 call(action="define", run="feat", nodes=[{**node("a"), "identity": "custom:qa"}])
@@ -954,12 +936,10 @@ class IdentityNodeTests(unittest.TestCase):
         nodes = [node("plan", category="unspecified-low", label="Plan the change"),
                  {**node("api", depends_on=("plan",), scope=("src/api.py",), owner="codex"),
                   "identity": "builtin:builder"}]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex")
             call(action="define", run="feat", nodes=nodes)
-            handoff(home, "feat", "plan")
-            call(action="settle", run="feat", node="plan", outcome="accepted")
+            accept_handoff(home, "plan")
             refused = call(action="export", run="feat", owner="codex")
         self.assertEqual((refused["status"], refused["reason"]),
                          ("refused", "identity_capability_unavailable"), refused)
@@ -991,8 +971,7 @@ class IdentityNodeTests(unittest.TestCase):
 
     def test_nodes_without_identity_keep_their_legacy_calls(self) -> None:
         # No identity configured at all: the same graph as before unifies.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             result = call(action="define", run="feat", nodes=FEATURE)
         self.assertEqual(result["status"], "ok", result)
         for row in result["calls"]:
@@ -1032,8 +1011,7 @@ class SettleTests(unittest.TestCase):
         self.assertEqual(refused["reason"], "child_reported_failure")
         self.assertEqual(blocked["status"], "ok")
         rows = {row["id"]: row for row in blocked["nodes"]}
-        self.assertEqual(rows["api"]["state"], "blocked")
-        self.assertEqual(rows["api"]["reason"], "needs a key")
+        assert_fields(self, rows, "api", state="blocked", reason="needs a key")
 
     def test_a_failed_node_blocks_only_its_dependents(self) -> None:
         with homes() as home:
@@ -1617,8 +1595,7 @@ class RepairTests(unittest.TestCase):
     def _failed_verify(self, home) -> None:
         slots_table(home)
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))])
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
+        accept_handoff(home, "api")
         call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
 
     def test_repair_nodes_resolve_the_failed_node(self) -> None:
@@ -1626,13 +1603,10 @@ class RepairTests(unittest.TestCase):
             self._failed_verify(home)
             repaired = call(action="repair", run="feat", node="verify", nodes=[
                 node("fix", scope=("a.py",), depends_on=("api",)), node("verify2", role="verify", depends_on=("fix",))])
-            handoff(home, "feat", "fix")
-            call(action="settle", run="feat", node="fix", outcome="accepted")
-            handoff(home, "feat", "verify2")
-            fixed = call(action="settle", run="feat", node="verify2", outcome="accepted")
+            accept_handoff(home, "fix")
+            fixed = accept_handoff(home, "verify2")
             # A failed verification runs again once its repair is in; only that run satisfies it.
-            handoff(home, "feat", "verify")
-            done = call(action="settle", run="feat", node="verify", outcome="accepted")
+            done = accept_handoff(home, "verify")
         self.assertEqual([c["nodes"] for c in fixed["calls"]], [["verify"]])
         self.assertEqual(repaired["settled"]["repair_nodes"], ["fix", "verify2"])
         # No chat post was ever recorded (a TUI session): the line names no added node, the drawing shows them.
@@ -1671,8 +1645,7 @@ class RepairTests(unittest.TestCase):
 
     def test_new_repair_waits_for_a_running_sibling_and_cancel_still_names_it(self) -> None:
         for cancel in (True, False):
-            with self.subTest(cancel=cancel), homes() as home:
-                slots_table(home)
+            with self.subTest(cancel=cancel), homes(with_slots=True) as home:
                 call(action="define", run="feat", nodes=[
                     node("api", scope=("api.py",)), node("check", role="verify", depends_on=("api",))])
                 call(action="settle", run="feat", node="api", outcome="failed")
@@ -1682,10 +1655,8 @@ class RepairTests(unittest.TestCase):
                 call(action="settle", run="feat", node="fix", outcome="failed")
                 second = call(action="repair", run="feat", node="fix", nodes=[node("retry", scope=("api.py",))])
                 states = {row["id"]: row["state"] for row in second["nodes"]}
-                self.assertEqual(states["fix"], "superseded")
-                self.assertEqual(states["slow"], "running")
-                handoff(home, "feat", "retry")
-                held = call(action="settle", run="feat", node="retry", outcome="accepted")
+                assert_fields(self, states, fix="superseded", slow="running")
+                held = accept_handoff(home, "retry")
                 self.assertEqual(held["state"], "running")
                 self.assertFalse(held.get("calls"), held)
                 if cancel:
@@ -1698,8 +1669,7 @@ class RepairTests(unittest.TestCase):
                     self.assertEqual({row["id"]: row["state"] for row in ready["nodes"]}["slow"], "superseded")
 
     def test_a_repair_writing_a_runnable_nodes_file_under_another_spelling_is_refused(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=[
                 node("api", scope=("a.py",)), node("ui", scope=("src/ui.py",)),
                 node("verify", role="verify", depends_on=("api", "ui"), label="Verify")])
@@ -1711,8 +1681,7 @@ class RepairTests(unittest.TestCase):
 
     def test_a_repair_is_not_refused_over_two_earlier_nodes(self) -> None:
         """Mutation: check every runnable pair at repair; the model cannot change a and b, and loops until cancel."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             # A run recorded before scopes were compared as paths: a and b overlap with no edge.
             path = dag_run.record_path(home.omh, PARENT, "feat")
             call(action="define", run="feat", nodes=[node("a", scope=("a.py",)), node("b", scope=("src/x.py",)),
@@ -1725,8 +1694,7 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(repaired["status"], "ok", repaired)
 
     def test_a_second_repair_is_not_refused_over_the_first_repairs_overlap(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=[
                 node("r1", scope=("a.py",)), node("d1", depends_on=("r1",), scope=("src/",)), node("r2", scope=("b.py",)),
                 node("verify", role="verify", depends_on=("d1", "r2"), label="Verify")])
@@ -1738,8 +1706,7 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(second["status"], "ok", second)
 
     def test_a_repair_node_may_not_wait_on_an_open_node(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             call(action="settle", run="feat", node="api", outcome="failed")
             result = call(action="repair", run="feat", node="api", nodes=[node("fix", depends_on=("ui",))])
@@ -1753,8 +1720,7 @@ class RepairTests(unittest.TestCase):
                 self.assertEqual((result["status"], result["reason"]), ("refused", "invalid_label"), result)
 
     def test_only_a_failed_node_is_repaired(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             result = call(action="repair", run="feat", node="docs", nodes=[node("fix")])
         self.assertEqual(result["reason"], "not_failed")
@@ -1768,8 +1734,7 @@ class PreflightTests(unittest.TestCase):
             (home.hermes / "config.yaml").write_text("delegation:\n  oneshot_max_children: 1\n", encoding="utf-8")
             result = call(action="define", run="feat", nodes=[node("a"), node("b")])
         self.assertEqual((result["status"], result["reason"]), ("refused", "oneshot_budget_exceeded"), result)
-        self.assertIn("1", result["say"])
-        self.assertIn("2", result["say"])
+        assert_contains_at(self, result, ("say",), "1", "2")
 
     def test_define_allows_interactive_session(self) -> None:
         with homes() as home, patch.object(dag_tool, "_single_query_session", return_value=False):
@@ -1879,8 +1844,7 @@ class PreflightTests(unittest.TestCase):
             written = dag_run.record_path(home.omh, PARENT, "feat").exists()
         self.assertEqual((result["status"], result["reason"]), ("refused", "oneshot_detection_unavailable"), result)
         self.assertIn("one-shot", result["say"])
-        self.assertNotIn("host one-shot state is unreadable", result["say"])
-        self.assertNotIn("RuntimeError", result["say"])
+        assert_excludes_at(self, result, ("say",), "host one-shot state is unreadable", "RuntimeError")
         self.assertFalse(written, "a refused define must not leave a run record behind")
 
     def test_zero_limit_is_unlimited_but_invalid_values_follow_the_host_default(self) -> None:
@@ -1900,8 +1864,7 @@ class PreflightTests(unittest.TestCase):
         with homes():
             result = call(action="define", run="feat", nodes=[node("a", prompt="Do the thing.")])
         self.assertEqual((result["status"], result["reason"]), ("refused", "prompt_markers_missing"), result)
-        self.assertIn("a", result["say"])
-        self.assertIn("TASK", result["say"])
+        assert_contains_at(self, result, ("say",), "a", "TASK")
 
     def test_partial_markers_stay_lint(self) -> None:
         with homes():
@@ -2028,8 +1991,7 @@ class OneShotBudgetTests(unittest.TestCase):
             defined = call(action="define", run="feat", nodes=[node("a"), node("b")])
         self.assertEqual((refused["status"], refused["reason"]), ("refused", "oneshot_budget_exceeded"), refused)
         self.assertIn("at most 2 nodes", refused["say"])
-        self.assertIn("delegation.oneshot_max_children is 3", refused["say"])
-        self.assertIn("already started 1", refused["say"])
+        assert_contains_at(self, refused, ("say",), "delegation.oneshot_max_children is 3", "already started 1")
         self.assertEqual(defined["status"], "ok", defined)
         self.assertEqual(tasks_in(defined), 2)
         self.assertEqual(defined["slots"]["oneshot"], {"limit": 3, "spent": 1, "remaining": 2})
@@ -2048,8 +2010,7 @@ class OneShotBudgetTests(unittest.TestCase):
                 handoff(home, "feat", item)
             call(action="settle", run="feat", node="b", outcome="accepted")
             left = call(action="settle", run="feat", node="c", outcome="accepted")
-            handoff(home, "feat", "a")
-            done = call(action="settle", run="feat", node="a", outcome="accepted")
+            done = accept_handoff(home, "a")
             record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
         self.assertEqual(tasks_in(defined), 3)
         self.assertEqual(retried["settled"]["outcome"], "retry")
@@ -2061,8 +2022,7 @@ class OneShotBudgetTests(unittest.TestCase):
         # Nothing else out and no child left: the parent does the node itself, with its handoff path, and settles it.
         self.assertEqual((left["calls"], left["for_parent"]), ([], ["a"]), left)
         self.assertNotIn("held_for_slots", left)
-        self.assertIn("yourself", left["say"])
-        self.assertIn("delegation.oneshot_max_children is 3", left["say"])
+        assert_contains_at(self, left, ("say",), "yourself", "delegation.oneshot_max_children is 3")
         # The tail only: Windows may spell the temp home in 8.3 short form on one side and long on the other.
         expected = Path(dag_run.node_handoff(record, home.omh, "a"))
         self.assertIn(str(Path(expected.parent.parent.name, expected.parent.name, expected.name)), left["say"])
@@ -2100,8 +2060,7 @@ class OneShotBudgetTests(unittest.TestCase):
     def _failed_verify(self, home) -> None:
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))])
         child_started(home, "feat", "api")
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
+        accept_handoff(home, "api")
         child_started(home, "feat", "verify")
         call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
 
@@ -2127,8 +2086,7 @@ class OneShotBudgetTests(unittest.TestCase):
                 oneshot_config(home, 2)
                 call(action="define", run="feat", nodes=[node("api", scope=("a.py",))])
                 child_started(home, "feat", "api")
-                handoff(home, "feat", "api")
-                call(action="settle", run="feat", node="api", outcome="accepted")
+                accept_handoff(home, "api")
                 path = dag_run.record_path(home.omh, PARENT, "feat")
                 before = path.read_bytes()
                 extended = call(action="extend", run="feat", node="api", nodes=extend_nodes)
@@ -2151,8 +2109,7 @@ class OneShotBudgetTests(unittest.TestCase):
                 self.assertEqual(result["status"], "ok", result)
                 self.assertNotIn("oneshot", result["slots"])
                 self.assertEqual([item["nodes"] for item in result["calls"]], [["n0", "n1"], ["n2"]])
-                self.assertNotIn("held_for_slots", result)
-                self.assertNotIn("say", result)
+                assert_excludes(self, result, "held_for_slots", "say")
 
 
 class ExtendTests(unittest.TestCase):
@@ -2162,10 +2119,8 @@ class ExtendTests(unittest.TestCase):
         slots_table(home)
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                  node("verify", role="verify", depends_on=("api",), label="Verify the feature")])
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
-        handoff(home, "feat", "verify")
-        return call(action="settle", run="feat", node="verify", outcome="accepted")
+        accept_handoff(home, "api")
+        return accept_handoff(home, "verify")
 
     def test_define_preserves_a_finished_run_extended_before_the_retention_lock(self) -> None:
         with homes() as home:
@@ -2336,12 +2291,10 @@ class ExtendTests(unittest.TestCase):
 
     def test_one_refusal_names_every_overlapping_pair(self) -> None:
         """Mutation: raise on the first pair; a directory entry then costs one refused round per node it covers."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node(name, scope=(f"src/{name}.py",)) for name in "abc"])
             for name in "abc":
-                handoff(home, "feat", name)
-                call(action="settle", run="feat", node=name, outcome="accepted")
+                accept_handoff(home, name)
             refused = call(action="extend", run="feat", nodes=[node("x", scope=("src/",))])
         self.assertEqual(refused.get("reason"), "write_scope_overlap", refused)
         self.assertEqual(refused["say"], "These nodes write overlapping paths with no edge between them: "
@@ -2380,8 +2333,7 @@ class ExtendTests(unittest.TestCase):
         self.assertIn("report what is still open", third["say"])
 
     def test_extend_waits_until_every_node_passed(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             running = call(action="extend", run="feat", nodes=[node("x")])
         self.assertEqual(running["reason"], "run_not_done")
@@ -2399,16 +2351,13 @@ class ExtendTests(unittest.TestCase):
     def _done_after_a_superseded_repair(self, home) -> None:
         slots_table(home)
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))])
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
+        accept_handoff(home, "api")
         call(action="settle", run="feat", node="verify", outcome="failed")
         call(action="repair", run="feat", node="verify", nodes=[node("v2", scope=("b.py",), depends_on=("api",))])
         call(action="settle", run="feat", node="v2", outcome="failed")
         call(action="repair", run="feat", node="v2", nodes=[node("v3", scope=("b.py",), depends_on=("api",))])
-        handoff(home, "feat", "v3")
-        call(action="settle", run="feat", node="v3", outcome="accepted")
-        handoff(home, "feat", "verify")
-        done = call(action="settle", run="feat", node="verify", outcome="accepted")
+        accept_handoff(home, "v3")
+        done = accept_handoff(home, "verify")
         self.assertEqual(done["state"], "done", done)
         self.assertEqual({row["id"]: row["state"] for row in done["nodes"]}["v2"], "superseded")
 
@@ -2450,8 +2399,7 @@ class ClosingUsageTests(unittest.TestCase):
             done = self._finish(home, "verify")
             status = call(action="status", run="feat")
         self.assertEqual(first["state"], "running")
-        self.assertNotIn("usage", first)
-        self.assertNotIn("usage_line", first)
+        assert_excludes(self, first, "usage", "usage_line")
         self.assertEqual(done["state"], "done", done)
         self.assertEqual(done["usage"], {"input": 1_500, "cache_read": 10_000, "cache_write": 1_000, "output": 700,
                                          "cost_usd": 0.05, "cost_estimated": True, "children": 2,
@@ -2466,8 +2414,7 @@ class ClosingUsageTests(unittest.TestCase):
             self._finish(home, "api")
             self._counted(home, "child-verify", 400, 0, 0, 50)
             partial = self._finish(home, "verify")
-        self.assertEqual(partial["usage"]["cost_usd"], 0.02)
-        self.assertTrue(partial["usage"]["cost_partial"])
+        assert_field_checks(self, partial, "usage", cost_usd=0.02, cost_partial=TRUTHY)
         self.assertEqual(partial["usage_line"], "DAG feat · 2 children · 1.6k tokens · cache 0.0% · ≥$0.0200 (1/2 priced)")
         with homes() as home:
             self._run(home)
@@ -2503,14 +2450,12 @@ class ClosingUsageTests(unittest.TestCase):
             self._finish(home, "api")
             done = self._finish(home, "verify")
         self.assertEqual(done["state"], "done")
-        self.assertNotIn("usage", done)
-        self.assertNotIn("usage_line", done)
+        assert_excludes(self, done, "usage", "usage_line")
 
 
 class LifecycleTests(unittest.TestCase):
     def test_status_finds_the_run_from_a_later_segment(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             later = "20261020_150000_later"
             with patch.object(dag_tool._kanban_board_reader, "conversation_session_ids",
@@ -2519,8 +2464,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((result["status"], result["run"]), ("ok", "feat"), result)
 
     def test_cancel_ends_the_run(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             result = call(action="cancel", run="feat")
             settle = call(action="settle", run="feat", node="api", outcome="accepted")
@@ -2528,8 +2472,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(settle["reason"], "run_cancelled")
 
     def test_cancel_names_still_running_children(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api"), node("docs")])
             call(action="ready", run="feat")
             child_started(home, "feat", "api")
@@ -2539,12 +2482,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(still[0]["subagent_id"], "sa-api")
         self.assertIn("open_for_s", still[0])
         self.assertIn("api as subagent sa-api", result["say"])
-        self.assertIn("delegate_task action=stop", result["say"])
-        self.assertIn("never settles them", result["say"])
+        assert_contains_at(self, result, ("say",), "delegate_task action=stop", "never settles them")
 
     def test_a_repeated_cancel_still_names_the_running_child(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api"), node("docs")])
             call(action="ready", run="feat")
             child_started(home, "feat", "api")
@@ -2554,16 +2495,14 @@ class LifecycleTests(unittest.TestCase):
         self.assertNotIn("No child is still running", again["say"])
 
     def test_cancel_without_running_children_says_so(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=FEATURE)
             result = call(action="cancel", run="feat")
         self.assertNotIn("still_running", result)
         self.assertIn("No child is still running", result["say"])
 
     def test_the_record_holds_no_child_output(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=FEATURE)
             child_started(home, "feat", "api")
             stop(home, "child-api", now=time.time())
@@ -2650,8 +2589,7 @@ class RestartTests(unittest.TestCase):
 
     def test_restart_leaves_a_report_for_review_without_replaying_the_task(self) -> None:
         """A gateway crash can lose the stop event after a child has written a report (#3732)."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             before = time.time() - 20
             with patch_modules(hermes_process(1200)), patch.object(time, "time", return_value=before):
                 call(action="define", run="launch", nodes=[
@@ -2965,8 +2903,7 @@ class AutoResumeTests(unittest.TestCase):
         self.assertEqual((ready["nodes"][0]["state"], ready["calls"]), ("running", []))
         self.assertEqual(ready["nodes"][0]["waiting_resume"], {"at": 1_900_000_000.0, "attempt": 1})
         self.assertIn("do not dispatch it again", ready["say"])
-        self.assertEqual(refused["status"], "refused")
-        self.assertEqual(refused["reason"], "child_resume_pending")
+        assert_fields(self, refused, status="refused", reason="child_resume_pending")
 
     def test_a_restart_ended_child_hermes_will_resume_is_not_lost_or_offered_again(self) -> None:
         moment = time.time()
@@ -3078,8 +3015,7 @@ class ExportTests(unittest.TestCase):
     def _planned(self, home) -> dict:
         slots_table(home)  # ten free slots: the pool has room, and the coding nodes still go to the owner
         call(action="define", run="feat", goal="ship the export feature", nodes=CODING)
-        handoff(home, "feat", "plan")
-        return call(action="settle", run="feat", node="plan", outcome="accepted")
+        return accept_handoff(home, "plan")
 
     def test_with_a_chosen_owner_coding_nodes_go_to_export_and_the_rest_to_delegate_task(self) -> None:
         with homes() as home:
@@ -3129,8 +3065,7 @@ class ExportTests(unittest.TestCase):
         nodes = [node("api", scope=("src/api.py",), owner="codex"), node("ui", scope=("src/ui.py",), owner="codex"),
                  node("docs", depends_on=("api",), scope=("docs/api.md",), owner="codex"),
                  node("verify", role="verify", depends_on=("api", "ui", "docs"))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex")
             defined = call(action="define", run="feat", goal="ship the export feature", nodes=nodes)
             result = call(action="export", run="feat", owner="codex")
@@ -3148,8 +3083,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual({unit["unit_id"]: unit["depends_on"] for unit in contract["units"]},
                          {"api": [], "ui": [], "docs": ["api"]})
         rows = {row["id"]: row["state"] for row in result["nodes"]}
-        self.assertEqual(rows["api"], "handed_out")
-        self.assertEqual(rows["verify"], "waiting")
+        assert_fields(self, rows, api="handed_out", verify="waiting")
 
     def test_a_second_export_in_one_run_keeps_the_first_exports_files(self) -> None:
         # api goes first; ui waits on a native node, so it goes in a second export once that node passed. The first
@@ -3158,14 +3092,12 @@ class ExportTests(unittest.TestCase):
                  node("notes", depends_on=("api",), label="Write the notes"),
                  node("ui", depends_on=("notes",), scope=("src/ui.py",), owner="codex"),
                  node("verify", role="verify", depends_on=("ui",))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex")
             call(action="define", run="feat", goal="ship the export feature", nodes=nodes)
             first = call(action="export", run="feat", owner="codex")
             for node_id in ("api", "notes"):
-                handoff(home, "feat", node_id)
-                call(action="settle", run="feat", node=node_id, outcome="accepted")
+                accept_handoff(home, node_id)
             second = call(action="export", run="feat", owner="codex")
             exports = [
                 (result["fanout"], json.loads(Path(result["fanout"]["units_file"]).read_text(encoding="utf-8"))["units"],
@@ -3264,8 +3196,7 @@ class ExportTests(unittest.TestCase):
     def test_more_than_four_units_need_a_spawn_plan(self) -> None:
         nodes = [node(f"part{index}", scope=(f"src/part{index}.py",), owner="codex") for index in range(5)]
         plan = {field: "five disjoint files" for field in dag_tool.SPAWN_PLAN_FIELDS}
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex")
             call(action="define", run="feat", nodes=nodes)
             refused = call(action="export", run="feat", owner="codex")

@@ -90,7 +90,7 @@ from ..system.stdin_probe import stdin_is_tty
 from ..tui.style import NO_COLOR, color_depth
 from ..tui.terminal import background_from_colorfgbg
 from ..tui.theme import DEFAULT_LAUNCH, LAUNCH_PRESETS, Theme, build_theme, with_launch_look, without_colour
-from .common import _has_generic_failure_signal, _paths
+from .common import _has_generic_failure_signal, _paths, add_command, add_flag, add_group
 from .language import language_from_env, normalize_language, tr
 from .model_chain_picker import pick_chains_interactively
 
@@ -1312,51 +1312,43 @@ def _add_model_chains_commands(sub) -> None:
         aliases=["model"],
         help="View and edit the per-category mixture model chains (routing, fallback, HUD labels).",
     )
-    chains.add_argument("--json", action="store_true", help="Print the machine-readable state payload.")
+    add_flag(chains, "--json", "Print the machine-readable state payload.")
     chains.set_defaults(func=cmd_model_chains_pick, model_chains_command=None)
     chains_sub = chains.add_subparsers(dest="model_chains_command")
 
-    show = chains_sub.add_parser("show", help="Show the effective chain per category and its origin.")
-    show.add_argument("--json", action="store_true", help="Print the machine-readable state payload.")
-    show.add_argument(
-        "--sensitive",
-        action="store_true",
-        help=(
-            "Declare the work sensitive: drop every model whose contract does not document a "
-            "permitting data-handling default, naming each exclusion (a model of unknown policy "
-            "is excluded, never silently kept). Exits 1 if a category is left with no model."
-        ),
+    show = add_command(chains_sub, "show", cmd_model_chains_show, "Show the effective chain per category and its origin.")
+    add_flag(show, "--json", "Print the machine-readable state payload.")
+    add_flag(
+        show, "--sensitive",
+        "Declare the work sensitive: drop every model whose contract does not document a "
+        "permitting data-handling default, naming each exclusion (a model of unknown policy "
+        "is excluded, never silently kept). Exits 1 if a category is left with no model.",
     )
-    show.set_defaults(func=cmd_model_chains_show)
 
-    set_cmd = chains_sub.add_parser("set", help="Replace one category's chain (or --clear it back to the default).")
+    set_cmd = add_command(chains_sub, "set", cmd_model_chains_set, "Replace one category's chain (or --clear it back to the default).")
     set_cmd.add_argument(
         "category", help="Mixture category name (e.g. quick, architect; `review` means review-deep)."
     )
     set_cmd.add_argument("chain", nargs="*", help='Replacement chain: "model[:effort], model[:effort], ..."')
-    set_cmd.add_argument("--clear", action="store_true", help="Remove the override so the shipped default applies again.")
-    set_cmd.add_argument("--json", action="store_true", help="Print the machine-readable state payload.")
-    set_cmd.set_defaults(func=cmd_model_chains_set)
+    add_flag(set_cmd, "--clear", "Remove the override so the shipped default applies again.")
+    add_flag(set_cmd, "--json", "Print the machine-readable state payload.")
 
-    interview = chains_sub.add_parser(
-        "interview",
-        help="Walk every category with numbered choices (keep / default / Ultrafast / custom).",
+    add_command(
+        chains_sub, "interview", cmd_model_chains_interview,
+        "Walk every category with numbered choices (keep / default / Ultrafast / custom).",
     )
-    interview.set_defaults(func=cmd_model_chains_interview)
 
     # The provider record lives beside the chains because it is what reorders
     # them, and `show` already prints it.
-    provider = chains_sub.add_parser(
-        "provider",
+    provider_sub = add_group(
+        chains_sub, "provider", dest="model_chains_provider_command",
         help="Record what this machine's providers serve, or leave one out.",
     )
-    provider_sub = provider.add_subparsers(dest="model_chains_provider_command", required=True)
 
-    provider_set = provider_sub.add_parser("set", help="Record one provider id as serving one model family.")
+    provider_set = add_command(provider_sub, "set", cmd_model_chains_provider_set, "Record one provider id as serving one model family.")
     provider_set.add_argument("provider", help="Provider id as Hermes names it (a `providers.<id>` key).")
     provider_set.add_argument("kind", help="One of: " + ", ".join(PROVIDER_KIND_VOCABULARY))
-    provider_set.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
-    provider_set.set_defaults(func=cmd_model_chains_provider_set)
+    add_flag(provider_set, "--json", "Print the machine-readable result payload.")
 
     for name, kind, text in (
         ("exclude", "excluded", "Leave a provider Hermes is linked to out of model routing."),
@@ -1364,32 +1356,32 @@ def _add_model_chains_commands(sub) -> None:
     ):
         verb = provider_sub.add_parser(name, help=text)
         verb.add_argument("provider", help="Provider id as `omh model-chains show` prints it.")
-        verb.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
+        add_flag(verb, "--json", "Print the machine-readable result payload.")
         verb.set_defaults(func=cmd_model_chains_provider_clear, recorded_kind=kind)
 
-    subscription = provider_sub.add_parser("subscription", help="Record a coding CLI subscription you hold; nothing on disk shows it.")
+    subscription = add_command(
+        provider_sub, "subscription", cmd_model_chains_provider_subscription,
+        "Record a coding CLI subscription you hold; nothing on disk shows it.",
+    )
     subscription.add_argument("cli", choices=("claude-code",), help="The CLI whose subscription you hold.")
-    subscription.add_argument("--remove", action="store_true", help="Record that you do not hold it.")
-    subscription.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
-    subscription.set_defaults(func=cmd_model_chains_provider_subscription)
+    add_flag(subscription, "--remove", "Record that you do not hold it.")
+    add_flag(subscription, "--json", "Print the machine-readable result payload.")
 
-    gemini_route = provider_sub.add_parser(
-        "gemini-route",
+    gemini_route = add_command(
+        provider_sub, "gemini-route", cmd_model_chains_provider_gemini_route,
         help="Pick which Google route serves the Gemini models when both are linked "
         "(the Google AI Ultra plan or a Gemini API key; unset uses the plan).",
     )
     gemini_route.add_argument("route", choices=("plan", "api-key", "antigravity-acp", "clear"), help="plan, api-key, antigravity-acp (the opt-in Hermes provider plugin), or clear (back to the default, the plan).")
-    gemini_route.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
-    gemini_route.set_defaults(func=cmd_model_chains_provider_gemini_route)
+    add_flag(gemini_route, "--json", "Print the machine-readable result payload.")
 
-    preset_cmd = chains_sub.add_parser(
-        "preset",
-        help="Apply a local-only ($0) or hybrid-saver (cloud architect + local worker) chain preset.",
+    preset_cmd = add_command(
+        chains_sub, "preset", cmd_model_chains_preset,
+        "Apply a local-only ($0) or hybrid-saver (cloud architect + local worker) chain preset.",
     )
     preset_cmd.add_argument("preset", choices=_PRESET_NAMES, help="Preset name: local-only or hybrid-saver.")
     preset_cmd.add_argument("--local-model", required=True, help="Primary local model id (e.g. qwen4:35b-a3b, gemma4:31b).")
     preset_cmd.add_argument("--fast-model", default="", help="Optional smaller/faster local model for quick/routine lanes.")
     preset_cmd.add_argument("--cloud-model", default="", help="Optional cloud frontier model for hybrid-saver heavy lanes.")
-    preset_cmd.add_argument("--dry-run", action="store_true", help="Print the preset without writing model-chains.json.")
-    preset_cmd.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
-    preset_cmd.set_defaults(func=cmd_model_chains_preset)
+    add_flag(preset_cmd, "--dry-run", "Print the preset without writing model-chains.json.")
+    add_flag(preset_cmd, "--json", "Print the machine-readable result payload.")

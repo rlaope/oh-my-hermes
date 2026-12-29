@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import unittest
 
+from _tui_clocks import Clock
 from _tui_lines import line_text
 from test_tui_gateway_contract import recorded_events, recorded_rows
 from test_tui_choice_ui import info_row
@@ -24,14 +25,6 @@ from omh.tui import gateway_contract as contract
 from omh.tui.app import BELL, TITLE_POP, TITLE_PUSH, TURN_ALERT_SECONDS, App
 from omh.tui.gateway import Event
 from omh.tui.transcript import TurnSummaryBlock
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def usage(output: int) -> dict:

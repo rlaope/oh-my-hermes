@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.routing.chat import route_chat_message
 from omh.skills.catalog import (
@@ -166,8 +165,7 @@ class OmhDocsSkillTests(unittest.TestCase):
 
         self.assertIn("omh capability-policy status", local)
         self.assertNotIn("omh capability-policy show", local)
-        self.assertIn("state-write side effect", local)
-        self.assertIn("`last_doctor`", local)
+        assert_contains(self, local, "state-write side effect", "`last_doctor`")
         for home_contract in (
             "`OMH_HOME`",
             "`--omh-home`",
@@ -178,8 +176,7 @@ class OmhDocsSkillTests(unittest.TestCase):
             self.assertIn(home_contract, local)
 
         self.assertIn("installed manifest", capabilities)
-        self.assertIn("`omh docs workflows --json`", capabilities)
-        self.assertIn("public catalog", capabilities)
+        assert_contains(self, capabilities, "`omh docs workflows --json`", "public catalog")
 
         combined_sources = "\n".join((product, capabilities, local, memory))
         for source in (
@@ -195,11 +192,9 @@ class OmhDocsSkillTests(unittest.TestCase):
         ):
             self.assertIn(source, combined_sources)
 
-        self.assertIn("may read", memory)
-        self.assertIn("`MEMORY.md`", memory)
-        self.assertIn("`USER.md`", memory)
-        self.assertIn("metadata-only", memory)
-        self.assertIn("cannot mutate Hermes memory", memory)
+        assert_contains(self, memory,
+            "may read", "`MEMORY.md`", "`USER.md`", "metadata-only", "cannot mutate Hermes memory",
+        )
         self.assertNotIn("OMH does not read", memory)
 
 

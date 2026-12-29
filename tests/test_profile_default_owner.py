@@ -15,10 +15,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_attributes, assert_fields
+from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import run_cli  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
 from omh.profiles.setup import write_setup_profile  # noqa: E402
@@ -63,22 +63,18 @@ class ProfileDefaultEntryPointTests(unittest.TestCase):
 
     def test_chat_interact_labels_a_profile_default_as_the_profile(self) -> None:
         # Mutation: resolve the profile default in the CLI again; the wrapper then labels it `explicit`.
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             self.assert_profile_default(homes.cli("chat", "interact", "--json", "--source", "discord", CODING), homes)
 
     def test_chat_session_start_labels_a_profile_default_as_the_profile(self) -> None:
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             self.assert_profile_default(homes.cli("chat", "session", "start", "--source", "discord", CODING), homes)
 
     def test_an_executor_flag_is_still_an_explicit_choice(self) -> None:
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             payload = homes.cli("chat", "interact", "--json", "--source", "discord", "--executor", "codex", CODING)
             stored = homes.store.exists()
-        self.assertEqual(payload["executor_resolution"]["source"], "explicit")
-        self.assertEqual(payload["executor_resolution"]["resolved_executor_target"], "codex")
+        assert_fields(self, payload, "executor_resolution", source="explicit", resolved_executor_target="codex")
         self.assertEqual(payload["coding_route_decision"]["source"], "request_named_executor")
         self.assertEqual(payload["coding_route_decision"]["owner_preference_reason_code"], "owner_named_in_request")
         self.assertTrue(stored)
@@ -104,8 +100,7 @@ class ProfileDefaultEntryPointTests(unittest.TestCase):
         self.assertIn(True, named)
 
     def test_coding_delegate_keeps_a_profile_default_inside_the_genre_veto(self) -> None:
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             coding = homes.cli("coding", "delegate", CODING)
             research = homes.cli("coding", "delegate", RESEARCH_BRIEF)
             stored = homes.store.exists()
@@ -116,8 +111,7 @@ class ProfileDefaultEntryPointTests(unittest.TestCase):
 
     def test_an_owner_named_in_the_message_beats_the_profile_default_in_chat(self) -> None:
         # This changes which owner runs: main resolved the profile default in the CLI and ran claude-code here.
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             for entry, payload in (
                 ("chat interact", homes.cli("chat", "interact", "--json", "--source", "discord", NAMED_CODEX)),
                 ("chat session start", homes.cli("chat", "session", "start", "--source", "discord", NAMED_CODEX)),
@@ -130,8 +124,7 @@ class ProfileDefaultEntryPointTests(unittest.TestCase):
 
     def test_coding_delegate_takes_an_owner_named_in_the_message_over_the_profile_default(self) -> None:
         # Mutation: drop the message mention in `coding delegate`; the profile default (claude-code) runs instead.
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             named = homes.cli("coding", "delegate", NAMED_CODEX)
             flagged = homes.cli("coding", "delegate", "--executor", "claude-code", NAMED_CODEX)
         self.assertEqual(named["selected_executor_profile"], "codex")
@@ -178,8 +171,7 @@ class ProfileOwnerRouteHintTests(unittest.TestCase):
 
         legacy = legacy_executor_profile_ids("pi-family-runtime")
         self.assertTrue(legacy)
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.assertEqual(setup_profile_owner(root), "")
             for value, expected in (
                 ("codex", "codex"), (legacy[0], "pi-family-runtime"), ("notarealowner", ""), ("Codex", ""),
@@ -210,8 +202,7 @@ class OwnerCueEntryPointTests(unittest.TestCase):
     def test_a_mentioned_cli_that_is_not_the_doer_is_asked_for_not_run(self) -> None:
         # Mutation: drop the safety net; the profile default (claude-code) then runs with codex named in the request.
         for message in (self.SUBJECT, "fix the login bug in codex", "codex에서 로그인 버그 고쳐줘"):
-            with TemporaryDirectory() as tmp:
-                homes = _Homes(Path(tmp))
+            with temporary_project(_Homes) as homes:
                 for entry, payload in (
                     ("chat interact", homes.cli("chat", "interact", "--json", "--source", "discord", message)),
                     ("chat session start", homes.cli("chat", "session", "start", "--source", "discord", message)),
@@ -234,8 +225,7 @@ class OwnerCueEntryPointTests(unittest.TestCase):
         for message in ("don't use codex, fix the login bug", "codex 말고 로그인 버그 고쳐줘",
                         "fix the login bug, not with codex", "codex 쓰지 마 그냥 고쳐줘", "fix codex-utils.py",
                         "fix the link to https://github.com/openai/codex in the readme"):
-            with TemporaryDirectory() as tmp:
-                homes = _Homes(Path(tmp))
+            with temporary_project(_Homes) as homes:
                 payload = homes.cli("chat", "interact", "--json", "--source", "discord", message)
                 delegated = homes.cli("coding", "delegate", message)
             with self.subTest(message=message):
@@ -246,8 +236,7 @@ class OwnerCueEntryPointTests(unittest.TestCase):
 
     def test_two_owners_named_as_the_doer_ask_on_every_entry_point(self) -> None:
         message = "use codex or claude code to fix the login bug"
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             payload = homes.cli("chat", "interact", "--json", "--source", "discord", message)
             delegated = homes.cli("coding", "delegate", message)
         self.assertEqual(payload["executor_resolution"]["source"], "multiple_owners_named")
@@ -255,8 +244,7 @@ class OwnerCueEntryPointTests(unittest.TestCase):
         self.assertIsNone(delegated.get("selected_executor_profile"))
 
     def test_a_subject_mention_with_no_profile_still_asks(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh, hermes = root / ".omh", root / ".hermes"
             status, stdout, _ = run_cli(["--omh-home", str(omh), "--hermes-home", str(hermes),
                                          "chat", "interact", "--json", "--source", "discord", self.SUBJECT])
@@ -266,8 +254,7 @@ class OwnerCueEntryPointTests(unittest.TestCase):
         self.assertEqual(payload["next_action"], "choose_executor")
 
     def test_a_status_card_reports_the_same_owner_in_the_decision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
+        with temporary_project(_Homes) as homes:
             payload = homes.cli("chat", "interact", "--json", "--source", "discord", "Codex session looks stuck")
         self.assertEqual(payload["executor_resolution"]["resolved_executor_target"], "codex")
         self.assertEqual(payload["coding_route_decision"]["selected_owner"], "codex")
@@ -283,14 +270,12 @@ class ProfileOwnerDecisionTests(unittest.TestCase):
     def test_a_profile_owner_bypasses_the_question_and_says_why(self) -> None:
         decision = owner_preference_decision(None, route_family="ulw-coding-delivery", profile_owner=True)
         self.assertEqual(decision.action, "bypass_owner_learning")
-        self.assertEqual(decision.reason_code, "owner_set_in_setup_profile")
-        self.assertEqual(decision.selected_owner, "")
+        assert_attributes(self, decision, reason_code="owner_set_in_setup_profile", selected_owner="")
 
     def test_safety_gates_outrank_a_profile_owner(self) -> None:
         decision = owner_preference_decision(
             None, route_family="ulw-coding-delivery", profile_owner=True, authority_blocked=True)
-        self.assertEqual(decision.action, "ask_explicit_owner")
-        self.assertEqual(decision.reason_code, "authority_requires_choice")
+        assert_attributes(self, decision, action="ask_explicit_owner", reason_code="authority_requires_choice")
 
 
 if __name__ == "__main__":

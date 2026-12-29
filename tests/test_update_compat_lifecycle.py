@@ -11,10 +11,8 @@ from unittest.mock import patch
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.install.config_adapter import _normalize, ensure_external_dir, external_dirs, remove_external_dir, update_config  # noqa: E402
 
@@ -103,8 +101,7 @@ class ConfigCompatibilityTests(unittest.TestCase):
             ("---\nscalar\n...\n", "non-mapping"),
         )
         for original, reason in cases:
-            with self.subTest(original=original), TemporaryDirectory() as temporary:
-                config = Path(temporary) / "config.yaml"
+            with self.subTest(original=original), temporary_path("config.yaml") as config:
                 config.write_bytes(original.encode("utf-8"))
                 with self.assertRaisesRegex(ValueError, reason):
                     update_config(config, lambda text: ensure_external_dir(text, "/managed"))
@@ -116,8 +113,7 @@ class ConfigCompatibilityTests(unittest.TestCase):
     def test_flow_child_under_skills_refuses_without_writing(self):
         for header in ("skills:", "skills: # preferences"):
             for child in ("{external_dirs: [/existing]}", "[/existing, /other]"):
-                with self.subTest(header=header, child=child), TemporaryDirectory() as temporary:
-                    config = Path(temporary) / "config.yaml"
+                with self.subTest(header=header, child=child), temporary_path("config.yaml") as config:
                     original = f"{header}\n# keep note\n  {child}\nmodel: x\n"
                     config.write_bytes(original.encode("utf-8"))
                     with self.assertRaisesRegex(ValueError, "flow.*skills|skills.*flow"):
@@ -127,8 +123,7 @@ class ConfigCompatibilityTests(unittest.TestCase):
                         remove_external_dir(original, "/existing")
 
     def test_commented_skills_public_apply_preserves_existing_preferences(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             home = root / "hermes"
             home.mkdir()
             config = home / "config.yaml"
@@ -193,8 +188,7 @@ class ConfigCompatibilityTests(unittest.TestCase):
             "model: x\n",
         )
         for body, newline in product(bodies, ("\n", "\r\n")):
-            with self.subTest(body=body, newline=newline), TemporaryDirectory() as temporary:
-                config = Path(temporary) / "config.yaml"
+            with self.subTest(body=body, newline=newline), temporary_path("config.yaml") as config:
                 original = ("\ufeff" + body).replace("\n", newline).encode("utf-8")
                 config.write_bytes(original)
                 change = update_config(config, lambda text: ensure_external_dir(text, "/managed"))
@@ -234,9 +228,7 @@ class ConfigCompatibilityTests(unittest.TestCase):
 
 class RecoveryCompatibilityTests(unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.old = self.root / "generations" / "old"
         self.candidate = self.root / "generations" / "candidate"
         for generation in (self.old, self.candidate):
@@ -332,8 +324,7 @@ class RecoveryCompatibilityTests(unittest.TestCase):
 
 class ProfileCompatibilityTests(unittest.TestCase):
     def test_identity_markers_include_link_claims_but_exclude_tombstones(self):
-        with TemporaryDirectory() as temporary:
-            home = Path(temporary)
+        with temporary_root() as home:
             profiles = home / "profiles"
             expected = []
             for index, marker in enumerate(("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")):
@@ -355,8 +346,7 @@ class ProfileCompatibilityTests(unittest.TestCase):
             self.assertEqual([name for name, path in hermes_profile_dirs(home)], expected)
 
     def test_sync_ignores_log_cache_shells_and_leaves_a_profile_without_omh_alone(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+        with temporary_root() as root:
             home = root / "hermes"
             ghost = home / "profiles" / "old-log-shell"
             (ghost / "logs").mkdir(parents=True)

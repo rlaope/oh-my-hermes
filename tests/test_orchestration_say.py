@@ -25,9 +25,7 @@ import time
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.catalogs.model_chain_table import MODEL_DISPLAY_LABELS as CORE_MODEL_LABELS  # noqa: E402
 from omh.plugin_bundle.omh import agent_board_bridge  # noqa: E402
@@ -177,9 +175,7 @@ class RouteSayTests(unittest.TestCase):
 
 class RouteHandlerTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
         self.enterContext(patch_modules({"hermes_constants": None}))
 

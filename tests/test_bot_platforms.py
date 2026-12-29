@@ -26,6 +26,7 @@ import unittest
 from unittest import mock
 
 from omh.maintenance.gateway_health import BOT_PLATFORMS_SCHEMA, bot_platforms, bot_platforms_payload
+from _test_temp_root import temporary_project_from_name
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
 from omh.maintenance import hermes_gateway_formats as formats
 from omh.maintenance.gateway_health import _adapter_line, gateway_health
@@ -118,15 +119,13 @@ class PerBot(unittest.TestCase):
     # ── orderings ──────────────────────────────────────────────────────────
 
     def test_a_refusal_three_days_ago_then_a_later_connect_reads_connected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, refused(20, 9), connected(23, 9))
             state = self.only(self.read(root, self.serving(epoch(20, 8))))
             self.assertEqual((state.status, state.attention, state.since, state.reason_kind), ("connected", False, "", ""))
 
     def test_a_connect_then_a_later_fatal_error_reads_disconnected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, connected(23, 9),
                       f"{stamp(23, 10)} ERROR gateway.run: Fatal discord adapter error for multiplexed profile {BOT} "
                       "(discord_auth_error)")
@@ -137,8 +136,7 @@ class PerBot(unittest.TestCase):
             self.assertIn("reset it in the Discord Developer Portal", state.fix)
 
     def test_a_connect_then_refusals_reads_failed_since_the_first_one_with_hermes_guidance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, connected(23, 8), refused(23, 9), refused(23, 9, 30))
             record = Platform(f"{BOT}:discord", "fatal", RECORD_GUIDANCE, True, True, "discord_intents_required")
             state = self.only(self.read(root, self.serving(epoch(23, 7), record)))
@@ -152,8 +150,7 @@ class PerBot(unittest.TestCase):
             self.assertIn("Bot page, Privileged Gateway Intents", state.fix)
 
     def test_without_hermes_guidance_no_intent_is_guessed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, refused(23, 9))
             state = self.only(self.read(root, self.serving(epoch(23, 8))))
             self.assertEqual((state.status, state.reason_kind, state.intents, state.guidance),
@@ -161,8 +158,7 @@ class PerBot(unittest.TestCase):
             self.assertIn("and Server Members too when the profile has a role allowlist", state.fix)
 
     def test_a_reconnect_hermes_retries_on_its_own_reads_reconnecting_without_attention(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, connected(23, 8),
                       f"{stamp(23, 9)} ERROR gateway.run: Fatal discord adapter error for multiplexed profile {BOT} "
                       "(discord_websocket_health_stale)",
@@ -175,8 +171,7 @@ class PerBot(unittest.TestCase):
                              ("reconnecting", True, REASON_TRANSIENT), "Hermes flags it as needing a person")
 
     def test_the_record_decides_now_over_a_newer_failure_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, refused(23, 9))
             state = self.only(self.read(root, self.serving(epoch(23, 8), Platform(f"{BOT}:discord", "connected",
                                                                                    current=True))))
@@ -185,8 +180,7 @@ class PerBot(unittest.TestCase):
     def test_a_platform_removed_from_a_bot_shows_nothing_after_hermes_serves_it_again(self) -> None:
         # Hermes drops a profile's verdicts when its config or .env changes (Discord removed, a token replaced) and
         # serves it again: the old failure is from before that, so with no record entry there is nothing to show.
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = self.serving(epoch(23, 7))
             for before in (fatal(23, 8), refused(23, 8)):
                 with self.subTest(before=before[:60]):
@@ -198,8 +192,7 @@ class PerBot(unittest.TestCase):
                     self.assertIn(f"no adapter line since Hermes served {BOT} again", "\n".join(report.lines))
 
     def test_after_a_re_serve_a_connect_or_a_new_failure_is_the_state_now(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = self.serving(epoch(23, 7))
             self.host(root, fatal(23, 8), rescanned(23, 9), connected(23, 9, 1))
             self.assertEqual(self.only(self.read(root, records)).status, "connected")
@@ -214,8 +207,7 @@ class PerBot(unittest.TestCase):
     def test_a_re_scan_that_kept_the_connection_then_a_much_later_failure_reads_disconnected_since_then(self) -> None:
         # The generic shape behind the measured outage: a config change re-scans the bot while it stays connected,
         # and hours later a reconnect is refused for privileged intents with no line after it.
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             records = self.serving(epoch(23, 7))
             self.host(root, connected(23, 8), rescanned(23, 8, 1, connected_count=1),
                       f"{stamp(23, 14)} INFO gateway.run: Secondary discord reconnect retry in 30s (profile: {BOT})",
@@ -229,8 +221,7 @@ class PerBot(unittest.TestCase):
 
     def test_a_failure_of_the_re_serve_itself_still_counts(self) -> None:
         # Hermes logs "Now serving" / "Re-scanned" after the adapters it restarted failed: those lines are that attempt's.
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, refused(23, 9),
                       f"{stamp(23, 9)} INFO gateway.run_profile_reconcile: [MULTIPLEX] Now serving profile '{BOT}' "
                       "(0 adapter(s) connected; control-socket)")
@@ -282,8 +273,7 @@ class PerBot(unittest.TestCase):
     # ── honest absence ─────────────────────────────────────────────────────
 
     def test_a_bot_with_no_messaging_platform_or_no_log_shows_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             bots = self.read(root, self.serving(epoch(23, 8)))
             self.assertEqual(bots[BOT].platforms, ())
             self.assertEqual(bots[BOT].log, "missing")
@@ -293,8 +283,7 @@ class PerBot(unittest.TestCase):
                              "Hermes' in-process local adapter is no messaging platform")
 
     def test_an_unreadable_host_log_means_an_empty_list_cannot_be_believed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             log = self.host(root, "not a line Hermes writes")
             bots = self.read(root, self.serving(epoch(23, 8)))
             self.assertEqual((bots["default"].log, bots[BOT].log), ("unrecognized", "unrecognized"))
@@ -302,8 +291,7 @@ class PerBot(unittest.TestCase):
             self.assertEqual(self.read(root, self.serving(epoch(23, 8)))[BOT].log, "missing")
 
     def test_a_record_entry_alone_is_enough_and_a_state_it_does_not_know_is_unknown(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             state = self.only(self.read(root, self.serving(epoch(23, 8), Platform(f"{BOT}:slack", "warming_up",
                                                                                    current=True))))
             self.assertEqual((state.platform, state.status, state.unknown_why), ("slack", "unknown", "unknown_state"))
@@ -317,16 +305,14 @@ class PerBot(unittest.TestCase):
     # ── the log shapes a machine has ───────────────────────────────────────
 
     def test_a_crlf_log_reads_the_same(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, connected(23, 8), *refused(23, 9).split("\n"), newline="\r\n")
             state = self.only(self.read(root, self.serving(epoch(23, 7))))
             self.assertEqual((state.status, state.reason_kind), ("failed", REASON_PRIVILEGED_INTENTS))
             self.assertNotIn("\r", state.reason)
 
     def test_a_line_cut_mid_write_is_left_and_the_state_before_it_stands(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             log = self.host(root, connected(23, 8))
             with log.open("ab") as handle:
                 handle.write(f"{stamp(23, 9)} WARNING gateway.run: ✗ discord fail".encode())  # no newline yet
@@ -334,8 +320,7 @@ class PerBot(unittest.TestCase):
             self.assertEqual(state.status, "connected")
 
     def test_a_rotated_log_is_read_when_the_current_one_is_short_and_a_missing_one_is_said(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             log = self.host(root, f"{stamp(23, 9, 5)} INFO gateway.run: Starting gateway")
             log.with_name("gateway.log.1").write_text(refused(23, 9) + "\n", encoding="utf-8")
             state = self.only(self.read(root, self.serving(epoch(23, 8))))
@@ -346,8 +331,7 @@ class PerBot(unittest.TestCase):
             self.assertEqual((bots["default"].log, bots[BOT].platforms), ("missing", ()))
 
     def test_a_huge_log_is_read_from_its_tail_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             filler = [f"{stamp(23, 9, 10)} INFO gateway.run: inbound message handled {n:06d}" for n in range(4000)]
             self.host(root, refused(23, 9), *filler)
             tail = 64 << 10
@@ -361,8 +345,7 @@ class PerBot(unittest.TestCase):
     # ── nothing but the classified state leaves ────────────────────────────
 
     def test_no_log_line_token_webhook_or_id_reaches_the_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root,
                       f"{stamp(23, 9)} ERROR hermes_plugins.platforms__discord.adapter: [Discord] Failed to connect to "
                       f"Discord: LoginFailure: Improper token has been passed. {TOKEN} via {WEBHOOK} for "
@@ -421,8 +404,7 @@ class PerBot(unittest.TestCase):
     def test_escapes_control_and_bidi_characters_never_leave_the_producer(self) -> None:
         raw = "\x1b[31mred\x1b[0m \x1b]8;;http://evil.invalid\x07click\x1b]8;;\x07 \u202eevil\u202c \x9b2J nul\x00bel\x07 end"
         self.assertEqual(bounded_reason(raw), "red click evil nulbel end")
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             self.host(root, f"{stamp(23, 9)} ERROR gateway.run: ✗ discord error (profile: {BOT}): {raw}")
             state = self.only(self.read(root, self.serving(epoch(23, 8))))
             report = gateway_health(root, environ={}, gateway_reader=lambda home: self.serving(epoch(23, 8)).get(
@@ -431,8 +413,7 @@ class PerBot(unittest.TestCase):
             self.assertFalse([ch for ch in text if ch in "\x1b\x9b\x00\x07\u202e\u202c"], text)
 
     def test_a_board_that_reads_again_does_not_parse_an_unchanged_log_again(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = self.home(tmp)
+        with temporary_project_from_name(self.home) as root:
             log = self.host(root, refused(23, 9))
             cache = LogCache()
             calls = []

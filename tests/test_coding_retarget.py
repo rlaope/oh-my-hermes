@@ -40,13 +40,12 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_project, temporary_root
+import _load_local_omh  # noqa: F401
 from omh.coding.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.coding.executor_capability_snapshots import (  # noqa: E402
     build_executor_capability_snapshot,
@@ -169,6 +168,10 @@ def _session_events(paths, session_id: str) -> list[dict[str, Any]]:
     return read_wrapper_session_events(paths.runtime_wrapper_sessions_dir / session_id)
 
 
+def _retarget_owner(before, after, **options):
+    return build_owner_retarget(from_payload=before, to_payload=after, task_source_sha256=TASK_SHA, **options)
+
+
 class TaskContractPreservationTests(unittest.TestCase):
     """AC1: the owner-neutral half of an accepted plan does not move."""
 
@@ -200,11 +203,7 @@ class TaskContractPreservationTests(unittest.TestCase):
             with self.subTest(source=source, target=target):
                 from_payload = _payload(source)
                 to_payload = _payload(target)
-                record = build_owner_retarget(
-                    from_payload=from_payload,
-                    to_payload=to_payload,
-                    task_source_sha256=TASK_SHA,
-                )
+                record = _retarget_owner(from_payload, to_payload)
                 self.assertEqual(validate_owner_retarget(record), [])
                 self.assertEqual(sorted(record), sorted(OWNER_RETARGET_KEYS))
                 # The preserved contract is byte-identical to BOTH sides'
@@ -240,22 +239,13 @@ class TaskContractPreservationTests(unittest.TestCase):
         with self.assertRaises(OwnerRetargetError) as caught:
             build_owner_retarget(from_payload=_payload("codex"), to_payload=replanned)
         message = str(caught.exception)
-        self.assertIn("replan rather than a retarget", message)
-        self.assertIn("intent", message)
-        self.assertIn("recommended_workflow", message)
-        self.assertIn("acceptance_criteria", message)
+        assert_contains(self, message,
+            "replan rather than a retarget", "intent", "recommended_workflow", "acceptance_criteria",
+        )
 
     def test_a_retarget_is_deterministic_and_carries_no_wall_clock(self) -> None:
-        first = build_owner_retarget(
-            from_payload=_payload("codex"),
-            to_payload=_payload("hermes"),
-            task_source_sha256=TASK_SHA,
-        )
-        second = build_owner_retarget(
-            from_payload=_payload("codex"),
-            to_payload=_payload("hermes"),
-            task_source_sha256=TASK_SHA,
-        )
+        first = _retarget_owner(_payload("codex"), _payload("hermes"))
+        second = _retarget_owner(_payload("codex"), _payload("hermes"))
         self.assertEqual(_canonical(first), _canonical(second))
 
 
@@ -279,11 +269,10 @@ class OwnerDeltaTests(unittest.TestCase):
     def test_changed_execution_primitives_are_reported_in_both_directions(self) -> None:
         record = build_owner_retarget(from_payload=_payload("codex"), to_payload=_payload("hermes"))
         delta = record["owner_delta"]
-        self.assertEqual(
-            delta["observed_evidence_gained"],
-            ["runtime_start", "worktree_creation", "worker_dispatch", "worker_result"],
+        assert_fields(self, delta,
+            observed_evidence_gained=["runtime_start", "worktree_creation", "worker_dispatch", "worker_result"],
+            observed_evidence_lost=["executor_dispatch", "executor_result"],
         )
-        self.assertEqual(delta["observed_evidence_lost"], ["executor_dispatch", "executor_result"])
         self.assertIn("send_to_codex", delta["wrapper_actions_lost"])
         self.assertIn("start_team", delta["wrapper_actions_gained"])
 
@@ -296,12 +285,8 @@ class CapabilityDeltaTests(unittest.TestCase):
     """AC2: unsupported or changed owner capability is named before the handoff."""
 
     def _retarget(self, *, from_owner: str, to_owner: str, snapshots: dict[str, Any]) -> dict[str, Any]:
-        return build_owner_retarget(
-            from_payload=_payload(from_owner),
-            to_payload=_payload(to_owner),
-            task_source_sha256=TASK_SHA,
-            capability_snapshots=snapshots,
-            now=RECORDED_NOW,
+        return _retarget_owner(
+            _payload(from_owner), _payload(to_owner), capability_snapshots=snapshots, now=RECORDED_NOW,
         )
 
     def test_a_capability_gap_on_the_new_owner_is_named_and_gates_the_next_action(self) -> None:
@@ -316,8 +301,7 @@ class CapabilityDeltaTests(unittest.TestCase):
         # The requirement itself is created by the owner change: an
         # external-executor owner never had to carry the workflow locally.
         self.assertEqual(delta["required_by_owner_change"], ["local_workflow"])
-        self.assertEqual(delta["unsupported"], ["local_workflow"])
-        self.assertEqual(delta["to_verdict"], "blocked")
+        assert_fields(self, delta, unsupported=["local_workflow"], to_verdict="blocked")
         self.assertIn("local_workflow", delta["statement"])
         self.assertEqual(record["next_action"], "confirm_owner_capability_gap")
         self.assertIn("local_workflow", record["reason"])
@@ -329,19 +313,14 @@ class CapabilityDeltaTests(unittest.TestCase):
             snapshots={"hermes": _local_workflow_snapshot("hermes", status="host_observed"), "codex": None},
         )
         delta = record["capability_delta"]
-        self.assertEqual(delta["requirements"], ["local_workflow"])
-        self.assertEqual(delta["unsupported"], [])
-        self.assertEqual(delta["unproven"], [])
-        self.assertEqual(delta["to_verdict"], "ready")
+        assert_fields(self, delta, requirements=["local_workflow"], unsupported=[], unproven=[], to_verdict="ready")
         self.assertEqual(record["next_action"], "prepare_handoff_for_new_owner")
         self.assertNotIn("unavailable", delta["statement"])
 
     def test_absent_evidence_reads_unproven_rather_than_fit_or_blocked(self) -> None:
         record = self._retarget(from_owner="codex", to_owner="hermes", snapshots={})
         delta = record["capability_delta"]
-        self.assertEqual(delta["unsupported"], [])
-        self.assertEqual(delta["unproven"], ["local_workflow"])
-        self.assertEqual(delta["to_verdict"], "unproven")
+        assert_fields(self, delta, unsupported=[], unproven=["local_workflow"], to_verdict="unproven")
         self.assertEqual(record["next_action"], "record_capability_evidence")
 
     def test_evidence_that_moved_between_the_two_owners_is_reported_as_changed(self) -> None:
@@ -356,14 +335,11 @@ class CapabilityDeltaTests(unittest.TestCase):
         delta = record["capability_delta"]
         # Both owners are runtime owners, so the requirement set does not move
         # and only the evidence behind it does.
-        self.assertEqual(delta["required_by_owner_change"], [])
-        self.assertEqual(delta["dropped_by_owner_change"], [])
-        self.assertEqual(
-            delta["changed"],
-            [{"capability": "local_workflow", "from_classification": "met", "to_classification": "unmet"}],
+        assert_fields(self, delta,
+            required_by_owner_change=[], dropped_by_owner_change=[],
+            changed=[{"capability": "local_workflow", "from_classification": "met", "to_classification": "unmet"}],
+            from_verdict="ready", to_verdict="blocked",
         )
-        self.assertEqual(delta["from_verdict"], "ready")
-        self.assertEqual(delta["to_verdict"], "blocked")
 
     def test_a_requirement_dropped_by_the_owner_change_is_reported(self) -> None:
         record = self._retarget(
@@ -372,14 +348,11 @@ class CapabilityDeltaTests(unittest.TestCase):
             snapshots={"hermes": _local_workflow_snapshot("hermes", status="host_observed")},
         )
         delta = record["capability_delta"]
-        self.assertEqual(delta["requirements"], [])
-        self.assertEqual(delta["dropped_by_owner_change"], ["local_workflow"])
-        self.assertEqual(delta["to_verdict"], "ready")
+        assert_fields(self, delta, requirements=[], dropped_by_owner_change=["local_workflow"], to_verdict="ready")
         self.assertEqual(record["next_action"], "prepare_handoff_for_new_owner")
 
     def test_the_gap_is_available_before_anything_is_prepared_or_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             record = self._retarget(
                 from_owner="codex",
                 to_owner="hermes",
@@ -396,11 +369,7 @@ class OwnerRetargetValidatorTests(unittest.TestCase):
     """The closed key set is enforced in both directions."""
 
     def _record(self) -> dict[str, Any]:
-        return build_owner_retarget(
-            from_payload=_payload("codex"),
-            to_payload=_payload("claude-code"),
-            task_source_sha256=TASK_SHA,
-        )
+        return _retarget_owner(_payload("codex"), _payload("claude-code"))
 
     def test_a_missing_key_and_an_extra_key_both_fail(self) -> None:
         for key in OWNER_RETARGET_KEYS:
@@ -504,8 +473,7 @@ class WrapperSessionRetargetTests(unittest.TestCase):
     """The wrapper surface: the guard relaxed into a named operation."""
 
     def test_a_follow_up_handoff_without_an_explicit_retarget_still_keeps_its_executor(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             session_id = _accepted_session(paths, "codex")
             with self.assertRaises(WrapperSessionError) as caught:
                 prepare_wrapper_session_handoff(
@@ -518,12 +486,10 @@ class WrapperSessionRetargetTests(unittest.TestCase):
             session = json.loads(
                 (paths.runtime_wrapper_sessions_dir / session_id / "session.json").read_text(encoding="utf-8")
             )
-            self.assertEqual(session["selected_executor_profile"], "codex")
-            self.assertEqual(session["status"], "handoff_prepared")
+            assert_fields(self, session, selected_executor_profile="codex", status="handoff_prepared")
 
     def test_an_explicit_retarget_moves_the_owner_and_preserves_the_contract(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             session_id = _accepted_session(paths, "codex")
             digests: list[str] = []
             preserved: list[str] = []
@@ -557,8 +523,7 @@ class WrapperSessionRetargetTests(unittest.TestCase):
             self.assertEqual(len(set(preserved)), 1)
 
     def test_the_retarget_is_journalled_with_its_gap_and_its_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             session_id = _accepted_session(paths, "codex")
             _write_snapshot(paths, _local_workflow_snapshot("hermes", status="unavailable"))
             result = prepare_wrapper_session_handoff(
@@ -570,14 +535,12 @@ class WrapperSessionRetargetTests(unittest.TestCase):
             self.assertEqual(len(journalled), 1)
             recorded = journalled[0]["data"]
             self.assertEqual(validate_owner_retarget(recorded), [])
-            self.assertEqual(recorded["from_owner"], "codex")
-            self.assertEqual(recorded["to_owner"], "hermes")
+            assert_fields(self, recorded, from_owner="codex", to_owner="hermes")
             self.assertEqual(recorded["claim_boundary"], OWNER_RETARGET_CLAIM_BOUNDARY)
             self.assertEqual(_canonical(recorded), _canonical(result["coding_owner_retarget"]))
 
     def test_the_original_prepared_handoff_artifact_is_unchanged_byte_for_byte(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             session_id = _accepted_session(paths, "codex")
             session = json.loads(
                 (paths.runtime_wrapper_sessions_dir / session_id / "session.json").read_text(encoding="utf-8")
@@ -609,8 +572,7 @@ class WrapperSessionRetargetTests(unittest.TestCase):
                     self.assertEqual(recorded[stored_field], preserved[contract_field])
 
     def test_the_wrapper_refuses_a_retarget_it_cannot_honour(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             session_id = _accepted_session(paths, "codex")
             for kwargs, expected in (
                 ({"executor_target": "codex", "retarget": True}, "already targeted at codex"),
@@ -624,8 +586,7 @@ class WrapperSessionRetargetTests(unittest.TestCase):
                     self.assertIn(expected, str(caught.exception))
 
     def test_a_session_with_no_prepared_handoff_cannot_be_retargeted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             started = create_or_resume_wrapper_session(
                 paths,
                 MESSAGE,
@@ -646,8 +607,7 @@ class RetargetNeedsNoHostCredentialTests(unittest.TestCase):
     """AC3: retargeting is a local re-projection, not a host-config read."""
 
     def test_a_retarget_completes_with_every_credential_and_config_reader_raising(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             session_id = _accepted_session(paths, "codex")
 
             def _refuse(*args: Any, **kwargs: Any) -> Any:
@@ -671,8 +631,7 @@ class RetargetNeedsNoHostCredentialTests(unittest.TestCase):
 
             record = result["coding_owner_retarget"]
             self.assertEqual(validate_owner_retarget(record), [])
-            self.assertEqual(record["from_owner"], "codex")
-            self.assertEqual(record["to_owner"], "claude-code")
+            assert_fields(self, record, from_owner="codex", to_owner="claude-code")
             self.assertEqual(result["session"]["status"], "prompt_handoff_prepared")
 
 
