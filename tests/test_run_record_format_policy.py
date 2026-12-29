@@ -27,6 +27,7 @@ import unittest
 from pathlib import Path
 
 import _load_local_omh  # noqa: F401
+from _policy_ast import parse_source, policy_nodes
 
 from omh.plugin_bundle.omh import run_records
 
@@ -57,7 +58,7 @@ def _owned_literals() -> dict[str, str]:
 
 def _second_spellings(source: str, relative: str, owned: dict[str, str]) -> list[str]:
     findings: list[str] = []
-    for node in ast.walk(ast.parse(source)):
+    for node in policy_nodes(parse_source(source), include_constants=True):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in owned:
             if (relative, node.value) in ALLOWED_SPELLINGS:
                 continue

@@ -49,19 +49,12 @@ FCNTL_FLOCK_ALLOWED = {
 }
 
 
-def _code_lines(path: Path) -> list[str]:
-    """Source lines with whole-line comments dropped.
-
-    The two receipt modules mention `fcntl.flock` in prose explaining why they
-    use `file_lock` instead; a text scan that counted those would flag the
-    modules that got this right.
-    """
-    lines = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        lines.append(line)
-    return lines
+def _uses_flock(path: Path) -> bool:
+    """The receipt modules also mention the call in whole-line comments."""
+    source = path.read_text(encoding="utf-8")
+    return "fcntl.flock" in source and any(
+        "fcntl.flock" in line and not line.lstrip().startswith("#") for line in source.splitlines()
+    )
 
 
 class SharedAppendHelperTests(unittest.TestCase):
@@ -119,7 +112,7 @@ class NoSingleBackendLockOnAppendPathsTests(unittest.TestCase):
             rel = path.relative_to(REPO_ROOT).as_posix()
             if rel in FCNTL_FLOCK_ALLOWED:
                 continue
-            if any("fcntl.flock" in line for line in _code_lines(path)):
+            if _uses_flock(path):
                 offenders.append(rel)
 
         self.assertEqual(
@@ -247,9 +240,8 @@ class SanctionedModuleListTests(unittest.TestCase):
 
     def test_every_allowed_path_actually_uses_fcntl_flock(self) -> None:
         for rel in sorted(FCNTL_FLOCK_ALLOWED):
-            lines = _code_lines(REPO_ROOT / rel)
             self.assertTrue(
-                any("fcntl.flock" in line for line in lines),
+                _uses_flock(REPO_ROOT / rel),
                 f"{rel} no longer needs its allowlist entry",
             )
 

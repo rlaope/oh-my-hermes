@@ -24,13 +24,15 @@ def parse_source(source: str, *, filename: str = "<unknown>") -> ast.Module:
         gc.enable()
 
 
-def policy_nodes(tree: ast.Module, *, statements_only: bool = False) -> Iterator[ast.AST]:
-    """Keep ast.walk order, omitting leaves and the contexts of bare names.
+def policy_nodes(tree: ast.Module, *, statements_only: bool = False, include_constants: bool = False) -> Iterator[ast.AST]:
+    """Keep ast.walk order, optionally retaining literals for spelling checks.
 
     Expressions cannot contain statements or exception handlers. Checks for
     calls still descend into every expression that can contain another node.
     """
-    prune = ast.expr if statements_only else (ast.Name, ast.Constant)
+    prune = ast.Name if include_constants else (ast.Name, ast.Constant)
+    if statements_only:
+        prune = ast.expr
     pending: deque[ast.AST] = deque([tree])
     while pending:
         node = pending.popleft()
