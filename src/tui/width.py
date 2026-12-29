@@ -40,8 +40,6 @@ SPACE = " "
 _ZERO_WIDTH_CATEGORIES = frozenset({"Mn", "Me", "Cf"})
 _SPACING_MARK = "Mc"
 _WIDE = frozenset({"W", "F"})
-# Hangul medial vowels and final consonants: zero width after a leading consonant.
-_HANGUL_TRAILING_JAMO = ((0x1160, 0x11FF), (0xD7B0, 0xD7FF))
 # Every frame measures the same short non-ASCII strings again (the composer's rules, the info line, a
 # spinner glyph), so their clusters and cluster widths are kept; longer text is measured afresh.
 _KEPT_TEXT_CHARS = 256
@@ -60,6 +58,9 @@ def is_control(ch: str) -> bool:
     return code_point < 0x20 or 0x7F <= code_point < 0xA0
 
 
+_CONTROLS = frozenset(filter(is_control, map(chr, range(0xA0))))
+
+
 # Unicode's bidirectional embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069). A
 # bidi-aware terminal reorders the rest of the row around them, so the cells it draws would not be the
 # cells measured (a click would land on another entry), and a command could read in another order than
@@ -74,9 +75,9 @@ def is_unpainted(ch: str) -> bool:
 
 def _is_zero_width(ch: str) -> bool:
     code_point = ord(ch)
-    if any(_in_range(code_point, bounds) for bounds in _HANGUL_TRAILING_JAMO):
-        return True
-    return unicodedata.category(ch) in _ZERO_WIDTH_CATEGORIES
+    # Hangul medial vowels and final consonants have zero width after a leading consonant.
+    return (0x1160 <= code_point <= 0x11FF or 0xD7B0 <= code_point <= 0xD7FF
+            or unicodedata.category(ch) in _ZERO_WIDTH_CATEGORIES)
 
 
 def _is_emoji_modifier(ch: str) -> bool:
@@ -134,7 +135,7 @@ def _pictographic(ch: str) -> bool:
 
 def _extends(cluster: str, ch: str) -> bool:
     """True when `ch` belongs to the glyph `cluster` started rather than starting one."""
-    if not cluster or is_control(cluster[0]) or is_control(ch):
+    if not cluster or cluster[0] in _CONTROLS or ch in _CONTROLS:
         return False
     if cluster[-1] == ZWJ and _pictographic(cluster[0]) and _pictographic(ch):
         return True
@@ -155,11 +156,24 @@ def _composes(before: str, ch: str) -> bool:
     return len(unicodedata.normalize("NFC", before + ch)) == 1
 
 
+def _cluster_end(text: str, start: int, end: int) -> int:
+    """Extend a glyph or chip using only its endpoints and whether it is a singleton."""
+    first = text[start]
+    while end < len(text) and _extends(first if end == start + 1 else first + text[end - 1], text[end]):
+        end += 1
+    return end
+
+
 def _segment(text: str) -> list[str]:
     result: list[str] = []
-    for ch in text:
-        if result and _extends(result[-1], ch):
-            result[-1] += ch
+    end = 0
+    for index, ch in enumerate(text):
+        if index < end:
+            continue
+        if index > end and _extends(result[-1], ch):
+            # Extend the previous singleton once. The next boundary is already known.
+            end = _cluster_end(text, index - 1, index + 1)
+            result[-1] = text[index - 1:end]
         else:
             result.append(ch)
     return result
