@@ -262,10 +262,16 @@ class RosterClearTests(unittest.TestCase):
         self.assertEqual(len(app.roster.agents), 2)
 
     def test_an_agent_that_reports_after_the_roster_was_emptied_comes_back(self) -> None:
-        app, _client = agent_app(busy=False)
+        now = 0.0
+        app, _client = agent_app(busy=False, clock=lambda: now)
+        now = 3000.0
         submit_text(app, "next")
-        agent_event(app, "tool", SECOND, tool_name="read_file", tool_count=1)
+        self.assertEqual(app.roster.agents, {})
+        now += 12.0
+        relay(app, [("subagent.tool", {**STARTS[1][1], "tool_name": "read_file", "tool_count": 4})])
         self.assertEqual(list(app.roster.agents), [SECOND])
+        self.assertEqual(app.roster.agents[SECOND].elapsed(now), 3012.0)
+        self.assertEqual(sum("50m 12s" in row for row in view_text(app)), 2)  # main and child
 
 
 class ViewTests(unittest.TestCase):

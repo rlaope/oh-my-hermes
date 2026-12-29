@@ -249,6 +249,85 @@ class StateTests(unittest.TestCase):
             self.assertEqual(states, [("failed", "failed"), ("failed", "timeout"), ("interrupted", "interrupted")])
 
 
+class UnitCloseTests(unittest.TestCase):
+    """A lane no `subagent_stop` told of is read from the background unit Hermes closed (`async_delegations`)."""
+
+    def working(self, home) -> None:
+        three_lanes(home)
+        for index, model in enumerate(("claude-opus-5-5", "glm-5.3-flash", "claude-opus-5-5")):
+            home.usage(f"child-{index}", model, last_seen=NOW + 60)
+        home.delegation("deleg-1", ["Refresh HUD docs", "Polish HUD CLI", "Update HUD tests"])
+
+    def lanes(self, home, **options) -> list[tuple]:
+        return [(item["state"], item["status"], item["elapsed_seconds"]) for item in built(home, **options)["nodes"][1:]]
+
+    def test_lanes_a_restart_ended_stop_running_once_hermes_closes_their_unit(self) -> None:
+        # A gateway restart ends a background child with no `subagent_stop` and leaves its session open. Hermes' next
+        # start closes the unit as `unknown`; the lanes went on as running for half an hour after their last call.
+        with homes() as home:
+            self.working(home)
+            stop(home, "child-1", now=NOW + 62)  # this one had finished before the restart
+            self.assertEqual([lane[0] for lane in self.lanes(home)], ["running", "done", "running"])
+            home.close_delegation("deleg-1", "unknown", at=NOW + 90)
+            self.assertEqual(self.lanes(home), [("unknown", "unknown", None), ("done", "done", 62.0),
+                                                ("unknown", "unknown", None)])
+            closed = NOW + 90 + GRAPH_LINGER_SECONDS  # the graph lingers from the close, its last change
+            self.assertEqual(built(home, now=closed - 1)["status"], "active")
+            self.assertEqual(built(home, now=closed + 1)["status"], "inactive")
+
+    def test_a_lane_takes_its_own_result_and_never_the_state_of_the_unit(self) -> None:
+        # Hermes closes a unit as completed when any of its children completed.
+        with homes() as home:
+            self.working(home)
+            home.close_delegation("deleg-1", "completed", at=NOW + 90, result={"results": [
+                {"task_index": 0, "status": "completed", "duration_seconds": 61.5},
+                {"task_index": 1, "status": "interrupted"}]})
+            self.assertEqual(self.lanes(home), [("done", "done", 61.5), ("interrupted", "interrupted", None),
+                                                ("unknown", "ended", None)])
+
+    def test_a_batch_verdict_alone_does_not_make_its_first_child_successful(self) -> None:
+        with homes() as home:
+            self.working(home)
+            home.close_delegation("deleg-1", "completed", at=NOW + 90)
+            self.assertEqual(self.lanes(home), [("unknown", "ended", None)] * 3)
+
+    def test_an_invalid_duration_does_not_hide_the_outcome_or_break_the_graph(self) -> None:
+        with homes() as home:
+            self.working(home)
+            home.close_delegation("deleg-1", "completed", at=NOW + 90, result={"results": [
+                {"status": "completed", "duration_seconds": value} for value in (-1, 1e308, True)]})
+            self.assertEqual(self.lanes(home), [("done", "done", None)] * 3)
+
+    def test_a_unit_that_failed_as_a_whole_fails_the_lanes_with_no_result_of_their_own(self) -> None:
+        with homes() as home:
+            self.working(home)
+            home.close_delegation("deleg-1", "error", at=NOW + 90)
+            self.assertEqual({lane[:2] for lane in self.lanes(home)}, {("failed", "error")})
+
+    def test_a_lane_hermes_continued_after_the_close_is_running(self) -> None:
+        with homes() as home:
+            self.working(home)
+            home.close_delegation("deleg-1", "unknown", at=NOW + 90)
+            start(home, "child-0", "sa-0", "Refresh HUD docs", now=NOW + 95)  # continued on its own conversation
+            home.execute("UPDATE session_model_usage SET last_seen = ? WHERE session_id = 'child-2'", (NOW + 96,))
+            self.assertEqual([lane[0] for lane in self.lanes(home)], ["running", "unknown", "running"])
+
+    def test_a_lane_hermes_will_resume_itself_is_not_over(self) -> None:
+        # `delegation.auto_resume`: the parent hears nothing until the resumed child reports.
+        for name, result in (
+            ("the whole unit", {"status": "unknown", "waiting_to_resume": ["sa-0", "sa-1", "sa-2"]}),
+            ("an automatic attempt that never started", {"results": [
+                {"subagent_id": f"sa-{index}", "unstarted_auto": True} for index in range(3)]}),
+            ("each task", {"status": "unknown", "results": [
+                {"task_index": index, "status": "unknown", "subagent_id": f"sa-{index}", "waiting_to_resume": True}
+                for index in range(3)]}),
+        ):
+            with self.subTest(name), homes() as home:
+                self.working(home)
+                home.close_delegation("deleg-1", "unknown", at=NOW + 90, result=result)
+                self.assertEqual({lane[0] for lane in self.lanes(home)}, {"running"})
+
+
 class StructureTests(unittest.TestCase):
     def test_waves_are_dispatch_turns_and_only_dispatch_edges_are_drawn(self) -> None:
         with _three_lane_home() as home:
