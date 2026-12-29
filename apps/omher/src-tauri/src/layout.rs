@@ -85,7 +85,8 @@ If the JSON is invalid, omher falls back to the default layout and shows a 1-cli
 
 ## Field Rules
 - `version`: must be `1`.
-- `view`: `\"default\"` | `\"kanban\"` | `\"focus-terminals\"` (default `\"default\"`).
+- `view`: `\"default\"` | `\"kanban\"` | `\"focus-terminals\"` | `lead` (default `\"default\"`).
+- `lead`: optional `pinnedBot` (profile or peer:profile), `multiBotScope` (all-tracked-local or lead-only), `openTarget` (peek or replace), `peekWidth` (320..640, default 400), `quietThreadToasts` (default true), `untrackedBots` (max 64) and `untrackedSpaces` (max 128 opaque ids). Presentation only.
 - `topBar.enabled`: boolean — shows the live Ops top bar (working/needs-you counts, CPU/Disk chips, quick links, Reset).
 - `topBar.showWorkingCount`, `topBar.showCpu`, `topBar.showDisk`: booleans (default `true`).
 - `topBar.title`: optional short label (max 80 chars).
@@ -147,6 +148,63 @@ pub enum LayoutView {
     Default,
     Kanban,
     FocusTerminals,
+    Lead,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeadScope {
+    #[default]
+    AllTrackedLocal,
+    LeadOnly,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenTarget {
+    #[default]
+    Peek,
+    Replace,
+}
+
+fn default_peek_width() -> u32 {
+    400
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_bot: Option<String>,
+    #[serde(default)]
+    pub multi_bot_scope: LeadScope,
+    #[serde(default)]
+    pub open_target: OpenTarget,
+    #[serde(default = "default_peek_width")]
+    pub peek_width: u32,
+    #[serde(default = "default_true")]
+    pub quiet_thread_toasts: bool,
+    #[serde(default)]
+    pub untracked_spaces: Vec<String>,
+    #[serde(default)]
+    pub untracked_bots: Vec<String>,
+}
+
+impl LeadConfig {
+    fn valid(&self) -> bool {
+        let slug = |s: &str| {
+            (1..=64).contains(&s.len())
+                && s.as_bytes()[0].is_ascii_alphanumeric()
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        };
+        let bot = |s: &String| s.split(':').count() <= 2 && s.split(':').all(slug);
+        (320..=640).contains(&self.peek_width)
+            && self.pinned_bot.iter().all(bot)
+            && self.untracked_bots.len() <= 64
+            && self.untracked_bots.iter().all(bot)
+            && self.untracked_spaces.len() <= 128
+            && self.untracked_spaces.iter().all(|s| slug(s))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -237,6 +295,8 @@ pub struct LayoutConfig {
     pub version: u32,
     #[serde(default)]
     pub view: LayoutView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<LeadConfig>,
     #[serde(default)]
     pub top_bar: TopBarConfig,
     #[serde(default)]
@@ -254,6 +314,7 @@ impl Default for LayoutConfig {
         Self {
             version: 1,
             view: LayoutView::Default,
+            lead: None,
             top_bar: TopBarConfig::default(),
             sidebar: SidebarConfig::default(),
             kanban: KanbanConfig::default(),
@@ -330,6 +391,9 @@ pub fn valid_quick_link_url(url: &str) -> bool {
 impl LayoutConfig {
     /// Validate every field and apply safe clamping / normalization.
     pub fn validate_and_normalize(mut self) -> Result<Self, String> {
+        if self.lead.as_ref().is_some_and(|lead| !lead.valid()) {
+            return Err("invalid lead preferences".into());
+        }
         if self.version != 1 {
             return Err(format!("unsupported layout version {} (expected 1)", self.version));
         }
@@ -1043,6 +1107,26 @@ mod tests {
         assert_eq!(too_big.sidebar.width, Some(SIDEBAR_MAX));
         let in_range = parse_config(r#"{"version":1,"sidebar":{"width":320}}"#).unwrap();
         assert_eq!(in_range.sidebar.width, Some(320));
+    }
+
+    #[test]
+    fn lead_is_opt_in_and_only_accepts_bounded_identifiers() {
+        let cfg = parse_config(r#"{"view":"lead","lead":{"pinnedBot":"desk:coder"}}"#).unwrap();
+        assert_eq!(cfg.view, LayoutView::Lead);
+        assert_eq!(cfg.lead.as_ref().unwrap().peek_width, 400);
+        assert_eq!(parse_config(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+        for bad in [
+            r#"{"pinnedBot":"../other"}"#,
+            r#"{"untrackedSpaces":["/private"]}"#,
+            r#"{"multiBotScope":"everything"}"#,
+            r#"{"peekWidth":319}"#,
+            r#"{"quietThreadToasts":1}"#,
+            r#"{"unknown":true}"#,
+        ] {
+            assert!(parse_config(&format!(r#"{{"lead":{bad}}}"#)).is_err());
+        }
+        let too_many = serde_json::json!({"lead": {"untrackedBots": vec!["bot"; 65]}});
+        assert!(parse_config(&too_many.to_string()).is_err());
     }
 
     #[test]

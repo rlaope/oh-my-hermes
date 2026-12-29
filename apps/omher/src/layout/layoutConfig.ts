@@ -2,7 +2,41 @@
 // and shared live React hook subscribing to Tauri's `omher-layout-changed` event.
 import { useEffect, useSyncExternalStore } from "react";
 
-export type LayoutView = "default" | "kanban" | "focus-terminals";
+export type LayoutView = "default" | "kanban" | "focus-terminals" | "lead";
+
+export interface LeadConfig {
+  pinnedBot?: string;
+  multiBotScope: "all-tracked-local" | "lead-only";
+  openTarget: "peek" | "replace";
+  peekWidth: number;
+  quietThreadToasts: boolean;
+  untrackedSpaces: string[];
+  untrackedBots: string[];
+}
+
+export const DEFAULT_LEAD: LeadConfig = {
+  multiBotScope: "all-tracked-local", openTarget: "peek", peekWidth: 400,
+  quietThreadToasts: true, untrackedSpaces: [], untrackedBots: [],
+};
+
+export function validLeadBot(id: string): boolean {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}(?::[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})?$/.test(id);
+}
+
+function leadPreferences(raw: unknown): LeadConfig | null {
+  const rec = asRecord(raw);
+  if (!rec || Object.keys(rec).some(k => k !== "pinnedBot" && !Object.hasOwn(DEFAULT_LEAD, k))) return null;
+  const p = { ...DEFAULT_LEAD, ...rec };
+  const validList = (list: unknown, cap: number, valid: (id: string) => boolean) =>
+    Array.isArray(list) && list.length <= cap && list.every(id => typeof id === "string" && valid(id));
+  if ((rec.pinnedBot != null && (typeof rec.pinnedBot !== "string" || !validLeadBot(rec.pinnedBot))) ||
+      !["all-tracked-local", "lead-only"].includes(p.multiBotScope) || !["peek", "replace"].includes(p.openTarget) ||
+      !Number.isInteger(p.peekWidth) || p.peekWidth < 320 || p.peekWidth > 640 || typeof p.quietThreadToasts !== "boolean" ||
+      !validList(p.untrackedBots, 64, validLeadBot) ||
+      !validList(p.untrackedSpaces, 128, id => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id))) return null;
+  if (rec.pinnedBot == null) delete p.pinnedBot;
+  return p;
+}
 export type KanbanColumn = "working" | "needs_you" | "done";
 export type SidebarMode = "classic" | "spaces-agents";
 
@@ -35,6 +69,7 @@ export interface KanbanConfig {
 export interface LayoutConfig {
   version: 1;
   view: LayoutView;
+  lead?: LeadConfig;
   topBar: TopBarConfig;
   sidebar: SidebarConfig;
   kanban: KanbanConfig;
@@ -58,7 +93,7 @@ export const MAX_QUICK_LINKS = 12;
 export const MAX_LABEL_LEN = 48;
 export const MAX_TITLE_LEN = 80;
 
-const VALID_VIEWS = new Set<LayoutView>(["default", "kanban", "focus-terminals"]);
+const VALID_VIEWS = new Set<LayoutView>(["default", "kanban", "focus-terminals", "lead"]);
 const VALID_COLUMNS = new Set<KanbanColumn>(["working", "needs_you", "done"]);
 const VALID_SIDEBAR_MODES = new Set<SidebarMode>(["classic", "spaces-agents"]);
 const DEFAULT_COLUMNS: readonly KanbanColumn[] = ["working", "needs_you", "done"];
@@ -271,7 +306,10 @@ export function normalizeLayoutConfig(raw: unknown): { config: LayoutConfig; err
     if (deduped.length > 0) columns = deduped;
   }
 
+  const lead = obj.lead == null ? undefined : leadPreferences(obj.lead);
+  if (lead === null) return { config: defaultLayoutConfig(), error: "invalid lead preferences" };
   const config: LayoutConfig = {
+    ...(lead ? { lead } : {}),
     version: 1,
     view,
     topBar,

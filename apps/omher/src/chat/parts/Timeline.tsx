@@ -63,7 +63,9 @@ const bareTurn = (t: Turn) =>
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
+export type TimelineUpdates = (props: { before: string | null }) => ReactNode;
 type TimelineProps = {
+  Updates?: TimelineUpdates;
   bot: Bot;
   face?: ReactNode;
   onEditLast?: () => void;
@@ -103,6 +105,7 @@ export function Timeline(props: TimelineProps) {
 }
 
 const Transcript = memo(function Transcript({
+  Updates,
   bot,
   face,
   onEditLast,
@@ -474,7 +477,7 @@ const Transcript = memo(function Transcript({
   // rows can invalidate them, including the day labels and the actions under an answer.
   const turnId = chat?.turn?.id;
   const rows = useMemo(() => timelineRows(turnId, slotId), [
-    turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, retryMessage,
+    Updates, turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, retryMessage,
     lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, midFace, language, today,
   ]);
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
@@ -633,6 +636,7 @@ const Transcript = memo(function Transcript({
         const rowKind = it.kind === "progress" ? "assistant" : it.kind === "receipt" ? "approval" : it.kind;
         const rowClass = `row row-${rowKind}${liveLine ? " live-line" : ""}${log ? " after-answer" : ""}${awaitingApproval ? " awaiting-approval" : ""}`;
         const out: ReactNode[] = [];
+        if (Updates && it.kind === "user") out.push(<Updates key={`updates-${it.id}`} before={it.id} />);
         if (it.id === slotId && writingRow) out.push(writingRow);
         if (it.id === slotId && !aboveLine && typingRow) out.push(typingRow);
         if (it.kind === "activity" && chat?.turn?.id !== it.turn.id && bareTurn(it.turn)) return out;
@@ -652,6 +656,7 @@ const Transcript = memo(function Transcript({
         );
         return out;
       }).concat(slotId ? [] : [writingRow, aboveLine ? null : typingRow].filter((r) => !!r))}
+      {Updates && <Updates before={null} />}
       <JumpPill nav={nav} />
     </div>
   );

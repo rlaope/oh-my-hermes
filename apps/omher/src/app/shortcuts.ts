@@ -293,7 +293,7 @@ function jumpPrevTarget() {
 
 const CAPTURE_ALWAYS = new Set<ShortcutHit["kind"]>(["terminal", "goto-picker", "toggle-sidebar", "prev-target", "space", "new-shell"]);
 
-export function useShortcuts(): void {
+export function useShortcuts(closePeek?: (event: KeyboardEvent) => void): void {
   useEffect(() => {
     // Close Window (⌘W) from the menu bar: a split pane with the keyboard closes before the window does
     listenMenuClose();
@@ -415,6 +415,7 @@ export function useShortcuts(): void {
         if (t && t.closest("input, [role=dialog], [role=menu], [role=listbox]")) return;
         // Esc in the bottom terminal panel is the shell's: it neither stops an answer nor closes the panel
         if (t && t.closest(".termpanel")) return;
+        if (closePeek) return closePeek(e);
         // a maximised panel goes back to its own width first (the chat behind it is inert anyway)
         if (s.ui.panelMax && s.ui.panelOpen) {
           e.preventDefault();
@@ -481,5 +482,5 @@ export function useShortcuts(): void {
       window.removeEventListener("keydown", onTerminalKey, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [closePeek]);
 }

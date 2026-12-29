@@ -127,7 +127,7 @@ export function OpsTopBar({ config, onReset, onJumpChat, onExitFocus }: OpsTopBa
         </button>
       )}
 
-      {topBar.showWorkingCount && (
+      {topBar.showWorkingCount && config.view !== "lead" && (
         <>
           <button
             type="button"
