@@ -16,6 +16,7 @@ import time
 
 from . import card_contract, handover_repository, kanban_board_reader, runtime_paths
 from .sqlite_readonly import connect_readonly
+from . import host_observation, jev_consent, main_session
 
 _TICKET = re.compile(r"[0-9]{10}-[0-9a-f]{32}")
 _LIFETIME = 86400
@@ -87,8 +88,6 @@ class Binding:
         if not _TICKET.fullmatch(self.ticket):
             raise ValueError("Invalid request identifier")
         with _store() as folder:
-            from .host_observation import _acquire_standalone_file_lock
-
             if create:
                 _expire(folder, time.time())
             flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -99,7 +98,7 @@ class Binding:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
                     raise PermissionError("Unsafe receipt")
-                if _acquire_standalone_file_lock(stream, Path(self.ticket), label="handover") == "none":
+                if host_observation._acquire_standalone_file_lock(stream, Path(self.ticket), label="handover") == "none":
                     raise PermissionError("No receipt lock")
                 record = {} if create else json.loads(stream.read(2048))
                 if not create and record.get("binding") != self.identity:
@@ -179,13 +178,11 @@ class Request:
 
     def outbound(self, request):
         """Only this turn's input and tools, preserving host policy and the original history."""
-        from .jev_consent import _flatten
-
         field = 'messages' if request.get('messages') else 'input'
         rows = request.get(field) or []
         marker = PREFIX + self.binding.ticket
         positions = [i for i, row in enumerate(rows) if isinstance(row, dict) and row.get('role') == 'user'
-                     and marker in _flatten(row.get('content'))[0]]
+                     and marker in jev_consent._flatten(row.get('content'))[0]]
         if len(positions) != 1:
             return {}
         i = positions[0]
@@ -197,7 +194,7 @@ class Request:
         elif isinstance(content, list):
             content = [{**p, 'text': p['text'].replace(marker, self.prompt(), 1)}
                        if isinstance(p, dict) and isinstance(p.get('text'), str) else p for p in content]
-            if marker in _flatten(content)[0]:
+            if marker in jev_consent._flatten(content)[0]:
                 return {}
         else:
             return {}
@@ -218,12 +215,11 @@ class Request:
 def stage(params, *, session_id=None, **kwargs):
     """Hermes checks session:control and ownership. Neither a session nor a marker is a receipt."""
     from hermes_cli.profiles import current_profile_name
-    from .main_session import _title
 
     try:
         home = runtime_paths.plugin_home(hermes=True)
         bot = current_profile_name('default')
-        if not session_id or _title(home, session_id) != 'Bot Chat':
+        if not session_id or main_session._title(home, session_id) != 'Bot Chat':
             return {'state': 'session'}
         b = Binding(home, bot, params['source'], session_id, params['project'], params['ticket'])
         if not b.source or b.source == session_id or not b.project:

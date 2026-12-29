@@ -1646,7 +1646,7 @@ class SubagentEvents(unittest.TestCase):
 
 class DocPins(unittest.TestCase):
     def test_thread_handover_stages_only_on_the_local_connection(self) -> None:
-        self.assertIn("129. `thread.handover`", DOC.read_text(encoding="utf-8"))
+        self.assertEqual(DOC.read_text(encoding="utf-8").count("\n119.1. `thread.handover`"), 1)
         source, _, methods = _bridge_ast()
         op = methods["op_thread_handover"]
         body = "\n".join(source.splitlines()[op.lineno - 1:op.end_lineno])
@@ -1887,7 +1887,7 @@ class DocPins(unittest.TestCase):
         # 128: picker speed reads the session offer and sets one listed tier only for that chat.
         # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
         numbers = [int(n) for n in rules]
-        self.assertEqual(numbers, [n for n in range(1, 130) if n != 125 or 125 in numbers])
+        self.assertEqual(numbers, [n for n in range(1, 129) if n != 125 or 125 in numbers])
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
