@@ -95,7 +95,8 @@ let painted,
   timer,
   refreshTimer,
   loading = false,
-  composing = false
+  composing = false,
+  paintAfterComposition = false
 
 const looks = createAppearance({
   root: document.documentElement, system: matchMedia("(prefers-color-scheme: light)"), mac: s.setupAvailable,
@@ -126,21 +127,26 @@ function notify(text, delay = 4200) {
   timer = setTimeout(() => el.remove(), delay)
 }
 
+function focusDialog() {
+  const field = $(".dialog input") || $(".dialog button")
+  field?.focus()
+}
 function modal(title, content, options = {}) {
   s.modal = { title, content, ...options }
   s.menu = ""
   render()
-  const field = $(".dialog input") || $(".dialog button")
-  field?.focus()
+  if (!composing) focusDialog()
   return s.modal
 }
 function close() {
   const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
+  const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
   const focus = { grouping: "grouping", models: "models", projects: "project" }[s.menu]
   s.menu = ""
   s.modal = null
   render()
-  if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
+  if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
+  else if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
   else if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
   else $("#draft")?.focus()
 }
@@ -185,7 +191,11 @@ function render() {
   rememberTabs(s, localStorage)
   syncDictation(s)
   if (!s.connected || s.page !== "memory") s.memory = null
-  if (composing) return
+  if (composing) {
+    paintAfterComposition = true
+    return
+  }
+  paintAfterComposition = false
   rememberMedia()
   const controls = () =>
     Array.from(
@@ -203,6 +213,9 @@ function render() {
     id = el?.id
   const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const notesFocus = s.modal?.releaseNotes && el?.closest?.(".dialog")
+  const closedDefault = painted === s.c && s.modal && [...document.querySelectorAll(
+    '.dialog details[data-default-open][data-row]:not([open])',
+  )].map(node => node.dataset.row)
   const pickerFocus = el?.closest?.(".modelPicker") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
@@ -275,6 +288,10 @@ function render() {
       if (field instanceof HTMLInputElement) field.checked = saved.checked
       field.value = saved.value
     }
+  for (const key of closedDefault || []) {
+    const detail = $('.dialog details[data-default-open][data-row="' + key + '"]')
+    if (detail) detail.open = false
+  }
   for (const { key, visibleTool } of opened) {
     const detail = $('details[data-row="' + key + '"]')
     if (!detail) continue
@@ -310,7 +327,8 @@ function render() {
     }
   }
   if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
-  if (notesFocus) $(el.closest(".releaseNotes") ? ".releaseNotes button" : ".dialog button")?.focus({ preventScroll: true })
+  if (notesFocus) $(el.matches("summary") ? ".releaseNotes summary" :
+    el.closest(".releaseNotes") ? ".releaseNotes button" : ".dialog button")?.focus({ preventScroll: true })
   if (pickerFocus && s.menu === "models")
     $('.modelPicker [data-action="' + pickerFocus + '"]')?.focus({ preventScroll: true })
   if (dagFocus && s.modal?.inspectDag) {
@@ -899,7 +917,7 @@ function event(name, p) {
         c.activityTimer = null
         if (valid(c)) activity(c)
       }, 650)
-    if (name !== "subagent.start" && name !== "subagent.complete") return
+    if (name !== "subagent.start" && name !== "subagent.progress" && name !== "subagent.complete") return
   }
   if (!observe(c, name, p)) return
   if (name === "message.complete") offerPrompt(s, c, p)
@@ -1342,11 +1360,13 @@ async function openLink(raw, target) {
     opening = false
   }
 }
-function inspectTools(type) {
+function inspectTools(type, element) {
   const label = { review: "Review changes", terminal: "Terminal activity", browser: "Browser" }[type]
   const browser = type === "browser"
+  const reviewOrigin = type === "review" && (element?.closest?.("aside") ? "aside " : ".reviewrow ") +
+    '[data-action="review"]'
   modal(label, browser ? addressBar(s.linkTarget) + "<h3>Browser &amp; computer activity</h3>" : "",
-    { wide: true, browser, tools: type })
+    { wide: true, browser, tools: type, reviewOrigin })
 }
 let fileTimeout
 function searchWorkspace(value) {
@@ -1463,6 +1483,8 @@ async function act(element) {
   const [key, idx] = raw.split(":")
   const c = s.c
   if (s.restoring && key === "retryConnection") return recover()
+  if (key === "review" && (s.restoring || s.updating || s.restarting || s.busy || loading))
+    return notify("File review will be available when Desktop finishes the current operation.")
   if (s.restoring || s.updating || s.restarting) return
   const m = s.modal
   if (
@@ -1890,7 +1912,7 @@ async function act(element) {
     case "review":
     case "terminal":
     case "browser":
-      return inspectTools(key)
+      return inspectTools(key, element)
     case "files":
       return findFiles()
     case "file": {
@@ -2091,8 +2113,13 @@ app.addEventListener("compositionstart", (e) => {
 app.addEventListener("compositionend", () => {
   composing = false
   fit()
-  // A cancellation or a new question can arrive while the IME owns the field.
-  if ($(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
+  // A dialog request can arrive before the IME releases the composer. Flush
+  // the deferred paint once, without losing the final input or dialog focus.
+  if (paintAfterComposition || $(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) {
+    const opened = s.modal && !$(".dialog")
+    render()
+    if (opened) focusDialog()
+  }
 })
 function dispatchShortcut(name) {
   if (gatewayOpen()) return gatewayShortcut(name)
@@ -2256,11 +2283,11 @@ window.setInterval?.(() => {
   lastTick = now
 }, 15000)
 window.setInterval?.(() => {
-  if (!document.hidden && !s.page && document.querySelector(".waitClock")) refreshClocks(document)
+  if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
   if (!document.hidden && s.page === "versions" && (s.updating || s.restoring) && s.updateStarted) render()
 }, 1000)
 window.setInterval?.(() => {
-  if (!document.hidden && !s.page && !document.querySelector(".waitClock")) refreshClocks(document)
+  if (!document.hidden && !s.page && !document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
 }, 30000)
 document.addEventListener("visibilitychange", focusChanged)
 followPointer()

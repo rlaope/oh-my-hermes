@@ -1,5 +1,6 @@
 // Session identity is always a gateway-issued handle. No local transcript cache.
 import { imageList } from "./media.js"
+import { observeAgent } from "./agentMarks.js"
 import { fileActivityStatus } from "./fileActivity.js"
 import { failedTurn, interruptedPrompt, settlePrompt } from "./turnJournal.js"
 import { trackCompression } from "./conversationFold.js"
@@ -35,6 +36,7 @@ export function conversation(data = {}) {
     collapsed: false,
     activity: "",
     activeAgents: new Set(),
+    agentMarks: [],
     agents: [],
     jobs: [],
     ...(data.readOnly && { readOnly: true }),
@@ -265,16 +267,13 @@ export function observe(c, event, p) {
       break
     }
     case "subagent.start":
-    case "subagent.complete": {
-      const key = p.subagent_id || p.child_session_id
-      if (!key) return false
-      if (event === "subagent.start") c.activeAgents.add(key)
-      else c.activeAgents.delete(key)
-      break
-    }
+    case "subagent.progress":
+    case "subagent.complete":
+      return observeAgent(c, event, p)
     case "session.replay_gap":
       endTools(c)
       c.activeAgents.clear()
+      c.agentMarks = []
       c.gap = true
       c.running = false
       break

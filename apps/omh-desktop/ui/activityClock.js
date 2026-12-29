@@ -25,6 +25,17 @@ function span(seconds) {
   return [h && h + "h", m && m + "m", s && s + "s"].filter(Boolean).join(" ") || "0s"
 }
 
+// Todo timestamps are optional Unix seconds. Never start a clock at render
+// time, since a restored task may have been running for quite a while.
+export function todoTime(started, finished, live = false, now = Date.now()) {
+  if (!Number.isFinite(started) || started <= 0 || started * 1000 > now) return ""
+  const start = Math.round(started * 1000)
+  if (live) return '<time data-todo-start="' + start + '">' + span(Math.floor((now - start) / 1000)) + "</time>"
+  if (!Number.isFinite(finished) || finished < started || finished * 1000 > now) return ""
+  const seconds = Math.floor(finished - started)
+  return '<time datetime="PT' + seconds + 'S">' + (seconds ? span(seconds) : "&lt;1s") + "</time>"
+}
+
 function waitLabel(start, ms, now) {
   const elapsed = Math.max(0, now - start)
   if (!ms) return "Waiting for process · " + span(Math.floor(elapsed / 1000)) + " elapsed"
@@ -72,9 +83,10 @@ export function replyTime(row) {
 
 export function refreshClocks(root) {
   const now = Date.now()
-  for (const node of root.querySelectorAll("[data-wait-start], [data-reply-time]")) {
-    const { waitStart, waitMs, replyTime } = node.dataset
-    const label = replyTime ? age(Number(replyTime), now) : waitLabel(Number(waitStart), Number(waitMs), now)
+  for (const node of root.querySelectorAll("[data-wait-start], [data-reply-time], [data-todo-start]")) {
+    const { waitStart, waitMs, replyTime, todoStart } = node.dataset
+    const label = todoStart ? span(Math.max(0, Math.floor((now - Number(todoStart)) / 1000))) :
+      replyTime ? age(Number(replyTime), now) : waitLabel(Number(waitStart), Number(waitMs), now)
     if (node.textContent !== label) node.textContent = label
   }
 }
