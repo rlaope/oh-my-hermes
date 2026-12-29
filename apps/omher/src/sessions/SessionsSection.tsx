@@ -14,6 +14,7 @@
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { watchMenu } from "../lib/menuDismiss";
 import { createPortal } from "react-dom";
 import { getStore, useStore, type AppState } from "../state/store";
 import { CloseIcon, LiveRing, PlusIcon, SearchIcon, TypingDots } from "../ui";
@@ -62,6 +63,7 @@ import { CloudGlyph, selectCloudMachines } from "../peers/CloudMachines";
 import { usePeers } from "../peers/links";
 import { matchesSearch } from "../lib/textMatch";
 import { useNarrow } from "../app/narrow";
+import { actionButton, guardedButton } from "../ui/actionButton";
 
 /** The Accounts CLI a new session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
 const SESSION_CLI: Partial<Record<AgentId, AccountCli>> = { claude: "claude", codex: "codex", grok: "grok" };
@@ -820,11 +822,9 @@ function NewSessionMenu({
               {cloudMsg && <p className="ss-cloud-msg">{cloudMsg}</p>}
               <div className="ss-cloud-acts">
                 {currentCloud.machine.asleep ? (
-                  <button
-                    type="button"
-                    className="pg-btn pri"
-                    disabled={cloudBusy}
-                    onClick={async () => {
+                  guardedButton(
+                    "pg-btn pri", cloudBusy,
+                    async () => {
                       setCloudBusy(true);
                       setCloudMsg("");
                       try {
@@ -836,17 +836,13 @@ function NewSessionMenu({
                       } finally {
                         setCloudBusy(false);
                       }
-                    }}
-                    data-testid={`session-cloud-wake-${currentCloud.machine.id}`}
-                  >
-                    {cloudBusy ? t("cloud.wakingBtn") : t("cloud.wake")}
-                  </button>
+                    },
+                    `session-cloud-wake-${currentCloud.machine.id}`, cloudBusy ? t("cloud.wakingBtn") : t("cloud.wake"),
+                  )
                 ) : !(currentCloud.machine.connection_id && !currentCloud.machine.disconnected) && currentCloud.canConnect ? (
-                  <button
-                    type="button"
-                    className="pg-btn pri"
-                    disabled={cloudBusy}
-                    onClick={async () => {
+                  guardedButton(
+                    "pg-btn pri", cloudBusy,
+                    async () => {
                       setCloudBusy(true);
                       setCloudMsg("");
                       try {
@@ -858,23 +854,18 @@ function NewSessionMenu({
                       } finally {
                         setCloudBusy(false);
                       }
-                    }}
-                    data-testid={`session-cloud-connect-${currentCloud.machine.id}`}
-                  >
-                    {cloudBusy ? t("cloud.connectingBtn") : t("cloud.connect")}
-                  </button>
+                    },
+                    `session-cloud-connect-${currentCloud.machine.id}`, cloudBusy ? t("cloud.connectingBtn") : t("cloud.connect"),
+                  )
                 ) : null}
-                <button
-                  type="button"
-                  className="pg-btn"
-                  onClick={() => {
+                {actionButton(
+                  "pg-btn",
+                  () => {
                     close("pick");
                     getStore().actions.openSettings("general");
-                  }}
-                  data-testid="session-cloud-manage"
-                >
-                  {t("cloud.manage")}
-                </button>
+                  },
+                  "session-cloud-manage", t("cloud.manage"),
+                )}
               </div>
             </div>
           ) : !hasAnyMatch ? (
@@ -1424,19 +1415,30 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
       <button type="button" className="ss-btn" onClick={() => cancel(rec.id)} autoFocus>
         {t("ss.cancel")}
       </button>
-      <button
-        type="button"
-        className="ss-btn danger"
-        onClick={() => {
+      {actionButton(
+        "ss-btn danger",
+        () => {
           setConfirm(null);
           getSessions().close(rec.id);
-        }}
-        data-testid="session-stop"
-      >
-        {t("ss.stop")}
-      </button>
+        },
+        "session-stop", t("ss.stop"),
+      )}
     </div>
   );
+  const renderSplitCard = (c: (typeof cards)[number]) => {
+    const ids = groupSessions(c);
+    const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
+    return (
+      <Fragment key={ids.join("+")}>
+        <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
+        {asking && confirmRow(asking)}
+      </Fragment>
+    );
+  };
+  const renderTerm = (rec: SessionRec) => (
+    <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
+  );
+  const renderRow = (rec: SessionRec) => confirm === rec.id ? confirmRow(rec) : renderTerm(rec);
   const renderLocalSpaces = () =>
     spaces.map((g, gi, all) => {
       // a search shows every match, collapsed or not
@@ -1462,22 +1464,11 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
             agentWork={agentWorking(members.filter((r) => r.status === "running" || r.status === "starting").map((r) => agentStateOf(r.id)))}
           />
           {!shut &&
-            mine.map((c) => {
-              const ids = groupSessions(c);
-              const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
-              return (
-                <Fragment key={ids.join("+")}>
-                  <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
-                  {asking && confirmRow(asking)}
-                </Fragment>
-              );
-            })}
+            mine.map(renderSplitCard)}
           {!shut &&
             g.rows.map((rec) => {
               if (confirm === rec.id) return confirmRow(rec);
-              const rowEl = (
-                <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-              );
+              const rowEl = renderTerm(rec);
               if (!narrow || !selectMode) return rowEl;
               const rowTitle = pickTitle(rec, termFallbackName(rec, ss.agents, narrow)).title;
               return (
@@ -1517,23 +1508,8 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                       <PlusIcon size={11} />
                     </button>
                   </div>
-                  {wMine.map((c) => {
-                    const ids = groupSessions(c);
-                    const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
-                    return (
-                      <Fragment key={ids.join("+")}>
-                        <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
-                        {asking && confirmRow(asking)}
-                      </Fragment>
-                    );
-                  })}
-                  {wt.rows.map((rec) =>
-                    confirm === rec.id ? (
-                      confirmRow(rec)
-                    ) : (
-                      <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-                    ),
-                  )}
+                  {wMine.map(renderSplitCard)}
+                  {wt.rows.map(renderRow)}
                 </div>
               );
             })}
@@ -1558,17 +1534,14 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                 {t("ss.mob.closeSelected", { n: selected.length })}
               </button>
             )}
-            <button
-              type="button"
-              className={`ss-mob-btn${selectMode ? " on" : ""}`}
-              onClick={() => {
+            {actionButton(
+              `ss-mob-btn${selectMode ? " on" : ""}`,
+              () => {
                 setSelectMode((v) => !v);
                 resetSelection();
-              }}
-              data-testid="session-select-toggle"
-            >
-              {selectMode ? t("ss.mob.done") : t("ss.mob.select")}
-            </button>
+              },
+              "session-select-toggle", selectMode ? t("ss.mob.done") : t("ss.mob.select"),
+            )}
           </div>
         </div>
       )}
@@ -1625,14 +1598,11 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                   renderLocalSpaces()
                 ) : (
                   !needle && (
-                    <button
-                      type="button"
-                      className="tg-dev-empty"
-                      onClick={() => openNewSessionMenu({ device: "local" })}
-                      data-testid="term-local-empty"
-                    >
-                      {t("rterm.emptyDevice")}
-                    </button>
+                    actionButton(
+                      "tg-dev-empty",
+                      () => openNewSessionMenu({ device: "local" }),
+                      "term-local-empty", t("rterm.emptyDevice"),
+                    )
                   )
                 )}
               </div>
@@ -1662,14 +1632,11 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                   {!shut && (
                     <div className="tg-dev-body">
                       {members.length === 0 ? (
-                        <button
-                          type="button"
-                          className="tg-dev-empty"
-                          onClick={() => openNewSessionMenu({ device: rg.on })}
-                          data-testid={`term-remote-empty-${rg.on}`}
-                        >
-                          {t("rterm.emptyDevice")}
-                        </button>
+                        actionButton(
+                          "tg-dev-empty",
+                          () => openNewSessionMenu({ device: rg.on }),
+                          `term-remote-empty-${rg.on}`, t("rterm.emptyDevice"),
+                        )
                       ) : (
                         remoteFolders.map((rf) => {
                           const fKey = `remote:${rg.on}:${rf.cwd}`;
@@ -1690,24 +1657,9 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                             >
                               <RemoteFolderHead on={rg.on} label={rg.label} cwd={rf.cwd} shut={fShut} count={fCount} />
                               {!fShut &&
-                                fMine.map((c) => {
-                                  const ids = groupSessions(c);
-                                  const asking = terms.find((r) => r.id === confirm && ids.includes(r.id));
-                                  return (
-                                    <Fragment key={ids.join("+")}>
-                                      <SplitCard group={c} current={current} list={terms} agents={ss.agents} unseen={ss.unseen} ticking={ticking} lang={lang} onClose={ask} kit={ROW_MENU} />
-                                      {asking && confirmRow(asking)}
-                                    </Fragment>
-                                  );
-                                })}
+                                fMine.map(renderSplitCard)}
                               {!fShut &&
-                                fRows.map((rec) =>
-                                  confirm === rec.id ? (
-                                    confirmRow(rec)
-                                  ) : (
-                                    <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-                                  ),
-                                )}
+                                fRows.map(renderRow)}
                             </div>
                           );
                         })
@@ -1748,14 +1700,11 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
                       <span className="tg-cloud-tag">{t("cloud.badge")}</span>
                     </button>
                     {m.asleep && !m.missing && (
-                      <button
-                        type="button"
-                        className="tg-cloud-act"
-                        onClick={() => void getStore().actions.cloudStart(m.id, c.accountId || undefined).then(() => getStore().actions.loadCloud({ quiet: true })).catch(() => {})}
-                        data-testid={`term-cloud-wake-${m.id}`}
-                      >
-                        {t("cloud.wake")}
-                      </button>
+                      actionButton(
+                        "tg-cloud-act",
+                        () => void getStore().actions.cloudStart(m.id, c.accountId || undefined).then(() => getStore().actions.loadCloud({ quiet: true })).catch(() => {}),
+                        `term-cloud-wake-${m.id}`, t("cloud.wake"),
+                      )
                     )}
                   </div>
                 </div>
@@ -2147,14 +2096,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
  *  (the list forgets it; nothing on disk changes and its sessions go on). */
 function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: number }; cwd: string; all: string[]; added: boolean; onDismiss: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onDismiss();
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [onDismiss]);
+  useEffect(() => watchMenu(ref, onDismiss), [onDismiss]);
   const items: [string, string, () => void][] = [
     ["term-folder-new", t("term.here"), () => void getSessions().startTerminal(SHELL, cwd)],
     ["term-folder-others", t("term.collapseOthers"), () => setFolderPrefs(collapseOthers(getFolderPrefs(), all, cwd))],
@@ -2289,14 +2231,7 @@ const ROW_ACTION_ID: Record<RowAction, string> = {
  *  Home / End jump, Enter picks, Esc closes and gives the keyboard back to `back` (the row or cell that opened it). */
 export function SessionMenu({ at, name, actions, onPick, onDismiss, back, extra }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null; extra?: (dismiss: () => void) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onDismiss();
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [onDismiss]);
+  useEffect(() => watchMenu(ref, onDismiss), [onDismiss]);
   return (
     <div
       ref={ref}

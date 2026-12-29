@@ -11,6 +11,7 @@ from .self_improvement_route_records import (
     REVIEW_DECISIONS,
     SELF_IMPROVEMENT_STORE_ROUTE_RECORD_SCHEMA_VERSION,
     STORE_ROUTE_REF_PREFIX,
+    _object,
     build_self_improvement_store_route_record,
     reviewed_self_improvement_store_route_record,
     safe_self_improvement_store_route_id,
@@ -175,12 +176,6 @@ def _list_status(*, pending_count: int, invalid_count: int, returned_count: int)
     if returned_count:
         return "ready"
     return "empty"
-
-
-def _object(value: object) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise WorkflowLearningError("store route object is invalid")
-    return value
 
 
 __all__ = [

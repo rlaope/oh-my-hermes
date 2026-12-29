@@ -1,18 +1,9 @@
+import { testBot } from "../../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import type { Bot, ComputerStatus } from "../../lib/protocol";
 import { checkLook, driverActions, flipFailure, grantKey, grantTone, overall, platformName, readOnReturn, switchOff, type ComputerRead } from "./computer";
 
-const bot = (over: Partial<Bot> = {}): Bot => ({
-  name: "kami",
-  display_name: "Kami",
-  is_default: false,
-  model: "",
-  provider: "",
-  description: "",
-  status: "online",
-  running: false,
-  ...over,
-});
+const bot = (over: Partial<Bot> = {}): Bot => testBot({ model: "", provider: "", ...over });
 const read = (over: Partial<ComputerRead> = {}): ComputerStatus => ({
   read: true,
   pinned: false,

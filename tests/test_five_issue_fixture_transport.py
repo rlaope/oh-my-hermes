@@ -43,13 +43,7 @@ class FixtureTransportTests(unittest.TestCase):
                     for supported in (True, False):
                         with self.subTest(interpreter=interpreter, owner=owner, supported=supported):
                             path = Path(directory) / 'executor'
-                            body = (
-                                'import sys\n'
-                                f'sys.path.insert(0, {str(Path(fixture.__file__).parent)!r})\n'
-                                'from five_issue_process_fixture import executor_main\n'
-                                f'args = sys.argv[1:] if {supported!r} else ["--fixture-unsupported-help", *sys.argv[1:]]\n'
-                                f'raise SystemExit(executor_main({owner!r}, args))\n'
-                            )
+                            body = fixture.executor_script(owner, supported=supported)
                             argv = fixture.write_fixture_executable(path, body, interpreter=interpreter)
                             expected_path = path.with_suffix('.exe') if interpreter else path
                             # When the production negotiator launches real version/help probes.

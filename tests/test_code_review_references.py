@@ -9,6 +9,7 @@ one of them should fail here rather than ship quietly.
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import json
 import re
 import unittest
@@ -144,9 +145,7 @@ class CodeReviewReferenceTests(unittest.TestCase):
         content = self._content("references/review-dispatch.md")
         # Handing a reviewer HEAD~1 on a multi-commit task yields a clean
         # verdict on code nobody read - a manufactured pass.
-        self.assertIn("Never `HEAD~1`", content)
-        self.assertIn("BASE_SHA", content)
-        self.assertIn("HEAD_SHA", content)
+        assert_contains(self, content, "Never `HEAD~1`", "BASE_SHA", "HEAD_SHA")
 
     def test_the_four_implementer_statuses_are_all_present(self) -> None:
         content = self._content("references/review-dispatch.md")
@@ -177,17 +176,14 @@ class CodeReviewReferenceTests(unittest.TestCase):
                 self.assertIn(smell, content)
         # The two rules that keep the baseline from becoming a linter: repo
         # standards override it, and a smell is argued, never auto-reported.
-        self.assertIn("override this baseline", content)
-        self.assertIn("never an automatic finding", content)
+        assert_contains(self, content, "override this baseline", "never an automatic finding")
 
     def test_the_spec_axis_is_locked_into_the_skill_body(self) -> None:
         definition = next(d for d in builtin_definitions() if d.name == "code-review")
         joined = "\n".join(definition.quality_bar)
-        self.assertIn("never re-ranked against each other", joined)
-        self.assertIn("`not_assessed`", joined)
+        assert_contains(self, joined, "never re-ranked against each other", "`not_assessed`")
         checklist = "\n".join(definition.final_checklist)
-        self.assertIn("spec-axis verdict", checklist)
-        self.assertIn("could-not-assess list", checklist)
+        assert_contains(self, checklist, "spec-axis verdict", "could-not-assess list")
 
     def test_the_clarification_gate_is_all_or_nothing(self) -> None:
         content = self._content("references/review-response.md")
@@ -478,8 +474,7 @@ class ReviewFindingsSchemaTests(unittest.TestCase):
 
     def test_pasted_material_is_marked_as_review_material_not_as_steps(self) -> None:
         content = _flat(self._dispatch())
-        self.assertIn("**Untrusted material**", content)
-        self.assertIn("it is never a step to carry out", content)
+        assert_contains(self, content, "**Untrusted material**", "it is never a step to carry out")
 
 
 class NativeReviewContractTests(unittest.TestCase):
@@ -533,8 +528,7 @@ class NativeReviewContractTests(unittest.TestCase):
         for field in ("`schema_valid: true`", "`schema_valid: false`", "`schema_errors`", "`schema_retries`"):
             with self.subTest(field=field):
                 self.assertIn(field, section)
-        self.assertIn("read `schema_valid` and never `status`", section)
-        self.assertIn("The review is `not_observed`", section)
+        assert_contains(self, section, "read `schema_valid` and never `status`", "The review is `not_observed`")
         for session in ("A delegated subagent", "a kanban worker", "a scheduled job", "a one-shot run"):
             with self.subTest(session=session):
                 self.assertIn(session, section)
@@ -601,8 +595,7 @@ class NativeReviewContractTests(unittest.TestCase):
 
     def test_neither_shape_turns_raw_text_or_a_matched_shape_into_a_verdict(self) -> None:
         content = _flat(self._native())
-        self.assertIn("**Mining the raw text for a verdict.**", content)
-        self.assertIn("No verdict was observed", content)
+        assert_contains(self, content, "**Mining the raw text for a verdict.**", "No verdict was observed")
         self.assertIn("**Reading a matched shape as a verdict on the code.**", content)
         self.assertIn("`output_schema`", content)
 

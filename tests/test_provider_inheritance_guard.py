@@ -14,6 +14,8 @@ only what is known wrong, and says who could serve the model instead.
 
 from __future__ import annotations
 
+from _assertions import assert_contains_at, assert_fields
+from _fixture_files import write_json_fixture
 import json
 import tempfile
 import unittest
@@ -23,6 +25,10 @@ from omh.plugin_bundle.omh.delegation_routing import read_delegation_route
 from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler
 
 DIRECTSDK = "claude-subscription-directsdk-experimental"
+
+
+def _provider_entitlements(providers, **options):
+    return {"schema_version": "provider_entitlements/v1", "providers": providers, "subscription_clis": [], **options}
 
 
 class ProviderInheritanceGuardTests(unittest.TestCase):
@@ -39,14 +45,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
     def _entitlements(self, providers: dict[str, str]) -> None:
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({
-                "schema_version": "provider_entitlements/v1",
-                "providers": providers,
-                "subscription_clis": [],
-            }),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, _provider_entitlements(providers))
 
     def _call(self, **args) -> dict:
         return json.loads(
@@ -68,8 +67,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         self._entitlements({"og": "gateway", "openai-codex": "openai-codex"})
         result = self._call(action="set", model="claude-fable-5-1", reasoning_effort="high")
         self.assertEqual(result["status"], "error")
-        self.assertIn("openai-codex", result["error"])
-        self.assertIn("does not serve it", result["error"])
+        assert_contains_at(self, result, ("error",), "openai-codex", "does not serve it")
         self.assertEqual(result["inherited_provider"], "openai-codex")
         # The refusal is only half the help; the answer is the other half.
         self.assertEqual(result["providers_serving_alias"], ["og"])
@@ -83,8 +81,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         # the install the incident happened on.
         self._session_on("openai-codex")
         result = self._call(action="set", model="claude-fable-5-1")
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["providers_serving_alias"], [])
+        assert_fields(self, result, status="error", providers_serving_alias=[])
         self.assertIn("routing/model-providers.json", result["error"])
 
     def test_an_explicit_provider_is_never_second_guessed(self) -> None:
@@ -172,9 +169,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         self._session_on("openai-codex")
         self._directsdk_plugin()
         if setup == "login":
-            (self.home / "auth.json").write_text(
-                json.dumps({"version": 1, "providers": {"anthropic": {"access_token": "t"}}}), encoding="utf-8"
-            )
+            write_json_fixture(self.home / "auth.json", {"version": 1, "providers": {"anthropic": {"access_token": "t"}}})
         elif setup == "key":
             (self.home / ".env").write_text("ANTHROPIC_API_KEY=filled\n", encoding="utf-8")
         else:
@@ -182,20 +177,14 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         if excluded:
             path = self.omh_home / "routing" / "providers.json"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps({"schema_version": "provider_entitlements/v1", "excluded_providers": [excluded]}),
-                encoding="utf-8",
-            )
+            write_json_fixture(path, {"schema_version": "provider_entitlements/v1", "excluded_providers": [excluded]})
         if route:
             path = self.omh_home / "routing" / "model-providers.json"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps({
-                    "schema_version": "model_provider_routes/v1",
-                    "models": {"claude-opus-5-5": {"provider": DIRECTSDK, "model": "claude-opus-5-5"}},
-                }),
-                encoding="utf-8",
-            )
+            write_json_fixture(path, {
+                "schema_version": "model_provider_routes/v1",
+                "models": {"claude-opus-5-5": {"provider": DIRECTSDK, "model": "claude-opus-5-5"}},
+            })
 
     def test_installing_the_plugin_keeps_the_existing_claude_pin(self) -> None:
         # Before the plugin was detected each of these pinned the other
@@ -237,9 +226,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         # prefers, so the guard refuses as it always did.
         self._session_on("openai-codex")
         self._directsdk_plugin()
-        (self.home / "auth.json").write_text(
-            json.dumps({"version": 1, "providers": {"anthropic": {"access_token": "t"}}}), encoding="utf-8"
-        )
+        write_json_fixture(self.home / "auth.json", {"version": 1, "providers": {"anthropic": {"access_token": "t"}}})
         self.config.write_text(
             "model:\n  provider: openai-codex\nproviders:\n  my-anthropic:\n    base_url: https://api.anthropic.com/v1\n",
             encoding="utf-8",
@@ -253,9 +240,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         # way to prefer the subscription over a Hermes Anthropic login.
         self._session_on("openai-codex")
         self._directsdk_plugin()
-        (self.home / "auth.json").write_text(
-            json.dumps({"version": 1, "providers": {"anthropic": {"access_token": "t"}}}), encoding="utf-8"
-        )
+        write_json_fixture(self.home / "auth.json", {"version": 1, "providers": {"anthropic": {"access_token": "t"}}})
         self._entitlements({DIRECTSDK: "anthropic"})
         self.assertEqual(self._pinned(), DIRECTSDK)
 
@@ -330,8 +315,9 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
                 self.config = self.home / "config.yaml"
                 self.omh_home = self.home / ".omh"
                 self._session_on("openai-codex")
-                (self.home / "auth.json").write_text(
-                    json.dumps({"version": 1, "providers": {"anthropic": {"access_token": "t"}}}), encoding="utf-8"
+                write_json_fixture(
+                    self.home / "auth.json",
+                    {"version": 1, "providers": {"anthropic": {"access_token": "t"}}},
                 )
                 if with_plugin:
                     self._directsdk_plugin()
@@ -381,9 +367,7 @@ class GeminiRouteTieTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
 
     def _home(self, session: str, *, plan: bool, key: bool, gemini_route: str = "", anthropic: bool = True) -> None:
@@ -391,7 +375,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         auth: dict = {"version": 1, "providers": {"anthropic": {"access_token": "t"}} if anthropic else {}}
         if plan:
             auth["credential_pool"] = PLAN_LOGIN
-        (self.home / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+        write_json_fixture(self.home / "auth.json", auth)
         if key:
             (self.home / ".env").write_text("GEMINI_API_KEY=abc\n", encoding="utf-8")
         if gemini_route:
@@ -460,8 +444,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("anthropic", plan=True, key=True, gemini_route="plan", anthropic=False)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["applied"]["alias"], "gemini-4-argon")
-        self.assertEqual(result["applied"]["provider"], "gemini")
+        assert_fields(self, result, "applied", alias="gemini-4-argon", provider="gemini")
         self.assertNotIn("gemini_route_notice", result)
 
     def test_an_excluded_key_has_its_own_notice(self) -> None:
@@ -470,15 +453,7 @@ class GeminiRouteTieTests(unittest.TestCase):
 
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({
-                "schema_version": "provider_entitlements/v1",
-                "providers": {},
-                "subscription_clis": [],
-                "excluded_providers": ["gemini"],
-            }),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, _provider_entitlements({}, excluded_providers=["gemini"]))
         record_gemini_route(self.omh_home, "api_key")
         result = self._set(category="deep")
         self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
@@ -488,7 +463,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("anthropic", plan=True, key=True)
         auth = json.loads((self.home / "auth.json").read_text(encoding="utf-8"))
         auth["credential_pool"]["solstice"] = [{"access_token": "y", "source": "manual:loopback_pkce"}]
-        (self.home / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+        write_json_fixture(self.home / "auth.json", auth)
         result = self._set(category="deep")
         self.assertEqual(result["status"], "routed", result)
         self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
@@ -508,8 +483,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("google-ai-ultra", plan=True, key=True)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["applied"]["alias"], "gemini-4-argon")
-        self.assertEqual(result["applied"]["provider"], "gemini")
+        assert_fields(self, result, "applied", alias="gemini-4-argon", provider="gemini")
 
     def test_a_plan_session_with_an_argon_head_and_no_key_skips_it(self) -> None:
         # With no Gemini API key nothing linked serves Argon, so it sorts
@@ -518,8 +492,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("google-ai-ultra", plan=True, key=False)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["applied"]["alias"], "claude-opus-5-6")
-        self.assertEqual(result["applied"]["provider"], "anthropic")
+        assert_fields(self, result, "applied", alias="claude-opus-5-6", provider="anthropic")
         self.assertEqual([entry["alias"] for entry in result["fallback_candidates"]][:1], ["gemini-4-argon"])
 
     def test_a_plan_session_with_an_argon_head_and_only_the_plan_refuses(self) -> None:
@@ -566,14 +539,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         # Explicitly recording ONLY `antigravity-acp` selects the plugin over the login.
         path = self.omh_home / "routing" / "providers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({
-                "schema_version": "provider_entitlements/v1",
-                "providers": {"antigravity-acp": "google-ai-ultra"},
-                "subscription_clis": [],
-            }),
-            encoding="utf-8",
-        )
+        write_json_fixture(path, _provider_entitlements({"antigravity-acp": "google-ai-ultra"}))
         result = self._set(model="gemini-4-neon")
         self.assertEqual(result["status"], "routed", result)
         self.assertEqual(result["provider_pinned"]["pinned_provider"], "antigravity-acp")

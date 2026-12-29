@@ -5,6 +5,7 @@
 // `__omherPromptDelays` shortens the minute of re-reads. With OMHER_SHOTS set, each case also saves its shot before
 // its first assertion (OMHER_SHOT_TAG=before|after), so the same spec on the old tree writes the before shots.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, mockReply } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,22 +13,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<{ calls?: { op: string; params: Record<string, unknown> }[] }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<{ result: unknown }>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "p1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "p1", op, ...params }));
-  });
-  ws.close();
-  return reply.result as { calls?: { op: string; params: Record<string, unknown> }[] };
-}
+const mock = mockReply<{ calls?: { op: string; params: Record<string, unknown> }[] }>(MOCK, "p1", "result");
 
 const MODEL_SETUP = { name: "omh-model-setup", description: "[omh] Model and provider configuration changes" };
 const ASK = {
@@ -53,9 +39,7 @@ const TOOLS = {
 } as const;
 type Lang = keyof typeof ASK;
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 /** One shot per case: the "before" run (the old tree) takes it right after the install, where the old app shows no
  *  line; the "after" run takes it where the feature is on screen. */
@@ -115,8 +99,7 @@ async function open(page: Page, o: Open = {}) {
 /** The installer run from the sidebar's "!" popover; `skills` is what the bot's skills.list gains. */
 async function installFromPopover(page: Page, skills: "now" | "never" = "now") {
   if (skills === "now") await mock("mock.skills", { add: [MODEL_SETUP] });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("omh-notice")).toHaveCount(0);
 }
 
@@ -293,8 +276,7 @@ test("a bot whose gateway loaded oh-my-hermes' plugin gets no restart line; one 
 test("skills that arrive a little after the install still bring the line (asked again)", async ({ page }) => {
   await open(page);
   await mock("mock.skills", { add: [MODEL_SETUP], after: 2 });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
+  for (const id of ["omh-notice", "omh-pop-install"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("omh-prompt")).toBeVisible();
   await expect(page.getByTestId("omh-prompt-restart")).toHaveCount(0);
 });
@@ -302,9 +284,7 @@ test("skills that arrive a little after the install still bring the line (asked 
 test("the command is the one skills.list names, never a guess", async ({ page }) => {
   await open(page);
   await mock("mock.skills", { add: [{ name: "model-setup", description: "a bot with OMH's skill under another name" }] });
-  await page.getByTestId("omh-notice").click();
-  await page.getByTestId("omh-pop-install").click();
-  await page.getByTestId("omh-prompt-fill").click();
+  for (const id of ["omh-notice", "omh-pop-install", "omh-prompt-fill"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("composer")).toHaveValue(`/model-setup ${ASK.en}`);
 });
 
@@ -333,8 +313,7 @@ test("after the action a reload does not bring it back either", async ({ page })
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   await page.waitForTimeout(800);
-  await expect(page.getByTestId("omh-prompt")).toHaveCount(0);
-  await expect(page.getByTestId("omh-prompt-restart")).toHaveCount(0);
+  for (const id of ["omh-prompt", "omh-prompt-restart"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("a reload before pressing anything keeps the one offer (it was not used yet)", async ({ page }) => {
@@ -349,8 +328,7 @@ test("a person with oh-my-hermes from the start never sees it", async ({ page })
   await mock("mock.skills", { add: [MODEL_SETUP] });
   await open(page, { omh: true });
   await page.waitForTimeout(1000);
-  await expect(page.getByTestId("omh-prompt")).toHaveCount(0);
-  await expect(page.getByTestId("omh-prompt-restart")).toHaveCount(0);
+  for (const id of ["omh-prompt", "omh-prompt-restart"]) await expect(page.getByTestId(id)).toHaveCount(0);
   const ops = (await mock("mock.calls")).calls!.map((c) => c.op);
   expect(ops).not.toContain("skills.list"); // nothing asked for it
 });
@@ -366,8 +344,7 @@ test("the first-run screen's install (Hermes was missing) lands in the default b
   // Hermes was just installed: the installer's own default profile is the person's bot, and the app lands there
   await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
   await page.waitForTimeout(800);
-  await expect(page.getByTestId("omh-prompt")).toHaveCount(0);
-  await expect(page.getByTestId("omh-prompt-restart")).toHaveCount(0);
+  for (const id of ["omh-prompt", "omh-prompt-restart"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("omher.omhPrompt"))).toBeNull();
   expect((await sends()).length).toBe(0);
 });

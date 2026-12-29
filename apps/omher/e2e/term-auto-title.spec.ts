@@ -3,7 +3,7 @@
 // Claude Code row reads the title Claude Code wrote in its own files once a turn settles (agentState.ts). Until then
 // the row reads the agent's name; a name the person gave stays first.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 type W = {
   __omherSessions: {
@@ -26,9 +26,7 @@ async function startRow(page: Page, agent: string, cwd: string): Promise<{ id: s
 }
 const out = (page: Page, pty: number, d: string) => page.evaluate(([p, s]) => (window as unknown as W).__omherMockOut(p as number, s as string), [pty, d] as const);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("an oh-my-hermes terminal row takes Hermes' session title from its terminal title", async ({ page }) => {
   await openApp(page);

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes
 import json
 from pathlib import Path
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.wrapper_contract import (
     DELIVERY_OBLIGATION_SCHEMA_VERSION,
     DELIVERY_OBLIGATION_STATE,
@@ -42,8 +41,7 @@ class WrapperDeliveryObligationContractTests(unittest.TestCase):
             )
             serialized = json.dumps(obligation).lower()
             with self.subTest(trigger=trigger):
-                self.assertNotIn("delivery_confirmed", serialized)
-                self.assertNotIn("sent_at", serialized)
+                assert_excludes(self, serialized, "delivery_confirmed", "sent_at")
                 # No affirmative delivered state (prepared_not_delivered is the pin).
                 self.assertEqual(obligation["obligation_state"], "prepared_not_delivered")
                 self.assertNotIn(obligation["obligation_state"], {"delivered", "delivery_observed"})
@@ -54,13 +52,11 @@ class WrapperDeliveryObligationContractTests(unittest.TestCase):
             trigger="handoff_ci_pass",
         )
 
-        self.assertIn("delivered message", obligation["not_evidence"])
-        self.assertIn("thread reply sent", obligation["not_evidence"])
-        self.assertIn("user notified", obligation["not_evidence"])
-        self.assertIn("wrapper-observed delivery", obligation["not_evidence"])
+        assert_contains_at(self, obligation, ("not_evidence",),
+            "delivered message", "thread reply sent", "user notified", "wrapper-observed delivery",
+        )
         boundary = str(obligation["claim_boundary"]).lower()
-        self.assertIn("not delivered", boundary)
-        self.assertIn("unobserved until a wrapper records", boundary)
+        assert_contains(self, boundary, "not delivered", "unobserved until a wrapper records")
 
     def test_rejects_unsupported_trigger(self) -> None:
         with self.assertRaises(ValueError):
@@ -147,9 +143,7 @@ class WrapperDeliveryObligationGoldenTests(unittest.TestCase):
                 self.assertTrue(obligation["not_delivered_until_wrapper_observed"])
                 self.assertEqual(obligation["evidence_policy"], "metadata_only")
                 self.assertIn(obligation["trigger"], DELIVERY_OBLIGATION_TRIGGERS)
-                self.assertTrue(item["claim_boundary"])
-                self.assertTrue(item["observed_evidence"])
-                self.assertTrue(item["not_evidence"])
+                assert_each_field(self.assertTrue, item, "claim_boundary", "observed_evidence", "not_evidence")
                 self.assertNotIn(obligation["obligation_state"], {"delivered", "delivery_observed"})
 
     def test_golden_matches_live_builder_output(self) -> None:
@@ -178,8 +172,7 @@ class WrapperDeliveryObligationGoldenTests(unittest.TestCase):
 
     def test_golden_records_future_trigger_hook_sites(self) -> None:
         hooks = self.payload["future_trigger_hook_sites"]
-        self.assertIn("handoff_ci_pass", hooks)
-        self.assertIn("loop_iteration_complete", hooks)
+        assert_contains(self, hooks, "handoff_ci_pass", "loop_iteration_complete")
         self.assertIn("write_ci_record", hooks["handoff_ci_pass"])
         self.assertIn("record_loop_feedback", hooks["loop_iteration_complete"])
 

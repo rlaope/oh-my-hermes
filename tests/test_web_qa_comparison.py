@@ -1,13 +1,12 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 import hashlib
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.workflows.web_qa_comparison import compare_web_qa_observations
 from omh.workflows.web_qa_observation_plan import build_web_qa_observation_plan
@@ -100,9 +99,7 @@ class WebQaComparisonTests(unittest.TestCase):
         second = compare_web_qa_observations(deepcopy(baseline), deepcopy(candidate))
 
         self.assertEqual(first, second)
-        self.assertEqual(first["schema_version"], "web_qa_comparison/v1")
-        self.assertEqual(first["status"], "comparable")
-        self.assertEqual(first["verdict"], "PASS")
+        assert_fields(self, first, schema_version="web_qa_comparison/v1", status="comparable", verdict="PASS")
         self.assertEqual(first["baseline"]["run_id"], baseline_plan["run_id"])
         self.assertIn("rollback", first["does_not_authorize"])
         self.assertFalse(first["rollback_authorized"])
@@ -132,8 +129,7 @@ class WebQaComparisonTests(unittest.TestCase):
 
         result = compare_web_qa_observations(baseline, envelope(candidate_plan))
 
-        self.assertEqual(result["status"], "not_comparable")
-        self.assertEqual(result["verdict"], "BLOCK")
+        assert_fields(self, result, status="not_comparable", verdict="BLOCK")
         self.assertIn("condition.profiles.network", [item["field"] for item in result["condition_differences"]])
 
     def test_staging_to_production_cannot_claim_regression_or_rollback_authority(self) -> None:
@@ -142,8 +138,7 @@ class WebQaComparisonTests(unittest.TestCase):
 
         result = compare_web_qa_observations(baseline, candidate)
 
-        self.assertEqual(result["status"], "not_comparable")
-        self.assertEqual(result["verdict"], "BLOCK")
+        assert_fields(self, result, status="not_comparable", verdict="BLOCK")
         self.assertIn("condition.environment", [item["field"] for item in result["condition_differences"]])
         self.assertFalse(result["rollback_authorized"])
 
@@ -273,8 +268,7 @@ class WebQaComparisonTests(unittest.TestCase):
 
         result = compare_web_qa_observations(baseline, invalid_candidate)
 
-        self.assertEqual(result["verdict"], "BLOCK")
-        self.assertEqual(result["status"], "not_comparable")
+        assert_fields(self, result, verdict="BLOCK", status="not_comparable")
         self.assertIn("candidate_admission_rejected", result["blockers"])
 
     def _field_metrics(self, item: dict[str, object], *, lcp: int, inp: int, cls: float) -> None:

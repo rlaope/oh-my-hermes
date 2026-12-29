@@ -23,6 +23,7 @@ import {
 } from "./roomBoardModel";
 import { RoomAsk } from "./RoomAsk";
 import { errorLine } from "../kit";
+import { actionButton, guardedButton } from "../../ui/actionButton";
 
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
 
@@ -354,14 +355,7 @@ export function RoomBoard({
           <div className="rmb-empty-cta">
             <strong>{t("rmw.emptyTitle")}</strong>
             <p>{t("rmw.emptyHint")}</p>
-            <button
-              type="button"
-              className="pg-btn"
-              onClick={onFillDagPrompt}
-              data-testid="room-board-try-dag"
-            >
-              {t("rmw.tryDag")}
-            </button>
+            {actionButton("pg-btn", onFillDagPrompt, "room-board-try-dag", t("rmw.tryDag"))}
           </div>
         </div>
       ) : (
@@ -556,25 +550,17 @@ function BoardCard({
 
       {card.pending && !card.pending.request_id && (
         <div className="rmb-acts" data-testid="room-card-inline-acts">
-          <button
-            type="button"
-            className="rmb-btn pri"
-            disabled={actionBusy}
-            onClick={() => void onResolvePendingTask(card.pending!, "retry")}
-            data-testid="room-card-retry"
-          >
-            {t("rooms.retry")}
-          </button>
+          {guardedButton(
+            "rmb-btn pri", actionBusy,
+            () => void onResolvePendingTask(card.pending!, "retry"),
+            "room-card-retry", t("rooms.retry"),
+          )}
           {!card.pending.task_id.startsWith("prepare:") && (
-            <button
-              type="button"
-              className="rmb-btn"
-              disabled={actionBusy}
-              onClick={() => void onResolvePendingTask(card.pending!, "discard")}
-              data-testid="room-card-discard"
-            >
-              {t("rooms.discard")}
-            </button>
+            guardedButton(
+              "rmb-btn", actionBusy,
+              () => void onResolvePendingTask(card.pending!, "discard"),
+              "room-card-discard", t("rooms.discard"),
+            )
           )}
         </div>
       )}
@@ -595,15 +581,11 @@ function BoardCard({
               }
             }}
           />
-          <button
-            type="button"
-            className="rmb-btn pri"
-            disabled={unblockBusy}
-            onClick={onUnblock}
-            data-testid="room-card-unblock"
-          >
-            {unblockBusy ? t("rmw.unblocking") : t("rmw.unblock")}
-          </button>
+          {guardedButton(
+            "rmb-btn pri", unblockBusy,
+            onUnblock,
+            "room-card-unblock", unblockBusy ? t("rmw.unblocking") : t("rmw.unblock"),
+          )}
         </div>
       )}
     </article>

@@ -95,9 +95,7 @@ describe("session titles: which name shows", () => {
   });
 
   it("saved names: malformed storage is dropped, the oldest go past the cap", () => {
-    expect(parseTitles(null)).toEqual({});
-    expect(parseTitles("not json")).toEqual({});
-    expect(parseTitles("[1,2]")).toEqual({});
+    for (const raw of [null, "not json", "[1,2]"]) expect(parseTitles(raw)).toEqual({});
     expect(parseTitles(JSON.stringify({ "claude:a": "One", "codex:b": 3, "": "x", "claude:c": "  " }))).toEqual({ "claude:a": "One" });
     let m: Record<string, string> = {};
     for (let i = 0; i < TITLES_MAX + 5; i++) m = putTitle(m, `k${i}`, `t${i}`);
@@ -117,13 +115,10 @@ describe("session titles: an oh-my-hermes terminal's own title (OSC 2)", () => {
   });
 
   it("names nothing while the session is still untitled or the title is not omh's shape", () => {
-    expect(omhTermTitle("Hermes · idle")).toBe("");
-    expect(omhTermTitle("Hermes · running")).toBe("");
-    expect(omhTermTitle(" · running")).toBe("");
-    expect(omhTermTitle("✻ claude · repo")).toBe("");
-    expect(omhTermTitle("vim notes.md")).toBe("");
-    expect(omhTermTitle("")).toBe("");
-    expect(omhTermTitle("··· · idle")).toBe("");
+    for (const title of [
+      "Hermes · idle", "Hermes · running", " · running", "✻ claude · repo", "vim notes.md", "",
+      "··· · idle",
+    ]) expect(omhTermTitle(title)).toBe("");
   });
 
   it("a left-cut long title stays the same name when only the state's length changed", () => {

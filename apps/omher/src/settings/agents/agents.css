@@ -182,9 +182,13 @@
 }
 
 /* Vendor-verified agent catalog & read-only PATH/version health check */
-.agc-wrap {
+.agc-wrap,
+.agc-list,
+.agc-item {
   display: flex;
   flex-direction: column;
+}
+.agc-wrap {
   min-width: 0;
 }
 .agc-head {
@@ -203,13 +207,7 @@
 .agc-refresh {
   min-height: 30px;
 }
-.agc-list {
-  display: flex;
-  flex-direction: column;
-}
 .agc-item {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);

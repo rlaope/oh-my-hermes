@@ -21,9 +21,7 @@ class ReferenceTests(unittest.TestCase):
     after = "def total(value):\n    return value * 2\n"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(trigger, "_workspace_root", return_value=str(self.root)))
         trigger.reset()
         self.addCleanup(trigger.reset)

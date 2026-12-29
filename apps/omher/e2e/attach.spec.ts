@@ -1,6 +1,8 @@
 // Files the person sends: the + at the composer's left edge (menu above the composer), drag-and-drop onto
 // the chat, paste, chips with limits, and sending as `chat.attach` for each file, then `chat.send`.
 import { expect, test, type Page } from "@playwright/test";
+import { sendComposer } from "./chat-actions";
+import { mockReply } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,22 +13,7 @@ const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "sh
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const mock = mockReply(MOCK, "x1", "envelope");
 
 const sendOps = async () =>
   (await mock("mock.calls")).result.calls.filter((c: any) => c.op === "chat.attach" || c.op === "chat.send");
@@ -54,8 +41,7 @@ async function dropFiles(page: Page, files: { name: string; type: string; size?:
     return d;
   }, files);
   const pane = page.locator(".pane");
-  await pane.dispatchEvent("dragenter", { dataTransfer: dt });
-  await pane.dispatchEvent("dragover", { dataTransfer: dt });
+  for (const event of ["dragenter", "dragover"]) await pane.dispatchEvent(event, { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveText("Drop to attach");
   await pane.dispatchEvent("drop", { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveCount(0);
@@ -173,8 +159,7 @@ test("the + menu has one file item and Plugins ›, the plugins open beside it; 
 test("a plugin picked in the + menu is named at the start of the message; Manage opens Plugins", async ({ page }) => {
   await openFriren(page);
   await page.getByTestId("composer").fill("make a cover image");
-  await page.getByTestId("attach").click();
-  await page.getByTestId("attach-plugins").click();
+  for (const id of ["attach", "attach-plugins"]) await page.getByTestId(id).click();
   await page.getByTestId("attach-plugin").filter({ hasText: "Fal" }).click();
   await expect(page.getByTestId("attach-menu")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toHaveValue("Use Fal: make a cover image");
@@ -214,8 +199,7 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
   await expect(page.getByTestId("attach-chip")).toHaveCount(5);
   await page.getByTestId("attach-chip").filter({ hasText: "pasted.png" }).getByTestId("attach-remove").click();
 
-  await page.getByTestId("composer").fill("Look at these");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Look at these");
   await expect(page.getByTestId("attach-chip")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toHaveValue("");
 
@@ -235,8 +219,7 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
 
   const mine = page.getByTestId("timeline").getByTestId("bubble-user").last();
   await expect(mine.locator(".b")).toHaveText("Look at these"); // the @file ref is not shown
-  await expect(mine.getByTestId("media-image")).toHaveCount(2);
-  await expect(mine.getByTestId("sent-file")).toHaveCount(2);
+  for (const id of ["media-image", "sent-file"]) await expect(mine.getByTestId(id)).toHaveCount(2);
   await expect.poll(() => mine.getByTestId("media-image").first().locator("img").evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(480);
 
   // the files sit under the person's bubble (6px), on its right edge: two pictures side by side, then one
@@ -330,8 +313,7 @@ for (const scenario of ["Bot Chat", "thread", "refused thread send"] as const) {
 test("a sound file the person sends plays in their bubble, as a bot's audio does", async ({ page }) => {
   await openFriren(page);
   await pickFiles(page, [{ name: "memo.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("ID3") }]);
-  await page.getByTestId("composer").fill("Listen to this");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Listen to this");
   const mine = page.getByTestId("timeline").getByTestId("bubble-user").last();
   await expect(mine.locator(".b")).toHaveText("Listen to this");
   const player = mine.getByTestId("sent-audio");
@@ -381,8 +363,7 @@ test("messenger-style dragged images (extensionless MIME or .jfif) attach as ima
   ]);
   const chips = page.getByTestId("attach-chip");
   await expect(chips).toHaveCount(2);
-  await expect(chips.nth(0)).toHaveAttribute("data-tile", "true");
-  await expect(chips.nth(1)).toHaveAttribute("data-tile", "true");
+  for (const index of [0, 1]) await expect(chips.nth(index)).toHaveAttribute("data-tile", "true");
   await page.getByTestId("send").click();
   await expect(chips).toHaveCount(0);
   const ops = await sendOps();

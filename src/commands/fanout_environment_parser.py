@@ -19,30 +19,12 @@ def add_fanout_environment_arguments(parser: argparse.ArgumentParser) -> None:
         type=_owner_environment_name,
         help="Grant one existing environment variable to one owner (repeatable; names only).",
     )
-    parser.add_argument(
-        "--project-env",
-        action="append",
-        default=None,
-        metavar="NAME",
-        type=_environment_name,
-        help="Pass one approved project variable to children and verification (repeatable; names only).",
-    )
-    parser.add_argument(
-        "--verification-env",
-        action="append",
-        default=None,
-        metavar="NAME",
-        type=_environment_name,
-        help="Grant one existing environment variable to verification only (repeatable; names only).",
-    )
-    parser.add_argument(
-        "--deny-env",
-        action="append",
-        default=None,
-        metavar="NAME",
-        type=_environment_name,
-        help="Remove one parent-only variable from every child (repeatable; names only).",
-    )
+    for option, description in (
+        ("--project-env", "Pass one approved project variable to children and verification (repeatable; names only)."),
+        ("--verification-env", "Grant one existing environment variable to verification only (repeatable; names only)."),
+        ("--deny-env", "Remove one parent-only variable from every child (repeatable; names only)."),
+    ):
+        parser.add_argument(option, action="append", default=None, metavar="NAME", type=_environment_name, help=description)
     parser.add_argument(
         "--allow-broad-environment",
         action="store_true",

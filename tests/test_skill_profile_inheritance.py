@@ -23,12 +23,9 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_root
+from _cli_harness import assert_cli_ok, run_cli
 from omh.installer import installed_skill_names
 from omh.skill_pack import CORE_PROFILE_SKILLS
 
@@ -46,20 +43,17 @@ class SkillProfileInheritanceTests(unittest.TestCase):
         return len(installed_skill_names(root / ".omh" / "skills"))
 
     def test_update_keeps_a_full_install_full(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["install", "--full"])
             installed = self._installed(root)
             self.assertEqual(self._profile(root), "full")
 
-            status, _, stderr = run_cli(self._base(root) + ["update"])
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(self._base(root) + ["update"]))
             self.assertEqual(self._profile(root), "full")
             self.assertEqual(self._installed(root), installed)
 
     def test_repeated_updates_do_not_drift(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["install", "--full"])
             for _ in range(3):
                 run_cli(self._base(root) + ["update"])
@@ -70,8 +64,7 @@ class SkillProfileInheritanceTests(unittest.TestCase):
         # install that silently withheld the ULW engines read as "ULW is
         # broken", not as an optimisation). The inheritance contract is
         # unchanged: once core is chosen, plain updates never widen it.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["install", "--core"])
             self.assertEqual(self._profile(root), "core")
             self.assertEqual(self._installed(root), len(CORE_PROFILE_SKILLS))
@@ -84,14 +77,12 @@ class SkillProfileInheritanceTests(unittest.TestCase):
         # Inverted deliberately when the default flipped: installing OMH means
         # getting OMH, ULW engines included. There is nothing to inherit on a
         # fresh machine, so the recorded profile is the full default.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["update"])
             self.assertEqual(self._profile(root), "full")
 
     def test_the_full_flag_still_widens_a_core_install(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["install", "--core"])
             self.assertEqual(self._profile(root), "core")
 
@@ -103,8 +94,7 @@ class SkillProfileInheritanceTests(unittest.TestCase):
         # Installs never delete; `--core` on a full install records core going
         # forward but the wider skill set stays on disk until an explicit
         # `omh skill-profile reconcile --to core`.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["install"])
             self.assertEqual(self._profile(root), "full")
             installed = self._installed(root)
@@ -114,8 +104,7 @@ class SkillProfileInheritanceTests(unittest.TestCase):
             self.assertEqual(self._installed(root), installed)
 
     def test_update_no_longer_reports_a_divergence_it_created(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["install", "--full"])
             _, stdout, _ = run_cli(self._base(root) + ["update"], output_json=False)
             self.assertNotIn("skill-profile reconcile", stdout)
@@ -124,8 +113,7 @@ class SkillProfileInheritanceTests(unittest.TestCase):
     def test_narrowing_is_still_reconcile_only(self) -> None:
         # Update carries the profile forward; it never shrinks one. Deleting
         # managed skill directories stays the one thing only reconcile does.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(self._base(root) + ["install", "--full"])
             installed = self._installed(root)
             run_cli(self._base(root) + ["update"])

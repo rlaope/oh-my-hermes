@@ -2,6 +2,7 @@
 // (`chat.open` with `existing_only`). These cover every path that must ask them: start, a reconnect, a restart of
 // that bot, and a profile that appears later. The fake reads every bot offline, as the real bridge does for a
 // profile it has not attached yet. Reproducers from the independent re-verify of the roster run.
+import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, selectAsks, selectSidebarBots, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
@@ -15,16 +16,9 @@ function fixture() {
   const ask = () =>
     event({ event: "approval.request", bot: "friren", request_id: "ap1", title: "Delete files", command: "rm scratch-file", choices: ["once", "deny"] } as BridgeEvent);
   const bridge: BridgeLike = {
+    ...testConnection((h) => (event = h), (h) => (status = h)),
     connect: async () => {
       status("open");
-    },
-    onAny: (h) => {
-      event = h;
-      return () => {};
-    },
-    onStatus: (h) => {
-      status = h;
-      return () => {};
     },
     request: (async (op: string, params: any) => {
       calls.push({ op, params });
@@ -35,11 +29,7 @@ function fixture() {
         if (params.bot === "friren" && pending) queueMicrotask(ask);
         return { session_id: `s-${params.bot}`, messages: [], running: params.bot === "friren" && pending, model: "m", provider: "p", reasoning: "high" };
       }
-      if (op === "elsewhere.list") return { sessions: [] };
-      if (op === "routines.list") return { routines: [] };
-      if (op === "automations.list") return { automations: [] };
-      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-      return {};
+      return emptyWorkspaceReply(op);
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);

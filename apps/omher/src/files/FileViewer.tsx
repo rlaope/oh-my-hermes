@@ -25,6 +25,7 @@ import {
   type CalloutKind,
   type LineRange,
 } from "./utils";
+import { actionButton } from "../ui/actionButton";
 
 export interface FileTarget {
   bot?: string;
@@ -227,17 +228,14 @@ function ImageLightbox({ src, alt }: { src: string; alt: string }) {
         <button type="button" className="wf-icon-btn" onClick={() => setScale((v) => clampScale(v - 0.5))} data-testid="img-zoom-out">
           {t("files.zoomOut")}
         </button>
-        <button
-          type="button"
-          className="wf-icon-btn"
-          onClick={() => {
+        {actionButton(
+          "wf-icon-btn",
+          () => {
             setScale(1);
             setOffset({ x: 0, y: 0 });
-          }}
-          data-testid="img-zoom-reset"
-        >
-          {t("files.zoomReset")}
-        </button>
+          },
+          "img-zoom-reset", t("files.zoomReset"),
+        )}
       </div>
       <div className="wf-media-stage" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
         <img
@@ -433,34 +431,25 @@ export function FileViewer({ owner, selection, target, path, initialRange = null
               <div className="wf-toolbar">
                 {viewerKind === "markdown" && (
                   <>
-                    <button
-                      type="button"
-                      className={`wf-icon-btn${mdMode === "preview" ? " on" : ""}`}
-                      onClick={() => setMdMode("preview")}
-                      data-testid="file-md-preview-btn"
-                    >
-                      {t("files.preview")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`wf-icon-btn${mdMode === "source" ? " on" : ""}`}
-                      onClick={() => setMdMode("source")}
-                      data-testid="file-md-source-btn"
-                    >
-                      {t("files.source")}
-                    </button>
+                    {actionButton(
+                      `wf-icon-btn${mdMode === "preview" ? " on" : ""}`,
+                      () => setMdMode("preview"),
+                      "file-md-preview-btn", t("files.preview"),
+                    )}
+                    {actionButton(
+                      `wf-icon-btn${mdMode === "source" ? " on" : ""}`,
+                      () => setMdMode("source"),
+                      "file-md-source-btn", t("files.source"),
+                    )}
                   </>
                 )}
                 {(viewerKind === "code" || mdMode === "source") && (
                   <>
-                    <button
-                      type="button"
-                      className={`wf-icon-btn${wrap ? " on" : ""}`}
-                      onClick={() => setWrap((v) => !v)}
-                      data-testid="file-code-wrap"
-                    >
-                      {wrap ? t("files.wrapOff") : t("files.wrapOn")}
-                    </button>
+                    {actionButton(
+                      `wf-icon-btn${wrap ? " on" : ""}`,
+                      () => setWrap((v) => !v),
+                      "file-code-wrap", wrap ? t("files.wrapOff") : t("files.wrapOn"),
+                    )}
                     <form onSubmit={handleJump} onKeyDown={holdImeEnter} className="wf-toolbar">
                       <input
                         type="text"

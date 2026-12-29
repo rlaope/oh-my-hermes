@@ -18,11 +18,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_contains_at, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
 from omh.routing.chat import route_chat_message
 from omh.routing.policy import REALTIME_VOICE_CONNECTOR_READINESS_PHRASES
@@ -128,8 +126,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(validate_realtime_voice_trial_receipt(receipt), [])
 
         answer = answer_realtime_voice_readiness(receipt)
-        self.assertEqual(answer["schema_version"], "realtime_voice_readiness/v1")
-        self.assertEqual(answer["verdict"], "ready")
+        assert_fields(self, answer, schema_version="realtime_voice_readiness/v1", verdict="ready")
         self.assertEqual(sorted(answer["dimensions"]), sorted(READINESS_DIMENSIONS))
         self.assertEqual(realtime_voice_readiness_errors(answer), [])
 
@@ -174,8 +171,7 @@ class LatencyEligibilityTests(unittest.TestCase):
     def test_latency_needs_one_timing_reference(self) -> None:
         untimed = _turn(timing_reference="unavailable", milestones=dict.fromkeys(TURN_MILESTONES, None))
         reading = turn_latency(untimed)
-        self.assertFalse(reading["eligible"])
-        self.assertEqual(reading["basis"], "no_declared_timing_reference")
+        assert_field_checks(self, reading, eligible=FALSY, basis="no_declared_timing_reference")
         self.assertIsNone(reading["first_audible_output_ms"])
         # Milestones without a reference are refused outright, not merely ignored.
         with self.assertRaises(RealtimeVoiceTrialError) as mixed:
@@ -185,8 +181,7 @@ class LatencyEligibilityTests(unittest.TestCase):
     def test_latency_needs_a_complete_milestone_sequence(self) -> None:
         partial = _turn(milestones={**_CLEAN_MILESTONES, "final_transcript": None, "first_output_audio": None})
         reading = turn_latency(partial)
-        self.assertFalse(reading["eligible"])
-        self.assertEqual(reading["basis"], "incomplete_milestone_sequence")
+        assert_field_checks(self, reading, eligible=FALSY, basis="incomplete_milestone_sequence")
 
     def test_latency_needs_an_unsplit_turn(self) -> None:
         split = _turn(integrity={**_CLEAN_INTEGRITY, "segmentation": "premature_split"})
@@ -197,9 +192,7 @@ class LatencyEligibilityTests(unittest.TestCase):
     def test_an_eligible_turn_reports_measured_offsets(self) -> None:
         reading = turn_latency(_turn())
         self.assertTrue(reading["eligible"])
-        self.assertEqual(reading["basis"], "measured")
-        self.assertEqual(reading["first_audible_output_ms"], 360)
-        self.assertEqual(reading["final_transcript_ms"], 120)
+        assert_fields(self, reading, basis="measured", first_audible_output_ms=360, final_transcript_ms=120)
 
     def test_a_non_monotonic_sequence_is_refused(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as reversed_order:
@@ -210,8 +203,7 @@ class LatencyEligibilityTests(unittest.TestCase):
         answer = answer_realtime_voice_readiness(
             _receipt(turns=(_turn(timing_reference="unavailable", milestones=dict.fromkeys(TURN_MILESTONES, None)),))
         )
-        self.assertEqual(answer["latency"]["eligible_turn_count"], 0)
-        self.assertIsNone(answer["latency"]["first_audible_output_ms_max"])
+        assert_field_checks(self, answer, "latency", eligible_turn_count=0, first_audible_output_ms_max=IS_NONE)
         self.assertEqual(answer["latency"]["basis"], "no_turn_earned_a_latency_reading")
         self.assertEqual(answer["dimensions"]["latency"]["state"], "hold")
 
@@ -259,8 +251,7 @@ class RejectedFixtureTests(unittest.TestCase):
             )
         )
         reasons = truncated["dimensions"]["turn_integrity"]["reasons"]
-        self.assertIn("turn-1: input_truncated", reasons)
-        self.assertIn("turn-1: max_duration_truncated_silently", reasons)
+        assert_contains(self, reasons, "turn-1: input_truncated", "turn-1: max_duration_truncated_silently")
         overflow = answer_realtime_voice_readiness(
             _receipt(turns=(_turn(streaming={**_CLEAN_STREAMING, "backpressure": "overflowed"}),))
         )
@@ -418,26 +409,28 @@ class HoldStateTests(unittest.TestCase):
         self.assertFalse(answer["states"]["voice_turn_observed"])
 
 
+def _half_duplex_fallback(outcome, reason, **options):
+    return voice_fallback(
+        occurred=True, requested_path_outcome=outcome, fallback_path_ref="half-duplex-turn-taking",
+        reason=reason, **options,
+    )
+
+
 class FallbackTests(unittest.TestCase):
     def test_a_fallback_reports_both_paths_without_promoting_the_requested_one(self) -> None:
         receipt = _receipt(
-            fallback=voice_fallback(
-                occurred=True,
-                requested_path_outcome="failed",
-                fallback_path_ref="half-duplex-turn-taking",
-                reason="realtime duplex stream dropped mid-response",
+            fallback=_half_duplex_fallback(
+                "failed", "realtime duplex stream dropped mid-response",
                 relative_to_audible="after_audible",
             )
         )
         answer = answer_realtime_voice_readiness(receipt)
 
         self.assertEqual(answer["dimensions"]["fallback"]["state"], "block")
-        self.assertIn(
+        assert_contains_at(self, answer, ("dimensions", "fallback", "reasons"),
             "requested_path_failed: realtime duplex stream dropped mid-response",
-            answer["dimensions"]["fallback"]["reasons"],
+            "fallback_path_served: half-duplex-turn-taking", "fallback_after_audio_became_audible",
         )
-        self.assertIn("fallback_path_served: half-duplex-turn-taking", answer["dimensions"]["fallback"]["reasons"])
-        self.assertIn("fallback_after_audio_became_audible", answer["dimensions"]["fallback"]["reasons"])
         self.assertFalse(answer["fallback"]["requested_path_ready"])
         self.assertEqual(answer["fallback"]["fallback_path_ref"], "half-duplex-turn-taking")
         self.assertEqual(answer["verdict"], "blocked")
@@ -445,25 +438,14 @@ class FallbackTests(unittest.TestCase):
     def test_a_fallback_success_cannot_be_recorded_as_requested_path_success(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as promoted:
             _receipt(
-                fallback=voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="succeeded",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason="stream dropped",
-                    relative_to_audible="before_audible",
-                )
+                fallback=_half_duplex_fallback("succeeded", "stream dropped", relative_to_audible="before_audible")
             )
         self.assertIn("never success for the requested voice stack", str(promoted.exception))
 
     def test_a_fallback_must_say_where_it_sat_against_audible_output(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as unplaced:
             _receipt(
-                fallback=voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="failed",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason="stream dropped",
-                )
+                fallback=_half_duplex_fallback("failed", "stream dropped")
             )
         self.assertIn("before or after audio became audible", str(unplaced.exception))
         with self.assertRaises(RealtimeVoiceTrialError):
@@ -579,11 +561,8 @@ class PrivacyTests(unittest.TestCase):
     def test_credentials_and_bodies_are_refused_in_bounded_text(self) -> None:
         with self.assertRaises(RealtimeVoiceTrialError) as secret:
             _receipt(
-                fallback=voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="failed",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason=f"gateway rejected {AWS_ACCESS_KEY_ID}",
+                fallback=_half_duplex_fallback(
+                    "failed", f"gateway rejected {AWS_ACCESS_KEY_ID}",
                     relative_to_audible="before_audible",
                 )
             )
@@ -591,13 +570,7 @@ class PrivacyTests(unittest.TestCase):
         body = {
             **_receipt(),
             "fallback": {
-                **voice_fallback(
-                    occurred=True,
-                    requested_path_outcome="failed",
-                    fallback_path_ref="half-duplex-turn-taking",
-                    reason="ok",
-                    relative_to_audible="before_audible",
-                ),
+                **_half_duplex_fallback("failed", "ok", relative_to_audible="before_audible"),
                 "reason": "line one\nline two",
             },
         }
@@ -650,12 +623,9 @@ class SeparatedStateTests(unittest.TestCase):
             )
         )
         self.assertEqual(sorted(answer["states"]), sorted(READINESS_STATE_KEYS))
-        self.assertTrue(answer["states"]["connector_configured"])
-        self.assertTrue(answer["states"]["synthetic_trial_passed"])
-        self.assertFalse(answer["states"]["actual_environment_trial_passed"])
-        self.assertTrue(answer["states"]["voice_turn_observed"])
-        self.assertFalse(answer["states"]["tool_action_observed"])
-        self.assertTrue(answer["states"]["session_completed"])
+        assert_field_checks(self, answer, "states", connector_configured=TRUTHY, synthetic_trial_passed=TRUTHY)
+        assert_field_checks(self, answer, "states", actual_environment_trial_passed=FALSY, voice_turn_observed=TRUTHY)
+        assert_field_checks(self, answer, "states", tool_action_observed=FALSY, session_completed=TRUTHY)
 
     def test_a_prepared_voice_connector_card_observes_nothing(self) -> None:
         payload = build_chat_interaction_payload(
@@ -671,8 +641,7 @@ class SeparatedStateTests(unittest.TestCase):
         self.assertEqual(block["readiness_schema"], REALTIME_VOICE_READINESS_SCHEMA_VERSION)
         self.assertEqual(block["readiness_dimensions"], list(READINESS_DIMENSIONS))
         self.assertEqual(block["states"], dict.fromkeys(READINESS_STATE_KEYS, False))
-        self.assertEqual(block["network_action"], "none")
-        self.assertEqual(block["trial_execution"], "authorized_host_or_connector")
+        assert_fields(self, block, network_action="none", trial_execution="authorized_host_or_connector")
         self.assertEqual(state["evidence_not_observed"][0], "realtime voice trial execution")
         self.assertEqual(build_prepared_realtime_voice_chat_state(), block)
 
@@ -802,8 +771,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertNotIn("{", stdout)
         self.assertIn("Verdict: blocked (actual_environment)", stdout)
-        self.assertIn("fallback: block", stdout)
-        self.assertIn("actual_environment_trial_passed: no", stdout)
+        assert_contains(self, stdout, "fallback: block", "actual_environment_trial_passed: no")
 
     def test_json_verdict_carries_the_full_payload(self) -> None:
         with TemporaryDirectory() as directory:
@@ -812,8 +780,7 @@ class CommandTests(unittest.TestCase):
 
         self.assertEqual(status, 0)
         payload = json.loads(stdout)
-        self.assertEqual(payload["schema_version"], "realtime_voice_readiness/v1")
-        self.assertEqual(payload["verdict"], "ready")
+        assert_fields(self, payload, schema_version="realtime_voice_readiness/v1", verdict="ready")
         self.assertEqual(realtime_voice_readiness_errors(payload), [])
 
     def test_a_pinned_revision_and_clock_block_a_stale_or_foreign_trial(self) -> None:

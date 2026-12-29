@@ -158,7 +158,7 @@
     "scripts/motion_check.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "0aae8da2170e9ccdbf6ff0a8b8f080e59f3fafb540f67a06c9fbc2fd81b9dc1d",
+      "local_sha256": "2a947830482654ff070031864bbdc32552504cec63aed83ceab02a49588e9487",
       "modification_notice": "Stills judged on frames 0.25 s apart, native-fps cut times that also see cuts between dark shots, opposing-pair flashes with general/kinetic profiles, end-card exclusion, reference comparison and authored intentional holds; stdlib",
       "upstream": [
         {

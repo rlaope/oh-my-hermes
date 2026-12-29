@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_excludes, assert_fields
+from _test_temp_root import temporary_homes, temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import consistency_trigger as ct  # noqa: E402
 from omh.plugin_bundle.omh import export_check, lang_check, pr_delivery_gate, tool_bursts  # noqa: E402
@@ -77,8 +77,7 @@ class ReboundAliasTests(unittest.TestCase):
         self.addCleanup(verify_hooks.reset_stashed_answers)
 
     def test_rebound_stale_alias_is_flagged_at_round_end(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "pyproject.toml").write_text("[project]\nname='benchapp'\n", encoding="utf-8")
             pkg = root / "src" / "benchapp"
             pkg.mkdir(parents=True)
@@ -112,12 +111,10 @@ class ReboundAliasTests(unittest.TestCase):
                     ct.turn_root(sid),
                     removed_symbols=removed,
                 )
-            self.assertIn("src/benchapp/report.py:1", note)
-            self.assertIn("allocate_quota as compute_quota", note)
+            assert_contains(self, note, "src/benchapp/report.py:1", "allocate_quota as compute_quota")
 
     def test_intentional_compat_shim_listed_in_all_is_not_flagged(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "pyproject.toml").write_text("[project]\nname='benchapp'\n", encoding="utf-8")
             pkg = root / "src" / "benchapp"
             pkg.mkdir(parents=True)
@@ -149,8 +146,7 @@ class ReboundAliasTests(unittest.TestCase):
             self.assertEqual(note, "")
 
     def test_benign_alias_for_unrelated_local_name_is_not_flagged(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "pyproject.toml").write_text("[project]\nname='benchapp'\n", encoding="utf-8")
             pkg = root / "src" / "benchapp"
             pkg.mkdir(parents=True)
@@ -185,8 +181,7 @@ class MultiLangCheckTests(unittest.TestCase):
         self.addCleanup(ct.reset)
 
     def test_ts_body_only_edit_skips_not_python_continuation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             fee = root / "src" / "fee.ts"
             fee.parent.mkdir(parents=True)
             fee.write_text("export function computeFee(cents: number): number {\n  return cents + 1;\n}\n", encoding="utf-8")
@@ -199,8 +194,7 @@ class MultiLangCheckTests(unittest.TestCase):
 
     def test_mixed_clean_ts_and_shell_python_edit_does_not_skip_python_check(self) -> None:
         """H4: `[patch(.ts), terminal(mutates .py)]` must still detect the Python change."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             src = root / "src"
             src.mkdir()
             fee = src / "fee.ts"
@@ -314,8 +308,7 @@ class MultiLangCheckTests(unittest.TestCase):
 
     def test_ts_relative_path_resolution_avoids_stem_collisions_and_supports_js_ext(self) -> None:
         """M1: `a/utils.ts` and `b/utils.ts` resolve by canonical path; `./utils.js` resolves `./utils.ts`."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             dir_a = root / "a"
             dir_b = root / "b"
             dir_a.mkdir()
@@ -337,8 +330,7 @@ class MultiLangCheckTests(unittest.TestCase):
                 a_utils.write_text("export function calcFee(n: number) { return n; }\n", encoding="utf-8")
                 note = lang_check.round_end_note(sid, [str(a_utils)], ct.turn_lang_snapshots(sid), "", ct.turn_root(sid))
             self.assertIn("a/user.ts:1", note)
-            self.assertNotIn("b/user.ts", note)
-            self.assertNotIn("a/commented.ts", note)
+            assert_excludes(self, note, "b/user.ts", "a/commented.ts")
 
     def test_go_and_rust_precision_and_symlink_safety(self) -> None:
         """H2 + M1: symlink files outside root skipped; Rust ignores unrelated modules; Go finds multiple lines."""
@@ -389,11 +381,15 @@ class MultiLangCheckTests(unittest.TestCase):
                     sid, [str(fee), str(calc), str(extra), str(pricing)], ct.turn_lang_snapshots(sid), "", ct.turn_root(sid)
                 )
             self.assertNotIn("escape.ts", note)
-            self.assertIn("cmd/main.go:6", note)
-            self.assertIn("cmd/main.go:7", note)
-            self.assertIn("cmd/main.go:8", note)
-            self.assertIn("src/main.rs:1", note)
+            assert_contains(self, note, "cmd/main.go:6", "cmd/main.go:7", "cmd/main.go:8", "src/main.rs:1")
             self.assertNotIn("src/other.rs", note)
+
+
+def _successful_shell_round(command, session_id, **options):
+    return verify_hooks.annotate_shell_round_end(
+        tool_name="terminal", args={"command": command}, result='{"output": "ok", "exit_code": 0}',
+        session_id=session_id, turn_id="t1", **options,
+    )
 
 
 class ReadOnlyShellFastPathTests(unittest.TestCase):
@@ -413,13 +409,7 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
             "ls -la src/",
         ):
             with self.subTest(cmd=cmd), mock.patch.object(verify_hooks, "shell_round_end_note") as mocked:
-                res = verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": cmd},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id="s-ro",
-                    turn_id="t1",
-                )
+                res = _successful_shell_round(cmd, "s-ro")
                 self.assertIsNone(res)
                 mocked.assert_not_called()
 
@@ -447,19 +437,12 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
             "python3 -c 'open(\"a.py\",\"w\").write(\"x=1\")'",
         ):
             with self.subTest(cmd=cmd), mock.patch.object(verify_hooks, "shell_round_end_note", return_value="") as mocked:
-                verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": cmd},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id="s-rw",
-                    turn_id="t1",
-                )
+                _successful_shell_round(cmd, "s-rw")
                 mocked.assert_called_once()
 
     def test_batched_mutating_then_readonly_terminal_still_runs_round_end(self) -> None:
         """B3: `[terminal('sed -i ...'), terminal('pytest -q')]` must keep `tc1` as `last_writer`."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
             pkg = root / "demo"
             pkg.mkdir()
@@ -488,22 +471,13 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
                     tool_call_id="tc1",
                 )
                 self.assertIsNotNone(res1)
-                self.assertIn("omh_round_end", res1)
-                self.assertIn("foo", res1)
-                res2 = verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": "pytest -q"},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id=sid,
-                    turn_id="t1",
-                    tool_call_id="tc2",
-                )
+                assert_contains(self, res1, "omh_round_end", "foo")
+                res2 = _successful_shell_round("pytest -q", sid, tool_call_id="tc2")
                 self.assertIsNone(res2)
 
     def test_batched_payload_without_arguments_still_runs_deferred_check(self) -> None:
         """N1: even if `post_api_request` omits `arguments` (or uses `input`), deferred shell check is never dropped."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
             pkg = root / "demo"
             pkg.mkdir()
@@ -529,25 +503,14 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
                 self.assertIsNone(res1)
                 self.assertTrue(ct.has_deferred_shell_call(sid))
                 # tc2 runs `pytest -q`, but because tc1 deferred to it, it MUST NOT skip!
-                res2 = verify_hooks.annotate_shell_round_end(
-                    tool_name="terminal",
-                    args={"command": "pytest -q"},
-                    result='{"output": "ok", "exit_code": 0}',
-                    session_id=sid,
-                    turn_id="t1",
-                    tool_call_id="tc2",
-                )
+                res2 = _successful_shell_round("pytest -q", sid, tool_call_id="tc2")
                 self.assertIsNotNone(res2)
-                self.assertIn("omh_round_end", res2)
-                self.assertIn("foo", res2)
+                assert_contains(self, res2, "omh_round_end", "foo")
 
 
 class MemoryStandingDigestTests(unittest.TestCase):
     def test_unchanged_system_blocks_omitted_on_subsequent_turns_and_reemitted_after_edit_or_compaction(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             omh_home.mkdir()
             hermes_home.mkdir()
             write_memory_block(omh_home, approve_memory_block(build_memory_block("facts", "standing fact alpha")))
@@ -576,10 +539,7 @@ class MemoryStandingDigestTests(unittest.TestCase):
 
     def test_new_session_rotation_in_prefetch_rerenders_omitted_standing_blocks(self) -> None:
         """B2: `/new` session rotation after `on_turn_start` omitted blocks must re-render them for the new session."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             omh_home.mkdir()
             hermes_home.mkdir()
             write_memory_block(omh_home, approve_memory_block(build_memory_block("facts", "standing fact rotation")))
@@ -599,10 +559,7 @@ class MemoryStandingDigestTests(unittest.TestCase):
 
     def test_large_reference_index_deduplicates_using_pack_index_cap(self) -> None:
         """H3: reference indexes larger than `REFERENCE_INDEX_PACK_MAX_CHARS` (600) must still deduplicate on Turn 2+."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             omh_home.mkdir()
             hermes_home.mkdir()
             for i in range(15):
@@ -682,8 +639,7 @@ class ToolBurstsStatCacheTests(unittest.TestCase):
 class SessionHooksCountRunsTests(unittest.TestCase):
     def test_count_runs_ignores_broken_symlink_entries(self) -> None:
         """M4: one broken symlink loop in runs/ must not zero out valid runs."""
-        with tempfile.TemporaryDirectory() as tmp:
-            runs = Path(tmp)
+        with temporary_root() as runs:
             valid = runs / "run-1"
             valid.mkdir()
             (valid / "run.json").write_text("{}", encoding="utf-8")
@@ -712,9 +668,7 @@ class LiveBenchmarkMetricsTests(unittest.TestCase):
                 "turns": 4,
             })
             self.assertEqual(exclusive["tokens"]["cache_read"], 9000)
-            self.assertEqual(exclusive["cache_hit_rate"], 0.9)
-            self.assertEqual(exclusive["tool_calls"], 6)
-            self.assertEqual(exclusive["turns"], 4)
+            assert_fields(self, exclusive, cache_hit_rate=0.9, tool_calls=6, turns=4)
 
             # Inclusive (OpenAI/OpenRouter): total = input + output, cache_read <= input
             inclusive = _current_session_harness_metrics({

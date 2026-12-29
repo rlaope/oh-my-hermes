@@ -1,26 +1,10 @@
 // Markdown in bot bubbles: GFM tables with alignment, code blocks that wrap, task lists without a second
 // marker, headings by size, and nothing (links, code) poking out of the bubble.
 import { expect, test } from "@playwright/test";
+import { openKamiWithHistory } from "./chat-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "md1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "md1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "md1", "checked-result");
 
 const TEXT = [
   "## 배포 점검 결과",
@@ -53,14 +37,10 @@ const TEXT = [
   "긴 URL https://github.com/rlaope/oh-my-hermes/actions/runs/42615558060/job/129150631784/attempts/3/logs 도 확인.",
 ].join("\n");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("tables, code blocks, task lists and headings render inside the bubble", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await openKamiWithHistory(page);
   await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "md-spec", text: TEXT }] });
   const bubble = page.getByTestId("bubble-bot").last();
   await expect(bubble.locator("table")).toBeVisible();

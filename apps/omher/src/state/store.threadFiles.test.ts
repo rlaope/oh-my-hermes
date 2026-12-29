@@ -34,13 +34,19 @@ function fixture(opts: { failAttach?: boolean } = {}) {
   return { store, emit: (e: BridgeEvent) => emit(e), calls: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
 }
 const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
-const png: OutFile = { name: "pasted", size: 24, kind: "image", attach: "image", url: null, read: async () => "iVBORw0KGgo=" };
 
-it("an image pasted in a thread is attached in that thread and sent there", async () => {
+async function openThread() {
   const f = fixture();
   await f.store.actions.init();
   await settle();
   await f.store.actions.newThread("kami");
+  return f;
+}
+
+const png: OutFile = { name: "pasted", size: 24, kind: "image", attach: "image", url: null, read: async () => "iVBORw0KGgo=" };
+
+it("an image pasted in a thread is attached in that thread and sent there", async () => {
+  const f = await openThread();
   await f.store.actions.threadSendWithFiles("kami", "th1", "what is in this picture?", [png]);
   expect(f.calls("chat.attach")).toEqual([{ bot: "kami", session: "th1", kind: "image", name: "pasted", data_base64: "iVBORw0KGgo=" }]);
   const sent = f.calls("chat.send").at(-1);
@@ -52,10 +58,7 @@ it("an image pasted in a thread is attached in that thread and sent there", asyn
 });
 
 it("an image alone (no text) still goes: the attach's own line is the prompt", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
-  await f.store.actions.newThread("kami");
+  const f = await openThread();
   await f.store.actions.threadSendWithFiles("kami", "th1", "", [png]);
   expect(f.calls("chat.send").at(-1)).toMatchObject({ session: "th1", text: "[User attached image: upload_1.png]", attachment_ids: ["aid-1"] });
 });
@@ -70,20 +73,14 @@ it("a failed attach in a thread sends nothing and says why", async () => {
 });
 
 it("no files is a plain thread send", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
-  await f.store.actions.newThread("kami");
+  const f = await openThread();
   await f.store.actions.threadSendWithFiles("kami", "th1", "hi", []);
   expect(f.calls("chat.attach")).toEqual([]);
   expect(f.calls("chat.send").at(-1)).toEqual({ bot: "kami", session: "th1", text: "hi" });
 });
 
 it("a $skill typed in a thread goes out as /skill to that thread's session, the bubble as typed", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
-  await f.store.actions.newThread("kami");
+  const f = await openThread();
   await f.store.actions.skills("kami"); // the composer reads the bot's skills when a `$` is typed
   await f.store.actions.threadSend("kami", "th1", "fix this $plan now");
   expect(f.calls("chat.send").at(-1)).toEqual({ bot: "kami", session: "th1", text: "/plan fix this now" });
@@ -95,10 +92,7 @@ it("a $skill typed in a thread goes out as /skill to that thread's session, the 
 // a `$skill` with a file first. A send that still gets here (a skill list refreshed under an open box) goes out as
 // typed, with no skill recorded, so it is delivered instead of refused.
 it("a $skill with a file goes out as typed, never as /skill with attachment_ids", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
-  await f.store.actions.newThread("kami");
+  const f = await openThread();
   await f.store.actions.skills("kami");
   await f.store.actions.threadSendWithFiles("kami", "th1", "fix this $plan now", [png]);
   const sent = f.calls("chat.send").at(-1);
@@ -109,10 +103,7 @@ it("a $skill with a file goes out as typed, never as /skill with attachment_ids"
 });
 
 it("the same sent during a thread's running turn: into Hermes' queue at once, as typed, the row and the wire agree", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
-  await f.store.actions.newThread("kami");
+  const f = await openThread();
   await f.store.actions.skills("kami");
   f.emit({ event: "turn.start", bot: "kami", session: "th1" } as BridgeEvent);
   await settle();
@@ -130,10 +121,7 @@ it("the same sent during a thread's running turn: into Hermes' queue at once, as
 });
 
 it("a $skill held behind a thread's running turn, without a file, still goes out as /skill", async () => {
-  const f = fixture();
-  await f.store.actions.init();
-  await settle();
-  await f.store.actions.newThread("kami");
+  const f = await openThread();
   await f.store.actions.skills("kami");
   f.emit({ event: "turn.start", bot: "kami", session: "th1" } as BridgeEvent);
   await settle();

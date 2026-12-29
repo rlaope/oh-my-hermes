@@ -2,15 +2,14 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
 from omh.routing.chat import route_chat_message
 from omh.skills.catalog import builtin_definitions
 from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates
 from omh.wrapper.contract import build_chat_interaction_payload
+from _assertions import assert_contains
 from _route_owner import route_owner
 
 # Rows re-pinned to a clarify by shortlist-first routing (dispatch only on
@@ -82,8 +81,7 @@ class LiveIncidentCatalogTests(unittest.TestCase):
 
         self.assertIn("append-only", " ".join(mine.expected_outputs))
         self.assertIn("Never rewrite or delete a timeline entry", " ".join(mine.safety_rules))
-        self.assertIn("A correction is a new entry", rules)
-        self.assertIn("never edits one", rules)
+        assert_contains(self, rules, "A correction is a new entry", "never edits one")
 
     def test_external_effects_stay_prepared_until_the_connector_returns_a_result(self) -> None:
         mine = _definition(SKILL)
@@ -95,23 +93,20 @@ class LiveIncidentCatalogTests(unittest.TestCase):
         for effect in ("page", "status-page", "customer"):
             with self.subTest(effect=effect):
                 self.assertIn(effect, contract)
-        self.assertIn("observed only when the connector returns a result", contract)
-        self.assertIn("prepared", contract)
+        assert_contains(self, contract, "observed only when the connector returns a result", "prepared")
 
     def test_recovery_is_an_observation_of_a_named_signal_not_an_applied_mitigation(self) -> None:
         mine = _definition(SKILL)
         contract = " ".join(mine.safety_rules + mine.quality_bar + mine.final_checklist)
 
         self.assertIn("Do not call the incident recovered because a mitigation was applied", contract)
-        self.assertIn("healthy value", contract)
-        self.assertIn("never the mitigation alone", contract)
+        assert_contains(self, contract, "healthy value", "never the mitigation alone")
 
     def test_a_temporary_mitigation_names_what_removes_it(self) -> None:
         mine = _definition(SKILL)
         contract = " ".join(mine.safety_rules + mine.expected_outputs + mine.final_checklist)
 
-        self.assertIn("temporary", contract)
-        self.assertIn("what removes it", contract)
+        assert_contains(self, contract, "temporary", "what removes it")
 
     def test_the_method_detail_lives_in_the_reference_not_the_always_loaded_body(self) -> None:
         """Relocation, not compression: the body ratchet measures the body only."""

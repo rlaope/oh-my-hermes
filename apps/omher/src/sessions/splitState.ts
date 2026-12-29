@@ -7,6 +7,7 @@
 //
 // Saved on this computer (`omher.splits`) on every change; read once at load. Panes whose session is gone are dropped
 // when the session list says so (SplitView prunes), and a split left with one pane ends.
+import { readPreference } from "../lib/localPrefs";
 import { useSyncExternalStore } from "react";
 import { clampCardHeight } from "./splitCard";
 import { equalize, MAX_PANES, moveToEdge, neighbor, panesOf, parseLayout, removePane, resizePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout, type PaneKey } from "../terminal/layout";
@@ -165,11 +166,7 @@ export function parseSplits(raw: string | null): SplitGroup[] {
 export const serializeSplits = (groups: SplitGroup[]): string => JSON.stringify({ v: 1, groups });
 
 function read(): SplitGroup[] {
-  try {
-    return parseSplits(typeof localStorage !== "undefined" ? localStorage.getItem(SPLITS_KEY) : null);
-  } catch {
-    return [];
-  }
+  return readPreference(SPLITS_KEY, parseSplits, () => []);
 }
 
 let state: SplitState = { groups: read() };

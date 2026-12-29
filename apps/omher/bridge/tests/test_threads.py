@@ -207,6 +207,11 @@ def ok(r: dict) -> dict:
     return r["result"]
 
 
+async def open_kami_client(env: Env, session: test_bridge.Session) -> FakeClient:
+    ok(await session.req("chat.open", bot="kami"))
+    return env.clients["kami"]
+
+
 class Threads(BridgeCase):
     # the main chat's route fake (test_bridge.BotsAndChat), by reference: importing the class would run its tests here
     COMPAT = test_bridge.BotsAndChat.COMPAT
@@ -220,8 +225,7 @@ class Threads(BridgeCase):
         return s
 
     async def test_thread_and_folder_history_survive_a_read_error(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             home = env.bridge.omher_home
             old = ok(await s.req("thread.create", bot="kami", key="old"))["thread"]
             folder = ok(await s.req("folder.open", bot="kami", cwd=str(env.home)))
@@ -242,8 +246,7 @@ class Threads(BridgeCase):
             self.assertTrue(ob.is_folder_chat(home, "kami", str(env.home), folder["stored"]))
 
     async def test_interim_progress_is_live_and_scoped_to_its_chat(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami", key="progress"))["thread"]
             c = env.clients["kami"]
             for sid, session in (("unattached", None), (f"rt-{tid}", tid), (None, None)):
@@ -274,8 +277,7 @@ class Threads(BridgeCase):
                 self.assertIs(ev[4]["settles_progress"], True)
 
     async def test_previewed_null_completion_is_not_the_same_as_silence(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             for text in (None, ""):
                 c.push("message.start")
@@ -287,8 +289,7 @@ class Threads(BridgeCase):
 
     async def test_create_list_restart_lists_it_once(self):
         store = HermesStore()
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             made = ok(await s.req("thread.create", bot="kami", key="press1"))
             tid = made["thread"]
             self.assertEqual(tid, "stored-th-1")
@@ -310,8 +311,7 @@ class Threads(BridgeCase):
             self.assertEqual(c.find("session.title"), [])
             await s.until(lambda ev: any(e["event"] == "session.title" and e.get("session") == tid for e in ev))
         # a new bridge on the same Hermes: the thread comes back from session.list, once, named
-        async with ThreadEnv(store) as env2:
-            s2 = await self.open(env2)
+        async with self.connected(ThreadEnv(store)) as (env2, s2):
             again = ok(await s2.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"]) for t in again],
                              [(tid, "OG 대시보드 502 원인 찾기 — gateway 로그부터 봐줘")])
@@ -329,8 +329,7 @@ class Threads(BridgeCase):
         session (state.db `sessions.cwd`, read-only), so the terminal's next tab starts there. None saved: ""."""
         import sqlite3
         store = HermesStore()
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="first"))
             other = ok(await s.req("thread.create", bot="kami"))["thread"]
@@ -351,8 +350,7 @@ class Threads(BridgeCase):
         is announced with that thread's ``session``, so its card shows in the thread, not in the main chat. With the
         main chat's turn also running, or two threads, which chat made it is not known: the main chat, as before."""
         import json
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             prof = env.home / "profiles" / "kami"
             (prof / "cron").mkdir(parents=True, exist_ok=True)
             (prof / "cron" / "jobs.json").write_text(json.dumps({"jobs": []}))
@@ -407,8 +405,7 @@ class Threads(BridgeCase):
         image in that thread's own Hermes session, and its id is good only for that thread's next chat.send."""
         import base64
         png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             c = env.clients["kami"]
             orig = c.rpc
@@ -439,8 +436,7 @@ class Threads(BridgeCase):
             self.assertEqual(len(c.find("image.attach_bytes")), 1)
 
     async def test_send_to_unknown_refused_and_main_cannot_be_removed(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             r = await s.req("chat.send", bot="kami", session="stored-th-99", text="hi")
             self.assertEqual(r["error"]["code"], "not_found")
             for tid in (MAIN_STORED, "rt-main"):
@@ -460,8 +456,7 @@ class Threads(BridgeCase):
         """Steer queue in a thread: `chat.steer {session}` steers that thread's running turn (its runtime id and its
         own execution_generation, not the main chat's); an id the bridge did not create or list is refused."""
         from test_steer_queue import steer_answers
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="first running task"))
             c = env.clients["kami"]
@@ -519,8 +514,7 @@ class Threads(BridgeCase):
             self.assertFalse(set(main) & env.clients["other"].find("session.create")[-1].keys())
 
     async def test_same_key_racing_or_retried_after_a_pick_is_one_thread(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             args = dict(bot="kami", key="same", title="Leave my title alone")
             a, b = await asyncio.gather(s.req("thread.create", **args), s.req("thread.create", **args))
@@ -536,8 +530,7 @@ class Threads(BridgeCase):
 
     async def test_retry_after_lost_reply_freezes_the_original_route_even_if_empty(self):
         for pinned in (True, False):
-            async with ThreadEnv() as env:
-                s = await self.open(env)
+            async with self.connected(ThreadEnv()) as (env, s):
                 c = env.clients["kami"]
                 if pinned:
                     ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
@@ -562,20 +555,17 @@ class Threads(BridgeCase):
 
     async def test_restart_cannot_turn_a_frozen_route_conflict_into_a_legacy_create(self):
         store = HermesStore()
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
             ok(await s.req("thread.create", bot="kami", key="frozen"))
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             self.assertFalse((await s.req("thread.create", bot="kami", key="frozen"))["ok"])
             [refused] = env.clients["kami"].find("session.create")
             self.assertIn("request_id", refused)
             self.assertEqual(len(store.rows), 1)
 
     async def test_deferred_refusal_matches_only_the_latest_pick_despite_a_metadata_refresh(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             sid = test_bridge.MAIN_RUNTIME
             c.push("message.start")
@@ -610,8 +600,7 @@ class Threads(BridgeCase):
             self.assertEqual(env.bridge.conns["kami"].revision, 11)
 
     async def test_deferred_confirmation_is_reported_only_for_the_thread_without_replaying_or_confirming(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             sid = "rt-" + tid
@@ -643,8 +632,7 @@ class Threads(BridgeCase):
             self.assertIsNone(env.bridge.conns["kami"].main_pick)
 
     async def test_deferred_outcome_can_race_the_mutation_reply_and_an_immediate_pick_supersedes_it(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             rpc = c.rpc
             refused = {"operation": "model", "session_id": test_bridge.MAIN_RUNTIME, "status": "refused",
@@ -671,8 +659,7 @@ class Threads(BridgeCase):
             self.assertEqual(c.find("session.create")[-1]["model"], "astra")
 
     async def test_deferred_commit_overtaking_readback_keeps_its_fences(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             rpc = c.rpc
             route = {"model": "sol", "provider": "openai-codex"}
@@ -697,8 +684,7 @@ class Threads(BridgeCase):
             self.assertEqual((mutation["expected_revision"], mutation["expected_generation"]), (8, 4))
 
     async def test_resident_default_stale_profile_and_deferred_pick_are_not_inherited(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             c.model_info.update(model="old-default", provider="old-provider", lazy=False)
             ok(await s.req("thread.create", bot="kami"))
@@ -733,8 +719,7 @@ class Threads(BridgeCase):
             self.assertNotIn("provider", c.find("session.create")[-1])
 
     async def test_split_uses_main_route_before_submitting_first_task(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             route = {"model": "openai/gpt-6.3-astra", "provider": "nous-portal"}
             ok(await s.req("chat.set_model", bot="kami", **route))
@@ -770,15 +755,13 @@ class Threads(BridgeCase):
         for info in ({"model": "astra"}, {"provider": "nous-portal"}, {"model": "x", "provider": "auto"},
                      {"model": 42, "provider": "other"}, GatewayRPCError("unknown_method"), missing):
             with self.subTest(info=info):
-                async with ThreadEnv(answers={"session.info": info}) as env:
-                    s = await self.open(env)
+                async with self.connected(ThreadEnv(answers={"session.info": info})) as (env, s):
                     ok(await s.req("thread.create", bot="kami"))
                     [create] = env.clients["kami"].find("session.create")
                     self.assertFalse({"model", "provider"} & create.keys())
 
     async def test_refused_main_route_read_does_not_create_on_a_different_route(self):
-        async with ThreadEnv(answers={"session.info": GatewayRPCError("permission_denied")}) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(answers={"session.info": GatewayRPCError("permission_denied")})) as (env, s):
             self.assertFalse((await s.req("thread.create", bot="kami"))["ok"])
             self.assertEqual(env.clients["kami"].find("session.create"), [])
 
@@ -788,8 +771,7 @@ class Threads(BridgeCase):
         session alone: the main chat and another thread stay on theirs, and an id the bridge did not create or list
         is refused before any call."""
         with self.hermes_route():
-            async with ThreadEnv() as env:
-                s = await self.open(env)
+            async with self.connected(ThreadEnv()) as (env, s):
                 c = env.clients["kami"]
                 made = ok(await s.req("thread.create", bot="kami"))
                 tid, other = made["thread"], ok(await s.req("thread.create", bot="kami"))["thread"]
@@ -825,8 +807,7 @@ class Threads(BridgeCase):
 
     async def _restart_with_thread(self):
         store = HermesStore()
-        async with ThreadEnv(store) as first:
-            s = await self.open(first)
+        async with self.connected(ThreadEnv(store)) as (first, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="work"))
         env = await self.enterAsyncContext(ThreadEnv(store))
@@ -900,8 +881,7 @@ class Threads(BridgeCase):
         self.assertEqual(ok(await s.req("thread.list", bot="kami"))["threads"], [])
 
     async def test_remove_interrupts_then_archives_in_order(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="long job"))
             c = env.clients["kami"]
@@ -928,8 +908,7 @@ class Threads(BridgeCase):
             self.assertNotIn("session.delete", [m for m, _ in c.calls])
 
     async def test_remove_idle_thread_archives_without_interrupt(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("thread.remove", bot="kami", thread=tid))
             c = env.clients["kami"]
@@ -938,8 +917,7 @@ class Threads(BridgeCase):
             self.assertTrue(env.store.rows[tid]["archived"])
 
     async def test_remove_withdraws_a_waiting_approval(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="clean up build/"))
             c = env.clients["kami"]
@@ -959,8 +937,7 @@ class Threads(BridgeCase):
 
     async def test_cancel_makes_no_call(self):
         """The confirm's Cancel sends nothing: the bridge sees no thread op, Hermes sees no interrupt or archive."""
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             before = list(env.clients["kami"].calls)
             # (the app's Cancel is a no-op; the bridge side of that is that nothing arrives)
@@ -971,8 +948,7 @@ class Threads(BridgeCase):
     async def test_remote_only_project_thread(self):
         store = HermesStore()
         args = {"bot": "kami", "project_id": "p1", "key": "press"}
-        async with ThreadEnv(store, profiles=("kami", "other")) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store, profiles=("kami", "other"))) as (env, s):
             c = env.clients["kami"]
             folder = env.home / "project"
             folder.mkdir()
@@ -1015,8 +991,7 @@ class Threads(BridgeCase):
             self.assertEqual(ok(await s.req("thread.open", bot="kami", thread=tid))["thread"], tid)
 
     async def test_thread_create_validates(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             for bad in ({"cwd": "relative/path"}, {"cwd": "/no/such/folder/xyz"}, {"title": ""}, {"key": "has space"}):
                 r = await s.req("thread.create", bot="kami", **bad)
                 self.assertEqual(r["error"]["code"], "bad_request", bad)
@@ -1033,8 +1008,7 @@ class Threads(BridgeCase):
             self.assertEqual(env.store.rows[res["thread"]]["title"], "omher · Docs dark mode")
 
     async def test_folder_chats_are_not_threads(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             fid = ok(await s.req("folder.open", bot="kami", cwd=str(HERE)))["session"]
             r = await s.req("thread.remove", bot="kami", thread=fid)
             self.assertEqual(r["error"]["code"], "not_found")
@@ -1044,8 +1018,7 @@ class Threads(BridgeCase):
         """#2980: the canonical gateway refuses `idempotency_key` (invalid_params) and has no `session.title` or
         `session.archive` (unknown_method). One press opens one thread; the same press again is the same thread;
         naming and removing go through `session.mutate`; nothing the gateway refuses is ever sent."""
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             made = ok(await s.req("thread.create", bot="kami", key="t1"))
             self.assertEqual(ok(await s.req("thread.create", bot="kami", key="t1"))["thread"], made["thread"])
             self.assertEqual(len(env.store.rows), 1)
@@ -1061,8 +1034,7 @@ class Threads(BridgeCase):
             self.assertEqual({x["session_id"] for x in c.find("prompt.submit")}, {"rt-" + made["thread"]})
 
     async def test_a_taken_title_gets_a_tail_and_a_stale_revision_is_retried_once(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             a = ok(await s.req("thread.create", bot="kami", title="Docs"))["thread"]
             b = ok(await s.req("thread.create", bot="kami", title="Docs"))["thread"]
             self.assertNotEqual(a, b)
@@ -1082,8 +1054,7 @@ class Threads(BridgeCase):
     async def test_an_older_gateway_still_gets_its_own_verbs(self):
         """The older tui gateway has no `session.mutate` and refuses `request_id`: it gets `idempotency_key`,
         `session.title` and `session.archive`, as before."""
-        async with ThreadEnv(legacy=True) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(legacy=True)) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami", key="old1"))["thread"]
             self.assertEqual(ok(await s.req("thread.create", bot="kami", key="old1"))["thread"], tid)
             c = env.clients["kami"]
@@ -1103,8 +1074,7 @@ class Threads(BridgeCase):
         """After a Windows reboot or idle reap, Hermes returns [] for scope='live' while non-archived
         threads remain in scope='stored'. thread.list queries scope='stored' with query=THREAD_PREFIX and
         picker=True (following next_cursor), never resurrects archived rows, and thread.open resumes them."""
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             env.store.rows["stored-th-p1"] = {
                 "id": "stored-th-p1", "title": "omher · Rebooted task one",
@@ -1173,8 +1143,7 @@ class Threads(BridgeCase):
     async def test_live_and_stored_overlap_merges_without_duplicates_and_preserves_rich_fields(self):
         """A thread returned in both live and stored appears once: live wins for fresh non-empty fields
         (title, message_count) without clobbering stored preview/cwd with empty or None values."""
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             real = c.rpc
 
@@ -1221,8 +1190,7 @@ class Threads(BridgeCase):
         """Gateways rejecting query/picker fall back to plain scope='stored'; older gateways rejecting
         scope altogether skip stored without breaking thread.list."""
         # 1) Gateway rejects query/picker but accepts scope="stored"
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             real = c.rpc
 
@@ -1245,8 +1213,7 @@ class Threads(BridgeCase):
             self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-fb", "Fallback stored")])
 
         # 2) Legacy gateway rejects scope altogether -> live rows still returned cleanly
-        async with ThreadEnv(legacy=True) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(legacy=True)) as (env, s):
             c = env.clients["kami"]
             real = c.rpc
 
@@ -1336,8 +1303,7 @@ class Threads(BridgeCase):
         """A thread cached by an earlier thread.list then omitted on the next complete listing (archived
         externally in Hermes) is evicted from conn.threads so thread.open rejects it with not_found; integer
         archived=1 rows are also excluded defensively."""
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             c = env.clients["kami"]
             real = c.rpc
             present = True
@@ -1381,8 +1347,7 @@ class OmherClientLabel(BridgeCase):
     turn and OMH's plugin tells the bot that MEDIA lines render here (`omher_surface.py`)."""
 
     async def test_a_thread_turn_runs_on_a_connection_named_omher(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="draw the chart"))
@@ -1397,8 +1362,7 @@ class OmherClientLabel(BridgeCase):
             if "client" in params:
                 raise GatewayRPCError("invalid_params", {"reason": "invalid_params"})
             return {"canonical_clarify_batch": True}
-        async with ThreadEnv(answers={"client.capabilities": caps}) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(answers={"client.capabilities": caps})) as (env, s):
             ok(await s.req("chat.send", bot="kami", text="hi"))
             c = env.clients["kami"]
             self.assertEqual(c.find("client.capabilities"), [{"client": ob.OMHER_CLIENT}, {}])
@@ -1406,8 +1370,7 @@ class OmherClientLabel(BridgeCase):
             self.assertEqual(c.find("prompt.submit")[-1].get("clarify_batch"), True)
 
     async def test_an_older_gateway_without_the_method_is_asked_once(self):
-        async with ThreadEnv(lacks=("client.capabilities",)) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(lacks=("client.capabilities",))) as (env, s):
             ok(await s.req("chat.send", bot="kami", text="hi"))
             self.assertEqual(env.clients["kami"].find("client.capabilities"), [{"client": ob.OMHER_CLIENT}])
 

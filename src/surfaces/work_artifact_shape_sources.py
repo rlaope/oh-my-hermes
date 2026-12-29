@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..core.record_values import dict_or_empty as _mapping, nonempty_strings as _string_list
 from .work_artifact_briefing_shapes import briefing_shape_source
 from .work_artifact_copy import _ARTIFACT_IDS
 
@@ -193,13 +194,3 @@ def _shape_edge(
         "source_refs": list(refs),
         "label": label,
     }
-
-
-def _mapping(value: object) -> Mapping[str, object]:
-    return value if isinstance(value, dict) else {}
-
-
-def _string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item)]

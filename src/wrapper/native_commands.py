@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..core.record_values import _dict_rows as _list_of_dicts, nested_dict as _nested
+
 # `contract` never imports this module (only `commands.chat` and tests import
 # it), so the edge is one-way and cycle-free, matching the existing
 # `route_hints -> contract` reuse. Sharing the helper keeps the detector on the
@@ -402,17 +404,6 @@ def _picker_component_groups(value: object) -> list[dict[str, object]]:
 
 def _telegram_button_for_option(option: dict[str, str]) -> dict[str, str]:
     return {"text": option["label"], "callback_data": f"omh.workflow:{option['value']}"}
-
-
-def _nested(payload: dict[str, object], key: str) -> dict[str, Any]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}
-
-
-def _list_of_dicts(value: object) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def _first_dict(value: object) -> dict[str, Any]:

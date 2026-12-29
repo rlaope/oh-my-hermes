@@ -317,9 +317,7 @@ class WindowsConsole:
                     return data
                 if self._eof:
                     raise EOFError("the console is gone")
-            if wake is not None and self._wake_ready(wake):
-                return b""
-            if self._poll_size():
+            if (wake is not None and self._wake_ready(wake)) or self._poll_size():
                 return b""
             left = deadline - time.monotonic()
             if left <= 0:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..paper_learning import (
     PAPER_LEARNING_LEVELS,
     PAPER_LEARNING_SOURCE_STATES,
@@ -21,7 +21,7 @@ from ..paper_learning import (
     validate_paper_learning_store,
     write_paper_learning_record,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 DEFAULT_PAPER_LIST_LIMIT = 20
@@ -63,11 +63,9 @@ def cmd_paper_plan(args: argparse.Namespace) -> int:
 
 
 def cmd_paper_list(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         paths = _paths(args)
         limit = _limit_from_args(args, default=DEFAULT_PAPER_LIST_LIMIT)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     all_records, unreadable = scan_paper_learning_store(paths)
     records = all_records if limit is None else all_records[-limit:]
     summaries = [summarize_paper_learning_record(record) for record in records]
@@ -168,8 +166,7 @@ def _emit_record(args: argparse.Namespace, paths, record: dict, *, schema_versio
         }
         if entry is not None:
             payload["entry"] = entry
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     entries = [entry] if entry is not None else []
     print(render_paper_learning_record_text(record, entries))
     print(f"Card: {paper_learning_card_path(paths, record['paper_id'])}")
@@ -219,8 +216,8 @@ def cmd_paper_audit(args: argparse.Namespace) -> int:
 
 
 def _add_paper_commands(sub) -> None:
-    paper = sub.add_parser(
-        "paper",
+    paper_sub = add_group(
+        sub, "paper",
         help="Record and resume paper-learning reading progress: one card plus a chunk ledger per paper.",
         description=(
             "Durable store for the paper-learning skill: one paper_learning_card/v1 plus an append-only chunk ledger "
@@ -228,7 +225,6 @@ def _add_paper_commands(sub) -> None:
             "recorded next section. The source file is hashed for identity, never parsed."
         ),
     )
-    paper_sub = paper.add_subparsers(dest="paper_command", required=True)
     audit_init = paper_sub.add_parser("audit-init", help="Agent infrastructure: create all-unknown audit inputs; no evaluation.")
     audit_init.add_argument("--out", required=True)
     audit_init.add_argument("--metric", choices=("acc", "acc_norm"), default="acc")
@@ -243,9 +239,9 @@ def _add_paper_commands(sub) -> None:
     audit.add_argument("--out", required=True)
     audit.set_defaults(func=cmd_paper_audit, audit_command="audit")
 
-    plan = paper_sub.add_parser(
-        "plan",
-        help="Create a paper_learning_card/v1 record for a supplied paper; the source is hashed if it is a local file, never parsed.",
+    plan = add_command(
+        paper_sub, "plan", cmd_paper_plan,
+        "Create a paper_learning_card/v1 record for a supplied paper; the source is hashed if it is a local file, never parsed.",
     )
     plan.add_argument("--title", required=True)
     plan.add_argument("--source", default="", help="Path, URL, or reference such as arxiv:1706.03762.")
@@ -257,23 +253,20 @@ def _add_paper_commands(sub) -> None:
     plan.add_argument("--missing-section", action="append", help="Section known to be absent from the observed text.")
     plan.add_argument("--evidence-ref", default="", help="Host evidence reference for the recorded source state.")
     plan.add_argument("--output-language", default="source")
-    plan.add_argument("--json", action="store_true")
-    plan.set_defaults(func=cmd_paper_plan)
+    add_flag(plan, "--json")
 
-    list_cmd = paper_sub.add_parser("list", help="List recorded papers with where reading stopped.")
+    list_cmd = add_command(paper_sub, "list", cmd_paper_list, "List recorded papers with where reading stopped.")
     list_cmd.add_argument("--limit", type=int, default=None)
-    list_cmd.add_argument("--all", action="store_true", help="Return every record.")
-    list_cmd.add_argument("--json", action="store_true")
-    list_cmd.set_defaults(func=cmd_paper_list)
+    add_flag(list_cmd, "--all", "Return every record.")
+    add_flag(list_cmd, "--json")
 
-    show = paper_sub.add_parser("show", help="Show one paper's card, coverage ledger, and progress ledger.")
+    show = add_command(paper_sub, "show", cmd_paper_show, "Show one paper's card, coverage ledger, and progress ledger.")
     show.add_argument("paper_id")
-    show.add_argument("--json", action="store_true")
-    show.set_defaults(func=cmd_paper_show)
+    add_flag(show, "--json")
 
-    progress = paper_sub.add_parser(
-        "progress",
-        help="Record one explained chunk: which sections were covered, what comes next, what is missing.",
+    progress = add_command(
+        paper_sub, "progress", cmd_paper_progress,
+        "Record one explained chunk: which sections were covered, what comes next, what is missing.",
     )
     progress.add_argument("paper_id")
     progress.add_argument("--covered", action="append", help="Section explained in this chunk; repeatable. Moves explanation status only, never the source state.")
@@ -283,9 +276,7 @@ def _add_paper_commands(sub) -> None:
     progress.add_argument("--note", default="", help="Short resume note (max 500 characters); not the explanation itself.")
     progress.add_argument("--source-state", choices=PAPER_LEARNING_SOURCE_STATES, default=None, help="Record a new source state; needs --evidence-ref.")
     progress.add_argument("--evidence-ref", default=None, help="Host evidence reference for --observed-section / --source-state.")
-    progress.add_argument("--json", action="store_true")
-    progress.set_defaults(func=cmd_paper_progress)
+    add_flag(progress, "--json")
 
-    validate = paper_sub.add_parser("validate", help="Validate every paper record, its ledger, and the index cache.")
-    validate.add_argument("--json", action="store_true")
-    validate.set_defaults(func=cmd_paper_validate)
+    validate = add_command(paper_sub, "validate", cmd_paper_validate, "Validate every paper record, its ledger, and the index cache.")
+    add_flag(validate, "--json")

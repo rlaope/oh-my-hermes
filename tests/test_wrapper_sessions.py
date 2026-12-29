@@ -10,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -23,7 +25,7 @@ from omh.coding.executor_capability_snapshots import (
     write_executor_capability_snapshot,
 )
 from omh.coding_delegation import build_coding_delegation_payload
-from project_identity_fixture import memory_paths as resolve_paths
+from project_identity_fixture import memory_paths as resolve_paths, temporary_memory_paths
 from omh.memory import capture_project_memory_candidate
 from omh.profiles.setup import write_setup_profile
 from omh.runtime_artifacts import (
@@ -35,6 +37,7 @@ from omh.runtime_artifacts import (
     write_review_record,
     write_runtime_observation,
 )
+from _runtime_test_records import record_session_event
 from omh.record_revision import StaleRecordMutation
 from omh.runtime_records import validate_wrapper_session_record
 from omh.wrapper.executor_sessions import (
@@ -47,6 +50,7 @@ from omh.wrapper.executor_sessions import (
     request_executor_session_verification,
     validate_executor_session_record,
 )
+from _wrapper_session_fixtures import prepare_session
 from omh.wrapper_sessions import (
     WrapperSessionError,
     append_wrapper_session_event,
@@ -128,10 +132,28 @@ class DomainContextSessionBindingTests(unittest.TestCase):
             )
 
 
+def _discord_session(paths, message: str, metadata):
+    return create_or_resume_wrapper_session(paths, message, source="discord", source_metadata=metadata)
+
+
+def _open_observed_session(paths, session_id, external_ref, evidence_refs, **options):
+    return open_executor_session(
+        paths, session_id, observed=True, external_session_ref=external_ref, evidence_refs=evidence_refs, **options,
+    )
+
+
+def _resume_agent_b(paths, message, shared_event, root):
+    return create_or_resume_wrapper_session(
+        paths,
+        message,
+        source="discord",
+        source_metadata={**shared_event, "agent_ref": "agent-b", "hermes_home": str(root / ".hermes-b")},
+    )
+
+
 class WrapperSessionTests(unittest.TestCase):
     def test_session_delegate_mode_uses_setup_default_codex_executor_when_available(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             write_setup_profile(paths, default_executor="codex")
 
             started = create_or_resume_wrapper_session(
@@ -149,8 +171,7 @@ class WrapperSessionTests(unittest.TestCase):
         self.assertIn("executor_handoff", interaction["delegation"])
 
     def test_session_start_is_metadata_only_and_resumable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
 
             first = create_or_resume_wrapper_session(
@@ -176,9 +197,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertTrue(second["resumed"])
             self.assertEqual(session["session_id"], second["session"]["session_id"])
             self.assertEqual(session["session_id"], session_id_for_thread_key("hermes:c1:m1"))
-            self.assertEqual(session["status"], "plan_presented")
-            self.assertEqual(session["decision"], "none")
-            self.assertEqual(session["current_run_id"], "")
+            assert_fields(self, session, status="plan_presented", decision="none", current_run_id="")
             self.assertEqual(session["record_provenance"]["producer"], "wrapper_backend")
             self.assertFalse(session["record_provenance"]["observed_by_host"])
             self.assertEqual(first["status"]["chat_response"]["messenger_rendering"]["render_profile"], "limited_markdown")
@@ -190,30 +209,19 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(session), [])
 
     def test_session_status_projects_workspace_and_resume_continuity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             # Bare, "parallel team refactor" is words alone and now asks
             # (shortlist-first); the sigil keeps the ultrawork dispatch this
             # session test needs.
             message = "$ultrawork parallel team refactor with private-token-123"
             source_metadata = {"source_event_id": "continuity-1", "channel_ref": "qa"}
 
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata=source_metadata,
-            )
+            started = _discord_session(paths, message, source_metadata)
             session_id = str(started["session"]["session_id"])
             started_revision = started["session"]["record_revision"]
             self.assertIn("continuity_briefing", started["status"]["chat_response"])
             started_continuity = started["status"]["chat_response"]["continuity_briefing"]
-            resumed = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata=source_metadata,
-            )
+            resumed = _discord_session(paths, message, source_metadata)
 
             self.assertFalse(started["resumed"])
             self.assertTrue(resumed["resumed"])
@@ -253,11 +261,8 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertNotIn("safe", completed_continuity["resume"])
 
             blocked_message = "risky refactor of src/parser.py with focused regression tests"
-            blocked_started = create_or_resume_wrapper_session(
-                paths,
-                blocked_message,
-                source="discord",
-                source_metadata={"source_event_id": "continuity-blocked", "channel_ref": "qa"},
+            blocked_started = _discord_session(
+                paths, blocked_message, {"source_event_id": "continuity-blocked", "channel_ref": "qa"},
             )
             blocked_id = str(blocked_started["session"]["session_id"])
             record_plan_decision(paths, blocked_id, "accept")
@@ -273,13 +278,8 @@ class WrapperSessionTests(unittest.TestCase):
             )
 
     def test_session_status_treats_empty_memory_pack_as_not_included(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, prepared = prepare_session(paths, "risky refactor", "codex")
             run_id = str(prepared["session"]["current_run_id"])
             coding_path = paths.runtime_runs_dir / run_id / "coding_delegation.json"
             coding = json.loads(coding_path.read_text(encoding="utf-8"))
@@ -289,12 +289,9 @@ class WrapperSessionTests(unittest.TestCase):
             status = build_wrapper_session_status(paths, session_id)
             memory = status["chat_response"]["continuity_briefing"]["memory"]
 
-            self.assertEqual(memory["availability"], "not_included")
-            self.assertEqual(memory["included_count"], 0)
-            self.assertEqual(memory["excluded_count"], 0)
+            assert_fields(self, memory, availability="not_included", included_count=0, excluded_count=0)
             self.assertIsNone(memory["truncated"])
-            self.assertEqual(memory["freshness"], "not_available")
-            self.assertEqual(memory["freshness_warning_count"], 0)
+            assert_fields(self, memory, freshness="not_available", freshness_warning_count=0)
             self.assertNotIn("private-token-123", memory["claim_boundary"])
             self.assertEqual(
                 [line["domain"] for line in status["chat_response"]["continuity_briefing"]["lines"]],
@@ -310,9 +307,7 @@ class WrapperSessionTests(unittest.TestCase):
             malformed = malformed_status["chat_response"]["continuity_briefing"]["memory"]
 
             self.assertEqual(malformed["availability"], "unknown")
-            self.assertIsNone(malformed["included_count"])
-            self.assertIsNone(malformed["excluded_count"])
-            self.assertIsNone(malformed["truncated"])
+            assert_each_field(self.assertIsNone, malformed, "included_count", "excluded_count", "truncated")
             self.assertEqual(malformed["freshness"], "unknown")
             self.assertIsNone(malformed["freshness_warning_count"])
             self.assertNotIn("private-token-123", json.dumps(malformed))
@@ -334,26 +329,8 @@ class WrapperSessionTests(unittest.TestCase):
                     "hermes_home": str(root / ".hermes-a"),
                 },
             )
-            second = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={
-                    **shared_event,
-                    "agent_ref": "agent-b",
-                    "hermes_home": str(root / ".hermes-b"),
-                },
-            )
-            third = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={
-                    **shared_event,
-                    "agent_ref": "agent-b",
-                    "hermes_home": str(root / ".hermes-b"),
-                },
-            )
+            second = _resume_agent_b(paths, message, shared_event, root)
+            third = _resume_agent_b(paths, message, shared_event, root)
 
             self.assertFalse(first["resumed"])
             self.assertFalse(second["resumed"])
@@ -367,16 +344,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(second["session"]), [])
 
     def test_session_start_treats_policy_route_actions_as_routed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "prepare weekly ops review from customer feedback and release risks"
 
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={"source_event_id": "m1", "channel_ref": "ops"},
-            )
+            started = _discord_session(paths, message, {"source_event_id": "m1", "channel_ref": "ops"})
 
             session = started["session"]
             self.assertEqual(session["status"], "routed")
@@ -385,15 +356,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(session), [])
 
     def test_plan_acceptance_gates_handoff_and_links_run_ledger(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={"source_event_id": "m1", "channel_ref": "c1"},
-            )
+            started = _discord_session(paths, message, {"source_event_id": "m1", "channel_ref": "c1"})
             session_id = str(started["session"]["session_id"])
 
             with self.assertRaises(WrapperSessionError):
@@ -426,15 +391,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertNotIn(message, session_path.read_text(encoding="utf-8"))
 
     def test_coding_briefing_is_metadata_only_and_keeps_cards_compact(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
-            started = create_or_resume_wrapper_session(
-                paths,
-                message,
-                source="discord",
-                source_metadata={"source_event_id": "m1", "channel_ref": "c1"},
-            )
+            started = _discord_session(paths, message, {"source_event_id": "m1", "channel_ref": "c1"})
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
             select_wrapper_session_executor(paths, session_id, "codex")
@@ -493,11 +452,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(briefing["original_context"]["message"]["length"], len(message))
             self.assertFalse(briefing["original_context"]["message"]["raw_text_persisted"])
             self.assertFalse(briefing["original_context"]["deep_interview"]["persisted"])
-            self.assertIn("execution_brief", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("task_prompt_contract", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("session_observation_contract", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("local_capability_report_contract", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("evidence_contract", briefing["work_summary"]["handoff_contract"])
+            assert_contains_at(self, briefing, ("work_summary", "handoff_contract"),
+                "execution_brief", "task_prompt_contract", "session_observation_contract",
+                "local_capability_report_contract", "evidence_contract",
+            )
             task_contract = briefing["work_summary"]["handoff_contract"]["task_prompt_contract"]
             self.assertEqual(task_contract["schema_version"], "executor_task_prompt_contract/v1")
             self.assertEqual(task_contract["required_sections"], ["Goal", "Do", "Don't", "Expected result", "Test"])
@@ -512,8 +470,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(capability_report["profile"], "codex")
             self.assertIn("local_capabilities_used", capability_report["required_fields"])
             snapshot = prepared["handoff"]["coding_delegation"]["executor_handoff"]["executor_capability_snapshot"]
-            self.assertEqual(snapshot["schema_version"], "executor_capability_snapshot/v3")
-            self.assertEqual(snapshot["executor"], "codex")
+            assert_fields(self, snapshot, schema_version="executor_capability_snapshot/v3", executor="codex")
             self.assertEqual(snapshot["capabilities"]["worktree_isolation"]["status"], "prepared")
             self.assertFalse(any(capability["status"] == "host_observed" for capability in snapshot["capabilities"].values()))
             self.assertEqual(prepared["status"]["executor_session_status"]["executor_capability_snapshot"], snapshot)
@@ -531,15 +488,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertNotIn("coding_briefing", status["status_card"])
 
     def test_prompt_only_coding_briefing_reports_prepared_not_dispatched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
-
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, prepared = prepare_session(paths, message, "claude-code")
             briefing = prepared["status"]["coding_briefing"]
             states = {step["id"]: step["state"] for step in briefing["progress"]}
 
@@ -563,21 +514,14 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(snapshot["executor"], "claude-code")
             self.assertEqual(snapshot["capabilities"]["worktree_isolation"]["status"], "prepared")
             self.assertEqual(prepared["status"]["executor_session_status"]["executor_capability_snapshot"], snapshot)
-            self.assertEqual(states["handoff"], "complete")
-            self.assertEqual(states["dispatch"], "pending")
+            assert_fields(self, states, handoff="complete", dispatch="pending")
             self.assertIn("dispatch", briefing["pending_gaps"])
             self.assertIn("prompt-only handoff", json.dumps(briefing["user_facing_lines"]))
 
     def test_executor_local_workflow_projects_to_briefing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "$ultrawork fix the focused parser regression with tests"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, prepared = prepare_session(paths, message, "codex")
             binding = prepared["handoff"]["coding_delegation"]["executor_handoff"]["executor_local_workflow"]
             briefing = prepared["status"]["coding_briefing"]
             work_summary = briefing["work_summary"]
@@ -590,8 +534,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual({step["id"]: step["state"] for step in briefing["progress"]}["dispatch"], "pending")
 
     def test_local_workflow_direct_route_wrapper_replay_parity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             snapshot = build_executor_capability_snapshot(
                 executor="codex",
                 recorded_at="2026-08-02T00:00:01Z",
@@ -629,11 +572,7 @@ class WrapperSessionTests(unittest.TestCase):
             )
             routed = routed_payload["delegation"]["executor_handoff"]["executor_local_workflow"]
 
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, prepared = prepare_session(paths, message, "codex")
             wrapper = prepared["handoff"]["coding_delegation"]["executor_handoff"]["executor_local_workflow"]
             replay = build_wrapper_session_status(paths, session_id)["coding_briefing"]["work_summary"]["handoff_contract"][
                 "executor_local_workflow"
@@ -683,14 +622,9 @@ class WrapperSessionTests(unittest.TestCase):
         self.assertEqual({step["id"]: step["state"] for step in briefing["progress"]}["dispatch"], "pending")
 
     def test_wrapper_status_excludes_forged_local_workflow_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "$ultrawork complete the goal"
-            started = create_or_resume_wrapper_session(paths, message, source="slack")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, _ = prepare_session(paths, message, "hermes", source="slack")
             session_path = paths.runtime_wrapper_sessions_dir / session_id / "session.json"
             session = json.loads(session_path.read_text(encoding="utf-8"))
             session["runtime_handoff"]["executor_local_workflow"]["raw_prompt"] = "private-token-123"
@@ -714,8 +648,7 @@ class WrapperSessionTests(unittest.TestCase):
         # The replay-evidence contract is pinned on the owner's own Slack DM,
         # whose handoff reads like a console's; the caller names that chat
         # session, as the `omh_interact` tool does with its `session_id`.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             write_setup_profile(paths, memory_mode="auto-safe")
             capture_project_memory_candidate(
                 paths,
@@ -741,8 +674,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("not evidence an executor or model used memory", replay_evidence["claim_boundary"])
 
     def test_revision_and_cancel_do_not_create_run_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="slack")
             session_id = str(started["session"]["session_id"])
 
@@ -755,8 +687,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(validate_runtime(paths)["runs"], [])
 
     def test_prompt_only_executor_selection_prepares_no_runtime_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
             started = create_or_resume_wrapper_session(paths, message, source="discord")
             session_id = str(started["session"]["session_id"])
@@ -769,8 +700,7 @@ class WrapperSessionTests(unittest.TestCase):
             prepared = prepare_wrapper_session_handoff(paths, session_id, message)
 
             self.assertEqual(prepared["session"]["status"], "prompt_handoff_prepared")
-            self.assertEqual(prepared["session"]["current_run_id"], "")
-            self.assertEqual(prepared["session"]["selected_executor_profile"], "claude-code")
+            assert_fields(self, prepared, "session", current_run_id="", selected_executor_profile="claude-code")
             self.assertEqual(prepared["handoff"]["runtime"]["run_created"], False)
             self.assertEqual(prepared["handoff"]["prompt_handoff"]["schema_version"], "coding_prompt_handoff/v1")
             self.assertEqual(prepared["handoff"]["prompt_handoff"]["local_capability_report_contract"]["profile"], "claude-code")
@@ -811,8 +741,7 @@ class WrapperSessionTests(unittest.TestCase):
 
     def test_same_message_retry_and_empty_message_reserve_without_new_events(self) -> None:
         """Characterization: retries and shows stay idempotent re-serves."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor of the observer summary"
             session_id = self._prompt_only_prepared_session(paths, message)
             events_before = len(self._session_events(paths, session_id))
@@ -831,8 +760,7 @@ class WrapperSessionTests(unittest.TestCase):
         # Parity with the contract path: the same prepared handoff must render
         # "Prepared prompt for Claude Code:" (executor_label form) on the
         # session-restore path too, never the raw profile id "claude-code".
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor of the observer summary"
             session_id = self._prompt_only_prepared_session(paths, message)
 
@@ -844,8 +772,7 @@ class WrapperSessionTests(unittest.TestCase):
 
     def test_follow_up_message_reprepares_prompt_only_handoff(self) -> None:
         """Issue #754: a new message on a prepared session must not be dropped."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             write_setup_profile(paths, memory_mode="auto-safe")
             capture_project_memory_candidate(
                 paths, "Regression tests run before merge", record_type="procedure", tags=["tests"]
@@ -870,14 +797,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(prepared_events[-1]["data"]["message_sha256"], follow_up_sha)
 
     def test_follow_up_message_links_new_codex_run_and_keeps_previous_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             first_message = "risky refactor of the observer summary"
-            started = create_or_resume_wrapper_session(paths, first_message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            first = prepare_wrapper_session_handoff(paths, session_id, first_message)
+            session_id, first = prepare_session(paths, first_message, "codex")
             first_run_id = str(first["session"]["current_run_id"])
             self.assertTrue(first_run_id)
 
@@ -898,14 +820,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(str(retried["session"]["current_run_id"]), second_run_id)
 
     def test_follow_up_message_reprepares_runtime_handoff(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             first_message = "risky refactor of the observer summary"
-            started = create_or_resume_wrapper_session(paths, first_message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "omx-runtime")
-            prepare_wrapper_session_handoff(paths, session_id, first_message)
+            session_id, _ = prepare_session(paths, first_message, "omx-runtime")
 
             follow_up = "follow-up: add regression tests too"
             prepared = prepare_wrapper_session_handoff(paths, session_id, follow_up)
@@ -919,8 +836,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(prepared_events[-1]["data"]["message_sha256"], follow_up_sha)
 
     def test_session_written_with_the_retired_direction_binding_still_loads_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "polish this page", source="discord")
             session_id = str(started["session"]["session_id"])
             session_path = paths.runtime_wrapper_sessions_dir / session_id / "session.json"
@@ -929,7 +845,7 @@ class WrapperSessionTests(unittest.TestCase):
                 "iteration_id": "design-direction-iteration-1234567890abcdef",
                 "revision_digest": "a" * 64,
             }
-            session_path.write_text(json.dumps(on_disk), encoding="utf-8")
+            write_json_fixture(session_path, on_disk)
 
             self.assertEqual(validate_wrapper_session_record(on_disk), [])
             self.assertTrue(validate_runtime(paths)["ok"], validate_runtime(paths))
@@ -945,45 +861,27 @@ class WrapperSessionTests(unittest.TestCase):
             unknown = {**on_disk, "route": {**on_disk["route"], "direction_iteration": {}}}
             self.assertIn("unsupported keys", validate_wrapper_session_record(unknown)[0])
 
-    def test_write_wrapper_session_preserves_legacy_prompt_handoff_without_local_capability_strategy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+    def _assert_legacy_handoff(self, executor: str, handoff: str, field: str) -> None:
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, prepared = prepare_session(paths, message, executor)
             legacy_session = deepcopy(prepared["session"])
-            del legacy_session["prompt_handoff"]["executor_local_capability_strategy"]
+            del legacy_session[handoff][field]
 
             rewritten = write_wrapper_session(paths, legacy_session)
 
-            self.assertNotIn("executor_local_capability_strategy", rewritten["prompt_handoff"])
+            self.assertNotIn(field, rewritten[handoff])
             self.assertEqual(validate_wrapper_session_record(rewritten), [])
             self.assertTrue(validate_runtime(paths)["ok"])
+
+    def test_write_wrapper_session_preserves_legacy_prompt_handoff_without_local_capability_strategy(self) -> None:
+        self._assert_legacy_handoff("claude-code", "prompt_handoff", "executor_local_capability_strategy")
 
     def test_write_wrapper_session_preserves_legacy_prompt_handoff_without_local_capability_report_contract(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
-            legacy_session = deepcopy(prepared["session"])
-            del legacy_session["prompt_handoff"]["local_capability_report_contract"]
-
-            rewritten = write_wrapper_session(paths, legacy_session)
-
-            self.assertNotIn("local_capability_report_contract", rewritten["prompt_handoff"])
-            self.assertEqual(validate_wrapper_session_record(rewritten), [])
-            self.assertTrue(validate_runtime(paths)["ok"])
+        self._assert_legacy_handoff("claude-code", "prompt_handoff", "local_capability_report_contract")
 
     def test_hermes_selection_prepares_runtime_handoff_without_executor_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
 
@@ -997,8 +895,7 @@ class WrapperSessionTests(unittest.TestCase):
             prepared = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
 
             self.assertEqual(prepared["session"]["status"], "runtime_handoff_prepared")
-            self.assertEqual(prepared["session"]["current_run_id"], "")
-            self.assertEqual(prepared["session"]["selected_executor_profile"], "hermes")
+            assert_fields(self, prepared, "session", current_run_id="", selected_executor_profile="hermes")
             self.assertEqual(prepared["handoff"]["runtime"]["run_created"], False)
             self.assertEqual(prepared["handoff"]["runtime_handoff"]["schema_version"], "coding_runtime_handoff/v1")
             self.assertEqual(prepared["handoff"]["runtime_handoff"]["local_capability_report_contract"]["profile"], "hermes")
@@ -1028,79 +925,31 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(prepared["status"]["coding_briefing"]["runtime_milestones"][0]["state"], "pending")
             prepared_actions = {action["id"] for action in prepared["status"]["chat_response"]["actions"]}
             self.assertIn("show_coding_team_path", prepared_actions)
-            self.assertIn("start_hermes_coding", prepared_actions)
-            self.assertIn("record_runtime_observation", prepared_actions)
+            assert_contains(self, prepared_actions, "start_hermes_coding", "record_runtime_observation")
             self.assertEqual(prepared["status"]["next_action"], "show_runtime_handoff")
             self.assertEqual(validate_runtime(paths)["runs"], [])
 
     def test_write_wrapper_session_preserves_legacy_runtime_handoff_without_local_capability_strategy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
-            legacy_session = deepcopy(prepared["session"])
-            del legacy_session["runtime_handoff"]["executor_local_capability_strategy"]
-
-            rewritten = write_wrapper_session(paths, legacy_session)
-
-            self.assertNotIn("executor_local_capability_strategy", rewritten["runtime_handoff"])
-            self.assertEqual(validate_wrapper_session_record(rewritten), [])
-            self.assertTrue(validate_runtime(paths)["ok"])
+        self._assert_legacy_handoff("hermes", "runtime_handoff", "executor_local_capability_strategy")
 
     def test_write_wrapper_session_preserves_legacy_runtime_handoff_without_local_capability_report_contract(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
-            legacy_session = deepcopy(prepared["session"])
-            del legacy_session["runtime_handoff"]["local_capability_report_contract"]
-
-            rewritten = write_wrapper_session(paths, legacy_session)
-
-            self.assertNotIn("local_capability_report_contract", rewritten["runtime_handoff"])
-            self.assertEqual(validate_wrapper_session_record(rewritten), [])
-            self.assertTrue(validate_runtime(paths)["ok"])
+        self._assert_legacy_handoff("hermes", "runtime_handoff", "local_capability_report_contract")
 
     def test_hermes_coding_team_path_status_uses_runtime_observations(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "coordinate a safe coding team for a risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepare_wrapper_session_handoff(paths, session_id, "coordinate a safe coding team for a risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, _ = prepare_session(paths, "coordinate a safe coding team for a risky refactor", "hermes")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
 
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "hermes",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "Hermes coding skill path started",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "hermes", "runtime_start", status="observed",
+                summary="Hermes coding skill path started",
             )
-            write_runtime_observation(
-                session_dir,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "hermes",
-                    "event_type": "worker_dispatch",
-                    "status": "observed",
-                    "summary": "Hermes assigned worker lane 1",
-                    "worker_ref": "hermes-lane-1",
-                },
+            record_session_event(
+                session_dir, session_id,
+                "hermes", "worker_dispatch", status="observed",
+                summary="Hermes assigned worker lane 1",
+                worker_ref="hermes-lane-1",
             )
 
             status = build_wrapper_session_status(paths, session_id)
@@ -1109,21 +958,15 @@ class WrapperSessionTests(unittest.TestCase):
             harness_stages = {item["id"]: item["state"] for item in harness["workflow_graph"]}
 
             self.assertEqual(status["coding_briefing"]["current_state"]["coding_agent"], "running(hermes)")
-            self.assertEqual(harness["status"], "in_progress")
-            self.assertEqual(harness["start_mode"], "team")
-            self.assertEqual(harness_stages["build"], "pending")
-            self.assertEqual(harness_stages["review"], "pending")
+            assert_fields(self, harness, status="in_progress", start_mode="team")
+            assert_fields(self, harness_stages, build="pending", review="pending")
             self.assertIn("runtime_observation:verification", harness["verification_matrix"]["missing_evidence"])
             lines = "\n".join(status["coding_briefing"]["user_facing_lines"])
             # The rendered words, not the event ids: the ids stay in
             # `runtime_milestones[]` below, which is what a parser reads.
-            self.assertIn("runtime start", lines)
-            self.assertIn("worker dispatch", lines)
-            self.assertIn("Hermes team path", lines)
-            self.assertIn("remaining:", lines)
+            assert_contains(self, lines, "runtime start", "worker dispatch", "Hermes team path", "remaining:")
             self.assertNotIn("runtime_start", lines)
-            self.assertEqual(milestones["runtime_start"], "complete")
-            self.assertEqual(milestones["worker_dispatch"], "complete")
+            assert_fields(self, milestones, runtime_start="complete", worker_dispatch="complete")
             for pending_event in (
                 "worktree_creation",
                 "worker_result",
@@ -1139,14 +982,8 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("Hermes team path — observed:", lines)
 
     def test_runtime_handoff_preparation_is_idempotent_and_preserves_envelope(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "omx-runtime")
-
-            first = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, first = prepare_session(paths, "risky refactor", "omx-runtime")
             second = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
 
             self.assertEqual(second["session"]["status"], "runtime_handoff_prepared")
@@ -1161,8 +998,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(validate_runtime(paths)["runs"], [])
 
     def test_invalid_plan_decision_transitions_are_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
 
@@ -1179,8 +1015,7 @@ class WrapperSessionTests(unittest.TestCase):
                 record_plan_decision(paths, session_id, "accept")
 
     def test_clarifying_session_cannot_be_accepted_without_a_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "zzzzunknownphrase", source="discord")
             session_id = str(started["session"]["session_id"])
 
@@ -1189,13 +1024,8 @@ class WrapperSessionTests(unittest.TestCase):
                 record_plan_decision(paths, session_id, "accept")
 
     def test_handoff_preparation_is_idempotent_and_cannot_be_cancelled(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            first = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, first = prepare_session(paths, "risky refactor", "codex")
             second = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
 
             self.assertEqual(first["session"]["current_run_id"], second["session"]["current_run_id"])
@@ -1206,11 +1036,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(status["runtime_status"]["next_action"], "dispatch_to_executor")
 
     def test_handoff_retry_recovers_orphan_prepared_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
             source_metadata = {"source_event_id": "m1", "channel_ref": "c1"}
-            started = create_or_resume_wrapper_session(paths, message, source="discord", source_metadata=source_metadata)
+            started = _discord_session(paths, message, source_metadata)
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
             select_wrapper_session_executor(paths, session_id, "codex")
@@ -1233,11 +1062,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertTrue(events[0]["ok"])
 
     def test_handoff_retry_does_not_recover_run_owned_by_another_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
             source_metadata = {"source_event_id": "m1", "channel_ref": "c1"}
-            started = create_or_resume_wrapper_session(paths, message, source="discord", source_metadata=source_metadata)
+            started = _discord_session(paths, message, source_metadata)
             first_session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, first_session_id, "accept")
             select_wrapper_session_executor(paths, first_session_id, "codex")
@@ -1274,8 +1102,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertTrue(validate_runtime(paths)["ok"])
 
     def test_handoff_retry_repairs_missing_link_event(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
             started = create_or_resume_wrapper_session(paths, message, source="discord")
             session_id = str(started["session"]["session_id"])
@@ -1301,14 +1128,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertTrue(validate_runtime(paths)["ok"])
 
     def test_runtime_validation_rejects_duplicate_wrapper_run_ownership(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            handoff = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, handoff = prepare_session(paths, message, "codex")
             run_id = str(handoff["session"]["current_run_id"])
             duplicate_session_id = "ws-duplicate-run-owner"
             duplicate = dict(handoff["session"])
@@ -1332,13 +1154,8 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("linked by multiple wrapper sessions", errors)
 
     def test_status_uses_linked_run_instead_of_session_execution_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, _ = prepare_session(paths, "risky refactor", "codex")
 
             status = build_wrapper_session_status(paths, session_id)
 
@@ -1357,8 +1174,7 @@ class WrapperSessionTests(unittest.TestCase):
             "record_executor_failed",
             "ask_hermes_verify",
         }
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
 
@@ -1370,42 +1186,32 @@ class WrapperSessionTests(unittest.TestCase):
                 card = status["status_card"]
                 chat_response = status["chat_response"]
                 self.assertEqual(card["executor_next_action"], "show_status")
-                self.assertEqual(card["executor_next_action_label"], "Show status")
-                self.assertEqual(card["executor_actions"], [])
+                assert_fields(self, card, executor_next_action_label="Show status", executor_actions=[])
                 self.assertTrue(forbidden_action_ids.isdisjoint({action["id"] for action in chat_response["actions"]}))
                 self.assertTrue(forbidden_action_ids.isdisjoint({action["id"] for action in status["executor_session_status"]["actions"]}))
                 self.assertNotIn("Open Unselected executor", json.dumps(status))
 
     def test_codex_wrapper_session_exposes_open_attach_record_actions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, prepared = prepare_session(paths, "risky refactor", "codex")
 
             prepared_status = prepared["status"]["executor_session_status"]
             prepared_actions = {action["id"]: action for action in prepared_status["actions"]}
             self.assertEqual(prepared_status["coding_agent"], "prepared(codex)")
             self.assertEqual(prepared_status["workspace_isolation"]["strategy"], "worktree_recommended")
             self.assertEqual(prepared_status["workspace_isolation"]["status"], "prepared_not_observed")
-            self.assertEqual(prepared_status["dispatch"], "not_observed")
-            self.assertEqual(prepared_status["result"], "not_observed")
+            assert_fields(self, prepared_status, dispatch="not_observed", result="not_observed")
             self.assertTrue(prepared_actions["prepare_worktree"]["enabled"])
-            self.assertEqual(prepared_actions["prepare_worktree"]["label"], "Prepare worktree")
-            self.assertEqual(prepared_actions["prepare_worktree"]["style"], "primary")
+            assert_fields(self, prepared_actions, "prepare_worktree", label="Prepare worktree", style="primary")
             self.assertTrue(prepared_actions["open_executor_session"]["enabled"])
             self.assertEqual(prepared_actions["open_executor_session"]["label"], "Start Codex session")
             self.assertEqual(prepared_actions["open_executor_session"]["style"], "secondary")
             codex_launch = prepared_actions["open_executor_session"]["payload"]["launch"]
-            self.assertEqual(codex_launch["schema_version"], "executor_launch/v1")
-            self.assertEqual(codex_launch["session_start_owner"], "hermes_or_wrapper")
-            self.assertEqual(codex_launch["decision_owner"], "hermes_agent")
-            self.assertEqual(codex_launch["backend_action_owner"], "wrapper")
-            self.assertEqual(codex_launch["configured_executor_profile"], "codex")
-            self.assertTrue(codex_launch["ui_only"])
-            self.assertTrue(codex_launch["terminal_launch_available"])
+            assert_fields(self, codex_launch,
+                schema_version="executor_launch/v1", session_start_owner="hermes_or_wrapper",
+                decision_owner="hermes_agent", backend_action_owner="wrapper", configured_executor_profile="codex",
+            )
+            assert_each_field(self.assertTrue, codex_launch, "ui_only", "terminal_launch_available")
             self.assertEqual(codex_launch["execution_policy"], "copyable_instruction_only")
             self.assertEqual(codex_launch["session_start_capability"], "terminal_command_available")
             self.assertTrue(codex_launch["not_backend_execution"])
@@ -1454,8 +1260,7 @@ class WrapperSessionTests(unittest.TestCase):
 
             opened_status = opened["status"]
             self.assertEqual(opened_status["coding_agent"], "running(codex)")
-            self.assertEqual(opened_status["executor_session"], "attached")
-            self.assertEqual(opened_status["dispatch"], "observed")
+            assert_fields(self, opened_status, executor_session="attached", dispatch="observed")
             self.assertEqual(opened_status["codex_session"]["session_ref"], "codex-session-1")
             self.assertEqual(opened_status["codex_session"]["thread_ref"], "codex-thread-1")
             self.assertEqual(opened_status["codex_session"]["resume"]["argv_template"], ["codex", "exec", "resume", "codex-session-1"])
@@ -1490,8 +1295,7 @@ class WrapperSessionTests(unittest.TestCase):
                 ),
             )
 
-            self.assertEqual(completed["status"]["coding_agent"], "completed(codex)")
-            self.assertEqual(completed["status"]["result"], "completed")
+            assert_fields(self, completed, "status", coding_agent="completed(codex)", result="completed")
             self.assertEqual(completed["status"]["codex_progress"]["event_count"], 2)
             self.assertIn("Codex is running tests.", completed["status"]["codex_progress"]["observable_activity"])
             self.assertEqual(completed["status"]["executor_progress"]["state"], "closed")
@@ -1510,23 +1314,17 @@ class WrapperSessionTests(unittest.TestCase):
             briefing = status_after_verify_request["coding_briefing"]
             self.assertEqual(status_after_verify_request["status_card"]["latest_progress_event"]["event_type"], "targeted_tests_passed")
             states = {step["id"]: step["state"] for step in briefing["progress"]}
-            self.assertEqual(states["executor_result"], "complete")
-            self.assertEqual(states["verification"], "in_progress")
+            assert_fields(self, states, executor_result="complete", verification="in_progress")
             self.assertIn("verification", briefing["pending_gaps"])
             self.assertIn("verification evidence is still needed", briefing["headline"])
             self.assertEqual(validate_runtime(paths)["ok"], True)
 
     def test_executor_session_status_bounds_oversized_wrapper_summaries(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
             raw_tool_output = "raw codex output " + ("X" * 5000)
             huge_ref = "codex-jsonl:" + ("Y" * 5000)
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, _ = prepare_session(paths, message, "codex")
 
             opened = open_executor_session(
                 paths,
@@ -1561,15 +1359,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("raw output should stay in artifacts", status["executor_session_status"]["codex_progress"]["claim_boundary"])
 
     def test_required_worktree_isolation_disables_open_button_until_observed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             # See the note above: the sigil keeps the ultrawork dispatch.
             message = "$ultrawork parallel team refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, prepared = prepare_session(paths, message, "codex")
 
             prepared_status = prepared["status"]["executor_session_status"]
             prepared_actions = {action["id"]: action for action in prepared_status["actions"]}
@@ -1587,8 +1380,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("Workspace isolation is required before starting the coding session.", prepared_status["display_status_lines"])
 
     def test_coding_briefing_omits_optional_merge_gaps_when_merge_not_required(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "diagnose installation health"
             lifecycle = start_codex_delegation_lifecycle(paths, message, source="discord")
             coding = lifecycle["coding_delegation"]
@@ -1639,22 +1431,15 @@ class WrapperSessionTests(unittest.TestCase):
             states = {step["id"]: step["state"] for step in briefing["progress"]}
 
             self.assertEqual(status["runtime_status"]["next_action"], "report_completion_with_evidence")
-            self.assertEqual(states["review"], "not_required")
-            self.assertEqual(states["ci"], "not_required")
-            self.assertEqual(states["merge_ready"], "not_required")
-            self.assertEqual(states["merged"], "not_required")
-            self.assertNotIn("merge_ready", briefing["pending_gaps"])
-            self.assertNotIn("merged", briefing["pending_gaps"])
+            assert_fields(self, states,
+                review="not_required", ci="not_required", merge_ready="not_required", merged="not_required",
+            )
+            assert_excludes_at(self, briefing, ("pending_gaps",), "merge_ready", "merged")
 
     def test_coding_briefing_separates_merge_ready_from_merged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            handoff = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, handoff = prepare_session(paths, message, "codex")
             run_id = str(handoff["session"]["current_run_id"])
             run_dir = paths.runtime_runs_dir / run_id
 
@@ -1669,8 +1454,7 @@ class WrapperSessionTests(unittest.TestCase):
             ready_states = {step["id"]: step["state"] for step in ready_status["coding_briefing"]["progress"]}
 
             self.assertEqual(ready_status["runtime_status"]["next_action"], "report_merge_ready")
-            self.assertEqual(ready_states["merge_ready"], "complete")
-            self.assertEqual(ready_states["merged"], "pending")
+            assert_fields(self, ready_states, merge_ready="complete", merged="pending")
             self.assertIn("merged", ready_status["coding_briefing"]["pending_gaps"])
 
             write_merge_record(
@@ -1687,28 +1471,16 @@ class WrapperSessionTests(unittest.TestCase):
             merged_states = {step["id"]: step["state"] for step in merged_status["coding_briefing"]["progress"]}
 
             self.assertEqual(merged_status["runtime_status"]["next_action"], "report_merged")
-            self.assertEqual(merged_states["merge_ready"], "complete")
-            self.assertEqual(merged_states["merged"], "complete")
+            assert_fields(self, merged_states, merge_ready="complete", merged="complete")
             self.assertNotIn("merged", merged_status["coding_briefing"]["pending_gaps"])
 
     def test_codex_lifecycle_result_allows_executor_session_verification_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            handoff = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, handoff = prepare_session(paths, message, "codex")
             run_id = str(handoff["session"]["current_run_id"])
 
-            open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="codex-thread-1",
-                evidence_refs=["discord-button"],
-            )
+            _open_observed_session(paths, session_id, "codex-thread-1", ["discord-button"])
             record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-summary"])
             status = build_wrapper_session_status(paths, session_id)
             actions = {action["id"]: action for action in status["executor_session_status"]["actions"]}
@@ -1720,14 +1492,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(verify_request["status"]["verification"], "requested")
 
     def test_codex_lifecycle_dispatch_allows_executor_session_result_recording(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            handoff = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, handoff = prepare_session(paths, message, "codex")
             run_id = str(handoff["session"]["current_run_id"])
 
             record_codex_dispatch(paths, run_id)
@@ -1739,28 +1506,19 @@ class WrapperSessionTests(unittest.TestCase):
 
             completed = record_executor_session_result(paths, session_id, result="completed", evidence_refs=["codex-summary"])
 
-            self.assertEqual(completed["status"]["coding_agent"], "completed(codex)")
-            self.assertEqual(completed["status"]["result"], "completed")
+            assert_fields(self, completed, "status", coding_agent="completed(codex)", result="completed")
             with self.assertRaisesRegex(ExecutorSessionError, "after executor result is recorded"):
                 open_executor_session(paths, session_id, observed=True, external_session_ref="codex-thread-2")
 
     def test_codex_lifecycle_progress_error_does_not_block_dispatch_or_result(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            handoff = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, handoff = prepare_session(paths, message, "codex")
             run_id = str(handoff["session"]["current_run_id"])
             run_dir = paths.runtime_runs_dir / run_id
             progress_dir = run_dir / "executor_progress"
             progress_dir.mkdir(parents=True)
-            (progress_dir / "binding.json").write_text(
-                json.dumps({"schema_version": "broken", "binding_id": "not-valid"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(progress_dir / "binding.json", {"schema_version": "broken", "binding_id": "not-valid"})
 
             dispatched = record_codex_dispatch(paths, run_id)
             completed = record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-summary"])
@@ -1777,26 +1535,12 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("not result", progress_errors[-1]["data"]["claim_boundary"])
 
     def test_wrapper_session_progress_error_does_not_block_status_rendering(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepare_wrapper_session_handoff(paths, session_id, message)
-            open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="codex-thread-1",
-                evidence_refs=["discord-button"],
-            )
+            session_id, _ = prepare_session(paths, message, "codex")
+            _open_observed_session(paths, session_id, "codex-thread-1", ["discord-button"])
             progress_dir = paths.runtime_wrapper_sessions_dir / session_id / "executor_progress"
-            (progress_dir / "binding.json").write_text(
-                json.dumps({"schema_version": "broken", "binding_id": "not-valid"}),
-                encoding="utf-8",
-            )
+            write_json_fixture(progress_dir / "binding.json", {"schema_version": "broken", "binding_id": "not-valid"})
 
             status = build_wrapper_session_status(paths, session_id)
             progress_status = status["executor_session_status"]["executor_progress"]
@@ -1807,25 +1551,14 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("not result", progress_status["claim_boundary"])
 
     def test_wrapper_session_malformed_progress_binding_does_not_block_actions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, _ = prepare_session(paths, message, "codex")
             progress_dir = paths.runtime_wrapper_sessions_dir / session_id / "executor_progress"
             progress_dir.mkdir(parents=True)
             (progress_dir / "binding.json").write_text("{not json", encoding="utf-8")
 
-            opened = open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="codex-thread-1",
-                evidence_refs=["discord-button"],
-            )
+            opened = _open_observed_session(paths, session_id, "codex-thread-1", ["discord-button"])
             completed = record_executor_session_result(paths, session_id, result="completed", evidence_refs=["codex-summary"])
             events = [
                 json.loads(line)
@@ -1842,39 +1575,29 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(progress_errors[-1]["level"], "warning")
 
     def test_invalid_executor_session_record_is_ignored_for_status_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
-            prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, _ = prepare_session(paths, "risky refactor", "claude-code")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
-            (session_dir / "executor_session.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "executor_session/v1",
-                        "record_type": "executor_session",
-                        "session_id": session_id,
-                        "updated_at": "2026-06-13T00:00:00Z",
-                        "selected_executor_profile": "claude-code",
-                        "session_kind": "prompt_only",
-                        "status": "completed",
-                        "open_action": "observed",
-                        "attached": True,
-                        "external_session_ref": "claude-secret-session",
-                        "dispatch_observed": True,
-                        "result": "completed",
-                        "result_observed": False,
-                        "verification": "not_requested",
-                        "verification_requested": False,
-                        "evidence_refs": ["private-ref"],
-                        "summary": "looks complete but is invalid",
-                        "claim_boundary": "Executor session records are metadata-only wrapper/operator observations.",
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(session_dir / "executor_session.json", {
+                "schema_version": "executor_session/v1",
+                "record_type": "executor_session",
+                "session_id": session_id,
+                "updated_at": "2026-06-13T00:00:00Z",
+                "selected_executor_profile": "claude-code",
+                "session_kind": "prompt_only",
+                "status": "completed",
+                "open_action": "observed",
+                "attached": True,
+                "external_session_ref": "claude-secret-session",
+                "dispatch_observed": True,
+                "result": "completed",
+                "result_observed": False,
+                "verification": "not_requested",
+                "verification_requested": False,
+                "evidence_refs": ["private-ref"],
+                "summary": "looks complete but is invalid",
+                "claim_boundary": "Executor session records are metadata-only wrapper/operator observations.",
+            })
 
             wrapper_status = build_wrapper_session_status(paths, session_id)
             status = wrapper_status["executor_session_status"]
@@ -1890,14 +1613,9 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("Action is blocked", status["display_status_lines"][-1])
 
     def test_missing_linked_codex_run_blocks_local_executor_completion_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            handoff = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, handoff = prepare_session(paths, message, "codex")
             run_id = str(handoff["session"]["current_run_id"])
             open_executor_session(paths, session_id, observed=True, external_session_ref="codex-thread-1")
             record_executor_session_result(paths, session_id, result="completed", evidence_refs=["codex-summary"])
@@ -1907,22 +1625,16 @@ class WrapperSessionTests(unittest.TestCase):
             status = build_executor_session_status(paths, session)
             actions = {action["id"]: action for action in status["actions"]}
 
-            self.assertEqual(status["result"], "not_observed")
-            self.assertEqual(status["dispatch"], "not_observed")
+            assert_fields(self, status, result="not_observed", dispatch="not_observed")
             self.assertIn(f"linked runtime run not found: {run_id}", status["linked_lifecycle_error"])
             self.assertFalse(actions["ask_hermes_verify"]["enabled"])
             with self.assertRaisesRegex(ExecutorSessionError, "linked runtime run not found"):
                 request_executor_session_verification(paths, session_id)
 
     def test_prompt_only_executor_session_tracks_attached_result_without_runtime_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, prepared = prepare_session(paths, message, "claude-code")
 
             self.assertEqual(prepared["status"]["executor_session_status"]["coding_agent"], "prepared(claude-code)")
             self.assertNotIn("runtime_status", prepared["status"])
@@ -1933,8 +1645,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(claude_launch["session_start_owner"], "hermes_or_wrapper")
             self.assertEqual(claude_launch["backend_action_owner"], "wrapper")
             self.assertEqual(claude_launch["configured_executor_profile"], "claude-code")
-            self.assertTrue(claude_launch["ui_only"])
-            self.assertTrue(claude_launch["terminal_launch_available"])
+            assert_each_field(self.assertTrue, claude_launch, "ui_only", "terminal_launch_available")
             self.assertEqual(claude_launch["execution_policy"], "copyable_instruction_only")
             self.assertEqual(claude_launch["session_start_capability"], "terminal_command_available")
             self.assertTrue(claude_launch["not_backend_execution"])
@@ -1943,13 +1654,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(claude_launch["command_templates"][1]["argv_template"], ["claude", "--add-dir", "{workspace_path}", "{executor_prompt}"])
             self.assertEqual(claude_launch["command_templates"][1]["shell_command_template"], "claude --add-dir {workspace_path_shell_quoted} {executor_prompt_shell_quoted}")
 
-            opened = open_executor_session(
-                paths,
-                session_id,
-                observed=True,
-                external_session_ref="claude-session-1",
-                evidence_refs=["wrapper-open"],
-            )
+            opened = _open_observed_session(paths, session_id, "claude-session-1", ["wrapper-open"])
             completed = record_executor_session_result(
                 paths,
                 session_id,
@@ -1960,8 +1665,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(opened["status"]["coding_agent"], "running(claude-code)")
             self.assertEqual(opened["status"]["executor_progress"]["binding_id"], f"wrapper_session:{session_id}:claude_code")
             self.assertEqual(opened["status"]["executor_progress"]["latest_event"]["event_type"], "executor_dispatched")
-            self.assertEqual(completed["status"]["coding_agent"], "completed(claude-code)")
-            self.assertEqual(completed["status"]["result"], "completed")
+            assert_fields(self, completed, "status", coding_agent="completed(claude-code)", result="completed")
             self.assertEqual(completed["status"]["executor_progress"]["state"], "closed")
             self.assertEqual(completed["status"]["executor_progress"]["latest_event"]["event_type"], "executor_completed")
             exported = export_runtime(paths, redacted=True)
@@ -1990,8 +1694,7 @@ class WrapperSessionTests(unittest.TestCase):
                 }
                 launch = actions["open_executor_session"]["payload"]["launch"]
 
-                self.assertTrue(launch["ui_only"])
-                self.assertTrue(launch["not_backend_execution"])
+                assert_each_field(self.assertTrue, launch, "ui_only", "not_backend_execution")
                 self.assertFalse(launch["terminal_launch_available"])
                 self.assertEqual(launch["execution_policy"], "copyable_instruction_only")
                 self.assertEqual(launch["session_start_capability"], "prompt_or_runtime_contract_only")
@@ -2012,13 +1715,8 @@ class WrapperSessionTests(unittest.TestCase):
                 self.assertNotEqual(launch["command_templates"][0].get("shell_command_template"), "{executor_prompt}")
 
     def test_runtime_executor_session_attachment_records_runtime_start_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "omx-runtime")
-            prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, _ = prepare_session(paths, "risky refactor", "omx-runtime")
 
             attached = attach_executor_session(
                 paths,
@@ -2036,13 +1734,8 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertTrue(validate_runtime(paths)["ok"])
 
     def test_runtime_handoff_coding_briefing_uses_observed_ladder_events(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "omx-runtime")
-            prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, _ = prepare_session(paths, "risky refactor", "omx-runtime")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
 
             for event_type in (
@@ -2083,26 +1776,17 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(continuity["resume"]["status"], "conversation_safe")
             self.assertNotIn("worktree-1", json.dumps(continuity))
             self.assertNotIn("created", json.dumps(continuity).lower())
-            self.assertEqual(states["dispatch"], "complete")
-            self.assertEqual(states["executor_result"], "complete")
-            self.assertEqual(states["verification"], "complete")
-            self.assertEqual(states["review"], "complete")
-            self.assertEqual(states["ci"], "complete")
-            self.assertEqual(states["merge_ready"], "complete")
-            self.assertEqual(states["merged"], "complete")
+            assert_fields(self, states,
+                dispatch="complete", executor_result="complete", verification="complete", review="complete",
+                ci="complete", merge_ready="complete", merged="complete",
+            )
             self.assertEqual(briefing["current_state"]["coding_agent"], "completed(omx-runtime)")
-            self.assertEqual(briefing["headline"], "OMX runtime work is recorded as merged.")
-            self.assertEqual(briefing["pending_gaps"], [])
+            assert_fields(self, briefing, headline="OMX runtime work is recorded as merged.", pending_gaps=[])
 
     def test_malformed_runtime_observation_blocks_continuity_without_mutating_session(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "omx-runtime")
-            prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, _ = prepare_session(paths, message, "omx-runtime")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
             session_path = session_dir / "session.json"
             session_before = session_path.read_bytes()
@@ -2120,29 +1804,17 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertNotIn("private-token-123", json.dumps(continuity))
 
     def test_non_runtime_session_reports_runtime_observation_not_applicable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
-            prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, _ = prepare_session(paths, "risky refactor", "claude-code")
 
             status = build_wrapper_session_status(paths, session_id)
 
-            self.assertEqual(status["runtime_observation"]["applicable"], False)
-            self.assertEqual(status["runtime_observation"]["next_action"], "not_applicable")
+            assert_fields(self, status, "runtime_observation", applicable=False, next_action="not_applicable")
 
-            write_runtime_observation(
-                paths.runtime_wrapper_sessions_dir / session_id,
-                {
-                    "target_type": "wrapper_session",
-                    "target_id": session_id,
-                    "runtime_profile": "omx-runtime",
-                    "event_type": "runtime_start",
-                    "status": "observed",
-                    "summary": "incorrectly attached runtime observation",
-                },
+            record_session_event(
+                paths.runtime_wrapper_sessions_dir / session_id, session_id,
+                "omx-runtime", "runtime_start", status="observed",
+                summary="incorrectly attached runtime observation",
             )
 
             validation = validate_runtime(paths)
@@ -2151,13 +1823,8 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("runtime observations require a runtime_handoff_prepared wrapper session", errors)
 
     def test_runtime_session_rejects_and_ignores_misattached_observations(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "omx-runtime")
-            prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        with temporary_memory_paths() as paths:
+            session_id, _ = prepare_session(paths, "risky refactor", "omx-runtime")
 
             write_runtime_observation(
                 paths.runtime_wrapper_sessions_dir / session_id,
@@ -2182,8 +1849,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn(f"target_id must match containing target '{session_id}'", errors)
 
     def test_export_runtime_includes_wrapper_sessions_without_raw_prompt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             message = "risky refactor with private-token-123"
             started = create_or_resume_wrapper_session(paths, message, source="discord")
             session_id = str(started["session"]["session_id"])
@@ -2196,14 +1862,11 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertNotIn(message, json.dumps(exported))
 
     def test_export_runtime_run_scope_includes_only_linked_wrapper_sessions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
 
-            first = create_or_resume_wrapper_session(
-                paths,
-                "risky refactor first scoped runtime fix in src/omh/runtime/artifacts.py",
-                source="discord",
-                source_metadata={"channel_ref": "c1", "source_event_id": "thread-one"},
+            first = _discord_session(
+                paths, "risky refactor first scoped runtime fix in src/omh/runtime/artifacts.py",
+                {"channel_ref": "c1", "source_event_id": "thread-one"},
             )
             first_id = str(first["session"]["session_id"])
             record_plan_decision(paths, first_id, "accept")
@@ -2215,11 +1878,9 @@ class WrapperSessionTests(unittest.TestCase):
             )
             first_run_id = str(first_handoff["session"]["current_run_id"])
 
-            second = create_or_resume_wrapper_session(
-                paths,
-                "risky refactor second unrelated runtime fix in src/omh/runtime/artifacts.py",
-                source="discord",
-                source_metadata={"channel_ref": "c2", "source_event_id": "thread-two"},
+            second = _discord_session(
+                paths, "risky refactor second unrelated runtime fix in src/omh/runtime/artifacts.py",
+                {"channel_ref": "c2", "source_event_id": "thread-two"},
             )
             second_id = str(second["session"]["session_id"])
             record_plan_decision(paths, second_id, "accept")
@@ -2240,8 +1901,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertNotIn(second_id, json.dumps(exported))
 
     def test_runtime_validation_rejects_wrong_linked_run_type(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session = dict(started["session"])
             run = create_run(paths, {"skill": "plan", "harness": "planning", "trigger": "test"})
@@ -2264,8 +1924,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("prepared coding delegation run", errors)
 
     def test_wrapper_session_validator_rejects_authority_drift(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session = dict(started["session"])
             session["authority"] = {**session["authority"], "session_owns": ["chat_continuity", "plan_decision"]}
@@ -2278,8 +1937,7 @@ class WrapperSessionTests(unittest.TestCase):
         # Two prepares rendered at the same revision both used to commit,
         # leaving two run directories: the pre-flight compare never reached
         # the write that actually linked the run.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
@@ -2305,8 +1963,7 @@ class WrapperSessionTests(unittest.TestCase):
         # second write must compare against the revision the first produced,
         # not against the one the wrapper rendered, or the guard is dropped
         # exactly where the multi-write path needs it.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             accepted = record_plan_decision(paths, session_id, "accept")
@@ -2383,8 +2040,7 @@ class WrapperSessionTests(unittest.TestCase):
         # resends the request it built - original expected_revision, same
         # mutation_id. Checking staleness before replay turned that into a
         # StaleRecordMutation the client could never recover from.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
@@ -2416,8 +2072,7 @@ class WrapperSessionTests(unittest.TestCase):
     def test_wrapper_session_mutation_ids_accept_connector_style_ids(self) -> None:
         # Same charset rule as goal ledgers and loop cycles: an id derived from
         # an upstream message id must work on every surface, not just this one.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
 
@@ -2429,8 +2084,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(first["session"]["record_revision"], second["session"]["record_revision"])
 
     def test_wrapper_session_validator_rejects_bad_revision_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
 
             errors = validate_wrapper_session_record({**started["session"], "record_revision": -1})
@@ -2440,8 +2094,7 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertIn("wrapper_session applied_mutations must be an object", applied_errors)
 
     def test_executor_session_validator_rejects_bad_revision_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             started = create_or_resume_wrapper_session(paths, "risky refactor", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")

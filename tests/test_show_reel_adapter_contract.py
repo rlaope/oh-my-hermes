@@ -4,9 +4,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.skill_record import project, skill_record
 
 

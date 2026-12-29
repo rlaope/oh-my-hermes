@@ -25,9 +25,7 @@ describe("what a write is recorded as", () => {
     expect(byteKinds("\x7f\x7f")).toBe("ctrl×2");
     expect(byteKinds("\t")).toBe("ctrl");
     expect(byteKinds("\x1b[200~secret\nline\x1b[201~")).toBe("paste");
-    expect(byteKinds("\x1b[I")).toBe("seq");
-    expect(byteKinds("\x1b]11;rgb:0000/0000/0000\x07")).toBe("seq");
-    expect(byteKinds("\x1b[15~")).toBe("seq");
+    for (const data of ["\x1b[I", "\x1b]11;rgb:0000/0000/0000\x07", "\x1b[15~"]) expect(byteKinds(data)).toBe("seq");
     expect(byteKinds("가나다")).toBe("text");
     expect(byteKinds("😀")).toBe("text");
     expect(byteKinds("a\rb\rc\rd\re\rf\r")).toBe("text+enter+text+enter+text+enter+…");

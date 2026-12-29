@@ -7,9 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import engagement_nudges as nudges
 from omh.plugin_bundle.omh.hooks import nudge_budget as budget
 from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result

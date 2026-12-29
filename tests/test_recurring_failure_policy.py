@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import json
 import unittest
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_contains_at, assert_fields
+from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
 from omh.paths import OmhPaths
 from omh.workflows.recurring_intents import (
     BACKFILL_POSTURES,
@@ -71,6 +70,22 @@ POLICY_KEYWORD_BY_DECISION = {
 }
 
 
+_record_hermes_occurrence = partial(
+    record_recurring_intent_occurrence, runtime_surface="hermes-runtime", observer="hermes-runtime",
+)
+
+
+def _activation_args(intent_id: str) -> list[str]:
+    return [
+        "recurring-intent-activate", intent_id, "--observer", "hermes-runtime", "--approval-ref",
+        "approval-1", "--activation-surface", "hermes-automation",
+    ]
+
+
+def _intent_with_policy(policy: dict):
+    return build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **policy)
+
+
 class FailurePolicyActivationGateTests(unittest.TestCase):
     """AC1: an intent cannot activate until every failure-policy field is explicit."""
 
@@ -94,7 +109,7 @@ class FailurePolicyActivationGateTests(unittest.TestCase):
                 kwargs[POLICY_KEYWORD_BY_DECISION[decision.decision]] = UNSET_POSTURE
                 if decision.decision == "failure_pause":
                     kwargs["failure_pause_threshold"] = 0
-                intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **kwargs)
+                intent = _intent_with_policy(kwargs)
 
                 self.assertEqual(
                     [item.decision for item in unset_failure_policy_decisions(intent)],
@@ -109,12 +124,8 @@ class FailurePolicyActivationGateTests(unittest.TestCase):
 
     def test_an_explicitly_chosen_default_is_accepted_while_an_unset_field_is_not(self) -> None:
         """The gate reads a choice, not a value: `no_retry` passes, silence does not."""
-        chosen = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY)
-        unset = build_recurring_intent(
-            REQUEST,
-            created_at="2026-06-16T00:00:00Z",
-            **{**SAFE_POLICY, "retry_posture": UNSET_POSTURE},
-        )
+        chosen = _intent_with_policy(SAFE_POLICY)
+        unset = _intent_with_policy({**SAFE_POLICY, "retry_posture": UNSET_POSTURE})
 
         activated = _activate(chosen)
 
@@ -137,11 +148,7 @@ class FailurePolicyActivationGateTests(unittest.TestCase):
         ):
             with self.subTest(keyword=keyword):
                 with self.assertRaises(ValueError) as caught:
-                    build_recurring_intent(
-                        REQUEST,
-                        created_at="2026-06-16T00:00:00Z",
-                        **{**SAFE_POLICY, keyword: posture},
-                    )
+                    _intent_with_policy({**SAFE_POLICY, keyword: posture})
 
                 self.assertEqual(str(caught.exception), message)
 
@@ -149,12 +156,12 @@ class FailurePolicyActivationGateTests(unittest.TestCase):
         self.assertNotIn("retry_unbounded", RETRY_POSTURES)
         self.assertNotIn("backfill_all", BACKFILL_POSTURES)
         self.assertEqual(BACKFILL_POSTURES, (UNSET_POSTURE, "no_backfill", "backfill_bounded_window"))
-        intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY)
+        intent = _intent_with_policy(SAFE_POLICY)
         self.assertFalse(intent["failure_policy"]["unbounded_retry_supported"])
         self.assertFalse(intent["failure_policy"]["unbounded_backfill_supported"])
 
     def test_a_hand_edited_activated_record_is_still_refused_by_the_validator(self) -> None:
-        activated = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
+        activated = _activate(_intent_with_policy(SAFE_POLICY))
         activated["failure_policy"]["missed_run"]["posture"] = UNSET_POSTURE
 
         errors = validate_recurring_intent(activated)
@@ -172,7 +179,7 @@ class FailurePolicyActivationGateTests(unittest.TestCase):
         self.assertIn("Its failure policy is incomplete, so it cannot be activated yet", intent["human_summary"])
 
     def test_a_complete_policy_is_read_back_to_the_user_before_activation(self) -> None:
-        intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY)
+        intent = _intent_with_policy(SAFE_POLICY)
 
         summary = intent["human_summary"]
 
@@ -195,11 +202,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         for posture, (decision_name, record_as) in expected.items():
             with self.subTest(posture=posture):
                 intent = _activate(
-                    build_recurring_intent(
-                        REQUEST,
-                        created_at="2026-06-16T00:00:00Z",
-                        **{**SAFE_POLICY, "overlap_posture": posture},
-                    )
+                    _intent_with_policy({**SAFE_POLICY, "overlap_posture": posture})
                 )
 
                 decision = decide_recurring_occurrence(
@@ -219,7 +222,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
                 self.assertNotEqual(decision["record_occurrence_as"], "")
 
     def test_an_overlap_decision_cannot_be_asked_without_naming_the_active_run(self) -> None:
-        intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
+        intent = _activate(_intent_with_policy(SAFE_POLICY))
 
         with self.assertRaises(ValueError) as caught:
             decide_recurring_occurrence(intent, situation="prior_run_active", now="2026-06-17T09:00:00Z")
@@ -227,7 +230,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         self.assertIn("requires the run reference of the occurrence still running", str(caught.exception))
 
     def test_a_skipped_occurrence_is_recorded_without_borrowing_execution_evidence(self) -> None:
-        intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
+        intent = _activate(_intent_with_policy(SAFE_POLICY))
         decision = decide_recurring_occurrence(
             intent,
             situation="prior_run_active",
@@ -235,10 +238,8 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
             now="2026-06-17T09:00:00Z",
         )
 
-        recorded = record_recurring_intent_occurrence(
+        recorded = _record_hermes_occurrence(
             intent,
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome=decision["record_occurrence_as"],
             reason=decision["reason"],
             overlapped_run_ref=decision["overlapped_run_ref"],
@@ -256,34 +257,25 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         self.assertEqual(validate_recurring_intent(recorded), [])
 
     def test_a_non_executing_occurrence_may_not_carry_a_run_reference_or_stay_silent(self) -> None:
-        intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
+        intent = _activate(_intent_with_policy(SAFE_POLICY))
 
         with self.assertRaises(ValueError) as borrowed:
-            record_recurring_intent_occurrence(
+            _record_hermes_occurrence(
                 intent,
                 runtime_run_ref="run-1",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
                 outcome="skipped",
                 reason="overlap",
             )
         with self.assertRaises(ValueError) as silent:
-            record_recurring_intent_occurrence(
-                intent,
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-                outcome="missed",
-            )
+            _record_hermes_occurrence(intent, outcome="missed")
 
         self.assertIn("must not carry a runtime run reference", str(borrowed.exception))
         self.assertIn("must record why the policy did not run it", str(silent.exception))
 
     def test_a_forged_skipped_occurrence_with_a_run_reference_is_refused_by_the_validator(self) -> None:
-        intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
-        recorded = record_recurring_intent_occurrence(
+        intent = _activate(_intent_with_policy(SAFE_POLICY))
+        recorded = _record_hermes_occurrence(
             intent,
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="skipped",
             reason="a prior run was still active",
             observed_at="2026-06-17T09:00:00Z",
@@ -296,25 +288,17 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
 
     def test_two_concurrent_runs_stay_distinguishable_instead_of_collapsing(self) -> None:
         intent = _activate(
-            build_recurring_intent(
-                REQUEST,
-                created_at="2026-06-16T00:00:00Z",
-                **{**SAFE_POLICY, "overlap_posture": "allow_concurrent"},
-            )
+            _intent_with_policy({**SAFE_POLICY, "overlap_posture": "allow_concurrent"})
         )
-        first = record_recurring_intent_occurrence(
+        first = _record_hermes_occurrence(
             intent,
             runtime_run_ref="run-1",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             observed_at="2026-06-17T09:00:00Z",
         )
 
-        second = record_recurring_intent_occurrence(
+        second = _record_hermes_occurrence(
             first,
             runtime_run_ref="run-2",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             overlapped_run_ref="run-1",
             observed_at="2026-06-17T09:05:00Z",
         )
@@ -322,11 +306,9 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         self.assertEqual(second["occurrences"][1]["overlapped_run_ref"], "run-1")
         self.assertEqual(second["occurrences_recorded_total"], 2)
         with self.assertRaises(ValueError):
-            record_recurring_intent_occurrence(
+            _record_hermes_occurrence(
                 second,
                 runtime_run_ref="run-1",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
                 observed_at="2026-06-17T09:10:00Z",
             )
 
@@ -338,11 +320,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         for posture, (decision_name, record_as) in expected.items():
             with self.subTest(posture=posture):
                 intent = _activate(
-                    build_recurring_intent(
-                        REQUEST,
-                        created_at="2026-06-16T00:00:00Z",
-                        **{**SAFE_POLICY, "missed_run_posture": posture},
-                    )
+                    _intent_with_policy({**SAFE_POLICY, "missed_run_posture": posture})
                 )
 
                 decision = decide_recurring_occurrence(
@@ -383,29 +361,20 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
 
     def test_no_backfill_allows_nothing_even_when_many_windows_were_missed(self) -> None:
         intent = _activate(
-            build_recurring_intent(
-                REQUEST,
-                created_at="2026-06-16T00:00:00Z",
-                **{**SAFE_POLICY, "missed_run_posture": "run_once_when_late"},
-            )
+            _intent_with_policy({**SAFE_POLICY, "missed_run_posture": "run_once_when_late"})
         )
 
         decision = decide_recurring_occurrence(
             intent, situation="missed_window", missed_window_count=9, now="2026-06-17T09:00:00Z"
         )
 
-        self.assertEqual(decision["decision"], "start")
-        self.assertEqual(decision["backfill_windows_allowed"], 0)
+        assert_fields(self, decision, decision="start", backfill_windows_allowed=0)
 
     def test_retry_allowance_comes_from_the_declared_posture(self) -> None:
         bounded = _activate(
-            build_recurring_intent(
-                REQUEST,
-                created_at="2026-06-16T00:00:00Z",
-                **{**SAFE_POLICY, "retry_posture": "retry_bounded", "retry_max_attempts": 2},
-            )
+            _intent_with_policy({**SAFE_POLICY, "retry_posture": "retry_bounded", "retry_max_attempts": 2})
         )
-        none = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
+        none = _activate(_intent_with_policy(SAFE_POLICY))
 
         self.assertEqual(
             decide_recurring_occurrence(bounded, situation="on_time", now="2026-06-17T09:00:00Z")[
@@ -425,8 +394,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
 
         decision = decide_recurring_occurrence(intent, situation="on_time", now="2026-06-17T09:00:00Z")
 
-        self.assertEqual(decision["decision"], "do_not_start")
-        self.assertEqual(decision["record_occurrence_as"], "")
+        assert_fields(self, decision, decision="do_not_start", record_occurrence_as="")
         self.assertIn("its failure policy is incomplete", decision["reason"])
         self.assertEqual(
             decision["unset_policy_decisions"],
@@ -434,7 +402,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         )
 
     def test_a_decision_never_claims_omh_ran_or_skipped_anything(self) -> None:
-        intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
+        intent = _activate(_intent_with_policy(SAFE_POLICY))
 
         decision = decide_recurring_occurrence(intent, situation="on_time", now="2026-06-17T09:00:00Z")
 
@@ -444,7 +412,7 @@ class OverlapAndMissedRunDecisionTests(unittest.TestCase):
         self.assertTrue(intent["claim_boundary"]["failure_policy_decided_here_enforced_elsewhere"])
 
     def test_the_decision_payload_carries_no_wall_clock_of_its_own(self) -> None:
-        intent = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
+        intent = _activate(_intent_with_policy(SAFE_POLICY))
 
         first = decide_recurring_occurrence(intent, situation="on_time", now="2026-06-17T09:00:00Z")
         second = decide_recurring_occurrence(intent, situation="on_time", now="2026-06-17T09:00:00Z")
@@ -463,8 +431,7 @@ class DeterministicFailurePauseTests(unittest.TestCase):
 
         self.assertEqual(record["lifecycle"]["state"], "activated")
         self.assertFalse(pause["paused"])
-        self.assertEqual(pause["consecutive_failures"], 2)
-        self.assertEqual(pause["threshold"], 3)
+        assert_fields(self, pause, consecutive_failures=2, threshold=3)
         self.assertIn("2 of 3 consecutive failures are recorded", pause["explanation"])
         self.assertFalse(failure_pause_holds_this_revision(record))
 
@@ -479,8 +446,7 @@ class DeterministicFailurePauseTests(unittest.TestCase):
         transition = record["lifecycle"]["transitions"][-1]
         self.assertEqual(transition["transition"], "paused_by_failure_policy")
         self.assertEqual(transition["intent_revision_id"], record["revision"]["revision_id"])
-        self.assertIn("paused itself", transition["reason"])
-        self.assertIn("3 consecutive failed occurrences", transition["reason"])
+        assert_contains_at(self, transition, ("reason",), "paused itself", "3 consecutive failed occurrences")
         self.assertIn("reaching the declared threshold of 3", transition["reason"])
         self.assertEqual(record["status_card"]["headline"], "Recurring intent paused by its own failure policy")
         self.assertIn("paused itself", record["human_summary"])
@@ -490,19 +456,15 @@ class DeterministicFailurePauseTests(unittest.TestCase):
     def test_a_success_resets_the_streak_so_the_pause_is_about_consecutive_failures(self) -> None:
         record = _fail_times(2)
 
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
             runtime_run_ref="run-ok",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="ran",
             observed_at="2026-06-17T12:00:00Z",
         )
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
             runtime_run_ref="run-after",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="failed",
             observed_at="2026-06-17T13:00:00Z",
         )
@@ -513,10 +475,8 @@ class DeterministicFailurePauseTests(unittest.TestCase):
     def test_a_skipped_occurrence_neither_breaks_nor_extends_the_failure_streak(self) -> None:
         record = _fail_times(2)
 
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="skipped",
             reason="a prior run was still active",
             observed_at="2026-06-17T12:00:00Z",
@@ -558,8 +518,7 @@ class DeterministicFailurePauseTests(unittest.TestCase):
 
         decision = decide_recurring_occurrence(record, situation="on_time", now="2026-06-18T09:00:00Z")
 
-        self.assertEqual(decision["decision"], "do_not_start")
-        self.assertEqual(decision["record_occurrence_as"], "")
+        assert_fields(self, decision, decision="do_not_start", record_occurrence_as="")
         self.assertIn("paused itself", decision["reason"])
         self.assertTrue(decision["failure_pause"]["paused"])
 
@@ -588,7 +547,7 @@ class PolicyRevisionEvidenceTests(unittest.TestCase):
             {"backfill_posture": "backfill_bounded_window", "backfill_max_windows": 3},
             {"failure_pause_threshold": 5},
         )
-        base = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY)
+        base = _intent_with_policy(SAFE_POLICY)
         for change in changes:
             with self.subTest(change=sorted(change)):
                 revised = revise_recurring_intent(base, revised_at="2026-06-18T00:00:00Z", **change)
@@ -596,11 +555,7 @@ class PolicyRevisionEvidenceTests(unittest.TestCase):
                 self.assertNotEqual(revised["revision"]["revision_id"], base["revision"]["revision_id"])
 
     def test_only_the_bound_changing_is_enough_to_bump_the_revision(self) -> None:
-        base = build_recurring_intent(
-            REQUEST,
-            created_at="2026-06-16T00:00:00Z",
-            **{**SAFE_POLICY, "retry_posture": "retry_bounded", "retry_max_attempts": 2},
-        )
+        base = _intent_with_policy({**SAFE_POLICY, "retry_posture": "retry_bounded", "retry_max_attempts": 2})
 
         revised = revise_recurring_intent(base, revised_at="2026-06-18T00:00:00Z", retry_max_attempts=3)
 
@@ -624,11 +579,9 @@ class PolicyRevisionEvidenceTests(unittest.TestCase):
         self.assertEqual(recurring_failure_pause_state(reactivated)["consecutive_failures"], 0)
         self.assertEqual(reactivated["lifecycle"]["state"], "activated")
 
-        failed_once = record_recurring_intent_occurrence(
+        failed_once = _record_hermes_occurrence(
             reactivated,
             runtime_run_ref="run-new-1",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="failed",
             observed_at="2026-06-19T09:00:00Z",
         )
@@ -637,7 +590,7 @@ class PolicyRevisionEvidenceTests(unittest.TestCase):
         self.assertEqual(recurring_failure_pause_state(failed_once)["consecutive_failures"], 1)
 
     def test_the_revision_digest_names_every_policy_field(self) -> None:
-        intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY)
+        intent = _intent_with_policy(SAFE_POLICY)
 
         digest_inputs = intent["revision"]["digest_inputs"]
 
@@ -657,24 +610,11 @@ class FailurePolicyCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             intent_id = json.loads(stdout)["intent"]["intent_id"]
 
-            status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "recurring-intent-activate",
-                    intent_id,
-                    "--observer",
-                    "hermes-runtime",
-                    "--approval-ref",
-                    "approval-1",
-                    "--activation-surface",
-                    "hermes-automation",
-                ]
-            )
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + _activation_args(intent_id)))
             self.assertIn("activation requires an explicit missed-run posture", stderr)
             self.assertIn("activation requires an explicit failure-pause threshold", stderr)
 
-            status, _stdout, stderr = run_cli(
+            _stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-revise",
@@ -690,25 +630,11 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--failure-pause-threshold",
                     "2",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
 
-            status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "recurring-intent-activate",
-                    intent_id,
-                    "--observer",
-                    "hermes-runtime",
-                    "--approval-ref",
-                    "approval-1",
-                    "--activation-surface",
-                    "hermes-automation",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + _activation_args(intent_id)))
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-decide",
@@ -720,14 +646,12 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--now",
                     "2026-06-17T09:00:00Z",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             decision = json.loads(stdout)["decision"]
             self.assertEqual(decision["decision"], "skip")
-            self.assertEqual(decision["record_occurrence_as"], "skipped")
-            self.assertEqual(decision["decided_at"], "2026-06-17T09:00:00Z")
+            assert_fields(self, decision, record_occurrence_as="skipped", decided_at="2026-06-17T09:00:00Z")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-occurrence",
@@ -743,14 +667,12 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--overlapped-run-ref",
                     "run-active",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             occurrence = json.loads(stdout)["intent"]["occurrences"][0]
             self.assertEqual(occurrence["outcome"], "skipped")
             self.assertFalse(occurrence["executed"])
 
-            status, stdout, stderr = run_cli(base + ["validate"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["validate"]))
             self.assertTrue(json.loads(stdout)["ok"])
 
     def test_the_cli_reaches_the_deterministic_pause_and_says_so_in_plain_text(self) -> None:
@@ -760,18 +682,14 @@ class FailurePolicyCliTests(unittest.TestCase):
             record = _activate(
                 write_recurring_intent(
                     paths,
-                    build_recurring_intent(
-                        REQUEST,
-                        created_at="2026-06-16T00:00:00Z",
-                        **{**SAFE_POLICY, "failure_pause_threshold": 2},
-                    ),
+                    _intent_with_policy({**SAFE_POLICY, "failure_pause_threshold": 2}),
                 )
             )
             update_recurring_intent(paths, record)
             intent_id = record["intent_id"]
 
             for index in range(2):
-                status, _stdout, stderr = run_cli(
+                assert_cli_ok(self, run_cli(
                     base
                     + [
                         "recurring-intent-occurrence",
@@ -785,27 +703,21 @@ class FailurePolicyCliTests(unittest.TestCase):
                         "--outcome",
                         "failed",
                     ]
-                )
-                self.assertEqual(status, 0, stderr)
+                ))
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-show", intent_id], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", intent_id], output_json=False))
             self.assertIn("lifecycle: paused", stdout)
             self.assertIn("failure pause: pause_after_consecutive_failures (threshold 2)", stdout)
-            self.assertIn("consecutive failures at this revision: 2", stdout)
-            self.assertIn("paused itself", stdout)
+            assert_contains(self, stdout, "consecutive failures at this revision: 2", "paused itself")
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-list"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-list"], output_json=False))
             self.assertIn("failure_policy=complete", stdout)
             self.assertIn("paused by its failure policy after 2 consecutive failures", stdout)
 
     def test_the_cli_refuses_an_overlap_decision_with_no_active_run(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent",
@@ -823,15 +735,12 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--failure-pause-threshold",
                     "3",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             intent_id = json.loads(stdout)["intent"]["intent_id"]
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["recurring-intent-decide", intent_id, "--situation", "prior_run_active"]
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("requires the run reference of the occurrence still running", stderr)
 
 
@@ -932,33 +841,29 @@ class PolicyPresetTests(unittest.TestCase):
     def test_cli_policy_preset_create_revise_and_reject_invalid(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["recurring-intent", REQUEST, "--policy-preset", "quiet_swe_watch"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             created = json.loads(stdout)["intent"]
             self.assertEqual(created["failure_policy"]["policy_preset"], "quiet_swe_watch")
             self.assertEqual(created["overlap_posture"]["posture"], "skip_when_running")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["recurring-intent-revise", created["intent_id"], "--failure-pause-threshold", "4"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             revised = json.loads(stdout)["intent"]
             self.assertEqual(revised["failure_policy"]["policy_preset"], "")
             self.assertEqual(revised["failure_policy"]["failure_pause"]["consecutive_failure_threshold"], 4)
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["recurring-intent-revise", created["intent_id"], "--policy-preset", "quiet_swe_watch"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             reapplied = json.loads(stdout)["intent"]
             self.assertEqual(reapplied["failure_policy"]["policy_preset"], "quiet_swe_watch")
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["recurring-intent", REQUEST, "--policy-preset", "bogus"]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("unsupported recurring intent policy_preset", stderr)
 
 
@@ -982,11 +887,9 @@ def _fail_times(count: int) -> dict:
     """An activated intent with `count` consecutive failed occurrences recorded."""
     record = _activate(build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **SAFE_POLICY))
     for index in range(count):
-        record = record_recurring_intent_occurrence(
+        record = _record_hermes_occurrence(
             record,
             runtime_run_ref=f"run-{index}",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
             outcome="failed",
             observed_at=f"2026-06-17T0{index}:00:00Z",
         )

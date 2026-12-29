@@ -149,221 +149,187 @@ MCP_HOST_SESSION_CLAIM_BOUNDARY = (
 )
 
 
+def _count_schema(*, maximum: int, default: int) -> dict[str, Any]:
+    return {"type": "integer", "minimum": 1, "maximum": maximum, "default": default}
+
+
+_STATUS_LIMIT = _count_schema(maximum=20, default=3)
+_RECOMMEND_LIMIT = _count_schema(maximum=10, default=5)
+_DAG_MAX_LANES = _count_schema(maximum=8, default=4)
+_RECENT_LIMIT = _count_schema(maximum=20, default=5)
+_WORKTREE_LIMIT = _count_schema(maximum=50, default=20)
+_RECALL_LIMIT = _count_schema(maximum=20, default=6)
+
+
+def _tool_definition(
+    name: str,
+    result_schema_version: str,
+    title: str,
+    description: str,
+    properties: dict[str, Any],
+    *,
+    required: list[str] | None = None,
+) -> dict[str, Any]:
+    if required is None:
+        inputs = {"type": "object", "properties": properties, "additionalProperties": False}
+    else:
+        inputs = {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+    return {
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": inputs,
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "schema_version": {"const": MCP_TOOL_RESULT_SCHEMA_VERSION},
+                "result_schema_version": {"const": result_schema_version},
+                "tool": {"type": "string"},
+                "status": {"type": "string"},
+                "payload": {"type": "object"},
+                "claim_boundary": {"type": "string"},
+            },
+            "required": ["schema_version", "result_schema_version", "tool", "status", "payload", "claim_boundary"],
+        },
+    }
+
+
 def mcp_tool_definitions() -> list[dict[str, Any]]:
     return [
-        {
-            "name": "omh_status",
-            "title": "OMH Status",
-            "description": "Return the compact OMH HUD/status payload for Hermes-facing status narration.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "preset": {
-                        "type": "string",
-                        "enum": ["minimal", "focused", "full"],
-                        "default": "focused",
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 20,
-                        "default": 3,
-                    },
+        _tool_definition(
+            "omh_status",
+            "omh_status_result/v1",
+            "OMH Status",
+            "Return the compact OMH HUD/status payload for Hermes-facing status narration.",
+            {
+                "preset": {
+                    "type": "string",
+                    "enum": ["minimal", "focused", "full"],
+                    "default": "focused",
                 },
-                "additionalProperties": False,
+                "limit": _STATUS_LIMIT.copy(),
             },
-            "outputSchema": _tool_result_schema("omh_status_result/v1"),
-        },
-        {
-            "name": "omh_recommend",
-            "title": "OMH Workflow Recommendation",
-            "description": "Recommend OMH workflows for a natural-language operator request without storing the raw request.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "message": {"type": "string", "minLength": 1},
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 10,
-                        "default": 5,
-                    },
+        ),
+        _tool_definition(
+            "omh_recommend",
+            "omh_recommend_result/v1",
+            "OMH Workflow Recommendation",
+            "Recommend OMH workflows for a natural-language operator request without storing the raw request.",
+            {
+                "message": {"type": "string", "minLength": 1},
+                "limit": _RECOMMEND_LIMIT.copy(),
+            },
+            required=["message"],
+        ),
+        _tool_definition(
+            "omh_probe",
+            "omh_probe_result/v1",
+            "OMH Capability Probe",
+            "Return local OMH capability probe data, optionally with the parity matrix and capability roadmap.",
+            {
+                "include_parity": {"type": "boolean", "default": False},
+                "include_roadmap": {"type": "boolean", "default": False},
+            },
+        ),
+        _tool_definition(
+            "omh_dag_plan",
+            "omh_dag_plan_result/v1",
+            "OMH Multi-Lane DAG Plan",
+            "Generate a read-only multi-lane DAG plan from a goal using OMH routing, categories, and skill recommendations.",
+            {
+                "goal": {"type": "string", "minLength": 1},
+                "max_lanes": _DAG_MAX_LANES.copy(),
+            },
+            required=["goal"],
+        ),
+        _tool_definition(
+            "omh_dag_status",
+            "omh_dag_status_result/v1",
+            "OMH DAG Status",
+            "Read local OMH DAG runtime artifacts and report active or recent DAG runs with per-lane statuses.",
+            {
+                "limit": _RECENT_LIMIT.copy(),
+            },
+        ),
+        _tool_definition(
+            "omh_worktree_list",
+            "omh_worktree_list_result/v1",
+            "OMH Worktree List",
+            "List local OMH workspace-isolation worktree observation records and any ledger read errors.",
+            {
+                "limit": _WORKTREE_LIMIT.copy(),
+            },
+        ),
+        _tool_definition(
+            "omh_evidence_summary",
+            "omh_evidence_summary_result/v1",
+            "OMH Evidence Summary",
+            "Summarize local OMH verification, review, CI, and merge evidence across recent runtime artifacts.",
+            {
+                "limit": _RECENT_LIMIT.copy(),
+            },
+        ),
+        _tool_definition(
+            "omh_memory_recall",
+            "omh_memory_recall_result/v1",
+            "OMH Memory Recall",
+            "Search approved OMH long-term memory records read-only using the canonical OMH recall pipeline.",
+            {
+                "query": {"type": "string", "default": ""},
+                "limit": _RECALL_LIMIT.copy(),
+                "scope": {"type": "string"},
+                "query_intent": {
+                    "type": "string",
+                    "enum": ["general", "temporal"],
                 },
-                "required": ["message"],
-                "additionalProperties": False,
+                "include_archived": {"type": "boolean", "default": False},
+                "repo_root": {"type": "string"},
             },
-            "outputSchema": _tool_result_schema("omh_recommend_result/v1"),
-        },
-        {
-            "name": "omh_probe",
-            "title": "OMH Capability Probe",
-            "description": "Return local OMH capability probe data, optionally with the parity matrix and capability roadmap.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "include_parity": {"type": "boolean", "default": False},
-                    "include_roadmap": {"type": "boolean", "default": False},
+        ),
+        _tool_definition(
+            "omh_memory_read",
+            "omh_memory_read_result/v1",
+            "OMH Memory Read",
+            "Read an approved OMH memory record by ID (with optional revision history) or list/read OMH memory blocks.",
+            {
+                "record_id": {"type": "string"},
+                "block_label": {"type": "string"},
+                "include_history": {"type": "boolean", "default": False},
+                "repo_root": {"type": "string"},
+            },
+        ),
+        _tool_definition(
+            "omh_memory_status",
+            "omh_memory_status_result/v1",
+            "OMH Memory Status",
+            "Return OMH long-term memory store health, counts, admission policy mode, and recall settings.",
+            {
+                "repo_root": {"type": "string"},
+            },
+        ),
+        _tool_definition(
+            "omh_memory_capture",
+            "omh_memory_capture_result/v1",
+            "OMH Memory Capture",
+            "Capture a fact, decision, episode, lesson, or procedure through OMH's governed memory admission pipeline.",
+            {
+                "summary": {"type": "string", "minLength": 1},
+                "record_type": {
+                    "type": "string",
+                    "enum": ["fact", "decision", "episode", "lesson", "procedure"],
+                    "default": "fact",
                 },
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_probe_result/v1"),
-        },
-        {
-            "name": "omh_dag_plan",
-            "title": "OMH Multi-Lane DAG Plan",
-            "description": "Generate a read-only multi-lane DAG plan from a goal using OMH routing, categories, and skill recommendations.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "goal": {"type": "string", "minLength": 1},
-                    "max_lanes": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 8,
-                        "default": 4,
-                    },
+                "scope": {"type": "string", "default": "project"},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
                 },
-                "required": ["goal"],
-                "additionalProperties": False,
+                "subject": {"type": "string"},
+                "replaces": {"type": "string"},
+                "repo_root": {"type": "string"},
             },
-            "outputSchema": _tool_result_schema("omh_dag_plan_result/v1"),
-        },
-        {
-            "name": "omh_dag_status",
-            "title": "OMH DAG Status",
-            "description": "Read local OMH DAG runtime artifacts and report active or recent DAG runs with per-lane statuses.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 20,
-                        "default": 5,
-                    },
-                },
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_dag_status_result/v1"),
-        },
-        {
-            "name": "omh_worktree_list",
-            "title": "OMH Worktree List",
-            "description": "List local OMH workspace-isolation worktree observation records and any ledger read errors.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 50,
-                        "default": 20,
-                    },
-                },
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_worktree_list_result/v1"),
-        },
-        {
-            "name": "omh_evidence_summary",
-            "title": "OMH Evidence Summary",
-            "description": "Summarize local OMH verification, review, CI, and merge evidence across recent runtime artifacts.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 20,
-                        "default": 5,
-                    },
-                },
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_evidence_summary_result/v1"),
-        },
-        {
-            "name": "omh_memory_recall",
-            "title": "OMH Memory Recall",
-            "description": "Search approved OMH long-term memory records read-only using the canonical OMH recall pipeline.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "default": ""},
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 20,
-                        "default": 6,
-                    },
-                    "scope": {"type": "string"},
-                    "query_intent": {
-                        "type": "string",
-                        "enum": ["general", "temporal"],
-                    },
-                    "include_archived": {"type": "boolean", "default": False},
-                    "repo_root": {"type": "string"},
-                },
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_memory_recall_result/v1"),
-        },
-        {
-            "name": "omh_memory_read",
-            "title": "OMH Memory Read",
-            "description": "Read an approved OMH memory record by ID (with optional revision history) or list/read OMH memory blocks.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "record_id": {"type": "string"},
-                    "block_label": {"type": "string"},
-                    "include_history": {"type": "boolean", "default": False},
-                    "repo_root": {"type": "string"},
-                },
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_memory_read_result/v1"),
-        },
-        {
-            "name": "omh_memory_status",
-            "title": "OMH Memory Status",
-            "description": "Return OMH long-term memory store health, counts, admission policy mode, and recall settings.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "repo_root": {"type": "string"},
-                },
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_memory_status_result/v1"),
-        },
-        {
-            "name": "omh_memory_capture",
-            "title": "OMH Memory Capture",
-            "description": "Capture a fact, decision, episode, lesson, or procedure through OMH's governed memory admission pipeline.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "summary": {"type": "string", "minLength": 1},
-                    "record_type": {
-                        "type": "string",
-                        "enum": ["fact", "decision", "episode", "lesson", "procedure"],
-                        "default": "fact",
-                    },
-                    "scope": {"type": "string", "default": "project"},
-                    "tags": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                    },
-                    "subject": {"type": "string"},
-                    "replaces": {"type": "string"},
-                    "repo_root": {"type": "string"},
-                },
-                "required": ["summary"],
-                "additionalProperties": False,
-            },
-            "outputSchema": _tool_result_schema("omh_memory_capture_result/v1"),
-        },
+            required=["summary"],
+        ),
     ]
 
 
@@ -675,9 +641,7 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
         return _error_response(message.get("id"), -32600, "Invalid Request")
     method = message.get("method")
     request_id = message.get("id")
-    if not method:
-        return None
-    if request_id is None and str(method).startswith("notifications/"):
+    if not method or (request_id is None and str(method).startswith("notifications/")):
         return None
     if method == "initialize":
         return _result_response(
@@ -742,9 +706,9 @@ def _validate_tool_arguments(tool_def: dict[str, Any], raw_arguments: Any) -> di
     properties = schema.get("properties")
     prop_map: dict[str, dict[str, Any]] = properties if isinstance(properties, dict) else {}
     if schema.get("additionalProperties") is False:
-        unknown = sorted(key for key in arguments if key not in prop_map)
+        unknown = [key for key in arguments if key not in prop_map]
         if unknown:
-            raise ValueError(f"{name} received unknown argument(s): {', '.join(unknown)}")
+            raise ValueError(f"{name} received unknown argument(s): {', '.join(sorted(unknown))}")
 
     required = schema.get("required")
     if isinstance(required, list):
@@ -770,21 +734,16 @@ def _validate_tool_arguments(tool_def: dict[str, Any], raw_arguments: Any) -> di
             if isinstance(enum_values, list) and value not in enum_values:
                 allowed = ", ".join(str(item) for item in enum_values)
                 raise ValueError(f"{name}.{key} must be one of: {allowed}")
-            validated[key] = value
         elif expected_type == "integer":
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"{name}.{key} must be an integer")
             minimum = spec.get("minimum")
             maximum = spec.get("maximum")
-            if isinstance(minimum, int) and value < minimum:
+            if (isinstance(minimum, int) and value < minimum) or (isinstance(maximum, int) and value > maximum):
                 raise ValueError(f"{name}.{key} must be between {minimum} and {maximum}")
-            if isinstance(maximum, int) and value > maximum:
-                raise ValueError(f"{name}.{key} must be between {minimum} and {maximum}")
-            validated[key] = value
         elif expected_type == "boolean":
             if not isinstance(value, bool):
                 raise ValueError(f"{name}.{key} must be a boolean")
-            validated[key] = value
         elif expected_type == "array":
             if not isinstance(value, list):
                 raise ValueError(f"{name}.{key} must be an array")
@@ -792,9 +751,7 @@ def _validate_tool_arguments(tool_def: dict[str, Any], raw_arguments: Any) -> di
             if isinstance(item_spec, dict) and item_spec.get("type") == "string":
                 if not all(isinstance(item, str) for item in value):
                     raise ValueError(f"{name}.{key} items must be strings")
-            validated[key] = value
-        else:
-            validated[key] = value
+        validated[key] = value
     return validated
 
 
@@ -2274,18 +2231,3 @@ def _result_response(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:
 
 def _error_response(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
-
-
-def _tool_result_schema(result_schema_version: str) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "properties": {
-            "schema_version": {"const": MCP_TOOL_RESULT_SCHEMA_VERSION},
-            "result_schema_version": {"const": result_schema_version},
-            "tool": {"type": "string"},
-            "status": {"type": "string"},
-            "payload": {"type": "object"},
-            "claim_boundary": {"type": "string"},
-        },
-        "required": ["schema_version", "result_schema_version", "tool", "status", "payload", "claim_boundary"],
-    }

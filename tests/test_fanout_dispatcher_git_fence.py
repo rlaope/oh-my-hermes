@@ -15,6 +15,8 @@ from typing import Any
 import unittest
 from unittest import mock
 
+from _fanout_fixtures import _linked_worktree
+from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -37,22 +39,6 @@ from omh.coding.fanout_dispatch import (  # noqa: E402
 from omh.coding.fanout_executor_sessions import observe_session_workspace  # noqa: E402
 from omh.quality.cross_harness_adapter_sandbox import ChildContext  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
-
-
-def _linked_worktree(root: Path) -> Path:
-    repo = root / "repo"
-    repo.mkdir()
-    _ = subprocess.run(("/usr/bin/git", "init", "-q"), cwd=repo, check=True)
-    (repo / "seed").write_text("seed", encoding="utf-8")
-    _ = subprocess.run(("/usr/bin/git", "add", "seed"), cwd=repo, check=True)
-    _ = subprocess.run(
-        ("/usr/bin/git", "-c", "user.name=test", "-c", "user.email=test@example.test", "commit", "-qm", "init"),
-        cwd=repo,
-        check=True,
-    )
-    worktree = root / "linked-worktree"
-    _ = subprocess.run(("/usr/bin/git", "worktree", "add", "-qb", "agent/unit", str(worktree), "HEAD"), cwd=repo, check=True)
-    return worktree
 
 
 def _host_git(cwd: Path, *arguments: str) -> str:
@@ -80,8 +66,7 @@ class FencedDispatcherRunnerTests(unittest.TestCase):
 
     def test_without_an_enforced_fence_the_call_runs_unwrapped_with_gits_environment(self) -> None:
         runner = _Recorder()
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary)
+        with temporary_root() as worktree:
             self.assertIs(_fenced_dispatcher_runner(runner, None, worktree), runner)
             unfenced = _fenced_dispatcher_runner(runner, _fence(enforced=False), worktree)  # type: ignore[arg-type]
             _ = unfenced(["git", "status"], cwd=str(worktree), env={"GIT_INDEX_FILE": "index.tmp", "SECRET": "x"})
@@ -94,8 +79,7 @@ class FencedDispatcherRunnerTests(unittest.TestCase):
 
     def test_a_call_in_the_unit_worktree_is_wrapped_in_the_fence(self) -> None:
         runner = _Recorder()
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary)
+        with temporary_root() as worktree:
             fenced = _fenced_dispatcher_runner(runner, _fence(), worktree)  # type: ignore[arg-type]
             self.assertEqual(_git_text(fenced, worktree, ["git", "rev-parse", "HEAD"]), "observed\n")
         (argv, kwargs), = runner.calls
@@ -117,8 +101,7 @@ class FencedDispatcherRunnerTests(unittest.TestCase):
 
     def test_a_call_below_the_unit_worktree_is_refused_not_run_on_the_host(self) -> None:
         runner = _Recorder()
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary)
+        with temporary_root() as worktree:
             (worktree / "nested").mkdir()
             fenced = _fenced_dispatcher_runner(runner, _fence(), worktree)  # type: ignore[arg-type]
             with self.assertRaises(OSError):
@@ -127,8 +110,7 @@ class FencedDispatcherRunnerTests(unittest.TestCase):
 
     def test_a_call_that_cannot_be_wrapped_is_never_run(self) -> None:
         runner = _Recorder()
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary)
+        with temporary_root() as worktree:
             fenced = _fenced_dispatcher_runner(runner, _fence(wraps=False), worktree)  # type: ignore[arg-type]
             self.assertIsNone(_git_text(fenced, worktree, ["git", "rev-parse", "HEAD"]))
             self.assertIsNone(_observed_clean_producer_head(fenced, worktree))
@@ -289,8 +271,7 @@ class DispatcherCommandTests(unittest.TestCase):
         )
 
     def test_git_is_fenced_although_it_was_not_named_when_the_fence_was_prepared(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             confinement = self._confinement(worktree, enforced=True)
             self.assertIsNone(confinement.command(("git", "status")))
             command = confinement.dispatcher_command(("git", "status", "--porcelain=v1"))
@@ -301,8 +282,7 @@ class DispatcherCommandTests(unittest.TestCase):
         self.assertIn(f'(allow file-write* (subpath "{worktree}"))', command[2])
 
     def test_a_relative_executable_is_the_one_in_the_unit_worktree(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = root / "worktree"
             elsewhere = root / "dispatcher-cwd"
             for directory in (worktree, elsewhere, worktree / "tools", elsewhere / "tools"):
@@ -322,8 +302,7 @@ class DispatcherCommandTests(unittest.TestCase):
         self.assertIsNone(missing)
 
     def test_no_command_without_an_enforced_receipt_or_a_locatable_executable(self) -> None:
-        with TemporaryDirectory() as temporary:
-            worktree = Path(temporary).resolve()
+        with temporary_root(resolve=True) as worktree:
             self.assertIsNone(self._confinement(worktree, enforced=False).dispatcher_command(("git", "status")))
             enforced = self._confinement(worktree, enforced=True)
             self.assertIsNone(enforced.dispatcher_command(("omh-no-such-executable", "status")))
@@ -339,8 +318,7 @@ class SessionWorkspaceProbeFenceTests(unittest.TestCase):
             seen.append(tuple(argv))
             return ("/usr/bin/env", *argv), {"PATH": os.environ.get("PATH", os.defpath)}
 
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             fence = SimpleNamespace(receipt={"enforced": True}, dispatcher_git_command=through_env)
             snapshot = observe_session_workspace(str(worktree), confinement=fence)  # type: ignore[arg-type]
@@ -351,8 +329,7 @@ class SessionWorkspaceProbeFenceTests(unittest.TestCase):
         self.assertEqual({argv[0] for argv in seen}, {"git"})
 
     def test_a_probe_that_cannot_be_fenced_observes_nothing(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree = _linked_worktree(root)
             self.assertIsNotNone(observe_session_workspace(str(worktree)))
             self.assertIsNone(observe_session_workspace(str(worktree), confinement=_fence(wraps=False)))  # type: ignore[arg-type]
@@ -379,8 +356,7 @@ class MacosDispatcherGitFenceTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_the_clean_head_observation_reads_the_units_commit_from_inside_the_fence(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, confinement, runner = self._prepared(root)
             self._unit(
                 confinement, worktree,
@@ -396,8 +372,7 @@ class MacosDispatcherGitFenceTests(unittest.TestCase):
             self.assertFalse(snapshot.dirty)
 
     def test_what_a_fenced_dispatcher_call_starts_can_write_only_where_the_unit_could(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, _confinement, runner = self._prepared(root)
             outside = root / "outside"
             script = f'printf x > "{worktree}/inside" && printf x > "{outside}"'
@@ -414,8 +389,7 @@ class MacosDispatcherGitFenceTests(unittest.TestCase):
             self.assertTrue(outside.exists())
 
     def test_a_check_the_fence_was_not_prepared_for_still_cannot_write_outside_it(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, confinement, _runner = self._prepared(root)
             self.assertIsNone(confinement.command(("/usr/bin/touch", "x")))
             outside = root / "outside"
@@ -439,8 +413,7 @@ class MacosDispatcherGitFenceTests(unittest.TestCase):
             self.assertEqual((worktree / "repro-ran").read_text(encoding="utf-8"), "ran")
 
     def test_recovery_capture_measures_a_failed_units_work_from_inside_the_fence(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, confinement, runner = self._prepared(root)
             base_sha = _host_git(root / "repo", "rev-parse", "HEAD")
             self._unit(confinement, worktree, "echo changed >> seed && echo new > created")
@@ -454,8 +427,7 @@ class MacosDispatcherGitFenceTests(unittest.TestCase):
             self.assertEqual(sorted(recovery["paths"]), ["created", "seed"])
 
     def test_without_git_roots_an_untouched_worktree_still_reads_as_no_changes(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, _confinement, runner = self._prepared(root, git_roots=False)
             base_sha = _host_git(root / "repo", "rev-parse", "HEAD")
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
@@ -466,8 +438,7 @@ class MacosDispatcherGitFenceTests(unittest.TestCase):
             self.assertEqual(recovery["outcome"], "no_changes", recovery)
 
     def test_without_git_roots_a_created_file_alone_is_not_read_as_no_changes(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, confinement, runner = self._prepared(root, git_roots=False)
             base_sha = _host_git(root / "repo", "rev-parse", "HEAD")
             self._unit(confinement, worktree, "echo new > created")
@@ -480,8 +451,7 @@ class MacosDispatcherGitFenceTests(unittest.TestCase):
             self.assertIn("git add -N failed", str(recovery))
 
     def test_without_git_roots_the_capture_says_it_could_not_measure_created_files(self) -> None:
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as root:
             worktree, confinement, runner = self._prepared(root, git_roots=False)
             base_sha = _host_git(root / "repo", "rev-parse", "HEAD")
             self._unit(confinement, worktree, "echo changed >> seed && echo new > created")

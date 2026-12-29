@@ -3,9 +3,8 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
+import _load_local_omh  # noqa: F401
 from omh.workflows.lifecycle_growth_contracts import (
     build_analysis_cancellation,
     build_analysis_status,
@@ -68,11 +67,9 @@ class AnalysisRunStateTests(unittest.TestCase):
         status = _status(run_state="queued", elapsed_minutes=BEYOND_ONE_DAY_MINUTES, service_expectation_minutes=120, evidence_refs=("evidence_analysis_queued",))
         result = readout_lifecycle_growth(_readout(analysis_status=dict(_status_input(status))))
 
-        self.assertEqual(status["run_state"], "queued")
-        self.assertEqual(status["delay_state"], "delayed")
+        assert_fields(self, status, run_state="queued", delay_state="delayed")
         self.assertEqual(result["analysis_run_state"], "queued")
-        self.assertEqual(result["analysis_delay_state"], "delayed")
-        self.assertEqual(result["analysis_observed_at"], "2026-09-08T09:00:00Z")
+        assert_fields(self, result, analysis_delay_state="delayed", analysis_observed_at="2026-09-08T09:00:00Z")
         self.assertNotIn(result["analysis_run_state"], ("failed", "canceled", "completed", "not_started"))
         self.assertEqual(result["disposition"], "review")
 
@@ -117,8 +114,7 @@ class AnalysisRunStateTests(unittest.TestCase):
 
         self.assertEqual(result["runtime_days_observed"], 14)
         self.assertNotIn("minimum runtime has not elapsed", result["artifact_errors"])
-        self.assertEqual(result["analysis_run_state"], "queued")
-        self.assertEqual(result["disposition"], "insufficient_data")
+        assert_fields(self, result, analysis_run_state="queued", disposition="insufficient_data")
         from _lifecycle_configuration import sequence
         self.assertIn("configuration_identity_missing", sequence(result["evidence_reason_codes"]))
 
@@ -158,13 +154,11 @@ class AnalysisRunSelectionTests(unittest.TestCase):
     def test_given_several_runs_when_selected_then_the_newest_in_flight_run_wins_over_newer_settled_ones(self) -> None:
         selection = select_latest_analysis_run(self._runs())
 
-        self.assertEqual(selection["selection_state"], "in_flight")
-        self.assertEqual(selection["selected_run_ref"], "analysis_run_03")
-        self.assertEqual(selection["selected_run_state"], "running")
-        self.assertEqual(selection["selected_observed_at"], "2026-09-07T09:00:00Z")
-        self.assertEqual(selection["selected_evidence_refs"], ["evidence_analysis_running"])
-        self.assertEqual(selection["in_flight_count"], 2)
-        self.assertEqual(selection["reason_codes"], [])
+        assert_fields(self, selection,
+            selection_state="in_flight", selected_run_ref="analysis_run_03", selected_run_state="running",
+            selected_observed_at="2026-09-07T09:00:00Z", selected_evidence_refs=["evidence_analysis_running"],
+            in_flight_count=2, reason_codes=[],
+        )
 
     def test_given_only_settled_or_no_runs_when_selected_then_the_state_says_so(self) -> None:
         settled = select_latest_analysis_run((self._runs()[0], self._runs()[3]))
@@ -183,26 +177,22 @@ class AnalysisRunSelectionTests(unittest.TestCase):
 
         self.assertEqual(mixed["reason_codes"], ["analysis run record 1 is invalid"])
         self.assertEqual(mixed["selected_run_ref"], "analysis_run_01")
-        self.assertTrue(oversized["reason_codes"])
-        self.assertEqual(oversized["selection_state"], "none")
+        assert_field_checks(self, oversized, reason_codes=TRUTHY, selection_state="none")
 
     def test_given_an_in_flight_run_when_another_is_requested_then_it_holds_until_reconciled(self) -> None:
         pending = route_lifecycle_analysis_request(self._runs(), reconciliation_state="pending")
         reconciled = route_lifecycle_analysis_request(self._runs(), reconciliation_state="reconciled")
         settled = route_lifecycle_analysis_request((self._runs()[0],), reconciliation_state="not_requested")
 
-        self.assertEqual(pending["verdict"], "HOLD")
-        self.assertEqual(pending["duplicate_risk_state"], "in_flight_run_present")
+        assert_fields(self, pending, verdict="HOLD", duplicate_risk_state="in_flight_run_present")
         self.assertIn("the latest analysis run is still in flight; reconcile it before preparing another", pending["reason_codes"])
-        self.assertEqual(reconciled["verdict"], "READY")
-        self.assertEqual(reconciled["duplicate_risk_state"], "in_flight_run_present")
+        assert_fields(self, reconciled, verdict="READY", duplicate_risk_state="in_flight_run_present")
         self.assertEqual((settled["verdict"], settled["duplicate_risk_state"]), ("READY", "none"))
 
     def test_given_an_unknown_reconciliation_state_when_requested_then_it_holds(self) -> None:
         result = route_lifecycle_analysis_request((self._runs()[0],), reconciliation_state="already_handled")
 
-        self.assertEqual(result["verdict"], "HOLD")
-        self.assertEqual(result["reconciliation_state"], "")
+        assert_fields(self, result, verdict="HOLD", reconciliation_state="")
 
 
 class AnalysisCancellationTests(unittest.TestCase):
@@ -215,8 +205,7 @@ class AnalysisCancellationTests(unittest.TestCase):
         self.assertEqual((prepared["acknowledgement_state"], prepared["result_state"]), ("not_observed", "not_observed"))
         self.assertEqual(accepted["handoff_status"], "prepared_not_observed")
         self.assertEqual((accepted["acknowledgement_state"], accepted["result_state"]), ("observed_accepted", "not_observed"))
-        self.assertEqual(terminal["handoff_status"], "prepared_not_observed")
-        self.assertEqual(terminal["result_state"], "observed_canceled")
+        assert_fields(self, terminal, handoff_status="prepared_not_observed", result_state="observed_canceled")
 
     def test_given_an_unbacked_or_unrequested_cancellation_when_built_then_it_is_refused(self) -> None:
         with self.assertRaises(ValueError):
@@ -284,8 +273,7 @@ class AnalysisReadinessTests(unittest.TestCase):
                 artifacts["readout"] = _readout(analysis_status=_status_input_for(state))
                 readiness = prepare_lifecycle_growth(artifacts)
 
-                self.assertEqual(readiness["verdict"], "HOLD")
-                self.assertFalse(readiness["launch_ready"])
+                assert_field_checks(self, readiness, verdict="HOLD", launch_ready=FALSY)
                 self.assertIn("the latest analysis run is still in flight; reconcile it before preparing another", readiness["hold_reasons"])
 
     def test_given_a_completed_analysis_on_a_shipping_readout_when_prepared_then_launch_stays_ready(self) -> None:
@@ -297,8 +285,7 @@ class AnalysisReadinessTests(unittest.TestCase):
 
         readiness = prepare_lifecycle_growth(artifacts)
 
-        self.assertEqual(readiness["verdict"], "READY")
-        self.assertEqual(readiness["hold_reasons"], [])
+        assert_fields(self, readiness, verdict="READY", hold_reasons=[])
 
     def test_given_the_existing_launch_contract_when_prepared_then_older_gates_still_apply(self) -> None:
         artifacts = _launch_artifacts()

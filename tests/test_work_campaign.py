@@ -17,6 +17,7 @@ from omh.coding.work_campaign import (
     kanban_task_manifests, resolve_campaign_routes,
 )
 from omh.quality.reported_rate import reported_rate_shape_errors
+from _assertions import assert_fields
 from _work_campaign_support import CampaignHost
 
 
@@ -101,8 +102,7 @@ class WorkCampaignTests(unittest.TestCase):
         routes = resolve_campaign_routes(omh_home=self.root, hermes_home=self.root / "hermes", owner_model="owner-choice",
                                         owner_provider="my-provider", owner_effort="low")
         self.assertEqual(routes["root"]["wire_model"], "owner-choice")
-        self.assertEqual(routes["root"]["provider"], "my-provider")
-        self.assertEqual(routes["root"]["reasoning_effort"], "low")
+        assert_fields(self, routes, "root", provider="my-provider", reasoning_effort="low")
         self.assertEqual(routes["worker"]["alias"], chains["ultrabrain"][0][0])
 
     def test_exactly_one_root_and_bounded_leaves(self):
@@ -119,8 +119,7 @@ class WorkCampaignTests(unittest.TestCase):
         record = self.start()
         record = self.api.act(record["campaign_id"], "plan", units=self.units)
         manifests = kanban_task_manifests(record, worker_profile="leaf", owner_profile="owner")
-        self.assertEqual(manifests[0]["role"], "orchestrator")
-        self.assertEqual(manifests[0]["parents"], [])
+        assert_fields(self, manifests, 0, role="orchestrator", parents=[])
         self.assertEqual(len(manifests), 3)
         self.assertTrue(all(record["root_attempt_id"] not in x["parents"] for x in manifests[1:]))
 
@@ -329,8 +328,7 @@ class WorkCampaignTests(unittest.TestCase):
         with self.assertRaises(ConnectionError):
             self.api.act(record["campaign_id"], "start")
         record = self.api.show(record["campaign_id"])
-        self.assertEqual(record["state"], "fallback_parent_led")
-        self.assertEqual(record["owner_session_ref"], "parent")
+        assert_fields(self, record, state="fallback_parent_led", owner_session_ref="parent")
         self.assertEqual([u["state"] for u in record["units"]], ["prepared", "prepared"])
         self.assertTrue(record["cleanup"]["expired"])
 
@@ -529,8 +527,7 @@ api.act(record['campaign_id'], 'start')
         record = self.start()
         self.host.expire_ok = False
         record = self.api.act(record["campaign_id"], "cancel")
-        self.assertEqual(record["state"], "cleanup_pending")
-        self.assertEqual(record["pending_terminal_state"], "cancelled")
+        assert_fields(self, record, state="cleanup_pending", pending_terminal_state="cancelled")
 
     def test_conflict_freeze_survives_host_expiry_failure(self):
         record = self.start()
@@ -706,8 +703,7 @@ api.act(record['campaign_id'], 'start')
         self.host.expire = expire
         done = self.api.act(record["campaign_id"], "complete")
         for pending in observed:
-            self.assertEqual(pending["state"], "cleanup_pending")
-            self.assertEqual(pending["pending_terminal_state"], "complete")
+            assert_fields(self, pending, state="cleanup_pending", pending_terminal_state="complete")
             self.assertFalse(pending["cleanup"]["expired"])
             self.assertNotEqual(pending["cleanup"].get("status"), "observed")
         self.assertEqual(done["state"], "complete")
@@ -752,8 +748,7 @@ finally:
                     if not line:
                         self.fail(f"expiry event absent; child stderr: {errors.result(timeout=5)}")
                     observation = json.loads(line)
-                    self.assertEqual(observation["signal"], "INSIDE_EXPIRE_BEFORE_REVOKE")
-                    self.assertEqual(observation["bound"], 3)
+                    assert_fields(self, observation, signal="INSIDE_EXPIRE_BEFORE_REVOKE", bound=3)
                 finally:
                     child.kill()
                     _ = child.wait(timeout=5)
@@ -763,16 +758,14 @@ finally:
         host = CampaignHost(Path(disk["workspace"]))
         host.session = disk["owner_session_ref"]
         restarted = Campaign(path.parent, host)
-        self.assertEqual(disk["state"], "cleanup_pending")
-        self.assertEqual(disk["pending_terminal_state"], "complete")
+        assert_fields(self, disk, state="cleanup_pending", pending_terminal_state="complete")
         self.assertFalse(disk["cleanup"]["expired"])
         self.assertEqual(restarted.show(disk["campaign_id"])["state"], "cleanup_pending")
         for action in ("start", "dispatch", "queue-broad", "complete"):
             with self.assertRaises(CampaignError):
                 restarted.act(disk["campaign_id"], action, unit_id="a")
         done = restarted.act(disk["campaign_id"], "recover")
-        self.assertEqual(done["state"], "complete")
-        self.assertEqual(done["pending_routes"], [])
+        assert_fields(self, done, state="complete", pending_routes=[])
         self.assertEqual(host.calls, [])
         self.assertCountEqual(host.expired, disk["pending_routes"])
         self.assertNotIn("pending_terminal_state", done)
@@ -789,8 +782,7 @@ finally:
         with self.assertRaises(OSError):
             self.api.act(record["campaign_id"], "cancel")
         pending = self.api.show(record["campaign_id"])
-        self.assertEqual(pending["state"], "cleanup_pending")
-        self.assertEqual(pending["pending_terminal_state"], "cancelled")
+        assert_fields(self, pending, state="cleanup_pending", pending_terminal_state="cancelled")
         self.assertNotEqual(pending["cleanup"].get("status"), "observed")
         self.assertIsNone(pending["cleanup"]["ordinary_readback"])
         self.host.ordinary_route = original

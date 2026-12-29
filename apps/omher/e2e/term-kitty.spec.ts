@@ -4,11 +4,9 @@
 // a shell `\r`. A terminal parked and made again
 // keeps what its program asked for. Option+drag selects inside a program that reports the mouse (macOS).
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, newTerminal, openApp, platformIsMac, pointAt, settle, typed } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, platformIsMac, pointAt, settle, typed, mockResetHook } from "./term-find-helpers";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 const focus = (page: Page) => page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
 
@@ -69,8 +67,7 @@ test("Settings > Terminal: Modern key encoding (Kitty) is on by default, and off
   await openApp(page);
   await newTerminal(page);
   await feed(page, "\x1b[>1u");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const row = page.getByTestId("term-kitty-row");
   await expect(row).toContainText("Modern key encoding (Kitty)");
   const sw = page.getByTestId("term-kitty");

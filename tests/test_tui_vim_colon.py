@@ -6,8 +6,9 @@ from collections import deque
 import unittest
 from unittest import mock
 
+from _assertions import assert_attributes
 from _tui_lines import line_text
-from test_tui_modes import SID, make_app, notices as transcript_notices, type_text
+from test_tui_modes import SID, make_app, notices as transcript_notices, submit_text, type_text
 from test_tui_rewind import Clock
 from test_tui_subagents import FIRST
 
@@ -39,6 +40,16 @@ from omh.tui.transcript import NoticeBlock
 def _press(app: app_module.App, text: str) -> None:
     for ch in text:
         app._on_input(Key(CHAR, ch))
+
+
+def _type_colon(app: app_module.App, command: str) -> None:
+    app._on_input(Key(CHAR, ":"))
+    _press(app, command)
+
+
+def _run_colon(app: app_module.App, command: str) -> None:
+    _type_colon(app, command)
+    app._on_input(Key(ENTER))
 
 
 def _enter_normal(app: app_module.App, draft: str = "") -> None:
@@ -101,8 +112,7 @@ class ColonTriggerAndEditingTests(unittest.TestCase):
     def test_ctrl_c_cancels_colon_without_exiting_or_mutating_draft(self) -> None:
         app, _client = make_app()
         _enter_normal(app, "draft")
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "model")
+        _type_colon(app, "model")
         app._on_input(Key(CHAR, "c", ctrl=True))
         self.assertIsNone(app.colon)
         self.assertEqual(app.composer.text, "draft")
@@ -197,8 +207,7 @@ class ColonTriggerAndEditingTests(unittest.TestCase):
             app._render()
             self.assertEqual(app.terminal.cursor_shape, CURSOR_SHAPE_BLOCK)
 
-            app._on_input(Key(CHAR, ":"))
-            _press(app, "help")
+            _type_colon(app, "help")
             lines, cursor = _rendered_lines(app, cols=cols, rows=rows)
             self.assertEqual(app.terminal.cursor_shape, CURSOR_SHAPE_BEAM)
             self.assertIsNotNone(cursor)
@@ -245,23 +254,17 @@ class ColonResolutionAndRejectionTests(unittest.TestCase):
 
         # :help and :/help both run /help locally (adds help output to transcript)
         blocks_before = len(app.transcript.blocks)
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "help")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "help")
         self.assertGreater(len(app.transcript.blocks), blocks_before)
 
         blocks_mid = len(app.transcript.blocks)
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "/help")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "/help")
         self.assertGreater(len(app.transcript.blocks), blocks_mid)
         self.assertEqual(client.calls, [])
 
         # ://help MUST NOT normalize to /help and MUST be rejected locally
         before = len(self._notices(app))
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "//help")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "//help")
         self.assertEqual(client.calls, [])
         self.assertEqual(len(self._notices(app)), before + 1)
         self.assertIn("//help", self._notices(app)[-1])
@@ -272,16 +275,12 @@ class ColonResolutionAndRejectionTests(unittest.TestCase):
         _enter_normal(app, "draft")
 
         app._refresh_catalog()
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "mystery")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "mystery")
         self.assertIn("loading", self._notices(app)[-1].lower())
 
         # A successful but empty catalog has finished loading too.
         app._on_response(Response(1, {"pairs": []}, None))
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "mystery")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "mystery")
         self.assertEqual(client.calls, [("commands.catalog", {"session_id": SID})])
         self.assertIn("Unknown command: /mystery", self._notices(app)[-1])
         self.assertEqual(app.composer.text, "draft")
@@ -299,9 +298,7 @@ class ColonResolutionAndRejectionTests(unittest.TestCase):
                     app.clock = lambda: due
                     app._expire_calls()
                     self.assertEqual(client.forgotten, [1])
-                app._on_input(Key(CHAR, ":"))
-                _press(app, "mystery")
-                app._on_input(Key(ENTER))
+                _run_colon(app, "mystery")
                 self.assertEqual(self._notices(app)[-1], "Command catalog unavailable.")
 
     def test_static_hermes_and_catalog_commands_resolve(self) -> None:
@@ -311,15 +308,11 @@ class ColonResolutionAndRejectionTests(unittest.TestCase):
         _enter_normal(app, "draft")
 
         # Static HERMES (/btw) -> local notice, no gateway call
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "btw")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "btw")
         self.assertEqual(client.calls, [])
 
         # Catalog command (/deploy) -> slash.exec
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "deploy prod")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "deploy prod")
         self.assertEqual(client.named("slash.exec"), [{"command": "deploy prod", "session_id": SID}])
         self.assertEqual(app.composer.text, "draft")
 
@@ -331,9 +324,7 @@ class ColonAdmissionAndIsolationTests(unittest.TestCase):
         app, client = make_app()
         _enter_normal(app, "draft stays")
         with mock.patch.object(app, "_restart_running", return_value=True):
-            app._on_input(Key(CHAR, ":"))
-            _press(app, "plan build it")
-            app._on_input(Key(ENTER))
+            _run_colon(app, "plan build it")
         self.assertEqual(app.composer.text, "draft stays")
         self.assertEqual(client.calls, [])
 
@@ -345,9 +336,7 @@ class ColonAdmissionAndIsolationTests(unittest.TestCase):
         app._switch_session("other-session")
         self.assertTrue(app._switching())
 
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "plan run")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "plan run")
         self.assertEqual(len(app.switch_held), 1)
         self.assertTrue(app.switch_held[0].from_colon)
         self.assertEqual(app.composer.text, "draft stays")
@@ -373,9 +362,7 @@ class ColonAdmissionAndIsolationTests(unittest.TestCase):
         app.composer.insert_image(image.label, image)
         app.rewind = Rewind(row_id=1, ordinal=1, before=())
 
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "plan only this")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "plan only this")
 
         self.assertEqual(client.calls[-1], ("slash.exec", {"command": "plan only this", "session_id": SID}))
         _answer(app, len(client.calls), {"type": "send", "message": "only this", "display": "/plan only this"})
@@ -398,9 +385,7 @@ class ColonAdmissionAndIsolationTests(unittest.TestCase):
         _enter_normal(app, "draft")
 
         # Queued during busy turn
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "myalias arg")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "myalias arg")
         self.assertEqual(len(app.queued), 1)
         queued = app.queued[0]
         assert queued.command is not None
@@ -428,9 +413,7 @@ class PendingModelEffortOrderingTests(unittest.TestCase):
         _enter_normal(app, "send me")
 
         # Run :effort high
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "effort high")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "effort high")
         self.assertEqual(app.effort_asked, "high")
 
         # Status shows pending effort with PENDING_MARK
@@ -466,8 +449,7 @@ class PendingModelEffortOrderingTests(unittest.TestCase):
         self.assertIn(f"claude-opus-4{PENDING_MARK}", right)
 
         # Direct send blocked while model_asked is in flight
-        type_text(app, "hello")
-        app._on_input(Key(ENTER))
+        submit_text(app, "hello")
         self.assertEqual(client.named("prompt.submit"), [])
         self.assertEqual(app.composer.text, "hello")
 
@@ -547,11 +529,6 @@ class DraftProtectionTests(unittest.TestCase):
         app.catalog = tuple((name, name) for name in names)
         app.known_slash = app_module.known_names(app.catalog)
 
-    def _run_colon(self, app: app_module.App, command: str) -> None:
-        app._on_input(Key(CHAR, ":"))
-        _press(app, command)
-        app._on_input(Key(ENTER))
-
     def _answer_slot(self, app: app_module.App, clock: Clock, key: Key) -> None:
         clock.now += app_module.SLOT_ARM_SECONDS + 0.1
         app._on_input(key)
@@ -559,7 +536,7 @@ class DraftProtectionTests(unittest.TestCase):
     def test_colon_new_confirms_and_cancel_preserves_rich_draft(self) -> None:
         app, client, clock = self._make_armed_app()
         snap = self._seed_rich_draft(app)
-        self._run_colon(app, "new")
+        _run_colon(app, "new")
         self.assertEqual(client.named("session.create"), [])
         self.assertIsNotNone(app.slot)
         self._answer_slot(app, clock, Key(CHAR, "1"))
@@ -568,7 +545,7 @@ class DraftProtectionTests(unittest.TestCase):
         self.assertEqual(client.named("session.create"), [])
 
         # Approve proceeds without double confirmation
-        self._run_colon(app, "new")
+        _run_colon(app, "new")
         self.assertIsNotNone(app.slot)
         self._answer_slot(app, clock, Key(CHAR, "2"))
         self.assertEqual(len(client.named("session.create")), 1)
@@ -576,14 +553,14 @@ class DraftProtectionTests(unittest.TestCase):
     def test_colon_resume_target_confirms_and_cancel_preserves_draft(self) -> None:
         app, client, clock = self._make_armed_app()
         snap = self._seed_rich_draft(app)
-        self._run_colon(app, "resume s-b")
+        _run_colon(app, "resume s-b")
         self.assertEqual(client.named("session.resume"), [])
         self.assertIsNotNone(app.slot)
         self._answer_slot(app, clock, Key(CHAR, "1"))
         self._assert_draft_intact(app, snap)
         self.assertEqual(client.named("session.resume"), [])
 
-        self._run_colon(app, "resume s-b")
+        _run_colon(app, "resume s-b")
         self._answer_slot(app, clock, Key(CHAR, "2"))
         self.assertEqual(len(client.named("session.resume")), 1)
         self.assertEqual(client.named("session.resume")[0]["session_id"], "s-b")
@@ -592,14 +569,14 @@ class DraftProtectionTests(unittest.TestCase):
         app, client, clock = self._make_armed_app()
         self._register(app, "branch")
         snap = self._seed_rich_draft(app)
-        self._run_colon(app, "branch")
+        _run_colon(app, "branch")
         self.assertEqual(client.named("slash.exec"), [])
         self.assertIsNotNone(app.slot)
         self._answer_slot(app, clock, Key(CHAR, "1"))
         self._assert_draft_intact(app, snap)
         self.assertEqual(client.named("slash.exec"), [])
 
-        self._run_colon(app, "branch")
+        _run_colon(app, "branch")
         self._answer_slot(app, clock, Key(CHAR, "2"))
         calls = client.named("slash.exec")
         self.assertEqual(len(calls), 1)
@@ -612,12 +589,12 @@ class DraftProtectionTests(unittest.TestCase):
         app, client, clock = self._make_armed_app()
         self._register(app, "undo", "retry")
         snap = self._seed_rich_draft(app)
-        self._run_colon(app, "retry")
+        _run_colon(app, "retry")
         self.assertEqual(client.named("slash.exec"), [])
         self._answer_slot(app, clock, Key(CHAR, "1"))
         self._assert_draft_intact(app, snap)
 
-        self._run_colon(app, "undo")
+        _run_colon(app, "undo")
         self.assertEqual(client.named("slash.exec"), [])
         self._answer_slot(app, clock, Key(CHAR, "2"))
         self.assertEqual(len(client.named("slash.exec")), 1)
@@ -630,7 +607,7 @@ class DraftProtectionTests(unittest.TestCase):
         app, client, clock = self._make_armed_app()
         self._register(app, "myalias", "fill")
         snap = self._seed_rich_draft(app)
-        self._run_colon(app, "myalias")
+        _run_colon(app, "myalias")
         req_id = next(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
         _answer(app, req_id, {"type": "alias", "target": "fill"})
         req_id2 = max(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
@@ -641,7 +618,7 @@ class DraftProtectionTests(unittest.TestCase):
         self._assert_draft_intact(app, snap)
 
         # Now approve
-        self._run_colon(app, "fill")
+        _run_colon(app, "fill")
         req_id3 = max(idx for idx, (m, _p) in enumerate(client.calls, 1) if m == "slash.exec")
         _answer(app, req_id3, {"type": "prefill", "message": "direct prefill"})
         self.assertIsNotNone(app.slot)
@@ -651,7 +628,7 @@ class DraftProtectionTests(unittest.TestCase):
     def test_confirm_revalidates_draft_change_while_open(self) -> None:
         app, client, clock = self._make_armed_app()
         self._seed_rich_draft(app)
-        self._run_colon(app, "new")
+        _run_colon(app, "new")
         self.assertIsNotNone(app.slot)
         assert app.slot_draft is not None
         app.slot_draft.replace(0, 0, "edited ")
@@ -663,7 +640,7 @@ class DraftProtectionTests(unittest.TestCase):
         app, client, clock = self._make_armed_app()
         self._register(app, "branch")
         self._seed_rich_draft(app)
-        self._run_colon(app, "branch")
+        _run_colon(app, "branch")
         self.assertIsNotNone(app.slot)
         app._session_generation += 1
         self._answer_slot(app, clock, Key(CHAR, "2"))
@@ -682,9 +659,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
 
     def _run_colon(self, app: app_module.App, command: str) -> None:
         app._on_input(Key(ESCAPE))
-        app._on_input(Key(CHAR, ":"))
-        _press(app, command)
-        app._on_input(Key(ENTER))
+        _run_colon(app, command)
 
     def _answer_slot(self, app: app_module.App, clock: Clock, key: Key) -> None:
         clock.now += app_module.SLOT_ARM_SECONDS + 0.1
@@ -714,8 +689,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
                 self.assertIn(app_module.QUEUE_HELD_SETTING_NOTICE, transcript_notices(app))
                 # Fresh send afterward works normally
                 app._on_input(Key(CHAR, "i"))
-                type_text(app, "fresh send")
-                app._on_input(Key(ENTER))
+                submit_text(app, "fresh send")
                 self.assertEqual(
                     client.named("prompt.submit"),
                     [{"session_id": SID, "text": "fresh send"}],
@@ -742,8 +716,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
                 self.assertTrue(app.queue_held)
                 # Fresh send afterward works normally
                 app._on_input(Key(CHAR, "i"))
-                type_text(app, "fresh send")
-                app._on_input(Key(ENTER))
+                submit_text(app, "fresh send")
                 self.assertEqual(
                     client.named("prompt.submit"),
                     [{"session_id": SID, "text": "fresh send"}],
@@ -771,8 +744,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         self.assertNotEqual(app.model, "model-A")
         self.assertTrue(app._pending_setting_block())
         app._on_input(Key(CHAR, "i"))
-        type_text(app, "too early")
-        app._on_input(Key(ENTER))
+        submit_text(app, "too early")
         self.assertEqual(client.named("prompt.submit"), [])
 
         app2, client2, _clock2 = self._make_armed_app()
@@ -832,8 +804,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         # Non-colon plan mode typed prompt + Ctrl+T while setting pending
         app.plan_mode = True
         app._on_input(Key(CHAR, "i"))  # enter INSERT
-        type_text(app, "user typed")
-        app._on_input(Key(ENTER))
+        submit_text(app, "user typed")
         pm_req = len(client.calls)
         _answer(app, pm_req, {"type": "send", "message": "wrapped plan"})
         self.assertEqual(client.named("prompt.submit"), [])
@@ -855,18 +826,14 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         self._run_colon(app, "model pending-m")
         model_req = len(client.calls)
         app.rewind = rewind
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "steer side question")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "steer side question")
         self.assertEqual(client.named("prompt.submit"), [])
         self.assertIs(app.rewind, rewind)
         self.assertEqual(app.composer.text, "my draft")
 
         # Unblocked: sends steer prompt without consuming rewind or draft
         _answer(app, model_req, {"key": "model", "value": "pending-m"})
-        app._on_input(Key(CHAR, ":"))
-        _press(app, "steer side question")
-        app._on_input(Key(ENTER))
+        _run_colon(app, "steer side question")
         self.assertEqual(client.named("prompt.submit"), [{"session_id": SID, "text": "side question"}])
         self.assertIs(app.rewind, rewind)
         self.assertEqual(app.composer.text, "my draft")
@@ -945,13 +912,11 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         req_new = len(client.calls)
 
         _answer(app, req_old, {"key": "reasoning", "value": "high"})
-        self.assertEqual(app.effort, "low")
-        self.assertEqual(app.effort_asked, "xhigh")
+        assert_attributes(self, app, effort="low", effort_asked="xhigh")
         self.assertEqual(client.named("prompt.submit"), [])
 
         _answer(app, req_new, {"key": "reasoning", "value": "xhigh"})
-        self.assertEqual(app.effort, "xhigh")
-        self.assertEqual(app.effort_asked, "")
+        assert_attributes(self, app, effort="xhigh", effort_asked="")
         self.assertEqual(len(client.named("prompt.submit")), 1)
 
         # Order 2: new (xhigh) answers first, then stale old (high) arrives later
@@ -963,12 +928,10 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         req_new2 = len(client2.calls)
 
         _answer(app2, req_new2, {"key": "reasoning", "value": "xhigh"})
-        self.assertEqual(app2.effort, "xhigh")
-        self.assertEqual(app2.effort_asked, "")
+        assert_attributes(self, app2, effort="xhigh", effort_asked="")
         app2.queued.append(app_module.QueuedLine("after xhigh"))
         _answer(app2, req_old2, {"key": "reasoning", "value": "high"})
-        self.assertEqual(app2.effort, "xhigh")
-        self.assertEqual(app2.effort_asked, "")
+        assert_attributes(self, app2, effort="xhigh", effort_asked="")
         self.assertEqual(client2.named("prompt.submit"), [])
 
     def test_model_non_applied_outcomes_hold_queue_even_on_busy_completion(self) -> None:
@@ -1159,14 +1122,11 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
                 # Superseded response recorded in recents, but active model/provider stay untouched.
                 self.assertEqual(rec.call_args_list, [mock.call(mock.sentinel.home, "claude-opus-5-5", "openrouter")])
                 self.assertEqual(app.model, "claude-sonnet-4")
-                self.assertEqual(app.model_provider, "anthropic")
-                self.assertEqual(app.model_asked, "claude-haiku-4@anthropic")
+                assert_attributes(self, app, model_provider="anthropic", model_asked="claude-haiku-4@anthropic")
                 app._on_response(
                     Response(second, {"key": "model", "value": "claude-haiku-4", "provider": "anthropic", "scope": "session"}, None)
                 )
-                self.assertEqual(app.model, "claude-haiku-4")
-                self.assertEqual(app.model_provider, "anthropic")
-                self.assertEqual(app.model_asked, "")
+                assert_attributes(self, app, model="claude-haiku-4", model_provider="anthropic", model_asked="")
 
     def test_enter_session_does_not_return_colon_origin_queued_prompt_to_composer(self) -> None:
         app, _client, _clock = self._make_armed_app(busy=True)
@@ -1206,11 +1166,9 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         app3, _client3, _clock3 = self._make_armed_app()
         app3._switch_model("opus-5-5")
         app3._set_effort("high")
-        self.assertEqual(app3.model_asked, "opus-5-5")
-        self.assertEqual(app3.effort_asked, "high")
+        assert_attributes(self, app3, model_asked="opus-5-5", effort_asked="high")
         app3._settle_lost_calls()
-        self.assertEqual(app3.model_asked, "")
-        self.assertEqual(app3.effort_asked, "")
+        assert_attributes(self, app3, model_asked="", effort_asked="")
         self.assertEqual(app3._pending_setting_block(), "")
 
     def test_colon_mode_blocks_alt_p_and_closes_on_ctrl_o_pager(self) -> None:

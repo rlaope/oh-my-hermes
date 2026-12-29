@@ -3,13 +3,17 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import builtin_definitions
 from omh.skills.catalog_types import ExpertQuestion, ProcedureCheck, SkillDefinition
 from omh.skills.procedure_validation import procedure_violation_ids
 from omh.skills.validation import validate_skill_definition_contract
+
+
+def _assert_finance_violation(case, steps, expected):
+    return case.assertEqual(
+        procedure_violation_ids(replace(case.finance, procedure_steps=steps)), [expected]
+    )
 
 
 class SpecialistProcedureContractTests(unittest.TestCase):
@@ -23,10 +27,7 @@ class SpecialistProcedureContractTests(unittest.TestCase):
             replace(step, input_refs=tuple(ref for ref in step.input_refs if ref != omitted))
             for step in self.finance.procedure_steps
         )
-        self.assertEqual(
-            procedure_violation_ids(replace(self.finance, procedure_steps=steps)),
-            ["procedure_missing_required_input_ref"],
-        )
+        _assert_finance_violation(self, steps, "procedure_missing_required_input_ref")
 
     def test_missing_expected_output_reference_fails_independently(self) -> None:
         omitted = self.finance.expected_outputs[-1]
@@ -38,10 +39,7 @@ class SpecialistProcedureContractTests(unittest.TestCase):
             )
             for step in self.finance.procedure_steps
         )
-        self.assertEqual(
-            procedure_violation_ids(replace(self.finance, procedure_steps=steps)),
-            ["procedure_missing_expected_output_ref"],
-        )
+        _assert_finance_violation(self, steps, "procedure_missing_expected_output_ref")
 
     def test_duplicate_step_id_fails_independently(self) -> None:
         steps = (
@@ -52,10 +50,7 @@ class SpecialistProcedureContractTests(unittest.TestCase):
             ),
             *self.finance.procedure_steps[2:],
         )
-        self.assertEqual(
-            procedure_violation_ids(replace(self.finance, procedure_steps=steps)),
-            ["procedure_duplicate_step_id"],
-        )
+        _assert_finance_violation(self, steps, "procedure_duplicate_step_id")
 
     def test_unknown_input_output_and_check_refs_fail_independently(self) -> None:
         first = self.finance.procedure_steps[0]
@@ -76,10 +71,7 @@ class SpecialistProcedureContractTests(unittest.TestCase):
         for mutated, expected in mutations:
             with self.subTest(expected=expected):
                 steps = (mutated, *self.finance.procedure_steps[1:])
-                self.assertEqual(
-                    procedure_violation_ids(replace(self.finance, procedure_steps=steps)),
-                    [expected],
-                )
+                _assert_finance_violation(self, steps, expected)
 
     def test_missing_required_input_question_coverage_fails_independently(self) -> None:
         self.assertEqual(
@@ -101,10 +93,7 @@ class SpecialistProcedureContractTests(unittest.TestCase):
 
     def test_no_validation_step_fails_independently(self) -> None:
         steps = tuple(replace(step, kind="analysis") for step in self.finance.procedure_steps)
-        self.assertEqual(
-            procedure_violation_ids(replace(self.finance, procedure_steps=steps)),
-            ["procedure_missing_validation_step"],
-        )
+        _assert_finance_violation(self, steps, "procedure_missing_validation_step")
 
     def test_check_value_mutations_fail_independently(self) -> None:
         first_check = self.finance.procedure_checks[0]

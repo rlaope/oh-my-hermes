@@ -3,20 +3,18 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..menubar_app import setup_menubar_app, start_menubar_app, stop_menubar_app, uninstall_menubar_app
 from ..menubar_status import build_menubar_status_payload, read_process_overlay_file
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 _TABLE_VALUE_DISPLAY_LIMIT = 48
 
 
 def cmd_menubar_status(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         overlay = read_process_overlay_file(args.overlay) if args.overlay else None
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     payload = build_menubar_status_payload(
         _paths(args),
         limit=args.limit,
@@ -61,40 +59,33 @@ def cmd_menubar_uninstall(args: argparse.Namespace) -> int:
 
 
 def _add_menubar_commands(sub) -> None:
-    menubar = sub.add_parser("menubar", help="Install or inspect the OMH menu bar helper.")
-    menubar_sub = menubar.add_subparsers(dest="menubar_command", required=True)
+    menubar_sub = add_group(sub, "menubar", help="Install or inspect the OMH menu bar helper.")
 
-    status = menubar_sub.add_parser("status", help="Show the OMH menu bar status summary.")
+    status = add_command(menubar_sub, "status", cmd_menubar_status, "Show the OMH menu bar status summary.")
     status.add_argument("--limit", type=int, default=3, help="Maximum recent runtime runs to inspect.")
     status.add_argument("--overlay", default=None, help="Optional menubar_process_overlay/v1 JSON from the menu bar app.")
-    status.add_argument(
-        "--observe-local-processes",
-        action="store_true",
-        help="Opt in to local Hermes process observation for the native menu bar helper.",
-    )
+    add_flag(status, "--observe-local-processes", "Opt in to local Hermes process observation for the native menu bar helper.")
     status.add_argument("--now", default=None, help="Optional ISO timestamp for deterministic overlay TTL evaluation.")
-    status.add_argument("--json", action="store_true", help="Print the full menubar_status/v2 payload.")
-    status.set_defaults(func=cmd_menubar_status)
+    add_flag(status, "--json", "Print the full menubar_status/v2 payload.")
 
-    install = menubar_sub.add_parser("install", help="Install and start the native macOS OMH menu bar helper when supported.")
-    install.add_argument("--dry-run", action="store_true")
-    install.add_argument("--force", action="store_true")
-    install.add_argument("--no-start", action="store_true", help="Install the helper without starting the LaunchAgent.")
-    install.add_argument("--json", action="store_true", help="Print the full menubar_app/v1 payload.")
-    install.set_defaults(func=cmd_menubar_install)
+    install = add_command(
+        menubar_sub, "install", cmd_menubar_install,
+        "Install and start the native macOS OMH menu bar helper when supported.",
+    )
+    add_flag(install, "--dry-run")
+    add_flag(install, "--force")
+    add_flag(install, "--no-start", "Install the helper without starting the LaunchAgent.")
+    add_flag(install, "--json", "Print the full menubar_app/v1 payload.")
 
-    start = menubar_sub.add_parser("start", help="Start the installed OMH menu bar helper.")
-    start.add_argument("--json", action="store_true", help="Print the full menubar_app/v1 payload.")
-    start.set_defaults(func=cmd_menubar_start)
+    start = add_command(menubar_sub, "start", cmd_menubar_start, "Start the installed OMH menu bar helper.")
+    add_flag(start, "--json", "Print the full menubar_app/v1 payload.")
 
-    stop = menubar_sub.add_parser("stop", help="Stop the OMH menu bar helper LaunchAgent.")
-    stop.add_argument("--json", action="store_true", help="Print the full menubar_app/v1 payload.")
-    stop.set_defaults(func=cmd_menubar_stop)
+    stop = add_command(menubar_sub, "stop", cmd_menubar_stop, "Stop the OMH menu bar helper LaunchAgent.")
+    add_flag(stop, "--json", "Print the full menubar_app/v1 payload.")
 
-    uninstall = menubar_sub.add_parser("uninstall", help="Stop and remove the OMH menu bar helper.")
-    uninstall.add_argument("--dry-run", action="store_true")
-    uninstall.add_argument("--json", action="store_true", help="Print the full menubar_app/v1 payload.")
-    uninstall.set_defaults(func=cmd_menubar_uninstall)
+    uninstall = add_command(menubar_sub, "uninstall", cmd_menubar_uninstall, "Stop and remove the OMH menu bar helper.")
+    add_flag(uninstall, "--dry-run")
+    add_flag(uninstall, "--json", "Print the full menubar_app/v1 payload.")
 
 
 def _format_menubar_status(payload: Mapping[str, object]) -> str:

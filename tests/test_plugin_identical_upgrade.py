@@ -18,9 +18,8 @@ from typing import Any
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
+from _installed_home import InstalledHomeTests
 
 from omh.core.errors import OmhError
 from omh.install import plugin_pack as plugin_pack_module
@@ -52,13 +51,11 @@ def _age_manifest_record(manifest_path: Path, rel: str, old_bytes: bytes) -> Non
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
-class PluginIdenticalUpgradeTests(unittest.TestCase):
+class PluginIdenticalUpgradeTests(InstalledHomeTests):
     def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = self.enterContext(self.fresh_root())
         self.paths = resolve_paths(self.root / ".omh", self.root / ".hermes")
-        install_plugin_bundle(self.paths)
+        self.restore_install(lambda: install_plugin_bundle(self.paths))
         self.target = self.paths.hermes_plugin_dir
         self.manifest_path = self.target / PLUGIN_MANAGED_MANIFEST
         self.edited = self.target / EDITED
@@ -136,9 +133,7 @@ class SkillIdenticalUpgradeTests(unittest.TestCase):
     """The skill installer's sibling: a SKILL.md already equal to the incoming render."""
 
     def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.paths = resolve_paths(self.root / ".omh", self.root / ".hermes")
         install_skill_pack(self.paths)
         self.manifest_path = self.paths.manifest_path

@@ -10,40 +10,18 @@
 //    narrow window, and the composer's model label stays whole;
 // 6. a bare /model typed while the thread's turn runs opens that thread's picker and sends nothing.
 // Shots: OMHER_SHOTS=<dir> -> thread-model-{header,picker,narrow}.png
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "tm1", "checked-result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "tm1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "tm1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Record<string, any>[]> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op).map((c) => c.params);
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `thread-model-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "thread-model");
 
 const LONG = "Nightly build failure: find why the gateway times out on the release branch and write the fix up for review";
 
@@ -63,12 +41,8 @@ async function openThread(page: Page, thread: string) {
   return page.getByTestId("thread-header");
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
-});
+test.beforeEach(mockResetHook(mock));
+test.afterEach(restoreKamiHook(mock));
 
 test("a thread starts on its bot's model; a pick in its composer changes that thread only", async ({ page }) => {
   const { first, second } = await seed(page);
@@ -291,6 +265,5 @@ test("a bare /model typed while the thread's turn runs opens that thread's picke
   // while a turn runs the picker says a pick waits for the next one
   await expect(pop.locator(".mp-f")).toContainText("this thread's next turn");
   await expect(chat.getByTestId("model-pill")).toHaveAttribute("aria-expanded", "true");
-  expect(await calls("chat.send")).toEqual([]);
-  expect(await calls("chat.set_model")).toEqual([]);
+  for (const op of ["chat.send", "chat.set_model"]) expect(await calls(op)).toEqual([]);
 });

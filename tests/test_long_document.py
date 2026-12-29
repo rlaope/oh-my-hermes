@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
 from omh.routing.chat import route_chat_message
@@ -27,6 +25,7 @@ from omh.workflows.long_document import (
     validate_long_document_card,
 )
 from omh.wrapper.contract import build_chat_interaction_payload
+from _assertions import FALSY, assert_field_checks, assert_fields
 from _route_owner import route_owner
 
 # Rows re-pinned to a clarify by shortlist-first routing (dispatch only on
@@ -78,8 +77,7 @@ class LongDocumentContractTests(unittest.TestCase):
         card = build_long_document_card(page_count=60, source_state="full_text_observed", covered_ranges=("1-30", "31-60"))
 
         self.assertEqual([entry["state"] for entry in card["chunk_ledger"]], ["covered"])
-        self.assertEqual(card["source_state"]["state"], "full_text_observed")
-        self.assertEqual(card["source_state"]["covered_ranges"], ["1-60"])
+        assert_fields(self, card, "source_state", state="full_text_observed", covered_ranges=["1-60"])
         self.assertEqual(validate_long_document_card(card), [])
 
     def test_validation_refuses_a_source_state_that_disagrees_with_the_ledger(self) -> None:
@@ -125,8 +123,7 @@ class LongDocumentContractTests(unittest.TestCase):
         partial = normalize_long_document_source_state("full_text_observed", page_count=300, covered_ranges=["1-60"])
         self.assertEqual(partial["state"], "range_text_observed")
         full = normalize_long_document_source_state("full_text_observed", page_count=120, covered_ranges=["1-60", "61-120"])
-        self.assertEqual(full["state"], "full_text_observed")
-        self.assertEqual(full["covered_ranges"], ["1-120"])
+        assert_fields(self, full, state="full_text_observed", covered_ranges=["1-120"])
         self.assertEqual(normalize_long_document_source_state("made up")["state"], "unknown_or_missing")
 
     def test_card_delegates_above_the_range_threshold_and_keeps_boundaries(self) -> None:
@@ -144,8 +141,7 @@ class LongDocumentContractTests(unittest.TestCase):
         self.assertEqual(card["schema_version"], LONG_DOCUMENT_CARD_SCHEMA_VERSION)
         self.assertEqual(card["document_identity"]["document_kind"], "contract")
         self.assertEqual(card["read_budget"]["pages_per_range"], DEFAULT_PAGES_PER_RANGE)
-        self.assertEqual(card["read_budget"]["estimated_read_calls"], 5)
-        self.assertFalse(card["read_budget"]["single_read_fits"])
+        assert_field_checks(self, card, "read_budget", estimated_read_calls=5, single_read_fits=FALSY)
         self.assertEqual(card["delegation_policy"]["mode"], "delegate_ranges")
         self.assertEqual(card["delegation_policy"]["threshold_ranges"], DELEGATION_RANGE_THRESHOLD)
         self.assertIn("{pages}", card["delegation_policy"]["per_range_brief"])
@@ -194,8 +190,7 @@ class LongDocumentRoutingTests(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 route = route_chat_message(message, source="discord")
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], "long-document-reading")
+                assert_fields(self, route, action="dispatch", selected_skill="long-document-reading")
 
     def test_sibling_lanes_keep_their_requests(self) -> None:
         for message, expected in (

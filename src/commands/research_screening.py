@@ -12,7 +12,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from ..installer import OmhError
+from ..core.errors import OmhError as OmhError
 from ..quality.reported_rate import format_reported_rate, reported_rate
 from ..workflows.systematic_review import (
     BATCH_SIZE_DEFAULT,
@@ -23,7 +23,7 @@ from ..workflows.systematic_review import (
     parse_reviewer_models,
     prepare_tasks,
 )
-from .common import _has_generic_failure_signal, _print_json, _wants_json
+from .common import _has_generic_failure_signal, _print_requested_json, add_group, command_errors
 
 
 def _screening_merge_exit_code(payload: Any) -> int:
@@ -55,10 +55,8 @@ def _path(value: str) -> Path:
 
 
 def cmd_research_screening_freeze(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ScreeningInputError):
         protocol = freeze_protocol(criteria_path=_path(args.criteria), codes_path=_path(args.codes), out_dir=_path(args.out))
-    except ScreeningInputError as exc:
-        raise OmhError(str(exc)) from exc
     summary = {
         "schema_version": protocol["schema_version"],
         "protocol": str(_path(args.out) / "protocol.json"),
@@ -67,9 +65,7 @@ def cmd_research_screening_freeze(args: argparse.Namespace) -> int:
         "codes": [code["code"] for code in protocol["codes"]],
         "frozen_at": protocol["frozen_at"],
     }
-    if _wants_json(args):
-        _print_json(summary)
-    else:
+    if not _print_requested_json(args, summary):
         print(f"protocol frozen: {summary['protocol']}")
         print(f"protocol_sha256: {summary['protocol_sha256']}")
         print("codes: " + ", ".join(summary["codes"]))
@@ -77,12 +73,10 @@ def cmd_research_screening_freeze(args: argparse.Namespace) -> int:
 
 
 def cmd_research_screening_prepare(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ScreeningInputError):
         manifest = prepare_tasks(
             screening_dir=_path(args.dir), records_path=_path(args.records), seed=args.seed, batch_size=args.batch_size
         )
-    except ScreeningInputError as exc:
-        raise OmhError(str(exc)) from exc
     summary = {
         "schema_version": manifest["schema_version"],
         "manifest": str(_path(args.dir) / "manifest.json"),
@@ -92,9 +86,7 @@ def cmd_research_screening_prepare(args: argparse.Namespace) -> int:
         "record_count": manifest["record_count"],
         "task_files": [batch["path"] for batch in manifest["batches"]],
     }
-    if _wants_json(args):
-        _print_json(summary)
-    else:
+    if not _print_requested_json(args, summary):
         print(f"prepared {summary['record_count']} records for reviewers A and B: {summary['manifest']}")
         for path in summary["task_files"]:
             print(f"  {path}")
@@ -102,7 +94,7 @@ def cmd_research_screening_prepare(args: argparse.Namespace) -> int:
 
 
 def cmd_research_screening_merge(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ScreeningInputError):
         models = parse_reviewer_models(args.reviewer_models) if args.reviewer_models is not None else None
         payload = merge_answers(
             screening_dir=_path(args.dir),
@@ -111,11 +103,7 @@ def cmd_research_screening_merge(args: argparse.Namespace) -> int:
             adjudication=_path(args.adjudication) if args.adjudication else None,
             reviewer_models=models,
         )
-    except ScreeningInputError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_merge_text(payload))
     return _screening_merge_exit_code(payload)
 
@@ -157,8 +145,8 @@ def _render_merge_text(payload: dict[str, Any]) -> str:
 
 
 def add_screening_commands(research_sub) -> None:
-    screening = research_sub.add_parser(
-        "screening",
+    screening_sub = add_group(
+        research_sub, "screening",
         help="Two-reviewer title/abstract screening for the systematic-review skill (freeze, prepare, merge).",
         description=(
             "Agent-facing backend for the systematic-review skill. freeze writes the criteria once, prepare writes "
@@ -166,7 +154,6 @@ def add_screening_commands(research_sub) -> None:
             "No network or model call."
         ),
     )
-    screening_sub = screening.add_subparsers(dest="screening_command", required=True)
 
     freeze = screening_sub.add_parser(
         "freeze",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from omh.catalogs.design_craft import CAPABILITIES, INTERACTION_TRIALS, STUDIES, prepare_design_study
 from omh.skills.catalog_portable import PORTABILITY_HERMES_ONLY
@@ -27,18 +28,15 @@ class DesignStudyTests(unittest.TestCase):
                 self.assertEqual(equipped["status"], text["status"])
                 for missing, available in zip(text["checks"], equipped["checks"], strict=True):
                     self.assertEqual(missing["check"], available["check"])
-                    self.assertEqual(missing["next_step"], "obtain_evidence")
-                    self.assertTrue(missing["missing_evidence_request"])
-                    self.assertEqual(available["next_step"], "inspect")
-                    self.assertFalse(available["missing_evidence_request"])
+                    assert_field_checks(self, missing, next_step="obtain_evidence", missing_evidence_request=TRUTHY)
+                    assert_field_checks(self, available, next_step="inspect", missing_evidence_request=FALSY)
 
     def test_no_restyling_for_fidelity_edits_or_review(self):
         for intent in ("match", "repair", "verify"):
             for surface in STUDIES:
                 with self.subTest(surface=surface, intent=intent):
                     plan = prepare_design_study(surface, intent, ("pixels",))
-                    self.assertEqual(plan["techniques"], [])
-                    self.assertTrue(plan["checks"])
+                    assert_field_checks(self, plan, techniques=[], checks=TRUTHY)
 
     def test_a_minimal_brief_removes_examples_without_weakening_the_checks(self):
         for surface in STUDIES:
@@ -79,8 +77,7 @@ class DesignStudyTests(unittest.TestCase):
         status, stdout, _ = run_cli([*args, "--json"])
         self.assertEqual(status, 0)
         card = json.loads(stdout)
-        self.assertTrue(card["requires_human_or_hermes_review"])
-        self.assertEqual(card["copy_mode"], "extractive_draft")
+        assert_field_checks(self, card, requires_human_or_hermes_review=TRUTHY, copy_mode="extractive_draft")
         self.assertNotIn(card["poster_archetype_profile"]["label"], card["generation_prompt"])
         self.assertIn("Night opening pending", card["generation_prompt"])
 
@@ -96,8 +93,7 @@ class DesignStudyTests(unittest.TestCase):
                 status, stdout, _ = run_cli([*args, "--minimal", "--can", "pixels", "--json"])
                 self.assertEqual(status, 0)
                 result = json.loads(stdout)
-                self.assertEqual(result["status"], "prepared_not_observed")
-                self.assertEqual(result["techniques"], [])
+                assert_fields(self, result, status="prepared_not_observed", techniques=[])
                 checks = {check["capability"]: check for check in result["checks"]}
                 self.assertEqual(checks["interaction"]["next_step"], "obtain_evidence")
                 self.assertEqual(checks["assistive-tech"]["next_step"], "obtain_evidence")
@@ -138,9 +134,7 @@ class DesignStudyTests(unittest.TestCase):
                     reference = files[f"{record.display_name}/{REFERENCE}"]
                     self.assertIn(lead, body)
                     self.assertIn(REFERENCE, body)
-                    self.assertIn("Retain the strongest", reference)
-                    self.assertIn("actual tools", reference)
-                    self.assertIn("unobserved", reference)
+                    assert_contains(self, reference, "Retain the strongest", "actual tools", "unobserved")
                     path = f"{record.display_name}/{INTERACTION_REFERENCE}"
                     self.assertEqual(path in files, "interaction" in surfaces)
                     if path in files:
@@ -162,8 +156,7 @@ class DesignStudyTests(unittest.TestCase):
                         for probe in study.probes:
                             self.assertIn(probe.check, reference)
                     if name in {"skill-eval", "visual-qa"}:
-                        self.assertIn("Retire any holdout", reference)
-                        self.assertIn("swap order", reference)
+                        assert_contains(self, reference, "Retire any holdout", "swap order")
                     if name == "frontend":
                         self.assertNotIn(STUDIES["sprite"].question, reference)
 
@@ -184,5 +177,4 @@ class DesignStudyTests(unittest.TestCase):
                     self.assertEqual(COLOR_METHODS in ref, name in {"frontend", "show-reel", "data-analysis"})
                     if name in {"visual-qa", "ai-slop-cleaner"}:
                         self.assertIn("negation, deadlines and exceptions", ref)
-                        self.assertIn("without hue", ref)
-                        self.assertIn("omh design contrast", ref)
+                        assert_contains(self, ref, "without hue", "omh design contrast")

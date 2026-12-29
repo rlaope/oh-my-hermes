@@ -302,14 +302,18 @@ HINT_MATCHING_CONTROLS = (
 )
 
 
+def _route_hints(message):
+    return (
+        ("awareness", awareness_route_hint(message)),
+        ("wrapper", build_chat_route_hint_payload(message)["route_hint"]),
+    )
+
+
 class RoutingReferenceHintTests(unittest.TestCase):
     def test_blocker_workflows_are_inert_on_both_public_surfaces(self) -> None:
         for workflow, public_name in HINT_DIRECT_CONTROLS[:3]:
             message = f'For reference: "{workflow}"'
-            for surface, hint in (
-                ('awareness', awareness_route_hint(message)),
-                ('wrapper', build_chat_route_hint_payload(message)['route_hint']),
-            ):
+            for surface, hint in _route_hints(message):
                 with self.subTest(surface=surface, workflow=workflow):
                     self.assertNotIn(hint['primary_workflow'], (workflow, public_name))
 
@@ -318,10 +322,7 @@ class RoutingReferenceHintTests(unittest.TestCase):
             text = f'{definition.name} {" ".join(definition.triggers)} {definition.description}'
             for reference in protected_hint_forms(text):
                 message = 'For reference:\n' + reference
-                for surface, hint in (
-                    ('awareness', awareness_route_hint(message)),
-                    ('wrapper', build_chat_route_hint_payload(message)['route_hint']),
-                ):
+                for surface, hint in _route_hints(message):
                     with self.subTest(surface=surface, workflow=definition.name, reference=reference):
                         self.assertEqual(hint_selection(hint), [])
 
@@ -338,10 +339,7 @@ class RoutingReferenceHintTests(unittest.TestCase):
             baseline = hint_selection(awareness_route_hint(outside))
             for reference in protected_hint_forms('research jit-learn workflow-learning $ulw-work'):
                 for message in (outside + '\n' + reference, reference + '\n' + outside):
-                    for surface, hint in (
-                        ('awareness', awareness_route_hint(message)),
-                        ('wrapper', build_chat_route_hint_payload(message)['route_hint']),
-                    ):
+                    for surface, hint in _route_hints(message):
                         with self.subTest(surface=surface, outside=outside, message=message):
                             self.assertEqual(hint_selection(hint), baseline)
 
@@ -526,10 +524,7 @@ class QuotedRelayUrlMaskTests(unittest.TestCase):
             with self.subTest(message=message):
                 route = route_chat_message(message, source="discord")
                 self.assertNotEqual(route["action"], "dispatch")
-                for surface, hint in (
-                    ('awareness', awareness_route_hint(message)),
-                    ('wrapper', build_chat_route_hint_payload(message)['route_hint']),
-                ):
+                for surface, hint in _route_hints(message):
                     self.assertNotIn(hint['primary_workflow'], ('ulw-work', 'ulw-plan', 'workflow-learning'), surface)
 
     def test_direct_hints_survive_a_neighbouring_masked_line_or_link(self) -> None:

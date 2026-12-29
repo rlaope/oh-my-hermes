@@ -5,20 +5,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
-import type { BridgeStatus } from "../lib/bridge";
+import { connectedBridge } from "./__fixtures__/bridge";
 import { OPEN_MODEL_PICKER } from "../lib/modelPickerEvent";
 
 const T0 = 1_800_000_000_000;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function fake() {
-  let anyH: ((ev: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown> }[] = [];
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h) => ((anyH = h), () => {}),
-    onStatus: (h) => ((statusH = h), () => {}),
+  const { bridge, emit } = connectedBridge({
     request: (async (op: string, params: Record<string, unknown>) => {
       calls.push({ op, params });
       switch (op) {
@@ -40,8 +35,8 @@ function fake() {
           return {};
       }
     }) as BridgeLike["request"],
-  };
-  return { bridge, calls, emit: (ev: BridgeEvent) => anyH!(ev), ops: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
+  });
+  return { bridge, calls, emit, ops: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
 }
 
 async function busy() {

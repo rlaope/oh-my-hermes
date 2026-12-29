@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
-from test_threads import HermesStore, ThreadEnv, ok  # noqa: E402
+from test_threads import HermesStore, ThreadEnv, ok, open_kami_client  # noqa: E402
 import test_bridge  # noqa: E402
 from test_bridge import BridgeCase  # noqa: E402
 
@@ -140,15 +140,18 @@ class Parser(unittest.TestCase):
         self.assertIn("omher-thread", ob.chat_messages(rows)[1]["text"])  # a thread's own answer is left as is
 
 
-class Effects(BridgeCase):
-    async def opened(self, env):
-        s = await self.open(env)
+class SplitChatCase(BridgeCase):
+    """Open Kami's main chat and check its reply before exercising the split behaviour."""
+
+    async def open(self, env):
+        s = await super().open(env)
         ok(await s.req("chat.open", bot="kami"))
         return s
 
+
+class Effects(SplitChatCase):
     async def test_no_note_until_the_app_shows_threads(self):
-        async with ThreadEnv() as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             ok(await s.req("chat.send", bot="kami", text="hello"))
             self.assertEqual(env.clients["kami"].find("prompt.submit")[-1]["text"], "hello")
             ok(await s.req("thread.list", bot="kami"))
@@ -160,8 +163,7 @@ class Effects(BridgeCase):
     async def test_a_slash_command_goes_bare_with_no_note(self):
         # Hermes reads everything after a slash command as its arguments: a note there turned `/usage` into
         # "Unknown /usage subcommand: [omher] Open threads: none. ..." (reported on Windows, any OS).
-        async with ThreadEnv() as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             for cmd in ("/usage", "  /usage reset", "/model 맥미니 헤르메스 붙여줘", "/plan look at omher://terminal/abcdefgh23"):
                 ok(await s.req("chat.send", bot="kami", text=cmd))
@@ -170,16 +172,14 @@ class Effects(BridgeCase):
             self.assertIn("[omher] Open threads:", env.clients["kami"].find("prompt.submit")[-1]["text"])
 
     async def test_a_slash_command_with_a_reply_target_is_refused_not_mangled(self):
-        async with ThreadEnv() as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             before = len(env.clients["kami"].find("prompt.submit"))
             r = await s.req("chat.send", bot="kami", text="/usage", reply_to="s-any")
             self.assertFalse(r["ok"], r)
             self.assertEqual(len(env.clients["kami"].find("prompt.submit")), before)
 
     async def test_note_lists_open_threads_and_never_rides_a_thread_turn(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="원인 찾아줘"))
@@ -194,8 +194,7 @@ class Effects(BridgeCase):
             self.assertLess(len(sent) - len("상태 어때?\n\n"), ob.THREAD_HINT_MAX)
 
     async def test_two_blocks_make_two_threads_with_their_tasks(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
             await said(s)
@@ -225,8 +224,7 @@ class Effects(BridgeCase):
         import base64
         png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
         pic = {"path": "/h/cache/images/upload_1.png", "mime": "image/png"}
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
             orig = c.rpc
@@ -253,8 +251,7 @@ class Effects(BridgeCase):
 
     async def test_open_line_blocks_make_two_threads_too(self):
         """The real model's layout (JSON on the opening fence line, close on the next) opens threads the same way."""
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
             await said(s)
@@ -268,8 +265,7 @@ class Effects(BridgeCase):
             self.assertEqual([x["text"] for x in to_threads(c)], [ob.split_task_text(A["task"], "나눠서 해 줘"), ob.split_task_text(B["task"], "나눠서 해 줘")])
 
     async def test_four_blocks_make_three_and_a_thread_answer_makes_none(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             text = "\n".join(block({"title": f"part {n}", "task": "do it"}) for n in range(4))
             await said(s)
@@ -287,8 +283,7 @@ class Effects(BridgeCase):
             self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 3)
 
     async def test_block_in_a_tool_result_or_an_interrupted_turn_is_ignored(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             n = len(c.find("session.create"))
             await said(s)
@@ -309,8 +304,7 @@ class Effects(BridgeCase):
             self.assertNotIn("thread.split_failed", s.kinds())  # not a block the bot answered with: nothing to report
 
     async def test_route_to_an_open_thread_asks_and_never_creates(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
             c = env.clients["kami"]
             n = len(c.find("session.create"))
@@ -334,8 +328,7 @@ class Effects(BridgeCase):
         """khope's case 2 (2026-11-30 11:10, row 230080): the turn's FINAL answer held two valid blocks, but Hermes'
         canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream was the
         delivery; gateway/session_settlement_recovery.completion_payload). The blocks are in the streamed answer."""
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
             await said(s)
@@ -358,8 +351,7 @@ class Effects(BridgeCase):
         kept the turn going and the final answer has no block. Exactly one thread, once."""
         for boundary in ("steer", "tool"):
             with self.subTest(boundary):
-                async with ThreadEnv(HermesStore()) as env:
-                    s = await self.opened(env)
+                async with self.connected(ThreadEnv(HermesStore())) as (env, s):
                     c = env.clients["kami"]
                     await said(s)
                     c.push("message.start")
@@ -381,8 +373,7 @@ class Effects(BridgeCase):
     async def test_a_replayed_answer_and_a_repeated_final_open_nothing_twice(self):
         """Hermes re-sends a turn's frames on a reconnect (same turn_id/segment/offset) and may repeat the streamed
         answer as the final text: one thread per block, per turn."""
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             await said(s)
             c.push("message.start")
@@ -397,8 +388,7 @@ class Effects(BridgeCase):
             self.assertEqual(len(to_threads(c)), 1)
 
     async def test_split_max_and_route_rule_hold_across_the_answers_of_a_turn(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
             c = env.clients["kami"]
             await said(s)
@@ -417,8 +407,7 @@ class Effects(BridgeCase):
             self.assertNotIn("thread.route", s.kinds())  # a turn that opens threads does not also move the message
 
     async def test_a_route_in_an_earlier_answer_still_asks(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
             c = env.clients["kami"]
             n = len(c.find("session.create"))
@@ -434,8 +423,7 @@ class Effects(BridgeCase):
 
     async def test_a_create_that_fails_is_told_to_the_person(self):
         """A refused create (or a task that could not be sent) is an event the main chat shows, not a log line only."""
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             real = c.rpc
 
@@ -456,8 +444,7 @@ class Effects(BridgeCase):
             self.assertNotIn("thread.split", s.kinds())
 
     async def test_route_to_an_unknown_id_or_the_main_chat_is_ignored(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             n = len(c.find("session.create"))
             for target in ("stored-th-404", ob_main()):
@@ -611,15 +598,10 @@ class RouteNamesItsMessage(BridgeCase):
                 self.assertEqual(start["admission_key"], ob._admission_key(aid)["admission_key"])
 
 
-class NotAsked(BridgeCase):
+class NotAsked(SplitChatCase):
     """A block opens threads only in a turn the person started (their chat.send) or steered. In any other main-chat
     turn (a background completion, an automation's delivery, a turn this bridge did not see start) it opens nothing,
     sends nothing, and the main chat names it (`thread.split_failed` stage unasked)."""
-
-    async def opened(self, env):
-        s = await self.open(env)
-        ok(await s.req("chat.open", bot="kami"))
-        return s
 
     async def nothing_opened(self, s, c, start: dict | None):
         n = len(c.find("session.create"))
@@ -641,21 +623,18 @@ class NotAsked(BridgeCase):
         self.assertNotIn("omher-thread", msg["text"])
 
     async def test_a_turn_with_no_send_opens_nothing_and_reports_each_block(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             await self.nothing_opened(s, env.clients["kami"], None)
 
     async def test_a_background_completion_turn_opens_nothing(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("thread.list", bot="kami"))
             await self.nothing_opened(s, env.clients["kami"], {"display_kind": "process_complete"})
 
     async def test_the_persons_earlier_turn_does_not_carry_into_the_next(self):
         """The person's turn ended; the next main-chat turn (an automation's) is not theirs."""
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             await said(s, "안녕")
             c.push("message.start")
@@ -666,8 +645,7 @@ class NotAsked(BridgeCase):
             await self.nothing_opened(s, c, None)
 
     async def test_an_automation_turn_the_person_steered_opens_its_thread(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
             c.push("message.start")  # an automation's turn: no chat.send
@@ -686,19 +664,13 @@ class NotAsked(BridgeCase):
             self.assertNotIn("thread.split_failed", s.kinds())
 
 
-class HandedOver(BridgeCase):
+class HandedOver(SplitChatCase):
     """A thread the bot opens is the bot's work: its task reaches the thread marked as the bot's (with the person's own
     words in the main chat), reads back as a `split_task` row (never the person's bubble, after a restart too), and the
     app hears `thread.split` only once that task is Hermes'. A block past SPLIT_MAX is reported, never dropped quietly."""
 
-    async def opened(self, env):
-        s = await self.open(env)
-        ok(await s.req("chat.open", bot="kami"))
-        return s
-
     async def test_the_task_is_sent_before_the_thread_is_announced(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             seen = []
             emit = env.bridge.emit
@@ -728,8 +700,7 @@ class HandedOver(BridgeCase):
             self.assertFalse(mine["split"])
 
     async def test_a_fourth_block_is_reported_with_stage_limit(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             text = "\n".join(block({"title": f"part {n}", "task": "do it"}) for n in range(5))
             await said(s)
@@ -783,8 +754,7 @@ class HandedOver(BridgeCase):
         self.assertEqual(ob.split_preview("내가 친 말"), ("내가 친 말", False))
 
     async def test_the_full_note_only_when_the_open_threads_changed(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             ok(await s.req("thread.list", bot="kami"))
             ask = "이런것들 ui 개선안 도출좀 채팅 전반적으로 봇기능 전부"
@@ -828,21 +798,15 @@ def resumed_with_task(c):
     c.rpc = rpc
 
 
-class ReviewFixes(BridgeCase):
+class ReviewFixes(SplitChatCase):
     """Review findings on the split threads: whose words a thread quotes, the threads note after a refused send,
     where a row's provenance comes from, and which main-chat message a card points at."""
-
-    async def opened(self, env):
-        s = await self.open(env)
-        ok(await s.req("chat.open", bot="kami"))
-        return s
 
     async def test_a_thread_opened_after_a_steer_quotes_the_steered_words(self):
         for answer, want in (({"status": "queued", "execution_generation": 4}, "B 작업도 별도 스레드에서 해 주세요"),
                              ({}, None)):  # uncertain: Hermes may or may not have read it, so no words are quoted
             with self.subTest(answer=answer):
-                async with ThreadEnv(HermesStore()) as env:
-                    s = await self.opened(env)
+                async with self.connected(ThreadEnv(HermesStore())) as (env, s):
                     c = env.clients["kami"]
                     c.answers["session.steer"] = answer
                     ok(await s.req("chat.send", bot="kami", text="A 작업만 조사해 주세요"))
@@ -861,8 +825,7 @@ class ReviewFixes(BridgeCase):
                     self.assertEqual(subs, [ob.split_task_text(B["task"], want or "")])
 
     async def test_a_refused_send_keeps_the_full_threads_note_for_the_retry(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             ok(await s.req("thread.list", bot="kami"))
             tries = []
@@ -888,8 +851,7 @@ class ReviewFixes(BridgeCase):
         snap = {"messages": [], "pending": [{"admission_id": "a1", "status": "started", "text": typed, "sequence": 1,
                                              "input_id": "typed-by-me"}]}
         self.assertEqual(ob.pending_turns(snap)[2][0]["text"], typed)
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             tid = ok(await s.req("thread.create", bot="kami", title="내 스레드"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="[omher split] is a tag I use"))
@@ -915,8 +877,7 @@ class ReviewFixes(BridgeCase):
     async def test_the_card_names_the_exact_main_chat_message_it_quotes(self):
         """The same request twice opens two threads; each card points at its own message, never the newest
         one with the same words, and that survives a restart through omher's own record."""
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             resumed_with_task(c)
             ask = "같은 요청을 다시 보냄"
@@ -953,14 +914,9 @@ class ReviewFixes(BridgeCase):
                                                       "parent": test_bridge.MAIN_STORED})
 
 
-class WhoseTurn(BridgeCase):
+class WhoseTurn(SplitChatCase):
     """Which main-chat turn is the person's: a `/` command or a /goal's first turn is, a background turn Hermes admitted
     before the person's send is not, any certain steer is, and nothing carries across a dropped connection."""
-
-    async def opened(self, env):
-        s = await self.open(env)
-        ok(await s.req("chat.open", bot="kami"))
-        return s
 
     async def answer(self, s, c, aid=None, mid=71, blk=A):
         n = len([e for e in s.events if e["event"] == "turn.end"])
@@ -975,16 +931,14 @@ class WhoseTurn(BridgeCase):
         return out
 
     async def test_a_skill_command_send_is_the_persons_turn_with_no_quote(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             ok(await s.req("chat.send", bot="kami", text="/plan 이 두 일을 나눠서 해 줘"))
             self.assertEqual(await self.answer(s, c), [("thread.split", None)])
             self.assertEqual([x["text"] for x in to_threads(c)], [ob.split_task_text(A["task"], "")])
 
     async def test_a_goals_first_turn_is_the_persons(self):
-        async with ThreadEnv(HermesStore(), answers={"slash.exec": test_bridge.GOAL_SET}) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore(), answers={"slash.exec": test_bridge.GOAL_SET})) as (env, s):
             c = env.clients["kami"]
             ok(await s.req("chat.send", bot="kami", text="/goal search spacex"))
             await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))  # the Goal-set note
@@ -994,7 +948,7 @@ class WhoseTurn(BridgeCase):
     async def test_a_background_turn_admitted_first_never_takes_the_persons_send(self):
         async with ThreadEnv(HermesStore(), answers={"prompt.submit": {"status": "queued", "admission_id": "adm-p",
                                                                        "execution_generation": 4}}) as env:
-            s = await self.opened(env)
+            s = await self.open(env)
             c = env.clients["kami"]
             ok(await s.req("chat.send", bot="kami", text="나눠서 해 줘"))  # sent while the bridge saw no turn
             self.assertEqual(await self.answer(s, c, aid="bg-1", mid=81), [("thread.split_failed", "unasked")])
@@ -1004,8 +958,7 @@ class WhoseTurn(BridgeCase):
             self.assertEqual(split, [ob.split_task_text(A["task"], "나눠서 해 줘")])
 
     async def test_a_start_that_beats_the_submit_answer_gets_the_send_once_hermes_names_it(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             real = c.rpc
 
@@ -1024,8 +977,7 @@ class WhoseTurn(BridgeCase):
         for answer, want in (({"status": "queued", "execution_generation": 4}, "thread.split"),
                              ({}, "thread.split_failed")):
             with self.subTest(answer=answer):
-                async with ThreadEnv(HermesStore()) as env:
-                    s = await self.opened(env)
+                async with self.connected(ThreadEnv(HermesStore())) as (env, s):
                     c = env.clients["kami"]
                     c.answers["session.steer"] = answer
                     c.push("message.start", {}, admission_id="cron-1")
@@ -1045,8 +997,7 @@ class WhoseTurn(BridgeCase):
                         self.assertIsNone(got[0].get("asked"))  # two steers at once: no words quoted
 
     async def test_a_dropped_connection_forgets_whose_turn_ran(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             await said(s)
             c.push("message.start", {}, admission_id="adm1")
@@ -1064,8 +1015,7 @@ class WhoseTurn(BridgeCase):
             self.assertEqual([e["stage"] for e in s.events if e["event"] == "thread.split_failed"], ["unasked"])
 
     async def test_a_block_refused_as_unasked_opens_when_the_person_steers_later_that_turn(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             c = env.clients["kami"]
             c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
             c.push("message.start", {}, admission_id="cron-1")
@@ -1082,8 +1032,7 @@ class WhoseTurn(BridgeCase):
                              [("thread.split_failed", "unasked"), ("thread.split", None)])
 
     async def test_a_queued_send_on_a_gateway_that_names_no_admission_is_the_next_unnamed_turns(self):
-        async with ThreadEnv(HermesStore(), answers={"prompt.submit": {"status": "queued"}}) as env:
-            s = await self.opened(env)
+        async with self.connected(ThreadEnv(HermesStore(), answers={"prompt.submit": {"status": "queued"}})) as (env, s):
             c = env.clients["kami"]
             c.push("message.start")  # an automation's turn runs
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
@@ -1208,10 +1157,8 @@ class ThreadModeOff(BridgeCase):
             "execution_generation": 3,
             "prompts": [],
         }
-        async with ThreadEnv(HermesStore(), answers={"session.resume": resume}) as env:
-            s = await self.open(env)
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+        async with self.connected(ThreadEnv(HermesStore(), answers={"session.resume": resume})) as (env, s):
+            c = await open_kami_client(env, s)
             # Deliberately do NOT call thread.list first (simulates resync() where chat.open finishes before thread.list)
             ok(await s.req("chat.send", bot="kami", text="이제 메인에서 답해줘", auto_thread=False))
             submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
@@ -1251,30 +1198,16 @@ class ThreadModeOff(BridgeCase):
         # 3) /undo rewinding a THREAD_HINT_OFF turn restores hint_saw_split=True from Turn 1 so Turn 3 re-emits THREAD_HINT_OFF
         turn1 = f"첫 질문\n\n{ob.thread_hint([])}"
         turn2 = f"끄고 질문\n\n{ob.THREAD_HINT_OFF}"
-        answers = {
-            "session.resume": {
-                "session_id": test_bridge.MAIN_RUNTIME,
-                "stored_session_id": ob_main(),
-                "running": False,
-                "messages": [
-                    {"role": "user", "text": turn1, "row_id": 10, "timestamp": 1.0},
-                    {"role": "assistant", "text": "답 1", "row_id": 11, "timestamp": 2.0},
-                    {"role": "user", "text": turn2, "row_id": 12, "timestamp": 3.0},
-                    {"role": "assistant", "text": "답 2", "row_id": 13, "timestamp": 4.0},
-                ],
-                "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
-                "revision": 7,
-                "execution_generation": 3,
-                "prompts": [],
-            },
-            "session.mutate": {
-                "session_id": test_bridge.MAIN_RUNTIME,
-                "operation": "rewind",
-                "revision": 8,
-                "execution_generation": 4,
-                "rewound_count": 2,
-            },
-        }
+        answers = test_bridge.rewind_answers(
+            test_bridge.MAIN_RUNTIME, ob_main(),
+            [
+                {"role": "user", "text": turn1, "row_id": 10, "timestamp": 1.0},
+                {"role": "assistant", "text": "답 1", "row_id": 11, "timestamp": 2.0},
+                {"role": "user", "text": turn2, "row_id": 12, "timestamp": 3.0},
+                {"role": "assistant", "text": "답 2", "row_id": 13, "timestamp": 4.0},
+            ],
+            rewound_count=2,
+        )
         async with ThreadEnv(HermesStore(), answers=answers) as env:
             s = await self.opened(env)
             c = env.clients["kami"]
@@ -1460,8 +1393,7 @@ class NoteStates(BridgeCase):
             await s.until(lambda ev: sum(e["event"] == "turn.start" for e in ev) == 2)
             ok(await s.req("thread.open", bot="kami", thread=tid))  # Hermes: runs no more, and not how it ended
             self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" — All tests pass.'])
-        async with ThreadEnv(store) as env:  # a restarted bridge
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):  # a restarted bridge
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
@@ -1591,10 +1523,8 @@ class SpacesProjectsAndMove(BridgeCase):
                 self.assertEqual(ob.split_blocks(block(bad))[0], [])
 
     async def test_projects_list_and_graceful_fallback_without_projects_rpc(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.open(env)
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
+            c = await open_kami_client(env, s)
             fit_dir = env.home / "fitness-app"
             fit_dir.mkdir()
             c.answers["projects.tree"] = {
@@ -1629,10 +1559,8 @@ class SpacesProjectsAndMove(BridgeCase):
             self.assertEqual(fallback, {"supported": False, "projects": [], "session_projects": {}})
 
     async def test_split_block_with_project_starts_in_listed_folder_and_ignores_unknown(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.open(env)
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
+            c = await open_kami_client(env, s)
             fit_dir = env.home / "fitness-app"
             other_dir = env.home / "secret-other"
             fit_dir.mkdir()
@@ -1663,8 +1591,7 @@ class SpacesProjectsAndMove(BridgeCase):
             self.assertEqual(splits[0].get("cwd"), str(fit_dir))
 
     async def test_split_never_picks_a_duplicate_path_or_other_profiles_project(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             for bot in ("default", "kami"):
                 ok(await s.req("chat.open", bot=bot))
             folder = str(env.home)
@@ -1687,10 +1614,8 @@ class SpacesProjectsAndMove(BridgeCase):
             self.assertEqual([p.get("cwd") for p in creates], [None, None, None])
 
     async def test_split_without_projects_rpc_keeps_the_default(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+        async with self.connected(ThreadEnv()) as (env, s):
+            c = await open_kami_client(env, s)
             c.lacks.add("projects.tree")
             await said(s, "Test Atlas")
             c.push("message.start")
@@ -1702,10 +1627,8 @@ class SpacesProjectsAndMove(BridgeCase):
 
     async def test_independent_targets_and_omission_survive_reconnect(self):
         store = HermesStore()
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+        async with self.connected(ThreadEnv(store)) as (env, s):
+            c = await open_kami_client(env, s)
             paths = {name: str(env.home / name) for name in ("Atlas", "Vale")}
             for path in paths.values():
                 Path(path).mkdir()
@@ -1725,16 +1648,13 @@ class SpacesProjectsAndMove(BridgeCase):
             for tid, create in zip(ids, creates):
                 if "cwd" in create:
                     store.rows[tid]["cwd"] = create["cwd"]
-        async with ThreadEnv(store) as reopened:
-            s = await self.open(reopened)
+        async with self.connected(ThreadEnv(store)) as (reopened, s):
             rows = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual({r["thread"]: r["cwd"] for r in rows}, dict(zip(ids, [*paths.values(), ""])))
 
     async def test_thread_move_is_a_workspace_mutation_and_refuses_unknown_sessions(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.open(env)
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
+            c = await open_kami_client(env, s)
             target_dir = env.home / "shop-site"
             target_dir.mkdir()
             made = ok(await s.req("thread.create", bot="kami", title="Fix cart"))
@@ -1769,13 +1689,11 @@ class SpacesProjectsAndMove(BridgeCase):
 
     async def test_a_thread_listed_but_not_opened_in_this_run_is_moved_too(self):
         store = HermesStore()
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             tid = ok(await s.req("thread.create", bot="kami", title="Fix cart"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="hi"))  # saved: the next bridge lists it
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
             self.assertNotIn(tid, env.bridge.conns["kami"].folders)

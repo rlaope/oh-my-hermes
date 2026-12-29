@@ -20,6 +20,7 @@ import { useServerMode } from "../app/remote";
 import { stopForward, useForwards } from "./forward";
 import { BotMachineSwitch } from "./HermesMachines";
 import "./peers.css";
+import { actionButton } from "../ui/actionButton";
 
 /** "now" under 10 s, else "3m ago". */
 function ago(at: number, now: number): string {
@@ -126,14 +127,11 @@ export function RemoteMachines() {
                       <li key={f.port} data-testid={`remote-forward-${p.id}-${f.port}`}>
                         <code>{t("fwd.row", { port: f.port, local: f.local })}</code>
                         <span>{t("fwd.ends", { t: busyFor(Math.max(0, f.ends_at - Date.now())) })}</span>
-                        <button
-                          type="button"
-                          className="peer-fwd-stop"
-                          onClick={() => void stopForward(f.peer, f.port).catch((e) => setErr(String((e as { message?: string })?.message ?? e)))}
-                          data-testid={`remote-forward-stop-${p.id}-${f.port}`}
-                        >
-                          {t("fwd.stop")}
-                        </button>
+                        {actionButton(
+                          "peer-fwd-stop",
+                          () => void stopForward(f.peer, f.port).catch((e) => setErr(String((e as { message?: string })?.message ?? e))),
+                          `remote-forward-stop-${p.id}-${f.port}`, t("fwd.stop"),
+                        )}
                       </li>
                     ))}
                 </ul>
@@ -145,17 +143,14 @@ export function RemoteMachines() {
               {asking === p.id ? (
                 <>
                   <span className="peer-ask">{t("peer.removeAsk", { label: p.label })}</span>
-                  <button
-                    type="button"
-                    className="st-btn peer-danger"
-                    onClick={() => {
+                  {actionButton(
+                    "st-btn peer-danger",
+                    () => {
                       setAsking(null);
                       void removePeer(p.id).catch((e) => setErr(String((e as { message?: string })?.message ?? e)));
-                    }}
-                    data-testid={`remote-remove-yes-${p.id}`}
-                  >
-                    {t("peer.remove")}
-                  </button>
+                    },
+                    `remote-remove-yes-${p.id}`, t("peer.remove"),
+                  )}
                   <button type="button" className="st-btn" onClick={() => setAsking(null)} data-testid={`remote-keep-${p.id}`}>
                     {t("update.cancel")}
                   </button>

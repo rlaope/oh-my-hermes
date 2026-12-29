@@ -28,6 +28,7 @@ exists on the second one and a test that called the module helpers
 directly would be checking a path the host never takes.
 """
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 import json
 import os
 import tempfile
@@ -74,6 +75,16 @@ from omh.plugin_bundle.omh.tool_bursts import (
 BURN_PATTERN = "def render_skill|def render_all|def write_skill|def sync_skills|def generate"
 BURN_ARGS = {"pattern": BURN_PATTERN, "path": "src"}
 NOW = 1_787_040_000.0
+
+
+def _search_directive(digest: str, *, home: str, now):
+    return repeat_call_directive(
+        tool_name="search_files", args_digest=digest, session_id="session-a", omh_home=home, now=now,
+    )
+
+
+def _record_search(home, now, digest, session):
+    return record_tool_call("search_files", omh_home=home, now=now, args_digest=digest, session_id=session)
 
 
 class RepeatCallBreakerTest(unittest.TestCase):
@@ -130,16 +141,14 @@ class RepeatCallBreakerTest(unittest.TestCase):
         # both ways, because the guard cannot tell a loop from a poll.
         self.assertIn("read the file directly", message.lower())
         self.assertIn("list what it does define", message)
-        self.assertIn("do other work between checks", message)
-        self.assertIn("A blocked call did not run", message)
+        assert_contains(self, message, "do other work between checks", "A blocked call did not run")
         # Two sentences this message must never contain. The host's
         # refusal said "You already have this information", false in the
         # measured case because the pattern named functions that do not
         # exist. And OMH digests ARGUMENTS, never results, so any claim
         # about what came back is unmeasured -- and wrong for a poll.
         self.assertNotIn("already have this information", message)
-        self.assertNotIn("same result", message)
-        self.assertNotIn("cannot return anything different", message)
+        assert_excludes(self, message, "same result", "cannot return anything different")
         self.assertIn("compares arguments, not results", message)
         # Still refused on the next attempt, and still reporting the number
         # of calls that reached the tool rather than the number attempted.
@@ -215,20 +224,12 @@ class RepeatCallBreakerTest(unittest.TestCase):
         # Back to allowing, not back to stage one: both counters cleared.
         self.assertIsNone(self._call())
         streak = repeat_call_streak(str(self.home), session_id="session-a", escalation_allowed=True)
-        self.assertEqual(streak["stage"], "watching")
-        self.assertEqual(streak["intercepted"], 0)
-        self.assertEqual(streak["consecutive"], 1)
+        assert_fields(self, streak, stage="watching", intercepted=0, consecutive=1)
 
     def test_the_staleness_window_clears_both_counters(self):
         digest = tool_args_digest(BURN_ARGS)
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD):
-            record_tool_call(
-                "search_files",
-                omh_home=str(self.home),
-                now=NOW,
-                args_digest=digest,
-                session_id="session-a",
-            )
+            _record_search(str(self.home), NOW, digest, "session-a")
         for _ in range(REPEAT_CALL_APPROVAL_THRESHOLD - REPEAT_CALL_BLOCK_THRESHOLD):
             record_repeat_refusal(
                 tool_name="search_files",
@@ -238,26 +239,14 @@ class RepeatCallBreakerTest(unittest.TestCase):
                 now=NOW,
             )
         self.assertEqual(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=NOW,
-            )["action"],
+            _search_directive(digest, home=str(self.home), now=NOW)["action"],
             "approve",
         )
 
         stale = NOW + REPEAT_STREAK_WINDOW_SECONDS + 1
 
         self.assertIsNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=stale,
-            )
+            _search_directive(digest, home=str(self.home), now=stale)
         )
         self.assertEqual(
             repeat_call_streak(
@@ -285,14 +274,12 @@ class RepeatCallBreakerTest(unittest.TestCase):
 
         streak = repeat_call_streak(str(self.home), session_id="session-a", escalation_allowed=True)
 
-        self.assertEqual(streak["status"], "observed")
-        self.assertEqual(streak["tool"], "search_files")
+        assert_fields(self, streak, status="observed", tool="search_files")
         self.assertEqual(streak["args_digest"], tool_args_digest(BURN_ARGS))
         self.assertEqual(streak["ran"], REPEAT_CALL_BLOCK_THRESHOLD)
         self.assertEqual(streak["intercepted"], 1)
         self.assertEqual(streak["consecutive"], REPEAT_CALL_BLOCK_THRESHOLD + 1)
-        self.assertEqual(streak["stage"], "blocking")
-        self.assertEqual(streak["period"], 1)
+        assert_fields(self, streak, stage="blocking", period=1)
         self.assertEqual(streak["laps"], REPEAT_CALL_BLOCK_THRESHOLD)
         # No post_tool_call fired for these calls, so no result was
         # compared and the reader says so. A surface must read this field
@@ -426,13 +413,7 @@ class RepeatCallBreakerTest(unittest.TestCase):
         """
         digest = tool_args_digest(BURN_ARGS)
         for index in range(REPEAT_CALL_BLOCK_THRESHOLD):
-            record_tool_call(
-                "search_files",
-                omh_home=str(self.home),
-                now=NOW + index,
-                args_digest=digest,
-                session_id="session-a",
-            )
+            _record_search(str(self.home), NOW + index, digest, "session-a")
         last_call = NOW + REPEAT_CALL_BLOCK_THRESHOLD - 1
 
         # One second inside the row-level window, so the row itself is not
@@ -440,13 +421,7 @@ class RepeatCallBreakerTest(unittest.TestCase):
         gate = last_call + REPEAT_STREAK_WINDOW_SECONDS - 1
 
         self.assertIsNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=gate,
-            )
+            _search_directive(digest, home=str(self.home), now=gate)
         )
         self.assertEqual(
             repeat_call_streak(
@@ -458,31 +433,13 @@ class RepeatCallBreakerTest(unittest.TestCase):
     def test_a_streak_older_than_the_window_is_not_a_loop(self):
         digest = tool_args_digest(BURN_ARGS)
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD):
-            record_tool_call(
-                "search_files",
-                omh_home=str(self.home),
-                now=NOW,
-                args_digest=digest,
-                session_id="session-a",
-            )
+            _record_search(str(self.home), NOW, digest, "session-a")
 
         self.assertIsNotNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=NOW + REPEAT_STREAK_WINDOW_SECONDS,
-            )
+            _search_directive(digest, home=str(self.home), now=NOW + REPEAT_STREAK_WINDOW_SECONDS)
         )
         self.assertIsNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=NOW + REPEAT_STREAK_WINDOW_SECONDS + 1,
-            )
+            _search_directive(digest, home=str(self.home), now=NOW + REPEAT_STREAK_WINDOW_SECONDS + 1)
         )
 
 
@@ -629,8 +586,7 @@ class CycleAwareRepeatGuardTest(CycleAndResultHarness):
 
         self.assertEqual(blocked["action"], "block")
         message = str(blocked["message"])
-        self.assertIn("the same cycle of 2 tool calls", message)
-        self.assertIn("`terminal_a`, `terminal_b`", message)
+        assert_contains(self, message, "the same cycle of 2 tool calls", "`terminal_a`, `terminal_b`")
         self.assertIn(f"{_required_laps(2)} times in a row", message)
         for _ in range(REPEAT_CALL_ESCALATION_ATTEMPTS - 1):
             self.assertEqual(self.call("terminal_a")["action"], "block")
@@ -685,8 +641,7 @@ class CycleAwareRepeatGuardTest(CycleAndResultHarness):
         self.assertNotIn("`terminal`, `terminal`", message)
         # The arguments are what differ between the two, and they are
         # exactly what this message may not print.
-        self.assertNotIn("git status", message)
-        self.assertNotIn("git diff", message)
+        assert_excludes(self, message, "git status", "git diff")
 
     def test_period_three_and_four_cycles_reach_stage_one_too(self):
         for period in (3, REPEAT_CYCLE_MAX_PERIOD):
@@ -855,6 +810,12 @@ class CycleAwareRepeatGuardTest(CycleAndResultHarness):
         )
 
 
+def _search(case, tool_input):
+    return pre_tool_call(
+        tool_name="search_files", tool_input=tool_input, session_id="session-a", omh_home=str(case.home)
+    )
+
+
 class ResultAwareRepeatGuardTest(CycleAndResultHarness):
     """#1706: identical arguments say nothing about whether anything moved."""
 
@@ -898,20 +859,10 @@ class ResultAwareRepeatGuardTest(CycleAndResultHarness):
         """
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD):
             self.assertIsNone(
-                pre_tool_call(
-                    tool_name="search_files",
-                    tool_input=BURN_ARGS,
-                    session_id="session-a",
-                    omh_home=str(self.home),
-                )
+                _search(self, BURN_ARGS)
             )
 
-        directive = pre_tool_call(
-            tool_name="search_files",
-            tool_input=BURN_ARGS,
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        directive = _search(self, BURN_ARGS)
 
         self.assertEqual(directive["action"], "block")
         self.assertIn("compares arguments, not results", str(directive["message"]))
@@ -1115,12 +1066,7 @@ class BatchedDispatchTest(CycleAndResultHarness):
                 )
             )
 
-        directive = pre_tool_call(
-            tool_name="search_files",
-            tool_input=BURN_ARGS,
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        directive = _search(self, BURN_ARGS)
 
         self.assertEqual(directive["action"], "block")
         self.assertFalse(self.streak()["results_compared"])
@@ -1530,8 +1476,7 @@ class LedgerPrivacyTest(unittest.TestCase):
         written = tool_bursts_path(str(self.home)).read_bytes()
         self.assertNotIn(argument_marker.encode(), written)
         self.assertNotIn(result_marker.encode(), written)
-        self.assertNotIn(b"secret-looking line", written)
-        self.assertNotIn(b"/private/", written)
+        assert_excludes(self, written, b"secret-looking line", b"/private/")
         # Both fingerprints are there, so this is a file that recorded the
         # call in digest form rather than a file that recorded nothing.
         self.assertIn(tool_args_digest(args).encode(), written)
@@ -1542,12 +1487,7 @@ class LedgerPrivacyTest(unittest.TestCase):
         args = {"pattern": f"{marker}|{BURN_PATTERN}", "path": f"/private/{marker}/src"}
 
         for _ in range(REPEAT_CALL_BLOCK_THRESHOLD + 2):
-            pre_tool_call(
-                tool_name="search_files",
-                tool_input=args,
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            _search(self, args)
 
         # Asserted against the file's bytes, not the returned object: the
         # question is what landed on disk.
@@ -1599,10 +1539,7 @@ class RepeatRowProjectionTest(CycleAndResultHarness):
 
         row = self.projection()
 
-        self.assertEqual(row["status"], "observed")
-        self.assertEqual(row["consecutive"], 6)
-        self.assertEqual(row["ran"], 6)
-        self.assertEqual(row["period"], 1)
+        assert_fields(self, row, status="observed", consecutive=6, ran=6, period=1)
         self.assertFalse(row["cycle"])
 
     def test_n_different_calls_report_nothing(self):
@@ -1638,8 +1575,7 @@ class RepeatRowProjectionTest(CycleAndResultHarness):
 
         row = self.projection()
 
-        self.assertEqual(row["period"], 2)
-        self.assertEqual(row["laps"], 4)
+        assert_fields(self, row, period=2, laps=4)
         self.assertTrue(row["cycle"])
         self.assertEqual(row["consecutive"], 8)
 
@@ -1759,8 +1695,7 @@ class RepeatRowProjectionTest(CycleAndResultHarness):
 
         row = self.projection()
 
-        self.assertNotIn("tool", row)
-        self.assertNotIn("args_digest", row)
+        assert_excludes(self, row, "tool", "args_digest")
         self.assertNotIn("search_files", json.dumps(row))
         self.assertIn("tool", self._gate_streak())
 

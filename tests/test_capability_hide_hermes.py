@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks
 import io
 import json
 import os
@@ -10,9 +11,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.cli import main as cli_main  # noqa: E402
 from omh.install.config_adapter import (  # noqa: E402
@@ -176,8 +175,7 @@ class CapabilityPolicyHideInHermesTests(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             dry_payload = json.loads(dry_out)
-            self.assertTrue(dry_payload["hermes_skills_sync"]["changed"])
-            self.assertFalse(dry_payload["hermes_skills_sync"]["written"])
+            assert_field_checks(self, dry_payload, "hermes_skills_sync", changed=TRUTHY, written=FALSY)
             self.assertEqual(disabled_skills(read_config(config_path)), ["user-kept-skill"])
 
             # Real disable + hide syncs skills.disabled without deleting files or core skills.
@@ -188,8 +186,7 @@ class CapabilityPolicyHideInHermesTests(unittest.TestCase):
             payload = json.loads(out)
             self.assertFalse(payload["policy_after"]["files_removed"])
             self.assertEqual(payload["reverse_command"], "omh capability-policy enable retain_knowledge --unhide-in-hermes")
-            self.assertTrue(payload["hermes_skills_sync"]["written"])
-            self.assertTrue(payload["hermes_skills_sync"]["update_safe"])
+            assert_each_field(self.assertTrue, payload, "written", "update_safe", path=("hermes_skills_sync",))
             hidden = disabled_skills(read_config(config_path))
             self.assertEqual(hidden, ["user-kept-skill", *MEMORY_HERMES_SKILLS])
             core_labels = {skill_directory_name(name) for name in CORE_SKILLS}
@@ -271,9 +268,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             omh_home, hermes_home = self._make_home(tmp, profile="full")
             paths = resolve_paths(omh_home, hermes_home)
             hint = skill_footprint_reconcile_hint(paths)
-            self.assertEqual(hint["status"], "ok")
-            self.assertFalse(hint["needs_hint"])
-            self.assertEqual(hint["hint"], "")
+            assert_field_checks(self, hint, status="ok", needs_hint=FALSY, hint="")
             entry = check_skill_profile_reconcile_hint(hermes_home, omh_home=omh_home, skills_dir=paths.skills_dir)
             self.assertEqual(entry.status, "ok")
 
@@ -286,8 +281,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
 
             hint = skill_footprint_reconcile_hint(paths)
             self.assertEqual(hint["status"], "advice")
-            self.assertTrue(hint["needs_hint"])
-            self.assertTrue(hint["profile_excess"])
+            assert_each_field(self.assertTrue, hint, "needs_hint", "profile_excess")
             self.assertEqual(hint["evidence_status"], "prepared_estimate_not_host_observed")
             self.assertGreater(hint["reconcile_estimated_savings_bytes"], 0)
             self.assertEqual(hint["reconcile_command"], "omh skill-profile reconcile --to core --pack jev")
@@ -316,8 +310,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             # After reconciling, the hint clears cleanly.
             reconcile_skill_profile(paths, target_profile="core", packs=("jev",))
             after = skill_footprint_reconcile_hint(paths)
-            self.assertEqual(after["status"], "ok")
-            self.assertFalse(after["needs_hint"])
+            assert_field_checks(self, after, status="ok", needs_hint=FALSY)
 
     def test_hint_fires_for_disabled_family_until_hidden_in_hermes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -328,8 +321,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             self.assertEqual(code, 0)
 
             hint = skill_footprint_reconcile_hint(paths)
-            self.assertTrue(hint["needs_hint"])
-            self.assertTrue(hint["family_excess"])
+            assert_each_field(self.assertTrue, hint, "needs_hint", "family_excess")
             self.assertEqual(hint["unhidden_disabled_families"], ["retain_knowledge"])
             self.assertGreater(hint["unhidden_disabled_estimated_bytes"], 0)
             self.assertIn("--hide-in-hermes", hint["hint"])
@@ -347,8 +339,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             cleared = skill_footprint_reconcile_hint(paths)
-            self.assertEqual(cleared["status"], "ok")
-            self.assertFalse(cleared["needs_hint"])
+            assert_field_checks(self, cleared, status="ok", needs_hint=FALSY)
 
 
 if __name__ == "__main__":

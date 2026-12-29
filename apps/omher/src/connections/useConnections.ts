@@ -1,7 +1,8 @@
 // The reads behind Settings › Connections. Every source of every bot is asked by itself and at once, so one that fails
 // or hangs holds back its own rows only; what was read stays, with its time, while a new read runs and when the page is
 // opened again. Reading starts with the page and with Check again, never by itself.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
 import { BridgeClient } from "../lib/bridge";
 import { reloadLogins } from "../settings/accounts/useAccounts";
@@ -90,12 +91,5 @@ export function useConnections(bots: readonly string[]): Reads {
     readConnections(names ? names.split("\n") : [], false, !opened.current);
     opened.current = true;
   }, [names]);
-  return useSyncExternalStore(
-    (f) => {
-      fns.add(f);
-      return () => fns.delete(f);
-    },
-    () => snap,
-    () => snap,
-  );
+  return useListenerSnapshot(fns, () => snap);
 }

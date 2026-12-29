@@ -2,13 +2,9 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
 from omh.workflows.memory_lifecycle import (
     apply_memory_correction,
@@ -27,7 +23,7 @@ from omh.memory import (
     validate_project_memory_record,
     validate_project_memory_recall_pack,
 )
-from project_identity_fixture import memory_paths as resolve_paths
+from project_identity_fixture import temporary_memory_paths
 from omh.runtime.records import _compact_memory_recall_pack
 
 
@@ -39,34 +35,29 @@ def _approve_capture(paths, summary, **kwargs):
 
 class PerspectiveCaptureTests(unittest.TestCase):
     def test_observed_alone_defaults_observer_to_hermes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "codex needs the full test command", observed="Codex")
             self.assertEqual(record["perspective"], {"observer": "hermes", "observed": "codex"})
 
     def test_observer_without_observed_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             with self.assertRaisesRegex(ValueError, "requires --observed"):
                 capture_project_memory_candidate(paths, "half a lens", observer="operator")
 
     def test_unsafe_actor_label_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             with self.assertRaisesRegex(ValueError, "unsafe perspective actor"):
                 capture_project_memory_candidate(paths, "bad label", observed="co dex/../x")
 
     def test_unscoped_capture_has_no_perspective_key(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "plain project fact")
             self.assertNotIn("perspective", record)
 
 
 class PerspectiveLensTests(unittest.TestCase):
     def test_scoped_records_pass_only_a_matching_lens_and_unscoped_always_pass(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             unscoped = _approve_capture(paths, "Project uses uv for everything")
             codex = _approve_capture(paths, "codex wants explicit test commands", observed="codex")
             claude = _approve_capture(paths, "claude-code prefers worktree isolation", observed="claude-code")
@@ -90,8 +81,7 @@ class PerspectiveLensTests(unittest.TestCase):
             self.assertEqual(by_id[unscoped["record_id"]]["perspective"], {})
 
     def test_observer_lens_filters_scoped_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             hermes_view = _approve_capture(paths, "hermes-side note about codex", observed="codex")
             operator_view = _approve_capture(paths, "operator-side note about codex", observer="operator", observed="codex")
 
@@ -100,8 +90,7 @@ class PerspectiveLensTests(unittest.TestCase):
             self.assertNotIn(hermes_view["record_id"], json.dumps(pack["included_records"]))
 
     def test_handoff_pack_uses_executor_target_as_observed_lens(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             unscoped = _approve_capture(paths, "Project deploy fact")
             codex = _approve_capture(paths, "codex deploy lesson", observed="codex")
             claude = _approve_capture(paths, "claude-code deploy lesson", observed="claude-code")
@@ -118,8 +107,7 @@ class PerspectiveLensTests(unittest.TestCase):
 
 class PerspectiveHardeningTests(unittest.TestCase):
     def test_recall_lens_normalizes_case_and_whitespace_like_capture(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             codex = _approve_capture(paths, "codex lesson", observed="codex")
 
             pack = build_project_memory_recall_pack(paths, "", observed=" Codex ")
@@ -128,8 +116,7 @@ class PerspectiveHardeningTests(unittest.TestCase):
             self.assertEqual(pack["perspective"], {"observer": "", "observed": "codex"})
 
     def test_unresolved_executor_target_delivers_unscoped_records_only(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             unscoped = _approve_capture(paths, "project fact")
             _approve_capture(paths, "codex lesson", observed="codex")
 
@@ -142,8 +129,7 @@ class PerspectiveHardeningTests(unittest.TestCase):
                 )
 
     def test_context_pack_applies_the_executor_lens(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             unscoped = _approve_capture(paths, "project fact for context")
             codex = _approve_capture(paths, "codex-only context lesson", observed="codex")
 
@@ -158,8 +144,7 @@ class PerspectiveHardeningTests(unittest.TestCase):
             self.assertIn(codex["record_id"], {item["item_id"] for item in codex_pack["included_context"]})
 
     def test_validators_reject_malformed_perspective_blocks(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "codex lesson", observed="codex")
 
             self.assertEqual(validate_project_memory_record(record), [])
@@ -176,8 +161,7 @@ class PerspectiveHardeningTests(unittest.TestCase):
             self.assertTrue(any("perspective must be an object" in error for error in validate_project_memory_recall_pack(bad_pack)))
 
     def test_compacted_recall_pack_keeps_perspective_ranking_and_provenance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             base = _approve_capture(paths, "base fact")
             _approve_capture(paths, "codex conclusion", observed="codex", derived_from=[base["record_id"]])
 
@@ -194,8 +178,7 @@ class PerspectiveHardeningTests(unittest.TestCase):
 
 class PerspectiveLifecycleAndInventoryTests(unittest.TestCase):
     def test_perspective_survives_correction_and_reapproval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "codex lesson to correct", observed="codex")
 
             plan = build_memory_correction(
@@ -213,8 +196,7 @@ class PerspectiveLifecycleAndInventoryTests(unittest.TestCase):
             self.assertEqual(live["perspective"], {"observer": "hermes", "observed": "codex"})
 
     def test_perspectives_inventory_counts_pairs_and_unscoped(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "plain one")
             _approve_capture(paths, "plain two")
             _approve_capture(paths, "codex a", observed="codex")

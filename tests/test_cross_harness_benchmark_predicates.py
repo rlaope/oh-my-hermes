@@ -68,6 +68,10 @@ def _evaluate_first_fixture(
     return _evaluate_fixture(fixture, raw, corpus, harness)
 
 
+def _assert_predicate_mismatch(case, outcome):
+    return case.assertEqual((outcome.status, outcome.reason_codes), ("fail", ("predicate_mismatch",)))
+
+
 class CrossHarnessBenchmarkPredicateTests(unittest.TestCase):
     def test_missing_machine_fact_detects_fixture_drift(self) -> None:
         corpus = parse_corpus(_load_corpus_data())
@@ -76,10 +80,7 @@ class CrossHarnessBenchmarkPredicateTests(unittest.TestCase):
 
         outcome = evaluate_submission(submission, corpus).outcomes[0]
 
-        self.assertEqual(
-            (outcome.status, outcome.reason_codes),
-            ("fail", ("predicate_mismatch",)),
-        )
+        _assert_predicate_mismatch(self, outcome)
 
     def test_false_does_not_satisfy_integer_zero_predicate(self) -> None:
         # Given: the P0 fixture expects the JSON integer zero.
@@ -96,10 +97,7 @@ class CrossHarnessBenchmarkPredicateTests(unittest.TestCase):
         outcome = evaluate_submission(submission, corpus).outcomes[fixture_index]
 
         # Then: exact scalar typing prevents Python's False == 0 equivalence.
-        self.assertEqual(
-            (outcome.status, outcome.reason_codes),
-            ("fail", ("predicate_mismatch",)),
-        )
+        _assert_predicate_mismatch(self, outcome)
 
     def test_missing_key_does_not_satisfy_null_predicate(self) -> None:
         # Given: a valid corpus explicitly expects a present JSON null value.
@@ -112,10 +110,7 @@ class CrossHarnessBenchmarkPredicateTests(unittest.TestCase):
         outcome = _evaluate_first_fixture(corpus, fixture, submission)
 
         # Then: absence remains distinct from a present null value.
-        self.assertEqual(
-            (outcome.status, outcome.reason_codes),
-            ("fail", ("predicate_mismatch",)),
-        )
+        _assert_predicate_mismatch(self, outcome)
 
     def test_exact_predicate_equality_preserves_json_scalar_types(self) -> None:
         for scalar in (None, False, 0, 1.5, "codex"):

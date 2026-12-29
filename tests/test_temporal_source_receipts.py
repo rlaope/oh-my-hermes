@@ -15,9 +15,7 @@ import hashlib
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
 from omh.routing.chat import route_chat_message
 from omh.skills.catalog import builtin_definitions

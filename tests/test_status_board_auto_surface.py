@@ -24,6 +24,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_project, temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock
 
@@ -115,28 +117,22 @@ def _fields(**overrides: str) -> dict[str, str]:
 
 class RunningWorkBoardReaderTests(unittest.TestCase):
     def test_no_markers_report_an_empty_board(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             board = read_running_work_board(paths.omh_home)
             self.assertEqual(board["schema_version"], RUNNING_WORK_BOARD_SCHEMA_VERSION)
-            self.assertEqual(board["running_count"], 0)
-            self.assertEqual(board["unit_count"], 0)
-            self.assertEqual(board["units"], [])
+            assert_fields(self, board, running_count=0, unit_count=0, units=[])
             self.assertFalse(board["truncated"])
             self.assertEqual(board["sources"]["fanout_root"], "absent")
 
     def test_two_running_markers_are_both_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             write_inflight_marker(paths, _FANOUT_ID, "docs", _fields(run_ref="run-docs"))
             board = read_running_work_board(paths.omh_home)
-            self.assertEqual(board["running_count"], 2)
-            self.assertEqual(board["unit_count"], 2)
+            assert_fields(self, board, running_count=2, unit_count=2)
             self.assertEqual({unit["unit_id"] for unit in board["units"]}, {"core", "docs"})
             for unit in board["units"]:
-                self.assertEqual(unit["status"], "running")
-                self.assertEqual(unit["model_label"], "gpt-5.6-sol medium")
+                assert_fields(self, unit, status="running", model_label="gpt-5.6-sol medium")
             self.assertEqual(board["sources"]["fanout_root"], "present")
             # The RENDERED row pins the `runtime (model effort) — status`
             # parenthesized shape, so drift in this plugin-bundle copy of the
@@ -147,8 +143,7 @@ class RunningWorkBoardReaderTests(unittest.TestCase):
             self.assertNotIn(" — (", text)
 
     def test_more_units_than_the_limit_states_truncation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             for index in range(DEFAULT_LIMIT + 3):
                 write_inflight_marker(paths, _FANOUT_ID, f"unit-{index}", _fields(run_ref=f"run-{index}"))
             board = read_running_work_board(paths.omh_home)
@@ -165,8 +160,7 @@ class RunningWorkBoardReaderTests(unittest.TestCase):
         # provider-prefixed model id ("provider/model_id", see
         # `inventory_model_catalog`); the slash must not break the
         # parenthesized label in the rendered block.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(
                 paths,
                 _FANOUT_ID,
@@ -180,14 +174,12 @@ class RunningWorkBoardReaderTests(unittest.TestCase):
             self.assertNotIn(" — (", text)
 
     def test_a_malformed_marker_is_skipped_without_raising(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             broken_path = paths.omh_home / "coding" / "fanout" / _FANOUT_ID / "inflight" / "broken.json"
             broken_path.write_text("{not json", encoding="utf-8")
             board = read_running_work_board(paths.omh_home)
-            self.assertEqual(board["running_count"], 1)
-            self.assertEqual(board["unit_count"], 1)
+            assert_fields(self, board, running_count=1, unit_count=1)
             self.assertEqual(board["sources"]["inflight_markers_unreadable"], 1)
 
     def test_absent_root_and_unreadable_root_are_distinguishable(self) -> None:
@@ -208,8 +200,7 @@ class RunningWorkBoardReaderTests(unittest.TestCase):
 class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
     @requires_enforced_file_lock
     def test_mixed_process_writers_preserve_every_bucket_count_and_latest_fingerprint(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             from omh.runtime.context_budget import record_context_emission
 
@@ -244,21 +235,16 @@ class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
             ledger = json.loads((paths.runtime_dir / "context_budget.json").read_text(encoding="utf-8"))
             self.assertEqual(ledger["schema_version"], "omh_run_context_budget/v1")
             unrelated = ledger["runs"]["unrelated-run"]
-            self.assertEqual(unrelated["emitted_bytes"], 7)
-            self.assertEqual(unrelated["call_count"], 1)
-            self.assertEqual(unrelated["surfaces"], {"fanout_show": 1})
+            assert_fields(self, unrelated, emitted_bytes=7, call_count=1, surfaces={"fanout_show": 1})
             self.assertEqual(unrelated["payload_fingerprints"]["fanout_show"], "unrelated-latest")
 
             core_entry = ledger["runs"]["run-core"]
-            self.assertEqual(core_entry["emitted_bytes"], 11)
-            self.assertEqual(core_entry["call_count"], 1)
-            self.assertEqual(core_entry["surfaces"], {"runtime_show": 1})
+            assert_fields(self, core_entry, emitted_bytes=11, call_count=1, surfaces={"runtime_show": 1})
             self.assertEqual(core_entry["payload_fingerprints"]["runtime_show"], "core-latest")
 
             plugin_entry = ledger["runs"]["__pre_llm_running_work_board__"]
             self.assertEqual(plugin_entry["emitted_bytes"], 18)
-            self.assertEqual(plugin_entry["call_count"], 2)
-            self.assertEqual(plugin_entry["surfaces"], {"pre_llm_call_running_work_board": 2})
+            assert_fields(self, plugin_entry, call_count=2, surfaces={"pre_llm_call_running_work_board": 2})
             self.assertEqual(
                 plugin_entry["payload_fingerprints"]["pre_llm_call_running_work_board"],
                 "plugin-latest",
@@ -266,8 +252,7 @@ class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
             self.assertEqual(last_running_work_board_fingerprint(paths.omh_home), "plugin-latest")
 
     def test_lock_contention_drops_only_the_best_effort_emission(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             record_running_work_board_emission(paths.omh_home, byte_count=5, fingerprint="plugin-old")
 
             with patch(
@@ -279,8 +264,7 @@ class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
             self.assertEqual(last_running_work_board_fingerprint(paths.omh_home), "plugin-old")
 
     def test_fingerprint_changes_when_the_board_changes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             write_inflight_marker(paths, _FANOUT_ID, "docs", _fields(run_ref="run-docs"))
             board = read_running_work_board(paths.omh_home)
@@ -292,8 +276,7 @@ class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
             )
 
     def test_a_recorded_emission_is_read_back(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             write_inflight_marker(paths, _FANOUT_ID, "docs", _fields(run_ref="run-docs"))
             board = read_running_work_board(paths.omh_home)
@@ -301,6 +284,12 @@ class RunningWorkBoardSuppressionLedgerTests(unittest.TestCase):
             self.assertEqual(last_running_work_board_fingerprint(paths.omh_home), "")
             record_running_work_board_emission(paths.omh_home, byte_count=120, fingerprint=fingerprint)
             self.assertEqual(last_running_work_board_fingerprint(paths.omh_home), fingerprint)
+
+
+def _later_turn(paths, message):
+    return pre_llm_call(
+        omh_home=str(paths.omh_home), hermes_home=str(paths.hermes_home), user_message=message, is_first_turn=False,
+    )
 
 
 class PreLlmCallAutoSurfaceTests(unittest.TestCase):
@@ -311,48 +300,28 @@ class PreLlmCallAutoSurfaceTests(unittest.TestCase):
         awareness_module._awareness_route_hint_cached.cache_clear()
 
     def test_no_markers_produce_no_block(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            result = pre_llm_call(
-                omh_home=str(paths.omh_home),
-                hermes_home=str(paths.hermes_home),
-                user_message="tell me a short joke about a lighthouse keeper",
-                is_first_turn=False,
-            )
+        with temporary_project(_paths) as paths:
+            result = _later_turn(paths, "tell me a short joke about a lighthouse keeper")
             self.assertIsNone(result)
 
     def test_one_running_unit_stays_below_the_threshold(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
-            result = pre_llm_call(
-                omh_home=str(paths.omh_home),
-                hermes_home=str(paths.hermes_home),
-                user_message="tell me a short joke about a single sleepy cat",
-                is_first_turn=False,
-            )
+            result = _later_turn(paths, "tell me a short joke about a single sleepy cat")
             self.assertIsNone(result)
 
     def test_two_running_units_surface_a_block_with_both_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             write_inflight_marker(paths, _FANOUT_ID, "docs", _fields(run_ref="run-docs"))
-            result = pre_llm_call(
-                omh_home=str(paths.omh_home),
-                hermes_home=str(paths.hermes_home),
-                user_message="tell me a short joke about two racing snails",
-                is_first_turn=False,
-            )
+            result = _later_turn(paths, "tell me a short joke about two racing snails")
             self.assertIsNotNone(result)
             context = str(result["context"])
             self.assertIn("Running coding work: 2 running of 2 observed", context)
-            self.assertIn("fanout-0123456789ab/core", context)
-            self.assertIn("fanout-0123456789ab/docs", context)
+            assert_contains(self, context, "fanout-0123456789ab/core", "fanout-0123456789ab/docs")
 
     def test_an_unchanged_board_is_suppressed_on_the_second_call(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             write_inflight_marker(paths, _FANOUT_ID, "core", _fields())
             write_inflight_marker(paths, _FANOUT_ID, "docs", _fields(run_ref="run-docs"))
             call_kwargs = {

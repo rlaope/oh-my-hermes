@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..installer import OmhError
+from ..core.errors import OmhError
 from ..use_cases import (
     build_all_use_case_artifacts,
     build_use_case_artifact,
@@ -18,14 +18,12 @@ from ..use_cases import (
     write_all_use_case_artifacts,
     write_use_case_artifact,
 )
-from .common import _action_label, _paths, _print_json, _wants_json
+from .common import _action_label, _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, add_group, command_errors
 
 
 def cmd_cases_list(args: argparse.Namespace) -> int:
     payload = list_use_cases()
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_list_summary(payload)
     return 0
 
@@ -35,9 +33,7 @@ def cmd_cases_inspect(args: argparse.Namespace) -> int:
         payload = inspect_use_case(args.id)
     except KeyError as exc:
         raise OmhError(f"unknown use case: {args.id}") from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_case_summary(payload["use_case"])
     return 0
 
@@ -65,13 +61,9 @@ def cmd_cases_demo(args: argparse.Namespace) -> int:
 
 def cmd_cases_recommend(args: argparse.Namespace) -> int:
     query = " ".join(args.task).strip()
-    try:
+    with command_errors(ValueError):
         payload = recommend_use_cases(query, limit=args.limit)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_recommend_summary(payload)
     return 0
 
@@ -95,48 +87,36 @@ def cmd_cases_artifact(args: argparse.Namespace) -> int:
         raise OmhError(f"unknown use case: {args.id}") from exc
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_artifact_summary(payload)
     return 0
 
 
 def cmd_cases_artifact_validate(args: argparse.Namespace) -> int:
     payload = validate_use_case_artifact_store(_paths(args))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_artifact_validate_summary(payload)
     return 0 if payload["ok"] else 1
 
 
 def cmd_cases_readiness(args: argparse.Namespace) -> int:
     payload = use_case_readiness(_paths(args))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_readiness_summary(payload)
     return 0 if payload["blocking_failures"] == 0 else 1
 
 
 def cmd_cases_replay(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = replay_use_case_fixtures(limit=args.limit)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_replay_summary(payload)
     return 0 if payload["status"] == "passed" else 1
 
 
 def cmd_cases_validate(args: argparse.Namespace) -> int:
     payload = validate_use_cases()
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_cases_validate_summary(payload)
     return 0 if payload["ok"] else 1
 
@@ -460,51 +440,41 @@ def _route_summary(route: dict[str, object]) -> str:
 
 
 def _add_cases_commands(sub) -> None:
-    cases = sub.add_parser("cases", help="List, inspect, or recommend the G1-G10 Hermes use-case catalog.")
-    cases_sub = cases.add_subparsers(dest="cases_command", required=True)
+    cases_sub = add_group(sub, "cases", help="List, inspect, or recommend the G1-G10 Hermes use-case catalog.")
 
-    list_cmd = cases_sub.add_parser("list")
-    list_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable use-case catalog.")
-    list_cmd.set_defaults(func=cmd_cases_list)
+    list_cmd = add_command(cases_sub, "list", cmd_cases_list)
+    add_flag(list_cmd, "--json", "Print the full machine-readable use-case catalog.")
 
-    inspect_cmd = cases_sub.add_parser("inspect")
+    inspect_cmd = add_command(cases_sub, "inspect", cmd_cases_inspect)
     inspect_cmd.add_argument("id", help="Use-case id such as G10, ops-observability-card, or natural-automation-blueprint.")
-    inspect_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable use-case payload.")
-    inspect_cmd.set_defaults(func=cmd_cases_inspect)
+    add_flag(inspect_cmd, "--json", "Print the full machine-readable use-case payload.")
 
-    demo_cmd = cases_sub.add_parser("demo")
+    demo_cmd = add_command(cases_sub, "demo", cmd_cases_demo)
     demo_cmd.add_argument("id", nargs="?", default="", help="Use-case id such as G10 or ops-observability-card.")
-    demo_cmd.add_argument("--all", action="store_true", help="Print demo cards for all G1-G10 use cases.")
-    demo_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable demo card payload.")
-    demo_cmd.set_defaults(func=cmd_cases_demo)
+    add_flag(demo_cmd, "--all", "Print demo cards for all G1-G10 use cases.")
+    add_flag(demo_cmd, "--json", "Print the full machine-readable demo card payload.")
 
-    recommend_cmd = cases_sub.add_parser("recommend")
+    recommend_cmd = add_command(cases_sub, "recommend", cmd_cases_recommend)
     recommend_cmd.add_argument("task", nargs="+", help="Natural-language request to map to a representative OMH use case.")
     recommend_cmd.add_argument("--limit", type=int, default=3, help="Maximum use cases to return.")
-    recommend_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable recommendation payload.")
-    recommend_cmd.set_defaults(func=cmd_cases_recommend)
+    add_flag(recommend_cmd, "--json", "Print the full machine-readable recommendation payload.")
 
-    artifact_cmd = cases_sub.add_parser("artifact")
+    artifact_cmd = add_command(cases_sub, "artifact", cmd_cases_artifact)
     artifact_cmd.add_argument("id", nargs="?", default="", help="Use-case id such as G10 or ops-observability-card.")
-    artifact_cmd.add_argument("--all", action="store_true", help="Build artifacts for all G1-G10 use cases.")
-    artifact_cmd.add_argument("--write", action="store_true", help="Write prepared use-case artifacts under the OMH home.")
-    artifact_cmd.add_argument("--force", action="store_true", help="Replace an existing managed use-case artifact.")
-    artifact_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable artifact payload.")
-    artifact_cmd.set_defaults(func=cmd_cases_artifact)
+    add_flag(artifact_cmd, "--all", "Build artifacts for all G1-G10 use cases.")
+    add_flag(artifact_cmd, "--write", "Write prepared use-case artifacts under the OMH home.")
+    add_flag(artifact_cmd, "--force", "Replace an existing managed use-case artifact.")
+    add_flag(artifact_cmd, "--json", "Print the full machine-readable artifact payload.")
 
-    artifact_validate_cmd = cases_sub.add_parser("artifact-validate")
-    artifact_validate_cmd.add_argument("--json", action="store_true", help="Print machine-readable validation for local use-case artifacts.")
-    artifact_validate_cmd.set_defaults(func=cmd_cases_artifact_validate)
+    artifact_validate_cmd = add_command(cases_sub, "artifact-validate", cmd_cases_artifact_validate)
+    add_flag(artifact_validate_cmd, "--json", "Print machine-readable validation for local use-case artifacts.")
 
-    readiness_cmd = cases_sub.add_parser("readiness")
-    readiness_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable G1-G10 readiness rollup.")
-    readiness_cmd.set_defaults(func=cmd_cases_readiness)
+    readiness_cmd = add_command(cases_sub, "readiness", cmd_cases_readiness)
+    add_flag(readiness_cmd, "--json", "Print the full machine-readable G1-G10 readiness rollup.")
 
-    replay_cmd = cases_sub.add_parser("replay")
+    replay_cmd = add_command(cases_sub, "replay", cmd_cases_replay)
     replay_cmd.add_argument("--limit", type=int, default=None, help="Replay only the first N deterministic use-case fixtures.")
-    replay_cmd.add_argument("--json", action="store_true", help="Print machine-readable replay results.")
-    replay_cmd.set_defaults(func=cmd_cases_replay)
+    add_flag(replay_cmd, "--json", "Print machine-readable replay results.")
 
-    validate_cmd = cases_sub.add_parser("validate")
-    validate_cmd.add_argument("--json", action="store_true", help="Print machine-readable validation for all G1-G10 feature surfaces.")
-    validate_cmd.set_defaults(func=cmd_cases_validate)
+    validate_cmd = add_command(cases_sub, "validate", cmd_cases_validate)
+    add_flag(validate_cmd, "--json", "Print machine-readable validation for all G1-G10 feature surfaces.")

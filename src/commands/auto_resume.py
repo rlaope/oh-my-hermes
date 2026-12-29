@@ -27,7 +27,7 @@ from ..maintenance.auto_resume_state import (
 )
 from ..system.stdin_probe import stdin_is_tty
 from ..tui import shell_hook
-from .common import _print_json, _wants_json
+from .common import _json_ok, _print_json as _print_json, _wants_json, add_command, add_flag, add_group
 
 STATUS_SCHEMA = "omh_auto_resume_status/v1"
 # Set inside a Hermes or OMH TUI session, or on CI: a shell there is not a terminal the person reopened.
@@ -70,8 +70,7 @@ def _status_payload(args: argparse.Namespace) -> dict[str, object]:
 def cmd_auto_resume_status(args: argparse.Namespace) -> int:
     payload = _status_payload(args)
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     mode = payload["mode"]
     line = f"Auto-resume: {mode}"
     if mode == "on" and payload["environment_off"]:
@@ -100,8 +99,7 @@ def cmd_auto_resume_set(args: argparse.Namespace) -> int:
         print(f"omh: {error}", file=sys.stderr)
         return 2
     if _wants_json(args):
-        _print_json({"schema_version": STATUS_SCHEMA, "mode": policy["mode"]})
-        return 0
+        return _json_ok({"schema_version": STATUS_SCHEMA, "mode": policy["mode"]})
     print(f"Auto-resume: {policy['mode']}")
     if policy["mode"] == "on":
         print("A bare `omh` reopens the session its terminal or folder dropped; `omh --new` opens a new one.")
@@ -129,10 +127,9 @@ def cmd_auto_resume_shell(args: argparse.Namespace) -> int:
         print(f"omh: {error}", file=sys.stderr)
         return 1
     if _wants_json(args):
-        _print_json({"schema_version": STATUS_SCHEMA, "shell": result.shell, "rc": str(result.rc),
+        return _json_ok({"schema_version": STATUS_SCHEMA, "shell": result.shell, "rc": str(result.rc),
                      "action": result.action, "changed": result.changed, "dry_run": result.dry_run,
                      "block": result.block})
-        return 0
     would = "would be " if dry_run and result.changed else ""
     sentences = {
         "installed": f"Shell hook {would}added to the end of {result.rc}.",
@@ -168,28 +165,23 @@ def cmd_auto_resume_shell_start(args: argparse.Namespace) -> int:
 
 
 def _add_auto_resume_commands(sub) -> None:
-    group = sub.add_parser(
-        "auto-resume",
+    group_sub = add_group(
+        sub, "auto-resume",
         help="Whether a dropped OMH session reopens by itself, and the opt-in shell hook for new terminals.",
     )
-    group_sub = group.add_subparsers(dest="auto_resume_command", required=True)
 
-    status = group_sub.add_parser("status", help="Show the mode, the shell hooks and the dropped sessions waiting.")
-    status.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    status.set_defaults(func=cmd_auto_resume_status)
+    status = add_command(group_sub, "status", cmd_auto_resume_status, "Show the mode, the shell hooks and the dropped sessions waiting.")
+    add_flag(status, "--json", "Print the machine-readable status payload.")
 
-    set_cmd = group_sub.add_parser("set", help="Turn reopening a dropped session on a bare `omh` on or off.")
+    set_cmd = add_command(group_sub, "set", cmd_auto_resume_set, "Turn reopening a dropped session on a bare `omh` on or off.")
     set_cmd.add_argument("--mode", choices=AUTO_RESUME_MODES, required=True, help="on (default) or off.")
-    set_cmd.add_argument("--json", action="store_true", help="Print the machine-readable result.")
-    set_cmd.set_defaults(func=cmd_auto_resume_set)
+    add_flag(set_cmd, "--json", "Print the machine-readable result.")
 
-    shell = group_sub.add_parser("shell", help="Add or remove the shell-rc block that reopens it in a new terminal.")
+    shell = add_command(group_sub, "shell", cmd_auto_resume_shell, "Add or remove the shell-rc block that reopens it in a new terminal.")
     shell.add_argument("shell_action", choices=("install", "remove"), help="install or remove the block.")
     shell.add_argument("--shell", choices=shell_hook.SHELLS, default=None,
                        help="The shell whose rc to change (default: the one $SHELL names; PowerShell on Windows).")
-    shell.add_argument("--dry-run", action="store_true", help="Say what would change and write nothing.")
-    shell.add_argument("--json", action="store_true", help="Print the machine-readable result.")
-    shell.set_defaults(func=cmd_auto_resume_shell)
+    add_flag(shell, "--dry-run", "Say what would change and write nothing.")
+    add_flag(shell, "--json", "Print the machine-readable result.")
 
-    start = group_sub.add_parser("shell-start", help="Run by the shell hook: reopen this terminal's dropped session.")
-    start.set_defaults(func=cmd_auto_resume_shell_start)
+    add_command(group_sub, "shell-start", cmd_auto_resume_shell_start, "Run by the shell hook: reopen this terminal's dropped session.")

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from production_readiness_test_support import (
-    CREATED,
-    FRESH_AFTER,
     TRUST_CONTEXT,
     build_readiness_matrix,
     complete_rows,
@@ -30,12 +28,7 @@ class ReadinessMatrixTestsMixin:
                 )
                 for name, path, container_kind in cases:
                     with self.subTest(window=name):
-                        matrix = build_readiness_matrix(
-                            scope="release-1119",
-                            rows=complete_rows(),
-                            created_at=CREATED,
-                            evidence_fresh_after=FRESH_AFTER,
-                        )
+                        matrix = build_readiness_matrix(rows=complete_rows())
                         target: object = matrix
                         for part in path:
                             target = target[part]
@@ -83,12 +76,7 @@ class ReadinessMatrixTestsMixin:
                         self.assertGreaterEqual(target_copy_calls, 2)
                         self.assertEqual(errors, stable_errors)
 
-                        accepted_matrix = build_readiness_matrix(
-                            scope="release-1119",
-                            rows=complete_rows(),
-                            created_at=CREATED,
-                            evidence_fresh_after=FRESH_AFTER,
-                        )
+                        accepted_matrix = build_readiness_matrix(rows=complete_rows())
                         accepted_target: object = accepted_matrix
                         for part in path:
                             accepted_target = accepted_target[part]

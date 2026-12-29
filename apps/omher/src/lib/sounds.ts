@@ -2,6 +2,7 @@
 // chat finishes out of sight, a rising chime when an approval or question arrives, and one low note when a turn
 // ends with an error. Settings › General turns them off; while off, no AudioContext is made or resumed. Its volume
 // slider scales every tone's peak: 100% is the loudness below (the -18 dBFS ceiling), never louder.
+import { enabledUnlessOff, saveSwitch } from "./localPrefs";
 import type { BridgeEvent } from "./protocol";
 
 export type Sound = "send" | "pop" | "chime" | "error";
@@ -184,19 +185,11 @@ export class SoundBoard {
 
 /** "Sounds" (Settings › General). On unless turned off; saved on this computer. */
 export function soundsEnabled(): boolean {
-  try {
-    return typeof localStorage === "undefined" || localStorage.getItem("omher.sounds") !== "off";
-  } catch {
-    return true;
-  }
+  return enabledUnlessOff("omher.sounds");
 }
 
 export function setSoundsEnabled(on: boolean): void {
-  try {
-    localStorage.setItem("omher.sounds", on ? "on" : "off");
-  } catch {
-    /* no storage */
-  }
+  saveSwitch("omher.sounds", on);
 }
 
 const VOLUME_KEY = "omher.sounds.volume";

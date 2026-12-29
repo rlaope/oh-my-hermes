@@ -18,7 +18,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import cli_homes, run_cli
+from _installed_home import DelayedInstallTests
 from _test_temp_root import make_test_tempdir
 
 PERSONAL_FILE_NAMES = frozenset({"SOUL.md", "MEMORY.md", "USER.md"})
@@ -58,26 +59,29 @@ def _raiser(name: str):
     return _raise
 
 
-class DoctorPrivacyControlsTests(unittest.TestCase):
+class DoctorPrivacyControlsTests(DelayedInstallTests):
+    @classmethod
+    def _home_folder(cls) -> Path:
+        # Canonicalize the temp root even when Windows gives us its 8.3 alias.
+        return Path(cls.enterClassContext(make_test_tempdir(prefix="omh-doctor-privacy-"))).resolve()
+
     def setUp(self) -> None:
-        holder = make_test_tempdir(prefix="omh-doctor-privacy-")
-        self.addCleanup(holder.cleanup)
-        # Canonical form, as OMH resolves its homes: on Windows the temp root
-        # can arrive as an 8.3 alias (RUNNER~1) that names the same directory.
-        self.root = Path(holder.name).resolve()
+        self.root = self.enterContext(self.fresh_root())
         self.omh_home = self.root / ".omh"
         self.hermes_home = self.root / ".hermes"
-        self.base = ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home)]
+        self.base = cli_homes(self.omh_home, self.hermes_home)
         self.addCleanup(self._disarm)
 
     # -- fixtures -----------------------------------------------------------
 
-    def _setup_install(self) -> None:
+    def _install(self) -> None:
+        self.root.mkdir(mode=0o700)
         with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
             status, _stdout, stderr = run_cli(self.base + ["setup", "--json"], output_json=False)
         self.assertEqual(status, 0, stderr)
 
-    def _write_personal_files(self) -> None:
+    def _setup_personal_files(self) -> None:
+        self.install_fixture(self._install)
         memories = self.hermes_home / "memories"
         memories.mkdir(parents=True, exist_ok=True)
         (self.hermes_home / "SOUL.md").write_text("A private persona the operator wrote.\n", encoding="utf-8")
@@ -129,8 +133,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
     # -- personal files -----------------------------------------------------
 
     def test_no_personal_files_never_opens_soul_memory_or_user(self) -> None:
-        self._setup_install()
-        self._write_personal_files()
+        self._setup_personal_files()
         opens = self._arm()
         with (
             patch("omh.maintenance.advisory.check_soul_missing_or_starter", _raiser("check_soul_missing_or_starter")),
@@ -158,8 +161,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
 
     def test_default_run_does_open_the_personal_files(self) -> None:
         # The positive control: the watcher sees the reads it must not see above.
-        self._setup_install()
-        self._write_personal_files()
+        self._setup_personal_files()
         opens = self._arm()
         _status, stdout = self._doctor()
         self._disarm()
@@ -172,8 +174,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
         self.assertNotEqual(advisories["hermes_memory_staleness"]["status"], "skipped")
 
     def test_no_personal_files_leaves_every_check_unchanged(self) -> None:
-        self._setup_install()
-        self._write_personal_files()
+        self._setup_personal_files()
         _status, default_out = self._doctor("--no-state-write")
         _status, private_out = self._doctor("--no-state-write", "--no-personal-files")
         default_checks = self._checks(json.loads(default_out))
@@ -189,8 +190,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
                 self.assertEqual(entry, private_adv[check_id], check_id)
 
     def test_human_output_lists_skipped_advisories(self) -> None:
-        self._setup_install()
-        self._write_personal_files()
+        self._setup_personal_files()
         _status, stdout = self._doctor("--no-personal-files", json_output=False)
         self.assertIn("Personal files: not read (--no-personal-files)", stdout)
         for check_id in SKIPPED_ADVISORIES:
@@ -199,6 +199,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
     # -- state write --------------------------------------------------------
 
     def test_no_state_write_leaves_absent_state_absent_and_writes_nothing(self) -> None:
+        self.root.mkdir(mode=0o700)
         # An empty home is where a default doctor run creates runtime/ and state.json.
         status, stdout = self._doctor("--no-state-write")
         payload = json.loads(stdout)
@@ -214,7 +215,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
         self.assertIn(status, {0, 1})
 
     def test_no_state_write_keeps_existing_state_bytes_and_mtime(self) -> None:
-        self._setup_install()
+        self.install_fixture(self._install)
         self.assertTrue(self._state_path.is_file())
         before = self._snapshot()
         self._doctor("--no-state-write")
@@ -222,7 +223,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
         self.assertNotIn("last_doctor", json.loads(self._state_path.read_text(encoding="utf-8")))
 
     def test_no_state_write_holds_when_an_advisory_raises(self) -> None:
-        self._setup_install()
+        self.install_fixture(self._install)
         before = self._snapshot()
         with patch("omh.commands.setup.run_doctor_advisories", side_effect=RuntimeError("advisory blew up")):
             with self.assertRaises(RuntimeError):
@@ -230,13 +231,14 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
         self.assertEqual(self._snapshot(), before)
 
     def test_no_state_write_holds_when_a_check_raises(self) -> None:
+        self.root.mkdir(mode=0o700)
         with patch("omh.maintenance.doctor._security_posture_check", side_effect=RuntimeError("check blew up")):
             with self.assertRaises(RuntimeError):
                 self._doctor("--no-state-write")
         self.assertFalse(self.omh_home.exists())
 
     def test_human_output_says_state_write_is_disabled(self) -> None:
-        self._setup_install()
+        self.install_fixture(self._install)
         before = self._snapshot()
         _status, stdout = self._doctor("--no-state-write", json_output=False)
         self.assertIn("State write: disabled (--no-state-write)", stdout)
@@ -246,8 +248,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
     # -- independence and defaults -----------------------------------------
 
     def test_flags_are_independent(self) -> None:
-        self._setup_install()
-        self._write_personal_files()
+        self._setup_personal_files()
         _status, stdout = self._doctor("--no-personal-files")
         payload = json.loads(stdout)
         self.assertEqual(payload["state_log"].get("entry"), "last_doctor")
@@ -264,7 +265,7 @@ class DoctorPrivacyControlsTests(unittest.TestCase):
             self.assertNotEqual(advisories[check_id]["status"], "skipped")
 
     def test_default_run_is_unchanged(self) -> None:
-        self._setup_install()
+        self.install_fixture(self._install)
         _status, stdout = self._doctor()
         payload = json.loads(stdout)
         self.assertNotIn("privacy_controls", payload)

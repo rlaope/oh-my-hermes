@@ -1,16 +1,13 @@
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
 from omh.local_store import FileLockTimeout
 from omh.plugin_bundle.omh import memory_governance
@@ -35,7 +32,7 @@ from omh.memory import (
     record_recall_usage,
     validate_project_memory_recall_pack,
 )
-from project_identity_fixture import memory_paths as resolve_paths
+from project_identity_fixture import temporary_memory_paths
 
 
 def _approve_capture(paths, summary, **kwargs):
@@ -62,8 +59,7 @@ def _rewrite_record(paths, record_id, **fields):
 
 class RecallRankingFusionTests(unittest.TestCase):
     def test_ranking_block_reports_signal_ranks_and_integer_micro_score(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "Deploy uses the staging cluster first", tags=["deploy"])
 
             pack = build_project_memory_recall_pack(paths, "deploy cluster")
@@ -72,14 +68,10 @@ class RecallRankingFusionTests(unittest.TestCase):
             [item] = pack["included_records"]
             ranking = item["ranking"]
             self.assertIsInstance(ranking["rrf_score_micro"], int)
-            self.assertEqual(ranking["relevance_rank"], 1)
-            self.assertEqual(ranking["recency_rank"], 1)
-            self.assertEqual(ranking["usage_rank"], 1)
-            self.assertEqual(ranking["times_recalled"], 0)
+            assert_fields(self, ranking, relevance_rank=1, recency_rank=1, usage_rank=1, times_recalled=0)
 
     def test_keyword_relevance_outranks_one_step_of_recency(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             strong = _approve_capture(paths, "Release checklist runs unittest discovery", tags=["release", "tests"])
             weak = _approve_capture(paths, "Release notes live in the wiki")
             _rewrite_record(paths, strong["record_id"], approved_at="2026-07-01T00:00:00Z")
@@ -89,12 +81,10 @@ class RecallRankingFusionTests(unittest.TestCase):
 
             ids = [item["record_id"] for item in pack["included_records"]]
             self.assertEqual(ids[0], strong["record_id"], pack["included_records"])
-            self.assertEqual(pack["included_records"][0]["ranking"]["relevance_rank"], 1)
-            self.assertEqual(pack["included_records"][0]["ranking"]["recency_rank"], 2)
+            assert_fields(self, pack, "included_records", 0, "ranking", relevance_rank=1, recency_rank=2)
 
     def test_recency_breaks_relevance_ties_without_a_query(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             older = _approve_capture(paths, "Older architecture decision")
             newer = _approve_capture(paths, "Newer architecture decision")
             _rewrite_record(paths, older["record_id"], approved_at="2026-06-01T00:00:00Z")
@@ -106,8 +96,7 @@ class RecallRankingFusionTests(unittest.TestCase):
             self.assertEqual(ids[0], newer["record_id"])
 
     def test_top_relevance_record_survives_the_budget_cut(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             strong = _approve_capture(paths, "Release gate runs unittest discovery and ruff", tags=["release", "tests", "ruff"])
             weak_ids = []
             for index in range(3):
@@ -125,8 +114,7 @@ class RecallRankingFusionTests(unittest.TestCase):
             self.assertTrue(pack["truncated"])
 
     def test_delivery_usage_breaks_ties_when_recency_is_equal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             used = _approve_capture(paths, "Used decision about builds")
             unused = _approve_capture(paths, "Unused decision about builds")
             same_moment = "2026-07-10T00:00:00Z"
@@ -143,8 +131,7 @@ class RecallRankingFusionTests(unittest.TestCase):
 
 class RecallUsageBookkeepingTests(unittest.TestCase):
     def test_only_attached_handoff_packs_count_usage(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "Codegraph rebuild needs the docs byte gates", tags=["docs"])
 
             build_project_memory_recall_pack(paths, "docs gates")
@@ -167,8 +154,7 @@ class RecallUsageBookkeepingTests(unittest.TestCase):
             self.assertTrue(usage[record["record_id"]]["last_recalled_at"])
 
     def test_usage_trim_never_evicts_a_just_delivered_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "Seed record so the store exists")
             same_second = "2026-07-30T00:00:00Z"
             with patch.object(memory_workflow, "_RECALL_USAGE_MAX_ENTRIES", 3):
@@ -181,8 +167,7 @@ class RecallUsageBookkeepingTests(unittest.TestCase):
             self.assertLessEqual(len(usage), 3)
 
     def test_corrupt_usage_store_reads_as_empty_and_never_blocks_recall(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "Recall must survive a corrupt usage file")
             (paths.memory_dir / "usage.json").write_text("{not json", encoding="utf-8")
 
@@ -192,8 +177,7 @@ class RecallUsageBookkeepingTests(unittest.TestCase):
             self.assertEqual(pack["record_count"], 1)
 
     def test_retirement_report_annotates_delivery_usage(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve_capture(paths, "Volatile note", retention_class="volatile", ttl_days=1)
             record_recall_usage(paths, [record["record_id"]])
 
@@ -206,8 +190,7 @@ class RecallUsageBookkeepingTests(unittest.TestCase):
 
 class DerivedFromLineageTests(unittest.TestCase):
     def test_capture_rejects_unknown_and_excess_derived_from_refs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             base = _approve_capture(paths, "Base fact")
 
             with self.assertRaisesRegex(ValueError, "not found"):
@@ -217,8 +200,7 @@ class DerivedFromLineageTests(unittest.TestCase):
                 capture_project_memory_candidate(paths, "Derived", derived_from=too_many)
 
     def test_lineage_walks_ancestors_descendants_and_flags_depth_truncation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             root = _approve_capture(paths, "Observed deploy failure")
             middle = _approve_capture(paths, "Deploy failure was the stale cache", derived_from=[root["record_id"]])
             leaf = _approve_capture(paths, "Always purge cache before deploy", derived_from=[middle["record_id"]])
@@ -234,8 +216,7 @@ class DerivedFromLineageTests(unittest.TestCase):
             self.assertTrue(shallow["truncated"])
 
     def test_lineage_reports_retired_parents_as_unresolved(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             parent = _approve_capture(paths, "Volatile parent", retention_class="volatile", ttl_days=1)
             child = _approve_capture(paths, "Durable child lesson", derived_from=[parent["record_id"]])
             apply_memory_retirement(paths, now=datetime.now(timezone.utc) + timedelta(days=8))
@@ -249,8 +230,7 @@ class DerivedFromLineageTests(unittest.TestCase):
             )
 
     def test_lineage_is_cycle_safe_and_missing_record_reports_not_found(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             first = _approve_capture(paths, "First of a pair")
             second = _approve_capture(paths, "Second of a pair", derived_from=[first["record_id"]])
             _rewrite_record(paths, first["record_id"], derived_from=[second["record_id"]])
@@ -263,8 +243,7 @@ class DerivedFromLineageTests(unittest.TestCase):
             self.assertEqual(missing["counts"], {"ancestors": 0, "descendants": 0, "unresolved": 0})
 
     def test_derived_from_survives_a_correction_round_trip(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             base = _approve_capture(paths, "Base observation")
             child = _approve_capture(paths, "Conclusion built on the base", derived_from=[base["record_id"]])
 
@@ -290,8 +269,7 @@ class DerivedFromLineageTests(unittest.TestCase):
             self.assertEqual(live["derived_from"], [base["record_id"]], "the reapproved live record must keep provenance")
 
     def test_attached_usage_swallows_store_failures(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "Fact whose delivery bookkeeping fails")
             pack = memory_recall_pack_for_handoff(paths, "", surface_class=SURFACE_OPERATOR_CONSOLE)
             self.assertIsNotNone(pack)
@@ -303,8 +281,7 @@ class DerivedFromLineageTests(unittest.TestCase):
             self.assertEqual(read_recall_usage(paths), {})
 
     def test_capture_distinguishes_unreadable_from_missing_derived_from(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "Seed record so the store exists")
             (paths.memory_dir / "records" / "mem_00000000000000cc.json").write_text("{broken", encoding="utf-8")
 
@@ -312,8 +289,7 @@ class DerivedFromLineageTests(unittest.TestCase):
                 capture_project_memory_candidate(paths, "Derived", derived_from=["mem_00000000000000cc"])
 
     def test_recall_items_expose_derived_from_and_stay_schema_valid(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             base = _approve_capture(paths, "Base decision about routing")
             derived = _approve_capture(paths, "Derived routing lesson", derived_from=[base["record_id"]])
 

@@ -15,9 +15,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_graphs import dag_export_run, lane, owner_mock, parallel, with_tokens  # noqa: E402
 from _tui_lines import lines_text  # noqa: E402

@@ -559,15 +559,11 @@ def _live_marker(
     unit and two units pointed at one directory are the same hazard.
     """
     for marker in inflight or ():
-        if not isinstance(marker, Mapping):
-            continue
-        if str(marker.get("marker_status", "")) != "present":
+        if not isinstance(marker, Mapping) or str(marker.get("marker_status", "")) != "present":
             continue
         marker_unit = str(marker.get("unit_id", "") or "")
         marker_worktree = str(marker.get("worktree", "") or "")
-        if unit_id and marker_unit == unit_id:
-            return marker
-        if worktree and marker_worktree == worktree:
+        if (unit_id and marker_unit == unit_id) or (worktree and marker_worktree == worktree):
             return marker
     return None
 

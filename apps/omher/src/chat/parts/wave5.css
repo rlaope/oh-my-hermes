@@ -224,7 +224,8 @@
   color: var(--accent);
   font-weight: 600;
 }
-.btw-chip-text {
+.btw-chip-text,
+.btw-q {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -266,9 +267,6 @@
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .btw-act {
   flex: none;

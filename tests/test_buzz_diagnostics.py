@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import FALSY, IS_NONE, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 import json
 import os
 from pathlib import Path
@@ -7,9 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh.buzz_diagnostics import probe_buzz
@@ -39,16 +38,12 @@ class BuzzDiagnosticsTests(unittest.TestCase):
             after = sorted(str(path.relative_to(root)) for path in root.rglob("*"))
 
             self.assertEqual(payload["schema_version"], "omh_buzz_probe/v1")
-            self.assertEqual(payload["status"], "missing")
-            self.assertEqual(payload["reason_code"], "buzz_cli_missing")
-            self.assertTrue(payload["configured"])
-            self.assertTrue(payload["credential_present"])
-            self.assertTrue(payload["read_only"])
+            assert_fields(self, payload, status="missing", reason_code="buzz_cli_missing")
+            assert_each_field(self.assertTrue, payload, "configured", "credential_present", "read_only")
             self.assertEqual(before, after)
             rendered = json.dumps(payload, sort_keys=True)
             self.assertNotIn("nsec-secret-do-not-print", rendered)
-            self.assertNotIn("model-secret-do-not-print", rendered)
-            self.assertNotIn("https://relay.example", rendered)
+            assert_excludes(self, rendered, "model-secret-do-not-print", "https://relay.example")
 
     def test_executable_metadata_is_reported_without_executing_cli(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -72,12 +67,10 @@ class BuzzDiagnosticsTests(unittest.TestCase):
                 payload = probe_buzz(paths)
 
             self.assertFalse(marker.exists())
-            self.assertEqual(payload["status"], "unverified")
-            self.assertEqual(payload["reason_code"], "buzz_cli_present_not_executed")
+            assert_fields(self, payload, status="unverified", reason_code="buzz_cli_present_not_executed")
             self.assertTrue(payload["installed"])
             self.assertEqual(payload["executable"], str(executable.resolve()))
-            self.assertIsNone(payload["version"])
-            self.assertFalse(payload["observed"])
+            assert_field_checks(self, payload, version=IS_NONE, observed=FALSY)
             self.assertNotIn("nsec-secret-do-not-print", json.dumps(payload))
 
     def test_probe_never_discovers_buzz_from_ambient_path(self) -> None:
@@ -93,8 +86,7 @@ class BuzzDiagnosticsTests(unittest.TestCase):
 
             payload = probe_buzz(paths, environ={"HOME": str(root), "PATH": str(hostile_bin)})
 
-            self.assertEqual(payload["status"], "missing")
-            self.assertEqual(payload["reason_code"], "buzz_cli_missing")
+            assert_fields(self, payload, status="missing", reason_code="buzz_cli_missing")
             self.assertIsNone(payload["executable"])
 
     def test_probe_accepts_only_direct_buzz_config_fields(self) -> None:
@@ -122,10 +114,8 @@ class BuzzDiagnosticsTests(unittest.TestCase):
 
             payload = probe_buzz(paths, environ={"HOME": str(root), "PATH": ""})
 
-            self.assertTrue(payload["configured"])
-            self.assertTrue(payload["credential_present"])
-            self.assertEqual(payload["status"], "missing")
-            self.assertIsNone(payload["executable"])
+            assert_each_field(self.assertTrue, payload, "configured", "credential_present")
+            assert_field_checks(self, payload, status="missing", executable=IS_NONE)
 
 
 if __name__ == "__main__":

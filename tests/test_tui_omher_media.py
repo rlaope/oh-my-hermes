@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 
 from omh.tui.gateway import Event
@@ -43,10 +44,8 @@ class OmherMediaTuiTests(unittest.TestCase):
         )
         cleaned, paths = split_media_lines(reply, limit=OMHER_MEDIA_MAX_PER_REPLY)
         self.assertEqual(paths, ("/tmp/hero.png", "/tmp/demo.mp4"))
-        self.assertIn("MEDIA:https://example.com/remote.png", cleaned)
-        self.assertIn("MEDIA://server/share/pic.png", cleaned)
-        self.assertIn("MEDIA:/tmp/inside-code.png", cleaned)
-        self.assertIn("MEDIA:/tmp/not-allowed.svg", cleaned)
+        assert_contains(self, cleaned, "MEDIA:https://example.com/remote.png", "MEDIA://server/share/pic.png")
+        assert_contains(self, cleaned, "MEDIA:/tmp/inside-code.png", "MEDIA:/tmp/not-allowed.svg")
         self.assertNotIn("MEDIA:/tmp/hero.png", cleaned)
         self.assertFalse(is_omher_media_path("/tmp/bad\n.png"))
 
@@ -54,8 +53,7 @@ class OmherMediaTuiTests(unittest.TestCase):
         many = "\n".join(f"MEDIA:/tmp/p{i}.png" for i in range(8))
         rest, limited = split_media_lines(many, limit=OMHER_MEDIA_MAX_PER_REPLY)
         self.assertEqual(len(limited), OMHER_MEDIA_MAX_PER_REPLY)
-        self.assertIn("MEDIA:/tmp/p6.png", rest)
-        self.assertIn("MEDIA:/tmp/p7.png", rest)
+        assert_contains(self, rest, "MEDIA:/tmp/p6.png", "MEDIA:/tmp/p7.png")
 
     def test_live_take_stable_lines_emits_once_and_repaints_do_not_duplicate(self) -> None:
         t = Transcript(omher_media=True)

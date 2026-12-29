@@ -4,38 +4,19 @@
 // already reads. Edit never writes: it opens the bot's main chat with a request in the composer, and nothing is sent
 // (BOUNDARY rule 42). Each section's empty and error states, a bot on another computer, keyboard use, and Korean.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami as open, openSshCard } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const pageReads = async (bot: string): Promise<number> =>
   ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === "bots.page" && c.params.bot === bot).length;
 const submits = async (): Promise<unknown[]> => (await mock("mock.submits")).submits;
-
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
 
 /** The row menu's Edit bot: the bot's page in Settings. */
 async function botPage(page: Page, bot: string) {
@@ -45,9 +26,7 @@ async function botPage(page: Page, bot: string) {
   await expect(page.getByTestId("bot-sections")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a bot with everything: persona as plain text, memory entries against their limits, its work", async ({ page }) => {
   await mock("mock.threads", { bot: "kami", threads: [{ title: "Fix the flaky search test", ago: 600 }, { title: "Release notes", ago: 60 }] });
@@ -186,8 +165,7 @@ test("empty and error states say what is there", async ({ page }) => {
 
   // nothing at all
   await botPage(page, "omh-tui");
-  await expect(page.getByTestId("bp-soul-missing")).toBeVisible();
-  await expect(page.getByTestId("bp-mem-empty-memory")).toBeVisible();
+  for (const id of ["bp-soul-missing", "bp-mem-empty-memory"]) await expect(page.getByTestId(id)).toBeVisible();
   // an empty file says so once: no empty meter track beside "Nothing remembered yet."
   await expect(page.getByTestId("bp-use-memory")).toHaveCount(0);
   await expect(page.getByTestId("bp-automations")).toHaveText("No automations.");
@@ -210,9 +188,7 @@ test("a bot on another computer is read there, and its page says so", async ({ p
   await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-ssh").click();
-  const card = page.getByTestId("peer-card");
+  const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("user@host.example");
   await card.getByTestId("peer-label").fill("Build box");
   await card.getByTestId("peer-check").click();
@@ -257,9 +233,7 @@ test("in Korean every section is in Korean", async ({ page }) => {
   await page.getByTestId("bot-friren").click({ button: "right" });
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "봇 편집" }).click();
   const sections = page.getByTestId("bot-sections");
-  await expect(sections).toContainText("페르소나");
-  await expect(sections).toContainText("이 프로필에는 SOUL.md가 없어요.");
-  await expect(sections).toContainText("꺼짐");
+  for (const text of ["페르소나", "이 프로필에는 SOUL.md가 없어요.", "꺼짐"]) await expect(sections).toContainText(text);
   await expect(sections).not.toContainText("bp.");
   await page.getByTestId("bp-edit-soul").click();
   await expect(page.getByTestId("composer")).toHaveValue("SOUL.md를 이렇게 고쳐줘: ");
@@ -268,8 +242,7 @@ test("in Korean every section is in Korean", async ({ page }) => {
 test("the facts, meters and Edit links line up: places on the stats' columns, a full-width meter, Edit in each card's header", async ({ page }) => {
   await open(page);
   await botPage(page, "kami");
-  await expect(page.getByTestId("bot-places")).toBeVisible();
-  await expect(page.getByTestId("bp-use-memory")).toBeVisible();
+  for (const id of ["bot-places", "bp-use-memory"]) await expect(page.getByTestId(id)).toBeVisible();
   // every place starts on one of the four stat columns, the date in the last one
   const cols = await page.getByTestId("bot-facts").evaluate((f) => {
     const x = (el: Element) => Math.round(el.getBoundingClientRect().left);
@@ -303,10 +276,8 @@ test("a bot with no history: one quiet line instead of four empty numbers", asyn
 
 test("ko: the scheduled-jobs place is in Korean, the memory row and empty facts read in Korean", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
+  await open(page);
+  for (const id of ["nav-settings", "settings-nav-bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-places")).toContainText("예약 작업15");
   await expect(page.getByTestId("bot-places")).not.toContainText("Cron");
   await page.getByTestId("settings-nav-bot-omh-tui").click();

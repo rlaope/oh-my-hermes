@@ -5,29 +5,15 @@
 // registry step hands a pick to Settings › Agents. Offline: the saved list is shown with a note.
 // Shots with OMHER_SHOTS=<dir> (OMHER_SHOT_TAG=after by default), dark and light at 2x.
 import { expect, test, type Page } from "@playwright/test";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "with-params");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, args: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...args }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page, theme = "dark") {
   await page.addInitScript((t) => {
@@ -43,8 +29,7 @@ async function open(page: Page, theme = "dark") {
 }
 
 async function registry(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-agents").click();
+  for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("agents-row-cline")).toBeVisible();
   await page.getByTestId("agents-registry").click();
   await expect(page.getByTestId("registry-row-goose")).toBeVisible();
@@ -128,8 +113,7 @@ test("the + menu's registry step searches with the launcher's filter and opens S
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("registry-step")).toHaveCount(0);
   await expect(page.getByTestId("session-agent-claude")).toBeVisible();
-  await page.getByTestId("session-registry").click();
-  await page.getByTestId("registry-row-goose").click();
+  for (const id of ["session-registry", "registry-row-goose"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("registry-browser")).toBeVisible();
   await expect(page.getByTestId("registry-search")).toHaveValue("goose");
 });
@@ -145,8 +129,7 @@ function shots(theme: string) {
     mkdirSync(SHOTS, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 820 });
     await open(page, theme);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-agents").click();
+    for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("agents-row-cline")).toBeVisible();
     await page.screenshot({ path: join(SHOTS, `${TAG}-agents-${theme}.png`) });
     await page.getByTestId("agents-registry").click();

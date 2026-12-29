@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.skills.catalog import routable_definitions
 from test_routing_reference_regions import HINT_DIRECT_CONTROLS, protected_hint_forms
 
@@ -77,11 +77,10 @@ class InstalledPluginReferenceHintTests(unittest.TestCase):
         with TemporaryDirectory(prefix='omh-installed-reference-') as temporary:
             root = Path(temporary)
             plugin_dir = root / 'hermes' / 'plugins' / 'omh'
-            status, _, stderr = run_cli([
+            assert_cli_ok(self, run_cli([
                 '--omh-home', str(root / 'omh'), '--hermes-home', str(root / 'hermes'),
                 'setup', '--with-plugin',
-            ])
-            self.assertEqual(status, 0, stderr)
+            ]))
             rows = []
             for start in range(0, len(cases), PROBE_CHUNK):
                 result = subprocess.run(

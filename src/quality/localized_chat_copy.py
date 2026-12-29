@@ -4,11 +4,12 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 import hashlib
 from functools import lru_cache
-from typing import Mapping, Sequence
+from typing import Mapping, Sequence as Sequence
 
 from ..ingress import CHAT_SOURCES
 from ..wrapper.contract import build_chat_interaction_payload
 from ..wrapper.localized_copy import detect_copy_locale
+from ._report_values import _mapping_rows, _nested, _string_items
 
 
 LOCALIZED_CHAT_COPY_SCHEMA_VERSION = "localized_chat_copy/v1"
@@ -243,20 +244,3 @@ def _evaluate_case(case: LocalizedChatCopyCase, *, source: str) -> dict[str, obj
         },
         "issues": issues,
     }
-
-
-def _nested(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
-def _mapping_rows(value: object) -> list[Mapping[str, object]]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [item for item in value if isinstance(item, Mapping)]
-
-
-def _string_items(value: object) -> list[str]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [str(item) for item in value if str(item)]

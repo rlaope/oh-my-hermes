@@ -58,7 +58,7 @@ from ..skin_pack import (
     write_update_check_choice,
     write_wallpaper_choice,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _print_requested_json, _wants_json, add_command, add_flag, command_errors
 from .language import LANGUAGE_CODES, language_from_env, normalize_language, tr
 from .theme_picker import pick_theme_interactively, picker_available
 
@@ -78,10 +78,8 @@ THEME_SUGGEST_SCHEMA_VERSION = "omh_theme_suggest/v1"
 
 def _language(args: argparse.Namespace) -> str:
     raw = getattr(args, "language", None)
-    try:
+    with command_errors(ValueError):
         return normalize_language(raw) if raw else language_from_env()
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
 
 
 def _restart_note(language: str) -> str:
@@ -136,9 +134,7 @@ def cmd_theme_list(args: argparse.Namespace) -> int:
     ):
         return _pick_theme(args)
     payload = {"schema_version": THEME_LIST_SCHEMA_VERSION, **_theme_report(args)}
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_theme_list(payload)
     return 0
 
@@ -166,9 +162,7 @@ def cmd_theme_status(args: argparse.Namespace) -> int:
         "restart_note": _restart_note(language),
         "language": language,
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_theme_status(payload)
     return 0
 
@@ -185,9 +179,7 @@ def cmd_theme_use(args: argparse.Namespace) -> int:
         return 2
 
     payload = _apply_theme(args, theme, dry_run=bool(getattr(args, "dry_run", False)))
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_theme_change(payload)
     return 0
 
@@ -269,8 +261,7 @@ def cmd_theme_runtime(args: argparse.Namespace) -> int:
                 raise OmhError(
                     f"could not save the TUI runtime to {theme_store_path(paths.omh_home)}: {exc}") from exc
             payload["changed"] = True
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     use_color = _use_color()
     print(_color(f"OMH TUI runtime: {payload['runtime']}", "1;36", use_color))
@@ -333,8 +324,7 @@ def cmd_theme_suggest(args: argparse.Namespace) -> int:
             payload["changed"] = True
     effective = suggest_mode(os.environ, paths.omh_home) or "off"
     payload["effective"] = effective
-    if _wants_json(args):
-        _print_json(payload)
+    if _print_requested_json(args, payload):
         return 0
     use_color = _use_color()
     print(_color(f"OMH next-prompt suggestion: {payload['suggest']}", "1;36", use_color))
@@ -436,9 +426,7 @@ def _theme_switch(args: argparse.Namespace, switch: _Switch) -> int:
     if switch.held_off is not None:
         held = switch.held_off(paths.omh_home)
         payload.update({"effective": "off" if held else payload[switch.key], "held_off_by": held or None})
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         _print_switch(payload, requested, switch)
     return 0
 
@@ -539,78 +527,60 @@ def _add_theme_commands(sub) -> None:
         action="store_true",
         help="Show every shipped theme and mark the active one (alias for `list`).",
     )
-    theme.add_argument("--json", action="store_true", help="Print the full machine-readable theme listing.")
+    add_flag(theme, "--json", "Print the full machine-readable theme listing.")
     theme.add_argument("--language", default=None, help=f"Human output language ({', '.join(LANGUAGE_CODES)}).")
     # Bare `omh theme` lists: the question people ask first is "what can I pick?".
     theme.set_defaults(func=cmd_theme_list, theme_command=None)
     theme_sub = theme.add_subparsers(dest="theme_command")
 
-    theme_list = theme_sub.add_parser("list", help="Show every shipped theme and mark the active one.")
+    theme_list = add_command(theme_sub, "list", cmd_theme_list, "Show every shipped theme and mark the active one.")
     _add_shared_theme_arguments(theme_list, "Print the full machine-readable theme listing.")
-    theme_list.set_defaults(func=cmd_theme_list)
 
-    theme_use = theme_sub.add_parser(
-        "use",
-        help="Select the OMH TUI theme. Applies the next time `omh` opens the OMH TUI.",
-    )
+    theme_use = add_command(theme_sub, "use", cmd_theme_use, "Select the OMH TUI theme. Applies the next time `omh` opens the OMH TUI.")
     theme_use.add_argument("name", help=f"Theme short name ({', '.join(theme_names())}) or full skin name.")
-    theme_use.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview the selection without saving it.",
-    )
+    add_flag(theme_use, "--dry-run", "Preview the selection without saving it.")
     _add_shared_theme_arguments(theme_use, "Print the full machine-readable change payload.")
-    theme_use.set_defaults(func=cmd_theme_use)
 
-    theme_status = theme_sub.add_parser(
-        "status",
-        help="Show the active OMH TUI theme and where it is saved.",
-    )
+    theme_status = add_command(theme_sub, "status", cmd_theme_status, "Show the active OMH TUI theme and where it is saved.")
     _add_shared_theme_arguments(theme_status, "Print the full machine-readable status payload.")
-    theme_status.set_defaults(func=cmd_theme_status)
 
-    theme_wallpaper = theme_sub.add_parser(
-        "wallpaper",
+    theme_wallpaper = add_command(
+        theme_sub, "wallpaper", cmd_theme_wallpaper,
         help="Turn the OMH TUI's living wallpaper (each launch look's background colour and a moving scene) on or "
              "off; alone, show it.",
     )
     theme_wallpaper.add_argument("state", nargs="?", help="on or off; omit to show the saved choice.")
     _add_shared_theme_arguments(theme_wallpaper, "Print the machine-readable wallpaper payload.")
-    theme_wallpaper.set_defaults(func=cmd_theme_wallpaper)
 
-    theme_update_check = theme_sub.add_parser(
-        "update-check",
+    theme_update_check = add_command(
+        theme_sub, "update-check", cmd_theme_update_check,
         help="Turn the OMH TUI's update notice (a once-a-day read of the latest version on npm) on or off; alone, "
              "show it.",
     )
     theme_update_check.add_argument("state", nargs="?", help="on or off; omit to show the saved choice.")
     _add_shared_theme_arguments(theme_update_check, "Print the machine-readable update-check payload.")
-    theme_update_check.set_defaults(func=cmd_theme_update_check)
 
-    theme_runtime = theme_sub.add_parser(
-        "runtime",
+    theme_runtime = add_command(
+        theme_sub, "runtime", cmd_theme_runtime,
         help="Where bare `omh` opens its sessions: `shared` (the Hermes gateway the bots use; the default) or "
              "`own` (a TUI-only Hermes home with a gateway of its own); alone, show it.",
     )
     theme_runtime.add_argument("value", nargs="?", help="own or shared; omit to show the saved choice.")
     _add_shared_theme_arguments(theme_runtime, "Print the machine-readable runtime payload.")
-    theme_runtime.set_defaults(func=cmd_theme_runtime)
 
-    theme_suggest = theme_sub.add_parser(
-        "suggest",
+    theme_suggest = add_command(
+        theme_sub, "suggest", cmd_theme_suggest,
         help="The opt-in next-prompt suggestion in the OMH TUI (Tab fills it, nothing is sent for you): on (= hermes), "
              "off (the default), hermes or state; alone, show it.",
     )
     theme_suggest.add_argument("value", nargs="?", help="on, off, hermes or state; omit to show the saved choice.")
     _add_shared_theme_arguments(theme_suggest, "Print the machine-readable suggestion payload.")
-    theme_suggest.set_defaults(func=cmd_theme_suggest)
 
-    theme_repair = theme_sub.add_parser("repair", help="Retired: OMH installs no skin files into Hermes. Does nothing.")
+    theme_repair = add_command(theme_sub, "repair", cmd_theme_repair, "Retired: OMH installs no skin files into Hermes. Does nothing.")
     theme_repair.add_argument("name", nargs="?", help="Accepted for compatibility and ignored.")
-    theme_repair.add_argument("--all", action="store_true", help="Accepted for compatibility and ignored.")
-    theme_repair.add_argument("--dry-run", action="store_true", help="Accepted for compatibility and ignored.")
+    add_flag(theme_repair, "--all", "Accepted for compatibility and ignored.")
+    add_flag(theme_repair, "--dry-run", "Accepted for compatibility and ignored.")
     _add_shared_theme_arguments(theme_repair, "Print the retirement notice as JSON.")
-    theme_repair.set_defaults(func=cmd_theme_repair)
 
 
 def _add_shared_theme_arguments(parser: argparse.ArgumentParser, json_help: str) -> None:

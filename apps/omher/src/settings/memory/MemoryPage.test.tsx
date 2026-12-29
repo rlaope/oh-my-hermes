@@ -55,18 +55,13 @@ describe("MemoryPage rendering", () => {
     const html = renderToStaticMarkup(<MemoryPage api={mockApi()} initialSummary={SUMMARY_SYNCED} />);
     expect(html).toContain('data-testid="memory-settings"');
     // Star Codex 4-point star path
-    expect(html).toContain("M13.8 7.3l.75 2.05");
-    expect(html).toContain('data-testid="memory-stat-approved"');
-    expect(html).toContain(">14<");
-    expect(html).toContain('data-testid="memory-stat-drawers"');
-    expect(html).toContain(">6<");
-    expect(html).toContain('data-testid="memory-stat-links"');
-    expect(html).toContain(">11<");
-    expect(html).toContain('data-testid="memory-reflect-btn"');
-    expect(html).toContain('data-testid="memory-wiki-btn"');
-    expect(html).toContain('data-testid="memory-discord-sync-btn"');
-    expect(html).toContain('data-testid="memory-slack-export-btn"');
-    expect(html).toContain('data-testid="memory-discord-badge"');
+    for (const fragment of [
+      "M13.8 7.3l.75 2.05", 'data-testid="memory-stat-approved"', ">14<",
+      'data-testid="memory-stat-drawers"', ">6<", 'data-testid="memory-stat-links"', ">11<",
+      'data-testid="memory-reflect-btn"', 'data-testid="memory-wiki-btn"',
+      'data-testid="memory-discord-sync-btn"', 'data-testid="memory-slack-export-btn"',
+      'data-testid="memory-discord-badge"',
+    ]) expect(html).toContain(fragment);
     expect(html).toContain(t("mem.discordSynced"));
   });
 
@@ -82,11 +77,8 @@ describe("MemoryPage rendering", () => {
     for (const lang of LANGS) {
       setLang(lang);
       const html = renderToStaticMarkup(<MemoryPage api={mockApi()} initialSummary={SUMMARY_SYNCED} />);
-      expect(html, lang).toContain(t("set.memory"));
-      expect(html, lang).toContain(t("mem.reflectTitle"));
-      expect(html, lang).toContain(t("mem.wikiTitle"));
-      expect(html, lang).toContain(t("mem.discordTitle"));
-      expect(html, lang).toContain(t("mem.slackTitle"));
+      for (const key of ["set.memory", "mem.reflectTitle", "mem.wikiTitle", "mem.discordTitle", "mem.slackTitle"] as const)
+        expect(html, lang).toContain(t(key));
     }
   });
 

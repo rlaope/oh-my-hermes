@@ -7,23 +7,34 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.coding.executor_capability_snapshots import (  # noqa: E402
     DESCRIPTIVE_CAPABILITY_NAMES,
-    build_executor_capability_snapshot,
     executor_capability_snapshot_path,
     prepared_executor_capability_snapshot,
     resolved_executor_capability_snapshot,
     validate_executor_capability_snapshot,
     write_executor_capability_snapshot,
 )
+from _executor_snapshot_fixtures import observed_codex_snapshot, unknown_patch_snapshot
 from omh.coding.executor_capabilities import capability_for_profile  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.wrapper.briefing import build_coding_briefing  # noqa: E402
+
+
+def _prepared_codex(snapshot, session):
+    return {
+        "session_id": session,
+        "status": "prompt_handoff_prepared",
+        "selected_executor_profile": "codex",
+        "prompt_handoff": {
+            "schema_version": "coding_handoff/v1",
+            "selected_executor_profile": "codex",
+            "executor_capability_snapshot": snapshot,
+        },
+    }
 
 
 class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
@@ -63,18 +74,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
     def test_resolved_snapshot_projects_recorded_evidence_and_unknown_defaults(self) -> None:
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            recorded = build_executor_capability_snapshot(
-                executor="codex",
-                capabilities={
-                    "edit_format_patch": {
-                        "status": "host_observed",
-                        "scope": {"surface": "local_cli"},
-                        "evidence_ref": "probe:patch-edit",
-                        "observed_at": "2026-08-13T12:00:00Z",
-                    }
-                },
-                recorded_at="2026-08-13T12:01:00Z",
-            )
+            recorded = observed_codex_snapshot("edit_format_patch", "probe:patch-edit")
             write_executor_capability_snapshot(
                 executor_capability_snapshot_path(directory, "codex"),
                 recorded,
@@ -91,16 +91,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
 
     def test_briefing_renders_the_frozen_handoff_snapshot_verbatim(self) -> None:
         snapshot = prepared_executor_capability_snapshot("codex")
-        session = {
-            "session_id": "sess-1",
-            "status": "prompt_handoff_prepared",
-            "selected_executor_profile": "codex",
-            "prompt_handoff": {
-                "schema_version": "coding_handoff/v1",
-                "selected_executor_profile": "codex",
-                "executor_capability_snapshot": snapshot,
-            },
-        }
+        session = _prepared_codex(snapshot, "sess-1")
 
         briefing = build_coding_briefing(session)
         contract = briefing["work_summary"]["handoff_contract"]
@@ -114,25 +105,12 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
                 "executor": "codex",
                 "raw_prompt": "SECRET",
             },
-            build_executor_capability_snapshot(
-                executor="claude-code",
-                capabilities={"edit_format_patch": {"status": "unknown"}},
-                recorded_at="2026-08-13T12:01:00Z",
-            ),
+            unknown_patch_snapshot("claude-code"),
         )
         for snapshot in invalid_snapshots:
             with self.subTest(snapshot=snapshot):
                 briefing = build_coding_briefing(
-                    {
-                        "session_id": "sess-invalid",
-                        "status": "prompt_handoff_prepared",
-                        "selected_executor_profile": "codex",
-                        "prompt_handoff": {
-                            "schema_version": "coding_handoff/v1",
-                            "selected_executor_profile": "codex",
-                            "executor_capability_snapshot": snapshot,
-                        },
-                    }
+                    _prepared_codex(snapshot, "sess-invalid")
                 )
 
                 contract = briefing["work_summary"]["handoff_contract"]
@@ -142,18 +120,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
     def test_delegation_freezes_the_resolved_snapshot_for_briefing(self) -> None:
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            recorded = build_executor_capability_snapshot(
-                executor="codex",
-                capabilities={
-                    "edit_format_patch": {
-                        "status": "host_observed",
-                        "scope": {"surface": "local_cli"},
-                        "evidence_ref": "probe:patch-edit",
-                        "observed_at": "2026-08-13T12:00:00Z",
-                    }
-                },
-                recorded_at="2026-08-13T12:01:00Z",
-            )
+            recorded = observed_codex_snapshot("edit_format_patch", "probe:patch-edit")
             write_executor_capability_snapshot(
                 executor_capability_snapshot_path(directory, "codex"),
                 recorded,
@@ -193,18 +160,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
         )
 
     def test_delegation_handoff_and_owner_fit_share_one_snapshot_read(self) -> None:
-        recorded = build_executor_capability_snapshot(
-            executor="codex",
-            capabilities={
-                "parallel_agents": {
-                    "status": "host_observed",
-                    "scope": {"surface": "local_cli"},
-                    "evidence_ref": "probe:parallel",
-                    "observed_at": "2026-08-13T12:00:00Z",
-                }
-            },
-            recorded_at="2026-08-13T12:01:00Z",
-        )
+        recorded = observed_codex_snapshot("parallel_agents", "probe:parallel")
 
         def snapshots(_directory, owners):
             return tuple((owner, recorded if owner == "codex" else None) for owner in owners)
@@ -225,18 +181,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
         )
 
     def test_fanout_contract_deep_freezes_recorded_and_prepared_owner_snapshots(self) -> None:
-        recorded = build_executor_capability_snapshot(
-            executor="codex",
-            capabilities={
-                "edit_format_patch": {
-                    "status": "host_observed",
-                    "scope": {"surface": "local_cli"},
-                    "evidence_ref": "probe:patch-edit",
-                    "observed_at": "2026-08-13T12:00:00Z",
-                }
-            },
-            recorded_at="2026-08-13T12:01:00Z",
-        )
+        recorded = observed_codex_snapshot("edit_format_patch", "probe:patch-edit")
         prepared = prepared_executor_capability_snapshot(
             "claude-code",
             recorded_at="2026-08-13T12:02:00Z",
@@ -282,11 +227,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
             {"unit_id": "code", "owner": "codex", "file_scope": ["src/"]},
             {"unit_id": "docs", "owner": "claude-code", "file_scope": ["docs/"]},
         ]
-        wrong_owner = build_executor_capability_snapshot(
-            executor="claude-code",
-            capabilities={"edit_format_patch": {"status": "unknown"}},
-            recorded_at="2026-08-13T12:01:00Z",
-        )
+        wrong_owner = unknown_patch_snapshot("claude-code")
         for snapshot in ("not-a-snapshot", wrong_owner):
             with self.subTest(snapshot=snapshot), self.assertRaises(ValueError):
                 build_fanout_contract(
@@ -329,18 +270,7 @@ class UnifiedExecutorCapabilityProjectionTests(unittest.TestCase):
             {"source": "", "observed_at": None, "executor_version": None},
         )
 
-        observed = build_executor_capability_snapshot(
-            executor="codex",
-            capabilities={
-                "edit_format_patch": {
-                    "status": "host_observed",
-                    "scope": {"surface": "one_session"},
-                    "evidence_ref": "probe:scoped-patch",
-                    "observed_at": "2026-08-13T12:00:00Z",
-                }
-            },
-            recorded_at="2026-08-13T12:01:00Z",
-        )
+        observed = observed_codex_snapshot("edit_format_patch", "probe:scoped-patch", surface="one_session")
         from omh.coding.executor_capabilities import legacy_executor_capability_projection
 
         self.assertEqual(

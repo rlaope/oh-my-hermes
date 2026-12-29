@@ -24,15 +24,15 @@ from __future__ import annotations
 from contextlib import ExitStack
 import os
 from pathlib import Path
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_attributes, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_root
+from _fanout_fixtures import _git, _make_repo
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_presets import get_preset  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
@@ -78,23 +78,6 @@ subprocess.run(
 )
 print("done")
 '''
-
-
-def _git(repo: Path, *argv: str) -> str:
-    completed = subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    )
-    return completed.stdout.strip()
-
-
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(repo, "add", "seed.txt")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-    return repo, _git(repo, "rev-parse", "HEAD")
 
 
 def _bin_dir(root: Path, name: str) -> Path:
@@ -263,8 +246,7 @@ class BatchRefusalTests(unittest.TestCase):
             )
         # §6 step 1: a flag with zero eligible lanes is an error, not a no-op.
         assert refusal is not None
-        self.assertEqual(refusal.remote_pr_declared_unit_ids, ())
-        self.assertEqual(refusal.refused_unit_ids, ("core",))
+        assert_attributes(self, refusal, remote_pr_declared_unit_ids=(), refused_unit_ids=("core",))
         self.assertTrue(refusal.allow_remote_pr)
 
     def test_a_truthy_non_boolean_flag_does_not_refuse(self) -> None:
@@ -510,8 +492,7 @@ class DispatchRefusalTests(unittest.TestCase):
                     self.assertNotIn("planned_argv", unit)
 
     def test_a_declared_remote_pr_unit_is_refused_before_any_child(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _DEVIN_REMOTE_TOML)
             contract, repo, sha = self._prepare(paths, "devin")
             with _no_process():
@@ -520,14 +501,12 @@ class DispatchRefusalTests(unittest.TestCase):
         self.assertTrue(summary["refused"], summary)
         self.assertEqual(summary["refusal_reason"], REFUSAL_REMOTE_PR_NOT_AVAILABLE)
         self.assertEqual(summary["units"], [], "nothing ran, so nothing is reported as run")
-        self.assertEqual(summary["remote_pr"]["declared_unit_ids"], ["core"])
-        self.assertFalse(summary["remote_pr"]["allow_remote_pr"])
+        assert_field_checks(self, summary, "remote_pr", declared_unit_ids=["core"], allow_remote_pr=FALSY)
         self.assertIn("not implemented pending a policy decision", summary["remote_pr"]["claim_boundary"])
         self.assertFalse(worktree.exists(), "a refused unit never allocates a worktree")
 
     def test_the_flag_alone_is_refused_with_no_eligible_unit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _LOCAL_TOML)
             contract, repo, sha = self._prepare(paths, "my-agent")
             with _no_process():
@@ -535,43 +514,36 @@ class DispatchRefusalTests(unittest.TestCase):
             worktree = repo.parent / "repo-fanout-core"
         self.assertTrue(summary["refused"], summary)
         self.assertEqual(summary["refusal_reason"], REFUSAL_REMOTE_PR_NOT_AVAILABLE)
-        self.assertEqual(summary["remote_pr"]["declared_unit_ids"], [])
-        self.assertEqual(summary["remote_pr"]["refused_unit_ids"], ["core"])
+        assert_fields(self, summary, "remote_pr", declared_unit_ids=[], refused_unit_ids=["core"])
         self.assertFalse(worktree.exists())
 
     def test_both_opt_ins_are_refused_and_the_lane_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _DEVIN_REMOTE_TOML)
             contract, repo, sha = self._prepare(paths, "devin")
             with _no_process():
                 summary = self._run(paths, contract, repo, sha, allow_remote_pr=True)
         self.assertTrue(summary["refused"], summary)
-        self.assertTrue(summary["remote_pr"]["allow_remote_pr"])
-        self.assertEqual(summary["remote_pr"]["declared_unit_ids"], ["core"])
+        assert_field_checks(self, summary, "remote_pr", allow_remote_pr=TRUTHY, declared_unit_ids=["core"])
         self.assertIn("no cloud executor was launched", summary["reason"])
         # No stdout, no transcript, no URL: a refusal carries none of them.
-        self.assertNotIn("stdout", summary)
-        self.assertNotIn("output", summary)
+        assert_excludes(self, summary, "stdout", "output")
         self.assertNotIn("session_url", summary["remote_pr"])
 
     def test_a_dry_run_is_refused_rather_than_planned_as_a_submit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _home(root, _DEVIN_REMOTE_TOML)
             contract, repo, sha = self._prepare(paths, "devin")
             with _no_process():
                 summary = self._run(paths, contract, repo, sha, dry_run=True)
         self.assertTrue(summary["refused"], summary)
-        self.assertTrue(summary["dry_run"])
-        self.assertEqual(summary["units"], [])
+        assert_field_checks(self, summary, dry_run=TRUTHY, units=[])
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_an_unselected_remote_unit_does_not_refuse_the_batch(self) -> None:
         # The selection is the invocation's own scope: a unit that asked for
         # the lane but is not selected keeps the ordinary local path.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent")
             paths = _home(
                 root,
@@ -614,8 +586,7 @@ class DispatchRefusalTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_a_local_batch_with_both_opt_ins_off_runs_as_before(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             binaries = _bin_dir(root, "my-agent")
             paths = _home(root, _LOCAL_TOML)
             registry = load_user_executors(paths.omh_home)

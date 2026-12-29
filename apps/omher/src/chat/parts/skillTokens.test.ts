@@ -20,18 +20,13 @@ describe("findTokens", () => {
   it("allows closing punctuation after a token, never a slash or a word character", () => {
     for (const p of [".", ",", ";", ":", "!", "?", ")"]) expect(names(`use $plan${p} ok`), p).toEqual(["plan"]);
     expect(names("($plan)")).toEqual([]); // "(" before is not whitespace
-    expect(names("open $plan/x")).toEqual([]);
-    expect(names("$planning")).toEqual([]);
-    expect(names("$plan_b")).toEqual([]);
-    expect(names("$plan-y")).toEqual([]);
+    for (const text of ["open $plan/x", "$planning", "$plan_b", "$plan-y"]) expect(names(text)).toEqual([]);
   });
 
   it("a full stop ends a token only when no extension follows", () => {
     expect(names("open $plan.md and $review.sh")).toEqual([]);
     expect(names("see $plan.test.ts")).toEqual([]);
-    expect(names("then $plan. Next")).toEqual(["plan"]);
-    expect(names("then $plan.")).toEqual(["plan"]);
-    expect(names("then $plan...")).toEqual(["plan"]);
+    for (const text of ["then $plan. Next", "then $plan.", "then $plan..."]) expect(names(text)).toEqual(["plan"]);
     expect(toWire("open $plan.md and $review.sh", NAMES)).toBe("open $plan.md and $review.sh");
   });
 

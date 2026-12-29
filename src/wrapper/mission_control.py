@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..core.record_values import dict_or_empty as _mapping
 from ..adapter_quality import quality_session_control
 from ..conformance.checker import check_runtime_run
 from ..coding.routing_observation import (
@@ -280,7 +281,3 @@ def _dangling_run_projection(
 
 def _string_items(value: object) -> list[str]:
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
-
-
-def _mapping(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}

@@ -17,10 +17,9 @@ import json
 import unittest
 from unittest import mock
 
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import (  # noqa: E402
     _safety_preflight_request,
@@ -65,8 +64,7 @@ class ApprovedBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(verdict["status"], "deny")
         self.assertEqual(verdict["rule_id"], RULE_TARGET_PATHS_BOUNDED)
-        self.assertEqual(verdict["field"], "target_paths[1]")
-        self.assertEqual(verdict["reason_code"], "target_path_outside_workspace_roots")
+        assert_fields(self, verdict, field="target_paths[1]", reason_code="target_path_outside_workspace_roots")
         self.assertTrue(verdict["correction"])
 
     def test_a_root_prefix_is_compared_by_segment_not_by_substring(self) -> None:
@@ -115,8 +113,7 @@ class ApprovedBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(verdict["status"], "deny")
         self.assertEqual(verdict["rule_id"], RULE_DESTINATIONS_APPROVED)
-        self.assertEqual(verdict["field"], "remote_targets[0]")
-        self.assertEqual(verdict["reason_code"], "destination_not_declared")
+        assert_fields(self, verdict, field="remote_targets[0]", reason_code="destination_not_declared")
 
     def test_approving_a_kind_does_not_approve_every_destination_of_that_kind(self) -> None:
         """The pair is the boundary. `git_remote` in the abstract is not one."""
@@ -132,8 +129,7 @@ class ApprovedBoundaryTests(unittest.TestCase):
         verdict = evaluate_safety_preflight(
             request(remote_targets=[{"kind": "git_remote", "ref": "origin"}], access_intents=["read", "share"])
         )
-        self.assertEqual(verdict["status"], "deny")
-        self.assertEqual(verdict["reason_code"], "destination_not_declared")
+        assert_fields(self, verdict, status="deny", reason_code="destination_not_declared")
 
     def test_the_share_axis_is_checked_in_both_directions(self) -> None:
         reaching = evaluate_safety_preflight(sharing_request(access_intents=["read"]))
@@ -158,8 +154,7 @@ class ProhibitedDataClassTests(unittest.TestCase):
                 verdict = evaluate_safety_preflight(request(data_classes=[name]))
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_DATA_CLASSES_PERMITTED)
-                self.assertEqual(verdict["field"], "data_classes[0]")
-                self.assertEqual(verdict["reason_code"], "data_class_prohibited")
+                assert_fields(self, verdict, field="data_classes[0]", reason_code="data_class_prohibited")
                 self.assertIn(name, str(verdict["correction"]))
 
     def test_the_vocabulary_is_exactly_the_permitted_set_plus_the_prohibited_set(self) -> None:
@@ -185,8 +180,7 @@ class ProhibitedDataClassTests(unittest.TestCase):
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_DATA_CLASSES_PERMITTED)
                 self.assertEqual(verdict["reason_code"], "prohibited_data_class_content")
-                self.assertTrue(verdict["field"])
-                self.assertTrue(verdict["correction"])
+                assert_each_field(self.assertTrue, verdict, "field", "correction")
 
     def test_credential_material_keeps_naming_the_credential_rule(self) -> None:
         """`secrets_absent` predates #801 and still answers for its own class."""
@@ -219,8 +213,7 @@ class ProhibitedDataClassTests(unittest.TestCase):
         for forbidden in ("message", "delegation_prompt", "raw_content", "prompt", "diff"):
             self.assertNotIn(forbidden, REQUEST_FIELDS)
         verdict = evaluate_safety_preflight(request(data_classes=["credential_material"]))
-        self.assertEqual(verdict["status"], "deny")
-        self.assertEqual(verdict["reason_code"], "data_class_prohibited")
+        assert_fields(self, verdict, status="deny", reason_code="data_class_prohibited")
 
 
 class BoundaryVocabularyReachabilityTests(unittest.TestCase):
@@ -305,8 +298,7 @@ class EnforcementFactsTests(unittest.TestCase):
         for entry in self.facts()["limits"]:
             with self.subTest(limit=entry["limit"]):
                 if entry["enforced_here"]:
-                    self.assertTrue(entry["enforced_by"])
-                    self.assertEqual(entry["blocked_by"], "")
+                    assert_field_checks(self, entry, enforced_by=TRUTHY, blocked_by="")
                 else:
                     self.assertEqual(entry["enforced_by"], [])
                     self.assertTrue(str(entry["blocked_by"]).strip())
@@ -328,8 +320,7 @@ class EnforcementFactsTests(unittest.TestCase):
         for entry in self.facts()["limits"]:
             if entry["enforcement_kind"] == "refused_before_handoff":
                 with self.subTest(limit=entry["limit"]):
-                    self.assertTrue(entry["host_can_enforce"])
-                    self.assertTrue(entry["enforced_here"])
+                    assert_each_field(self.assertTrue, entry, "host_can_enforce", "enforced_here")
 
     def test_a_host_confinement_limit_is_unenforced_and_says_which_kind_of_unenforced(self) -> None:
         """The genuine per-host difference: which blocker stands in the way.
@@ -373,8 +364,7 @@ class EnforcementFactsTests(unittest.TestCase):
         for entry in self.facts()["limits"]:
             if entry["enforcement_kind"] == "advisory":
                 with self.subTest(limit=entry["limit"]):
-                    self.assertFalse(entry["host_can_enforce"])
-                    self.assertFalse(entry["enforced_here"])
+                    assert_each_field(self.assertFalse, entry, "host_can_enforce", "enforced_here")
 
     def test_the_backend_answer_agrees_with_the_lane_that_builds_the_sandbox(self) -> None:
         """One answer to "which backend", probed twice rather than invented twice."""
@@ -407,10 +397,9 @@ class EnforcementFactsTests(unittest.TestCase):
                 unsupported = module.data_boundary_enforcement_facts()
                 selected = backend("auto")
             self.assertEqual(selected, "unsupported")
-            self.assertEqual(unsupported["host_confinement_backend"], "unsupported")
-            self.assertFalse(unsupported["host_confinement_available"])
-            self.assertEqual(
-                unsupported["host_confinement_unavailable_reason"], "no_os_confinement_backend_on_this_platform"
+            assert_field_checks(self, unsupported,
+                host_confinement_backend="unsupported", host_confinement_available=FALSY,
+                host_confinement_unavailable_reason="no_os_confinement_backend_on_this_platform",
             )
             for entry in unsupported["limits"]:
                 if entry["enforcement_kind"] == "host_confinement":
@@ -420,19 +409,16 @@ class EnforcementFactsTests(unittest.TestCase):
 
         with mock.patch("sys.platform", "linux"), mock.patch.object(module, "_trusted_bwrap_present", lambda: False):
             untrusted = module.data_boundary_enforcement_facts()
-        self.assertEqual(untrusted["host_confinement_backend"], "bwrap")
-        self.assertFalse(untrusted["host_confinement_available"])
+        assert_field_checks(self, untrusted, host_confinement_backend="bwrap", host_confinement_available=FALSY)
         self.assertEqual(untrusted["host_confinement_unavailable_reason"], "bwrap_absent_or_untrusted")
 
         with mock.patch("sys.platform", "linux"), mock.patch.object(module, "_trusted_bwrap_present", lambda: True):
             trusted = module.data_boundary_enforcement_facts()
-        self.assertTrue(trusted["host_confinement_available"])
-        self.assertEqual(trusted["host_confinement_unavailable_reason"], "")
+        assert_field_checks(self, trusted, host_confinement_available=TRUTHY, host_confinement_unavailable_reason="")
 
         with mock.patch("sys.platform", "darwin"), mock.patch("os.path.exists", return_value=False):
             missing = module.data_boundary_enforcement_facts()
-        self.assertEqual(missing["host_confinement_backend"], "sandbox-exec")
-        self.assertFalse(missing["host_confinement_available"])
+        assert_field_checks(self, missing, host_confinement_backend="sandbox-exec", host_confinement_available=FALSY)
         self.assertEqual(missing["host_confinement_unavailable_reason"], "sandbox_exec_absent")
 
     def test_no_platform_answer_moves_the_pinned_revision(self) -> None:
@@ -464,6 +450,13 @@ class EnforcementFactsTests(unittest.TestCase):
         self.assertEqual(safety_profile_digest(profile), safety_profile_revision())
 
 
+def _bounded_plan_request(message, *, intent, action):
+    return _safety_preflight_request(
+        message, owner="codex", workflow="plan", message_context_mode="bounded",
+        raw_content_included=False, intent=intent, action=action,
+    )
+
+
 class DelegationLaneBoundaryTests(unittest.TestCase):
     """The boundary the chat delegation lane actually declares."""
 
@@ -480,10 +473,8 @@ class DelegationLaneBoundaryTests(unittest.TestCase):
             action="delegate",
         )
         self.assertEqual(prepared["data_classes"], ["workspace_metadata", "workspace_source", "user_request_text"])
-        self.assertEqual(prepared["access_intents"], ["read", "write"])
-        self.assertEqual(prepared["workspace_roots"], [])
-        self.assertEqual(prepared["approved_destinations"], [])
-        self.assertEqual(prepared["target_paths"], ["src/routing/chat.py"])
+        assert_fields(self, prepared, access_intents=["read", "write"], workspace_roots=[])
+        assert_fields(self, prepared, approved_destinations=[], target_paths=["src/routing/chat.py"])
         self.assertLessEqual(set(prepared), set(REQUEST_FIELDS))
         self.assertEqual(evaluate_safety_preflight(prepared)["status"], "allow")
 
@@ -495,32 +486,15 @@ class DelegationLaneBoundaryTests(unittest.TestCase):
             ("research", "delegate", ["read"]),
         ):
             with self.subTest(intent=intent, action=action):
-                prepared = _safety_preflight_request(
-                    self.CODING,
-                    owner="codex",
-                    workflow="plan",
-                    message_context_mode="bounded",
-                    raw_content_included=False,
-                    intent=intent,
-                    action=action,
-                )
+                prepared = _bounded_plan_request(self.CODING, intent=intent, action=action)
                 self.assertEqual(prepared["access_intents"], expected)
                 self.assertNotIn("share", prepared["access_intents"])
                 self.assertEqual(set(prepared["data_classes"]) & set(PROHIBITED_DATA_CLASSES), set())
                 self.assertEqual(evaluate_safety_preflight(prepared)["status"], "allow")
 
     def test_a_message_with_no_named_file_declares_no_workspace_source(self) -> None:
-        prepared = _safety_preflight_request(
-            "add a caching layer and unit tests",
-            owner="codex",
-            workflow="plan",
-            message_context_mode="bounded",
-            raw_content_included=False,
-            intent="coding",
-            action="delegate",
-        )
-        self.assertEqual(prepared["target_paths"], [])
-        self.assertEqual(prepared["data_classes"], ["workspace_metadata"])
+        prepared = _bounded_plan_request("add a caching layer and unit tests", intent="coding", action="delegate")
+        assert_fields(self, prepared, target_paths=[], data_classes=["workspace_metadata"])
 
     def test_ordinary_coding_work_is_still_not_denied(self) -> None:
         """The exact class that broke when the preflight first landed.
@@ -567,15 +541,7 @@ class DelegationLaneBoundaryTests(unittest.TestCase):
         # `ultrawork`, whose isolation plan prepares a worktree, so the
         # envelope derives both symbolic targets from the one plan.
         self.assertEqual(envelope["allowed_targets"], ["current_workspace", "isolated_worktree"])
-        prepared = _safety_preflight_request(
-            self.CODING,
-            owner="codex",
-            workflow="plan",
-            message_context_mode="bounded",
-            raw_content_included=False,
-            intent="coding",
-            action="delegate",
-        )
+        prepared = _bounded_plan_request(self.CODING, intent="coding", action="delegate")
         self.assertEqual(prepared["workspace_roots"], [])
         self.assertNotIn("allowed_targets", prepared)
 

@@ -6,19 +6,13 @@ composer, layout and rendering are the production implementations.
 """
 from __future__ import annotations
 
-import codecs
 import importlib.util
 import os
 from pathlib import Path
-import select
-import signal
-import subprocess
-import sys
 import time
 
 from _test_temp_root import make_test_tempdir
-from _tui_gateway_replay import Scenario, materialize, recorded_answer, replay_env, spans
-from _vt_screen import VTScreen
+from _vim_pty import vim_terminal
 
 TEXT = "alpha,beta gamma.delta epsilon"
 # (command, starting code-point offset, expected offset); literal Vim oracles.
@@ -31,64 +25,19 @@ def assert_word_motions_pty(testcase):
     """Assert all eight motions at 20 and 100 columns in disposable profiles."""
     if importlib.util.find_spec("termios") is None:
         testcase.skipTest("the OMH TUI needs termios")
-    import pty
-    import termios
-
-    repo = Path(__file__).resolve().parents[1]
     for width in (20, 100):
         with testcase.subTest(columns=width), make_test_tempdir("omh-word-pty-") as temporary:
             root = Path(temporary)
-            materialize(root, Scenario("session", spans("session", "startup", "create"), answers=(
-                ("config.get", {"result": {"config": {"display": {"vim_mode": True}}}}),
-                ("config.get", {"result": {"mtime": 100.0}}),
-                ("commands.catalog", recorded_answer("session", "commands_catalog")),
-                ("session.list", recorded_answer("session", "session_list")),
-                ("model.options", recorded_answer("parity", "model_options")),
-            )))
-            home = root / "profile"
-            home.mkdir()
-            (home / "config.yaml").write_text("display:\n  vim_mode: true\n", encoding="utf-8")
-            env = replay_env(root)
-            # Cursor-local proofreader hints change the footer during motions.
-            # Keep this word-motion screen oracle independent of a local server.
-            env.update(HOME=str(root), HERMES_HOME=str(home), OMH_HOME=str(root / "omh"),
-                       HERMES_CWD=str(root), TERM="xterm-256color", TERM_PROGRAM="Apple_Terminal",
-                       PYTHONPATH=os.pathsep.join((str(repo), str(repo / "tests"))),
-                       OMH_NO_TUI="0", OMH_TUI_KEYBOARD="legacy")
-            master, slave = pty.openpty()
-            termios.tcsetwinsize(slave, (40, width))
-            screen = VTScreen(rows=40, cols=width)
-            decoder = codecs.getincrementaldecoder("utf-8")("replace")
-            raw = bytearray()
-            child = None
-            try:
-                # The replay names no skills: the launch card would change five seconds in,
-                # between two screen comparisons. Let its wait lapse before the first frame.
-                child = subprocess.Popen(
-                    [sys.executable, "-c", "import os, omh.tui.app as app; app.SKILLS_WAIT_SECONDS = 0; "
-                     "raise SystemExit(app.main(os.environ, fetch_latest=lambda: '', contain_faults=False))"],
-                    cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave,
-                    start_new_session=True,
-                )
-                os.close(slave)
-                slave = None
+            with vim_terminal(root, width, 40, submit=False) as (terminal, child):
+                master, raw, screen = terminal.master, terminal.raw, terminal.screen
 
-                def pump(seconds=0.25):
-                    deadline = time.monotonic() + seconds
-                    while time.monotonic() < deadline:
-                        if select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
-                            try:
-                                chunk = os.read(master, 65536)
-                            except OSError:
-                                break
-                            if not chunk:
-                                break
-                            raw.extend(chunk)
-                            try:
-                                screen.feed(decoder.decode(chunk))
-                            except AssertionError as error:
-                                log = root / "tui_gateway" / "client_frames.jsonl"
-                                raise AssertionError(f"{error}\nRPC: {log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''}\nRAW: {raw.decode('utf-8', 'replace')[-5000:]}") from error
+                def pump(seconds=0.25, *, until=None):
+                    try:
+                        terminal.pump(seconds, until=until)
+                    except AssertionError as error:
+                        log = root / "tui_gateway" / "client_frames.jsonl"
+                        rpc = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+                        raise AssertionError(f"{error}\nRPC: {rpc}\nRAW: {raw.decode('utf-8', 'replace')[-5000:]}") from error
 
                 def settle(quiet=0.5, limit=5.0):
                     # A lone Escape may wait 0.3s in the production decoder while a
@@ -101,11 +50,13 @@ def assert_word_motions_pty(testcase):
                         if len(raw) == before:
                             return
 
-                def send(data):
+                def send(data, target=None):
                     os.write(master, data)
-                    settle()
+                    if target is None or screen.cursor == target:
+                        settle()
+                    else:
+                        pump(0.5, until=lambda: screen.cursor_visible and screen.cursor == target)
 
-                # Bound cold child startup separately from the shorter in-session input waits.
                 deadline = time.monotonic() + 30
                 while "INSERT" not in "\n".join(screen.lines()) and time.monotonic() < deadline:
                     pump()
@@ -117,9 +68,18 @@ def assert_word_motions_pty(testcase):
                 frames = root / "tui_gateway" / "client_frames.jsonl"
                 testcase.assertIn("NORMAL", "\n".join(screen.lines()),
                                   frames.read_text(encoding="utf-8", errors="replace") if frames.exists() else "no frames")
+                # A delayed skills lookup repaints the launch card independently
+                # of the composer. Compare complete screens only after it settles.
+                deadline = time.monotonic() + 12
+                while "skills loading…" in "\n".join(screen.lines()) and time.monotonic() < deadline:
+                    pump(0.05)
+                    if child.poll() is not None:
+                        break
+                testcase.assertNotIn("skills loading…", "\n".join(screen.lines()))
+                positions = []
                 for motion, start, expected in CASES:
                     with testcase.subTest(columns=width, motion=motion):
-                        send(b"gg0" + b"l" * start)
+                        send(b"gg0" + b"l" * start, positions[start] if start < len(positions) else None)
                         # Map each literal text character to its rendered coordinate by
                         # walking the composer rows from the unique first word. No
                         # production word-motion/layout helper computes this oracle.
@@ -143,7 +103,7 @@ def assert_word_motions_pty(testcase):
                                 offset += 1
                         testcase.assertEqual(offset, len(TEXT), lines)
                         testcase.assertEqual(screen.cursor, positions[start], (motion, "origin", lines))
-                        send(motion.encode())
+                        send(motion.encode(), positions[expected])
                         testcase.assertEqual(screen.cursor, positions[expected], (width, motion, lines, screen.lines()))
                         testcase.assertEqual(screen.lines(), lines, "motion changed rendered draft")
                         testcase.assertTrue(screen.cursor_visible)
@@ -151,7 +111,7 @@ def assert_word_motions_pty(testcase):
                 # decoder/App path too: neither may edit or clear this draft.
                 for prefix, cancel in ((b"g", b"x"), (b"2dg", b"x"), (b"3g", b"\x1b"), (b"2dg", b"\x1b")):
                     with testcase.subTest(columns=width, prefix=prefix, cancel=cancel):
-                        send(b"gg0")
+                        send(b"gg0", positions[0] if positions else None)
                         lines = screen.lines()
                         origin = screen.cursor
                         send(prefix)
@@ -159,26 +119,9 @@ def assert_word_motions_pty(testcase):
                         testcase.assertEqual(screen.lines(), lines, "g cancellation changed rendered draft")
                         testcase.assertEqual(screen.cursor, origin)
                         testcase.assertIn("NORMAL", "\n".join(screen.lines()))
-                        send(b"w")
+                        send(b"w", (origin[0], origin[1] + 5))
                         testcase.assertEqual(screen.cursor, (origin[0], origin[1] + 5), "cancel left a pending command")
                 testcase.assertIsNone(child.poll(), raw.decode("utf-8", "replace")[-4000:])
-            finally:
-                if child is not None:
-                    if child.poll() is None:
-                        try:
-                            os.killpg(child.pid, signal.SIGTERM)
-                        except ProcessLookupError:
-                            pass
-                        try:
-                            child.wait(timeout=4)
-                        except subprocess.TimeoutExpired:
-                            os.killpg(child.pid, signal.SIGKILL)
-                            child.wait(timeout=4)
-                    else:
-                        child.wait(timeout=4)
-                os.close(master)
-                if slave is not None:
-                    os.close(slave)
 
 
 def test_pty(self):

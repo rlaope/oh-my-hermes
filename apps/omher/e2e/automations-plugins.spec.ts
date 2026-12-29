@@ -3,28 +3,14 @@
 // button; the "say it in words" box, Run now and Edit go to the bot's chat; the cards a bot's own changes leave in
 // its chat; the language picker (ko, ja) with no raw keys on either page.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory as open } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (prefix: string): Promise<Call[]> =>
@@ -32,11 +18,6 @@ const calls = async (prefix: string): Promise<Call[]> =>
 const submitted = async (bot: string): Promise<string[]> =>
   ((await mock("mock.submits")).submits as { bot: string; text: string }[]).filter((x) => x.bot === bot).map((x) => x.text);
 
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-}
 async function openAutomations(page: Page) {
   await open(page);
   await page.getByTestId("nav-automations").click();
@@ -48,9 +29,7 @@ async function openPlugins(page: Page) {
   await expect(page.getByTestId("plug-grid-installed")).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 // ---- Automations ----------------------------------------------------------------------------------------------
 
@@ -130,20 +109,17 @@ test("the toggle pauses and resumes through cron.manage with the job id; offline
 
 test("Delete asks first, then removes through cron.manage", async ({ page }) => {
   await openAutomations(page);
-  await page.getByTestId("auto-row-d01be6a4c7f3").click();
-  await page.getByTestId("auto-delete").click();
+  for (const id of ["auto-row-d01be6a4c7f3", "auto-delete"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("auto-confirm")).toContainText('Delete "Gemini price tier check"? Kami stops running it.');
   expect((await calls("automations.remove")).length).toBe(0);
   await page.getByTestId("auto-confirm-delete").click();
-  await expect(page.getByTestId("auto-row-d01be6a4c7f3")).toHaveCount(0);
-  await expect(page.getByTestId("auto-detail")).toHaveCount(0);
+  for (const id of ["auto-row-d01be6a4c7f3", "auto-detail"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect((await calls("automations.remove")).map((c) => c.params)).toEqual([{ bot: "kami", job: "d01be6a4c7f3" }]);
 });
 
 test("Run now is a chat message to the bot and opens its chat; Edit fills the box and sends nothing", async ({ page }) => {
   await openAutomations(page);
-  await page.getByTestId("auto-row-e5c2a9b81d40").click();
-  await page.getByTestId("auto-edit").click();
+  for (const id of ["auto-row-e5c2a9b81d40", "auto-edit"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("ask-input")).toHaveValue('Change automation "Weekly product-ab report": ');
   await expect(page.getByTestId("ask-input")).toBeFocused();
   await expect(page.getByTestId("ask-bot")).toContainText("Friren");
@@ -155,8 +131,7 @@ test("Run now is a chat message to the bot and opens its chat; Edit fills the bo
   await page.getByTestId("auto-run-cancel").click();
   await expect(page.getByTestId("auto-run")).toBeVisible();
   expect(await submitted("friren")).toEqual([]);
-  await page.getByTestId("auto-run").click();
-  await page.getByTestId("auto-run-confirm").click();
+  for (const id of ["auto-run", "auto-run-confirm"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bubble-user").last().locator(".b")).toHaveText('Run my automation "Weekly product-ab report" (id e5c2a9b81d40) now.');
   expect(await submitted("friren")).toEqual(['Run my automation "Weekly product-ab report" (id e5c2a9b81d40) now.']);
@@ -169,9 +144,7 @@ test("the top box sends to the picked bot's chat; a suggestion only fills it", a
   await page.getByTestId("suggestions").getByRole("button").nth(1).click();
   await expect(page.getByTestId("ask-input")).toHaveValue("Tell me when CI fails on one of my PRs");
   expect(await submitted("default")).toEqual([]);
-  await page.getByTestId("ask-bot").click();
-  await page.getByTestId("ask-bot-default").click();
-  await page.getByTestId("ask-send").click();
+  for (const id of ["ask-bot", "ask-bot-default", "ask-send"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bubble-user").last().locator(".b")).toHaveText("Tell me when CI fails on one of my PRs");
   expect(await submitted("default")).toEqual(["Tell me when CI fails on one of my PRs"]);
@@ -209,10 +182,8 @@ test("an automation the bot made in chat leaves a card there: run, open, undo", 
   await mock("mock.botMade", { bot: "kami", kind: "routine" });
   const card = page.getByTestId("routine-added-card");
   await expect(card).toBeVisible();
-  await expect(card).toContainText("CI watch on my PRs");
-  await expect(card).toContainText("New automation");
-  await expect(card).toContainText("every 15 min");
-  await expect(card).toContainText("Kami chat (omher)");
+  for (const text of ["CI watch on my PRs", "New automation", "every 15 min", "Kami chat (omher)"])
+    await expect(card).toContainText(text);
   await expect(page.getByTestId("nav-automations")).toContainText("7");
   // Run once is the quiet last action: a click asks first, Run sends the run message to the bot
   const run = card.getByTestId("card-run");
@@ -227,8 +198,7 @@ test("an automation the bot made in chat leaves a card there: run, open, undo", 
   await card.getByTestId("card-open-auto").click();
   await expect(page.getByTestId("auto-detail").getByRole("heading")).toHaveText("CI watch on my PRs");
   await page.getByTestId("bot-kami").click();
-  await card.getByTestId("card-undo").click();
-  await card.getByTestId("card-undo-confirm").click();
+  for (const id of ["card-undo", "card-undo-confirm"]) await card.getByTestId(id).click();
   await expect(card).toContainText("Removed");
   expect((await calls("automations.remove")).map((c) => c.params)).toEqual([{ bot: "kami", job: "a9c1e7f30d12" }]);
 });
@@ -288,21 +258,17 @@ test("Plugins: the bot's own, the catalog and the built-in ones in three tabs", 
   await page.getByTestId("plug-search").fill("whisper");
   await expect(grid.locator("[data-testid^=plug-card-]")).toHaveCount(1);
   // the scope picker switches the bot
-  await page.getByTestId("plug-scope").click();
-  await page.getByTestId("plug-scope-friren").click();
+  for (const id of ["plug-scope", "plug-scope-friren"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("plug-scope")).toHaveText("Friren's plugins");
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed0");
 });
 
 test("Install: inspect, see what it adds and for which bot, then install that pin", async ({ page }) => {
   await openPlugins(page);
-  await page.getByTestId("plug-tab-browse").click();
-  await page.getByTestId("plug-install-babysit").click();
+  for (const id of ["plug-tab-browse", "plug-install-babysit"]) await page.getByTestId(id).click();
   const sheet = page.getByTestId("install-sheet");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("babysit-dev/babysit");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("3 tools · 1 hook");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("watch_log, stop_watch, list_watches");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("Kami only");
+  for (const text of ["babysit-dev/babysit", "3 tools · 1 hook", "watch_log, stop_watch, list_watches", "Kami only"])
+    await expect(sheet.getByTestId("sheet-facts")).toContainText(text);
   // nothing installed by looking
   expect((await calls("plugins.install")).length).toBe(0);
   const ink = await sheet.getByTestId("sheet-install").evaluate((el) => getComputedStyle(el).backgroundImage);
@@ -333,11 +299,9 @@ test("toggle, update and remove (after confirm) go through plugins.manage", asyn
   const ha = page.getByTestId("plug-toggle-homeassistant");
   await ha.click();
   await expect(ha).toHaveAttribute("aria-checked", "false");
-  await page.getByTestId("plug-menu-homeassistant").click();
-  await page.getByTestId("plug-update").click();
+  for (const id of ["plug-menu-homeassistant", "plug-update"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("page-note")).toHaveText("Home Assistant updated.");
-  await page.getByTestId("plug-menu-herdr").click();
-  await page.getByTestId("plug-remove").click();
+  for (const id of ["plug-menu-herdr", "plug-remove"]) await page.getByTestId(id).click();
   expect((await calls("plugins.remove")).length).toBe(0);
   await page.getByTestId("plug-confirm-remove").click();
   await expect(page.getByTestId("plug-card-herdr")).toHaveCount(0);
@@ -354,8 +318,7 @@ test("a plugin the bot installed from chat leaves a card there: open, turn off",
   await open(page);
   await mock("mock.botMade", { bot: "kami", kind: "plugin" });
   const card = page.getByTestId("plugin-added-card");
-  await expect(card).toContainText("babysit installed");
-  await expect(card).toContainText("Adds 3 tools · 1 hook");
+  for (const text of ["babysit installed", "Adds 3 tools · 1 hook"]) await expect(card).toContainText(text);
   await card.getByTestId("card-turn-off").click();
   await expect(card).toContainText("Turned off");
   expect((await calls("plugins.toggle")).map((c) => c.params)).toEqual([{ bot: "kami", key: "babysit", enable: false }]);

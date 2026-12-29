@@ -4,10 +4,12 @@ from dataclasses import dataclass
 import hashlib
 from typing import Any
 
+from ..core.record_values import nested_dict as _nested
 from ..context import build_context_brief
 from ..ingress import CHAT_SOURCES
 from ..routing.action_copy import next_action_label
 from ..routing.route_plan import public_workflow_identifier
+from ._report_values import _dict_rows, _first_dict
 
 
 CONTEXT_BRIEF_COVERAGE_SCHEMA_VERSION = "context_brief_coverage/v1"
@@ -311,22 +313,3 @@ def _nested_text_contains(value: Any, needle: str) -> bool:
     if isinstance(value, list):
         return any(_nested_text_contains(item, needle) for item in value)
     return False
-
-
-def _nested(payload: dict[str, object], key: str) -> dict[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}
-
-
-def _dict_rows(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
-def _first_dict(value: object) -> dict[str, object]:
-    if isinstance(value, list):
-        for item in value:
-            if isinstance(item, dict):
-                return item
-    return {}
