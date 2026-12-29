@@ -325,14 +325,20 @@ def look(home: Path) -> str:
     for board in kanban_board_reader.board_slugs(home):
         if (path := kanban_board_reader.kanban_db_path(home, board)) is None or not path.is_file():
             continue
-        with kanban_db_connect.connect_closing(board=board) as conn:
-            for task, made in conn.execute("SELECT t.id, e.payload FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
-                                           "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
-                # as it is now: the cards before it may have taken an hour
-                card = conn.execute("SELECT * FROM tasks WHERE id = ? AND status != 'archived'", (task,)).fetchone()
-                if card and json.loads(made)["home"] == str(home) and card_contract.goal(conn, task, card["body"]):
-                    line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
-                    lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
+        try:  # one broken board or card costs only itself
+            with kanban_db_connect.connect_closing(board=board) as conn:
+                for task, made in conn.execute("SELECT t.id, e.payload FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
+                                               "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
+                    try:
+                        # as it is now: the cards before it may have taken an hour
+                        card = conn.execute("SELECT * FROM tasks WHERE id = ? AND status != 'archived'", (task,)).fetchone()
+                        if card and json.loads(made)["home"] == str(home) and card_contract.goal(conn, task, card["body"]):
+                            line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
+                            lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
+                    except stewardship.ERRORS as err:
+                        lines.append(f"- {task}: failed: OMH could not read this card ({str(err)[:200]})")
+        except stewardship.ERRORS as err:
+            lines.append(f"- board {board}: failed: OMH could not read it ({str(err)[:200]})")
     lines += main_session._safe(cron_repair.tend, home, now, failed=["- cron repair: OMH could not look at the cron jobs"]) or []
     lines += main_session._safe(stewardship.tend, home, now, failed=["- stewardship: OMH could not look"]) or []
     return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])

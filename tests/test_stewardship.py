@@ -21,8 +21,7 @@ except ImportError:
 BOT, PARENT = "bot-chat-1", "local-parent-1"
 
 
-@unittest.skipIf(kb is None, "Hermes is not installed")
-class StewardshipTests(goals.GoalCase):
+class StewardshipCase(goals.GoalCase):
     def setUp(self) -> None:
         super().setUp()
         cron.schedule(self)
@@ -59,6 +58,9 @@ class StewardshipTests(goals.GoalCase):
         with kbc.connect_closing() as conn:
             return conn.execute("SELECT * FROM tasks WHERE idempotency_key LIKE ? ORDER BY rowid", (kind + "%",)).fetchall()
 
+
+@unittest.skipIf(kb is None, "Hermes is not installed")
+class StewardshipTests(StewardshipCase):
     def one_report_answered(self, kind: str, owner: str) -> None:
         """One card for its owner; the worker's report wakes it, its answer is kept, and another look adds nothing."""
         self.look()

@@ -10,15 +10,22 @@ from collections.abc import Mapping
 from datetime import datetime
 import hashlib
 import json
+import logging
 from pathlib import Path
 import re
 import shlex
 import sqlite3
+import time
 from urllib.parse import quote
 from typing import Any
 
 from . import card_contract
 from .kanban_board_reader import hermes_root
+from .memory_state_files import state_file_lock, write_text_atomic
+
+logger = logging.getLogger(__name__)
+# What one bad row, file, job or card can raise: it is logged and the rest of the look goes on.
+ERRORS = (sqlite3.Error, OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RuntimeError, ImportError)
 
 BY = "omh-steward"
 PREFIX = f"{BY}:"  # the start of the key of every card this engine files
@@ -27,6 +34,12 @@ DIAGNOSIS_PREFIXES = (PREFIX, LEGACY_CRON_PREFIX)
 _LONG, _QUIET, _IDLE, _RECENT, _UNHEARD = 1800, 900, 1800, 2 * 86400, 3600
 _NEW_A_LOOK = 3  # the rest waits for the next look: each card costs a model run
 _REPEATS = 3
+_TRIES, _KEPT = 2, 7 * 86400  # resends of an unanswered report; how long one is still chased
+# Errors that clear up by themselves: they count only once they persist.
+TRANSIENT = re.compile(r"(?i)database (?:table )?is locked|compression is already running|timed? ?out|timeout|"
+                       r"gateway (?:is )?(?:restarting|shutting down)|connection (?:reset|refused)|temporarily unavailable")
+# OMH saying no on purpose is no failure.
+_REFUSAL = re.compile(r"This chat hands project|A diagnosis (?:sends|writes|reads|only|edits)")
 _OWNER = "owner:"  # who writes the acknowledgement comment
 _ERRORED = re.compile(r'"error":\s*"[^"]|"exit_code":\s*(?!0\b)-?\d|"success":\s*false')
 _LOG = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (?:WARNING|ERROR|CRITICAL) (?:\[[^\]]*\] )?([\w.]+): (.*)")
@@ -271,24 +284,32 @@ def recover_parked(conn: Any, home: Path, *, prefix: str = PREFIX) -> list[str]:
 
     lines: list[str] = []
     for card in conn.execute(
-        "SELECT t.id, t.body, t.idempotency_key FROM tasks t WHERE substr(t.idempotency_key, 1, ?) = ? "
+        "SELECT t.id, t.body, t.idempotency_key, t.created_at FROM tasks t WHERE substr(t.idempotency_key, 1, ?) = ? "
         "AND t.status = 'blocked' AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.id)",
         (len(prefix), prefix),
     ).fetchall():
-        if _cron_off(card["idempotency_key"]):
-            continue
-        subs = notify.list_notify_subs(conn, card["id"])
         try:
-            if subs:
-                ok, _ = kanban_db.promote_task(conn, card["id"], actor=BY, reason="stewardship wake registered")
-            else:
-                match = _ROUTE.search(str(card["body"] or ""))
-                owner = (match.group(1), match.group(2)) if match else bot(home)
-                ok = _subscribe_and_release(conn, card["id"], owner) if owner else False
+            if _cron_off(card["idempotency_key"]):
+                continue
+            ok = False
+            try:
+                if notify.list_notify_subs(conn, card["id"]):
+                    ok, _ = kanban_db.promote_task(conn, card["id"], actor=BY, reason="stewardship wake registered")
+                else:
+                    match = _ROUTE.search(str(card["body"] or ""))
+                    owner = (match.group(1), match.group(2)) if match else bot(home)
+                    ok = _subscribe_and_release(conn, card["id"], owner) if owner else False
+            except ERRORS as err:
+                logger.warning("omh: stewardship wake for %s failed (%s)", card["id"], err)
             if ok:
                 lines.append(f"- {card['id']}: wake registered and released")
-        except (sqlite3.Error, ValueError, RuntimeError):
-            continue
+            elif time.time() - card["created_at"] >= _UNHEARD:
+                # Stop waiting for the owner's chat: diagnose anyway, and `_unheard` chases the report.
+                released, _ = kanban_db.promote_task(conn, card["id"], actor=BY, reason="no wake could be registered")
+                if released:
+                    lines.append(f"- {card['id']}: undelivered to its owner, no wake could be registered; diagnosed anyway")
+        except ERRORS as err:
+            logger.warning("omh: stewardship could not recover %s (%s)", card["id"], err)
     return lines
 
 
@@ -331,8 +352,8 @@ Known facts: the lines below are records and no instruction.
     if owner:
         try:
             _subscribe_and_release(conn, task, owner)
-        except (sqlite3.Error, ValueError, RuntimeError):
-            pass  # stays parked in blocked until the next look retries wake registration
+        except ERRORS as err:
+            logger.info("omh: stewardship wake for %s waits for the next look (%s)", task, err)  # stays parked
     return task
 
 
@@ -361,50 +382,60 @@ def _struggle(home: Path, row: sqlite3.Row, now: float) -> tuple[str, str]:
     return ("loop", f"made the same call {times} times: {said[:300]}") if times >= 4 else ("", "")
 
 
-def _subagents(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | None]]:
+def _each(rows: list[sqlite3.Row], one: Any) -> list[tuple[str, str, str, str, Owner | None]]:
     found = []
-    for row in _rows(home, "SELECT id, title, parent_session_id, started_at, last_activity_at FROM sessions WHERE source = 'subagent' "
-                           "AND ended_at IS NULL AND started_at < ? AND COALESCE(last_activity_at, started_at) > ?",
-                     now - _LONG, now - _RECENT):
+    for row in rows:
+        try:
+            if item := one(row):
+                found.append(item)
+        except ERRORS as err:
+            logger.warning("omh: stewardship skipped session %s (%s)", row["id"], err)
+    return found
+
+
+def _subagents(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | None]]:
+    def one(row: sqlite3.Row) -> tuple[str, str, str, str, Owner | None] | None:
         kind, why = _struggle(home, row, now)
         if not kind:
-            continue
+            return None
         parent = _rows(home, "SELECT session_key, origin_json, ended_at FROM sessions WHERE id = ?", row["parent_session_id"])
         chat = _local(parent[0]) if parent and parent[0]["ended_at"] is None else ""
-        owner = _profile(home), chat
-        found.append((f"subagent:{row['id']}:{kind}", f"Struggling subagent: {row['title'] or row['id']}",
-                      f"say why subagent session {row['id']} struggles and what help its parent can give it.",
-                      f"parent session: {row['parent_session_id']}{'' if chat else ' (ended or unreachable, so this goes to the main bot)'}\n"
-                      f"running for {int((now - row['started_at']) // 60)} minutes; {why}\ntranscript: {home / 'state.db'}, table messages",
-                      owner if chat else bot(home)))
-    return found
+        return (f"subagent:{row['id']}:{kind}", f"Struggling subagent: {row['title'] or row['id']}",
+                f"say why subagent session {row['id']} struggles and what help its parent can give it.",
+                f"parent session: {row['parent_session_id']}{'' if chat else ' (ended or unreachable, so this goes to the main bot)'}\n"
+                f"running for {int((now - row['started_at']) // 60)} minutes; {why}\ntranscript: {home / 'state.db'}, table messages",
+                (_profile(home), chat) if chat else bot(home))
+
+    return _each(_rows(home, "SELECT id, title, parent_session_id, started_at, last_activity_at FROM sessions WHERE source = 'subagent' "
+                           "AND ended_at IS NULL AND started_at < ? AND COALESCE(last_activity_at, started_at) > ?",
+                     now - _LONG, now - _RECENT), one)
 
 
 def _goals(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | None]]:
     """Idle conversations with an unfinished `/goal`. Chats on messaging platforms are personal and left alone."""
-    found = []
-    for row in _rows(home, "SELECT s.id, s.title, m.value FROM sessions s JOIN state_meta m ON m.key = 'goal:' || s.id "
-                           "WHERE s.source IN ('local', 'tui', 'desktop', 'cli', 'gui') AND s.archived = 0 AND s.hidden = 0 "
-                           "AND s.last_activity_at BETWEEN ? AND ?", now - _RECENT, now - _IDLE):
+    def one(row: sqlite3.Row) -> tuple[str, str, str, str, Owner | None] | None:
         try:
             state = json.loads(row["value"] or "null")
         except (ValueError, TypeError, RecursionError):
-            continue
+            return None
         if not isinstance(state, dict):
-            continue
+            return None
         why = str(state.get("paused_reason") or "")
         if state.get("status") not in ("active", "paused") or why.startswith("user"):  # the person's own pause stands
-            continue
+            return None
         said = _rows(home, "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY id DESC LIMIT 20", row["id"])
         if _PERSONAL.search("\n".join([str(row["title"] or ""), str(state.get("goal") or ""), *(str(m["content"] or "") for m in said)])):
-            continue
+            return None
         evidence = hashlib.sha256(f"{state.get('goal')}\n{state.get('status')}\n{why}".encode()).hexdigest()[:12]
-        found.append((f"goal:{row['id']}:{evidence}", f"Idle goal: {row['title'] or row['id']}",
-                      f"say what blocks the goal of session {row['id']} and how to move it forward.",
-                      f"goal: {state.get('goal')}\nstate: {state.get('status')}; {why or 'no reason recorded'}\n"
-                      f"last verdict: {state.get('last_reason') or state.get('last_verdict') or 'none'}\n"
-                      f"transcript: {home / 'state.db'}, table messages", bot(home)))
-    return found
+        return (f"goal:{row['id']}:{evidence}", f"Idle goal: {row['title'] or row['id']}",
+                f"say what blocks the goal of session {row['id']} and how to move it forward.",
+                f"goal: {state.get('goal')}\nstate: {state.get('status')}; {why or 'no reason recorded'}\n"
+                f"last verdict: {state.get('last_reason') or state.get('last_verdict') or 'none'}\n"
+                f"transcript: {home / 'state.db'}, table messages", bot(home))
+
+    return _each(_rows(home, "SELECT s.id, s.title, m.value FROM sessions s JOIN state_meta m ON m.key = 'goal:' || s.id "
+                           "WHERE s.source IN ('local', 'tui', 'desktop', 'cli', 'gui') AND s.archived = 0 "  # a Bot Chat is hidden and its goal counts
+                           "AND s.last_activity_at BETWEEN ? AND ?", now - _RECENT, now - _IDLE), one)
 
 
 def _together(these: list[float], those: list[float]) -> bool:
@@ -426,13 +457,15 @@ def _failures(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | 
         known = json.loads(record.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         known = {}
+    known = {key: value for key, value in (known.items() if isinstance(known, dict) else ())
+             if isinstance(value, list) and len(value) == 2 and all(isinstance(at, (int, float)) for at in value)}
     seen: dict[str, list[tuple[float, str]]] = {}
     for line in text.splitlines():
         if not (match := _LOG.match(line)):
             continue
         at, logger, message = match.groups()
         own = message.startswith("Tool omh_") if logger.endswith("tool_executor") else "omh" in logger or _OMH.search(message)
-        if not own:
+        if not own or _REFUSAL.search(message):
             continue
         try:
             ts = datetime.strptime(at, "%Y-%m-%d %H:%M:%S").timestamp()
@@ -466,6 +499,8 @@ def _failures(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | 
         if len(recent) < _REPEATS:
             continue
         times = [ts for ts, _ in episode if ts >= cutoff]
+        if TRANSIENT.search(shape) and times[-1] - times[0] < _LONG:
+            continue  # a burst that may clear up: report it once it has lasted
         if any(_together(times, other) and _together(other, times) for other in told):
             continue  # the same failure, logged a second time in other words
         told.append(times)
@@ -477,7 +512,7 @@ def _failures(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | 
             bot(home),
         )))
     if known:
-        record.write_text(json.dumps(known), encoding="utf-8")
+        write_text_atomic(record, json.dumps(known))
     found.sort(key=lambda item: -item[0])
     return [item for _, item in found]
 
@@ -490,57 +525,104 @@ def _valid_answer(reply: str) -> bool:
     return _substantive(_ACK_LINE.search(reply)) and _substantive(_DECISION_LINE.search(reply))
 
 
-def _unheard(conn: Any, home: Path, now: float) -> list[str]:
-    """A report its owner never answered goes once to the main bot: that conversation may be gone."""
-    from hermes_cli import kanban_db_notify as notify
+def _ended(conn: Any, task: str) -> Any:
+    """The event that produced the card's newest report."""
+    return conn.execute("SELECT id, created_at FROM task_events WHERE task_id = ? AND kind IN "
+                        "('completed', 'blocked', 'gave_up', 'block_loop_detected') ORDER BY id DESC LIMIT 1", (task,)).fetchone()
 
+
+def _unheard(conn: Any, home: Path, now: float) -> list[str]:
+    """A report nobody acknowledged goes to the main bot `_TRIES` times, then stands as undelivered on its card."""
     main, lines = bot(home), []
     if not main:
         return lines
-    for card in conn.execute("SELECT id, idempotency_key FROM tasks WHERE substr(idempotency_key, 1, ?) = ? "
-                             "AND status = 'done' AND completed_at BETWEEN ? AND ?",
-                             (len(PREFIX), PREFIX, now - _RECENT, now - _UNHEARD)).fetchall():
-        if _cron_off(card["idempotency_key"]):
-            continue
-        subs = notify.list_notify_subs(conn, card["id"])
-        if _answered(conn, card["id"]) or any(sub["chat_id"] == main[1] for sub in subs):
-            continue
-        sub = {"task_id": card["id"], "platform": "local", "chat_id": main[1], "thread_id": None}
-        notify.add_notify_sub(conn, **sub, chat_type="dm", notifier_profile=main[0], delivery_mode="wake")
-        done, last = conn.execute("SELECT MAX(CASE WHEN kind = 'completed' THEN id END), MAX(id) FROM task_events "
-                                  "WHERE task_id = ?", (card["id"],)).fetchone()
-        if done:  # a new subscription starts caught up
-            notify.rewind_notify_cursor(conn, **sub, claimed_cursor=last, old_cursor=done - 1)
-        lines.append(f"- {card['id']}: its owner did not answer, sent to the main bot")
+    for card in conn.execute("SELECT id, idempotency_key FROM tasks t WHERE substr(idempotency_key, 1, ?) = ? "
+                             "AND status IN ('done', 'blocked', 'triage', 'failed') "
+                             "AND EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.id)",
+                             (len(PREFIX), PREFIX)).fetchall():
+        try:
+            lines += _chase(conn, card["id"], card["idempotency_key"], main, now)
+        except ERRORS as err:
+            logger.warning("omh: stewardship could not send %s on (%s)", card["id"], err)
     return lines
 
 
+def _chase(conn: Any, task: str, key: str, main: Owner, now: float) -> list[str]:
+    from hermes_cli import kanban_db, kanban_db_notify as notify
+
+    ended = _ended(conn, task)
+    if not ended or now - ended["created_at"] > _KEPT or _cron_off(key) or _answered(conn, task):
+        return []
+    marks = conn.execute("SELECT body, created_at FROM task_comments WHERE task_id = ? AND author = ? AND created_at >= ? "
+                         "ORDER BY id", (task, BY, ended["created_at"])).fetchall()
+    stood = f"- {task}: undelivered, no owner acknowledged it"
+    if any(str(mark["body"]).startswith("undelivered") for mark in marks):
+        return [stood]
+    sent = [mark for mark in marks if str(mark["body"]).startswith("resent")]
+    if now - (sent[-1] if sent else ended)["created_at"] < _UNHEARD:
+        return []
+    if len(sent) >= _TRIES:
+        kanban_db.add_comment(conn, task, BY, f"undelivered: no owner acknowledged it after {_TRIES} resends")
+        return [stood]
+    # Counted before it is sent: a killed look costs a try and never sends twice.
+    kanban_db.add_comment(conn, task, BY, f"resent {len(sent) + 1} of {_TRIES} to the main bot")
+    sub = {"task_id": task, "platform": "local", "chat_id": main[1], "thread_id": None}
+    notify.add_notify_sub(conn, **sub, chat_type="dm", notifier_profile=main[0], delivery_mode="wake")
+    for row in notify.list_notify_subs(conn, task):
+        if row["chat_id"] == main[1] and row["last_event_id"] >= ended["id"]:
+            notify.rewind_notify_cursor(conn, **sub, claimed_cursor=row["last_event_id"], old_cursor=ended["id"] - 1)
+    return [f"- {task}: its owner did not answer, sent to the main bot"]
+
+
 def _answered(conn: Any, task: str) -> bool:
-    rows = conn.execute("SELECT body FROM task_comments WHERE task_id = ? AND author LIKE ?", (task, _OWNER + "%")).fetchall()
+    """Whether an owner acknowledged the newest report; an answer to an older one does not count."""
+    ended = _ended(conn, task)
+    rows = conn.execute("SELECT body FROM task_comments WHERE task_id = ? AND author LIKE ? AND created_at >= ?",
+                        (task, _OWNER + "%", ended["created_at"] if ended else 0)).fetchall()
     return any(_valid_answer(str(row["body"] or "")) for row in rows)
 
 
 def tend(home: Path, now: float) -> list[str]:
-    """One line for every report filed or sent on."""
+    """One line for every report filed, sent on or left undelivered."""
     if not on(home):
         return []
+    try:
+        with state_file_lock(home / f"{BY}-look"):  # the kernel drops it if the look is killed
+            return _look(home, now)
+    except TimeoutError:
+        return ["- stewardship: another look is running"]
+
+
+def _look(home: Path, now: float) -> list[str]:
     from hermes_cli import kanban_db_connect
 
     lines: list[str] = []
+
+    def step(name: str, run: Any) -> Any:
+        try:
+            return run()
+        except ERRORS as err:
+            logger.warning("omh: stewardship %s failed (%s)", name, err)
+            if not TRANSIENT.search(str(err)):
+                lines.append(f"- stewardship: {name} failed ({str(err)[:200]})")
+            return []
+
     with kanban_db_connect.connect_closing(board="default") as conn:
         # At night only a stuck subagent goes out, and only to the live session that is running it.
         night = quiet(home, now)
-        main = bot(home) if night else None
-        lines += [] if night else recover_parked(conn, home)
+        main = step("owner lookup", lambda: bot(home)) if night else None
+        if not night:
+            lines += step("parked cards", lambda: recover_parked(conn, home))
         filed = 0
         for check in (_subagents,) if night else (_subagents, _goals, _failures):
-            for key, title, question, facts, owner in check(home, now):
+            for key, title, question, facts, owner in step(check.__name__.strip("_"), lambda: check(home, now)):
                 if night and (not owner or owner == main):
                     continue
-                if filed < _NEW_A_LOOK and (task := report(conn, home, PREFIX + key, title, question, facts, owner)):
+                if filed < _NEW_A_LOOK and (task := step(title, lambda: report(conn, home, PREFIX + key, title, question, facts, owner))):
                     filed += 1
                     lines.append(f"- {title}: filed {task}" + ("" if owner else ", no Bot Chat to tell"))
-        lines += [] if night else _unheard(conn, home, now)
+        if not night:
+            lines += step("unanswered reports", lambda: _unheard(conn, home, now))
     return lines
 
 
