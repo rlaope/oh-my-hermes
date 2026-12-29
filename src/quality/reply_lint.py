@@ -351,6 +351,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH truncated read]",
     "[OMH unarmed wait]",
     "[OMH Visuals]",
+    "[OMH stewardship]",
 )
 
 # Heads built at runtime around a value (`[OMH Role: reviewer]`): the fixed

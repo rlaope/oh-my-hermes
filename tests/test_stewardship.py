@@ -378,6 +378,10 @@ class StewardshipTests(goals.GoalCase):
         out = kanban_lifecycle.verify_kanban_task(omh_home=self.home / "omh", board="default", task_id=card["id"],
                                                   hermes_home=self.home)
         self.assertTrue(out.get("ok") or out.get("passed") or out.get("status") == "passed", out)
+        allowed, code, detail = kanban_lifecycle.evaluate_completion_gate(
+            omh_home=self.home / "omh", hermes_home=self.home, board="default", task_id=card["id"], tool_name="kanban_complete")
+        self.assertTrue(allowed, (code, detail))
+        self.assertFalse((stewardship.folder(self.home) / ".git").exists())
 
     def test_idle_gui_session_with_active_goal_is_reported(self) -> None:
         self.session("gui-goal", "gui", idle=3600, local=True)

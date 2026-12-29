@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 import shlex
 import sqlite3
-import subprocess
+from urllib.parse import quote
 from typing import Any
 
 from . import card_contract
@@ -160,7 +160,7 @@ def _rows(home: Path, sql: str, *args: Any) -> list[sqlite3.Row]:
     path = home / "state.db"
     if not path.is_file():
         return []
-    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+    db = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=10)
     db.row_factory = sqlite3.Row
     try:
         return db.execute(sql, args).fetchall()
@@ -176,7 +176,7 @@ def _local(row: sqlite3.Row) -> str:
     """The chat id a wake reaches this conversation by; "" for one on a messaging platform or without a route."""
     try:
         origin = json.loads(row["origin_json"] or "null")
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return ""
     if not isinstance(origin, dict):
         return ""
@@ -230,14 +230,9 @@ def bot(home: Path, profile: str = "") -> Owner | None:
 
 
 def folder(home: Path) -> Path:
-    """The cards' folder, a repository of its own as a card's check needs; reports are not committed."""
+    """The cards' folder. No commit holds a report, so a card's check reads it as it is."""
     path = home / BY
-    if not (path / ".git").is_dir():
-        path.mkdir(parents=True, exist_ok=True)
-        (path / ".gitignore").write_text("*.md\n", encoding="utf-8")
-        for args in (("init", "-q"), ("add", ".gitignore"), ("-c", "user.name=OMH", "-c", "user.email=omh@localhost",
-                     "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "stewardship reports")):
-            subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, timeout=60)
+    path.mkdir(parents=True, exist_ok=True)
     return path
 
 
@@ -354,7 +349,7 @@ def _struggle(home: Path, row: sqlite3.Row, now: float) -> tuple[str, str]:
     for message in recent:
         try:
             parsed = json.loads(message["tool_calls"] or "[]")
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             continue
         for call in parsed if isinstance(parsed, list) else ():
             function = call.get("function") if isinstance(call, dict) else None
@@ -393,7 +388,7 @@ def _goals(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | Non
                            "AND s.last_activity_at BETWEEN ? AND ?", now - _RECENT, now - _IDLE):
         try:
             state = json.loads(row["value"] or "null")
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             continue
         if not isinstance(state, dict):
             continue
@@ -429,7 +424,7 @@ def _failures(home: Path, now: float) -> list[tuple[str, str, str, str, Owner | 
     record = home / f"{BY}-episodes.json"
     try:
         known = json.loads(record.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         known = {}
     seen: dict[str, list[tuple[float, str]]] = {}
     for line in text.splitlines():
