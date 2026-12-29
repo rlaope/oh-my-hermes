@@ -3,13 +3,15 @@ import { gallery, imageList } from "./media.js"
 import { imagePath } from "./uploads.js"
 import { isTerminal, serviceActivity, serviceNames } from "./activityKinds.js"
 import { waitClock } from "./activityClock.js"
+import { computerActivity, screenInfo } from "./computerActivity.js"
 import { fileActivity, fileToolName } from "./fileActivity.js"
 
-const services = { github: "GitHub", git: "Git", browse: "Browser", ...serviceNames }
+const services = { github: "GitHub", git: "Git", browse: "Browser", computer: "Computer use", ...serviceNames }
 const batches = {
   command: ["commands", "Running", "Ran"],
   git: ["Git commands", "Running", "Ran"],
   browse: ["browser actions", "Running", "Completed"],
+  computer: ["computer actions", "Running", "Completed"],
   read: ["file reads", "Running", "Completed"],
   write: ["file writes", "Running", "Completed"],
   edit: ["edits", "Applying", "Applied"],
@@ -72,7 +74,7 @@ function outcome(row, result) {
 }
 
 function describe(name, args, result, phase, cwd) {
-  const service = serviceActivity(name, args, cwd)
+  const service = serviceActivity(name, args, cwd) || computerActivity(name, args)
   if (service) {
     const label = phase === "live" ? service.running : phase === "done" ? service.done : services[service.group]
     return { glyph: service.glyph, label, subject: service.subject, group: service.group }
@@ -127,6 +129,11 @@ function describe(name, args, result, phase, cwd) {
 const timing = seconds => !Number.isFinite(seconds) || seconds < 0 ? "" :
   seconds < 1 ? Math.round(seconds * 1000) + " ms" : Number(seconds.toFixed(1)) + "s"
 
+// A later call can overwrite a browser scratch file. Only the adapter's
+// frozen handle can identify the frame this call produced.
+const browserScratch = /(?:^|[\\/])(?:browser-harness[\\/]tmp|cache[\\/]browser-use[\\/]workspace)[\\/]/i
+const capturePath = result => first(result.screenshot_path, result.meta?.screenshot_path, result.image_path, result.meta?.image_path)
+
 // Prefer the adapter's session-bound handles. Older and compact rows can
 // still identify a workspace image by a named field. Never scan free text,
 // a shell command, arbitrary path arguments, or a model's prose for files.
@@ -138,8 +145,8 @@ function toolImages(row, name, args, result, phase) {
   let images = imageList(row.images)
   if (!images.length) {
     const ref = first(viewing && first(args.image_url, args.path, args.file_path),
-      generated && first(result.host_image, result.image), screenshot, result.image_path, result.meta?.image_path)
-    if (!imagePath(ref)) return null
+      generated && first(result.host_image, result.image), capturePath(result))
+    if (!imagePath(ref) || browserScratch.test(ref)) return null
     images = imageList([{ ref }])
     if (!images.length) return null
   }
@@ -201,6 +208,10 @@ export function toolRow(row, index, cwd) {
     action.noun && first(result.diff, result.note))
   const duration = timing(row.duration)
   const exit = Number.isInteger(result.exit_code) && phase !== "blocked" ? "Exit " + result.exit_code : ""
+  const media = toolImages(row, name, args, result, phase)
+  const previewNote = !media && phase === "done" && /^(?:functions\.)?browser_exec$/.test(name) &&
+    browserScratch.test(capturePath(result))
+    ? "<p>No saved preview for this capture. Ask Hermes to save the next screenshot in this session’s browser workspace.</p>" : ""
   const detail = terminal
     ? toolText("command", command) + toolText("output", output) + toolText("stderr", first(result.stderr))
     : [output, first(result.stderr)].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
@@ -216,14 +227,15 @@ export function toolRow(row, index, cwd) {
     (status ? '<span class="toolFlag">' + esc(status) + "</span>" : "") +
     (duration ? "<small>" + duration + "</small>" : "") + icon("right", "disclose") + "</summary>" +
     '<section class="toolBody"><div class="toolMeta">' + esc(meta) +
-    "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + detail +
+    "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + previewNote + detail +
     (raw ? '<details data-row="raw-' + esc(index) + '"><summary>Raw details</summary><pre>' +
       esc(row.name || name) + "</pre>" + raw + "</details>" : "") + "</section></details>"
   const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
+    screen: screenInfo(name, args, action),
     name: row.name, fileKey: action.key, fileName: action.subject, context: row.context, duration: row.duration,
     waiting: !!waiting, family: waiting ? undefined : action.group || action.family ||
       (terminal ? "command" : name === "web_search" ? "web" : undefined),
-    text: row.text, status: row.status, sourceImages: row.images, media: toolImages(row, name, args, result, phase) }
+    text: row.text, status: row.status, sourceImages: row.images, media }
   if (Number.isInteger(index)) rows.set(row, entry)
   return entry
 }

@@ -72,8 +72,10 @@ class GatewayArchiveTest(unittest.TestCase):
         discord, slack, other = result["threads"]
         self.assertEqual([discord["updated"], slack["updated"], other["updated"]], [17, 12, 9])
         self.assertEqual(discord["url"], "https://discord.com/channels/321/4321")
+        self.assertEqual((discord["chat_id"], discord["thread_id"]), ("1234", "4321"))
         self.assertEqual(self.client.history(discord["id"])["messages"][0]["author"], "Dev")
         self.assertEqual(slack["url"], "https://app.slack.com/client/T1234/C1234/thread/C1234-1791234567.000001")
+        self.assertEqual((slack["chat_id"], slack["thread_id"]), ("C1234", "1791234567.000001"))
         self.assertEqual(slack["count"], 2)
         self.assertEqual(slack["title"], "latest")
         self.assertEqual(slack["preview"], "Answer")
@@ -204,8 +206,27 @@ class GatewayArchiveTest(unittest.TestCase):
         tg, dm, bad = self.client.snapshot()["threads"]
         self.assertEqual(tg["url"], "https://t.me/c/123456/876")
         self.assertEqual(tg["link_kind"], "message")
+        self.assertEqual((tg["chat_id"], tg["thread_id"]), ("-100123456", ""))
+        self.assertEqual((dm["chat_id"], dm["thread_id"]), ("12345", ""))
         self.assertEqual(dm["url"], "")
         self.assertEqual(bad["url"], "")
+
+    def test_only_complete_recorded_platform_ids_are_available_for_copy(self):
+        cases = [
+            ({"platform": "discord", "chat_type": "thread", "chat_id": 1234567890123456789},
+             ("1234567890123456789", "1234567890123456789")),
+            ({"platform": "matrix", "chat_id": "!room:example.org", "thread_id": "$abc_XYe.9"},
+             ("!room:example.org", "$abc_XYe.9")),
+            ({"platform": "telegram", "chat_id": -10081234567, "thread_id": 456}, ("-10081234567", "456")),
+            ({"platform": "discord", "guild_id": 123, "message_id": 456}, ("", "")),
+            ({**SLACK, "chat_id": "C123\ninjected", "thread_id": "https://example.org"}, ("", "")),
+            ({"platform": "matrix", "chat_id": "https://untrusted.test", "thread_id": "t" * 257}, ("", "")),
+        ]
+        for index, (origin, _) in enumerate(cases):
+            self.session(str(index), origin)
+            self.message(str(index), index + 1, "Hello")
+        rows = self.client.snapshot()["threads"]
+        self.assertEqual([(r["chat_id"], r["thread_id"]) for r in rows], [ids for _, ids in reversed(cases)])
 
     def test_text_and_result_bounds_keep_the_newest_and_signal_older_rows(self):
         self.session("large")

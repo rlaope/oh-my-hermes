@@ -1,9 +1,36 @@
 import { conversation } from "./state.js"
 import { projectArgs } from "./project.js"
 import { allChats } from "./tabs.js"
+import { commandSnapshot, historyEntries } from "./commandHistory.js"
+import { readRecovery, savedRecovery } from "./turnJournal.js"
 
 const storeKey = s => "omh.desktop.reopen.v1." + s.profileKey
 const preference = s => "omh.desktop.saveDrafts." + s.profileKey
+const recoveryKey = s => "omh.desktop.saveRecovery." + s.profileKey
+
+// A fresh Hermes process can have a durable failed_turn marker without an
+// inflight envelope. Never recover from prose or reach past a synthetic user.
+export function recoverHistory(c) {
+  const last = c.messages.at(-1)
+  if (c.running || c.readOnly || c.interruption?.text || last?.role !== "assistant" ||
+      last.display_kind !== "failed_turn") return
+  const index = c.messages.findLastIndex(row => row.role === "user")
+  if (index < 0) return
+  const [entry] = historyEntries({ messages: [c.messages[index]] })
+  if (!entry) return
+  c.interruption = { reason: "failed", ...c.interruption, text: entry.text, attachments: entry.attachments,
+    ambiguous: !!c.interruption?.ambiguous || c.messages.slice(index).some(row => row.role === "tool"),
+    fromHistory: true }
+}
+
+export function toggleRecovery(s, storage) {
+  const enabled = !s.saveRecovery
+  storage.setItem(recoveryKey(s), enabled ? "on" : "off")
+  if (!enabled) storage.removeItem(storeKey(s))
+  s.saveRecovery = enabled
+  s.lastTabs = ""
+  rememberTabs(s, storage)
+}
 export function saveDrafts(s, storage) {
   try { return storage.getItem(preference(s)) === "on" } catch { return false }
 }
@@ -24,6 +51,7 @@ export function rememberTabs(s, storage) {
   const tabs = s.tabs.slice(start, start + 24).map(c => ({
     id: c.stored || "",
     ...(s.saveDrafts && c.draft && !c.pending && { draft: c.draft }),
+    ...(s.saveRecovery && { recovery: savedRecovery(c) }),
   }))
   const value = JSON.stringify({ active: s.tabs.indexOf(s.c) - start, tabs })
   if (s.lastTabs === value) return
@@ -36,6 +64,7 @@ export function rememberTabs(s, storage) {
 export function reopenTabs(s, storage) {
   s.lastTabs = ""
   s.saveDrafts = saveDrafts(s, storage)
+  try { s.saveRecovery = storage.getItem(recoveryKey(s)) === "on" } catch { s.saveRecovery = false }
   if (s.offline) return
   let saved
   try { saved = JSON.parse(storage.getItem(storeKey(s)) || "null") } catch { return }
@@ -46,6 +75,12 @@ export function reopenTabs(s, storage) {
     if (typeof row?.id === "string" && row.id && row.id.length <= 512 && !seen.has(row.id)) {
       c.stored = row.id
       c.gap = true
+      if (s.saveRecovery) {
+        const item = readRecovery(row.recovery)
+        if (item && row.recovery.pending === true && item.ambiguous && item.reason === "connection")
+          c.checkpoint = { text: item.text, attachments: item.attachments }
+        else c.interruption = item
+      }
       seen.add(row.id)
     }
     if (s.saveDrafts && typeof row?.draft === "string") c.draft = row.draft
@@ -58,7 +93,8 @@ export function reopenTabs(s, storage) {
 // Only resume after the new adapter has listed the ID for this profile.
 // Restore the focused chat last so it owns the adapter's single task watcher.
 export async function restoreSessions(s, rpc, context, current) {
-  const chats = allChats(s).filter(c => c.stored && (s.tabs.includes(c) || c.running || c.restoreDecisions || c.decisions.length || c.draft || c.files.length))
+  const chats = allChats(s).filter(c => c.stored && (s.tabs.includes(c) || c.running ||
+    c.restoreDecisions || c.decisions.length || c.draft || c.files.length || c.checkpoint || c.interruption))
   const rows = new Map()
   const pages = new Set()
   let page
@@ -87,9 +123,22 @@ export async function restoreSessions(s, rpc, context, current) {
       delete c.readOnly
       delete c.restoreDecisions
       delete c.catalog
-      Object.assign(c, conversation({ ...data, session_id: data.session_id || id,
-        stored_id: data.stored_id || id, title: row.title || c.title, readOnly }),
-        { draft: c.draft, files: c.files, collapsed: c.collapsed, tab: c.tab })
+      const resumed = conversation({ ...data, session_id: data.session_id || id,
+        stored_id: data.stored_id || id, title: row.title || c.title, readOnly })
+      const pending = c.checkpoint
+      const original = pending || c.interruption
+      // A new handle cannot authenticate the old turn. Preserve a copy for
+      // inspection, but never infer that the prompt needs to be submitted.
+      const failure = resumed.interruption
+      const checkpoint = pending && resumed.running && !readOnly ? { ...pending, resuming: true } : undefined
+      const interruption = failure ? { ...failure, text: original?.text || "", attachments: !!original?.attachments } :
+        checkpoint ? undefined : pending ? { text: pending.text, attachments: pending.attachments,
+          reason: "connection", ambiguous: true } : c.interruption
+      const previousCommands = commandSnapshot(c)
+      Object.assign(c, resumed, { draft: c.draft, files: c.files, collapsed: c.collapsed, tab: c.tab,
+        previousCommands, interruption, checkpoint, recall: undefined, turn: null,
+        streamId: undefined, sealed: -1, turnStart: 0 })
+      recoverHistory(c)
       if (!readOnly) context(c)
     } catch {
       if (!current()) return

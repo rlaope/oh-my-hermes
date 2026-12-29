@@ -12,6 +12,8 @@ export const icons = {
 export const backgrounds = {
   plain: "None", glow: "Aurora", contour: "Contours", dots: "Dots", solid: "Color", photo: "Photo",
 }
+// AppKit fades text as well as the background. Keep this limit in sync with appearance.m.
+export const maxTransparency = 15
 
 const storeKey = "omh.desktop.appearance.v1"
 const oneOf = (item, choices, fallback) => typeof item === "string" && choices.includes(item) ? item : fallback
@@ -24,6 +26,8 @@ export function appearanceValues(raw) {
     theme: oneOf(v.theme, [...Object.keys(themes), "system"], "dark"),
     icon: oneOf(v.icon, [...Object.keys(icons), "match"], "classic"),
     background: oneOf(v.background, Object.keys(backgrounds), "plain"),
+    transparency: Number.isInteger(v.transparency) && v.transparency >= 0 && v.transparency <= maxTransparency
+      ? v.transparency : 0,
     strength: bound(v.strength, 100, 40), blur: bound(v.blur, 32, 0),
     tint: color(v.tint), fit: oneOf(v.fit, ["cover", "contain"], "cover"),
     position: oneOf(v.position, ["top", "center", "bottom", "left", "right"], "center"),
@@ -43,9 +47,11 @@ function readPigments(root) {
 export function createAppearance({root, system, mac, invoke, notify, redraw, storage}) {
   let saved
   try { saved = JSON.parse((storage ?? globalThis.localStorage).getItem(storeKey)) } catch {}
-  const state = { ...appearanceValues(saved), resolved: "", loading: false }
+  const state = { ...appearanceValues(saved), resolved: "", loading: false, preview: "new" }
   let hasImage = false, imageJob = 0, warningShown = false, dockBusy = false
   let currentIcon = "classic", pendingSave
+  let currentTransparency = 0, windowBusy = false
+  if (!mac) state.transparency = 0
   if (!mac && state.background === "photo") state.background = "plain"
 
   function persist() {
@@ -79,8 +85,34 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
     } finally { dockBusy = false }
   }
 
+  // A drag can outpace the main thread. Always apply the newest request
+  // after the outstanding one settles, including a reset back to opaque.
+  async function syncTransparency() {
+    if (!mac || windowBusy) return
+    windowBusy = true
+    try {
+      while (currentTransparency !== state.transparency) {
+        const transparency = state.transparency
+        try {
+          const result = await invoke("desktop_transparency", {transparency})
+          if (!result?.ok) throw Error()
+          currentTransparency = transparency
+        } catch {
+          if (transparency !== state.transparency) continue
+          state.transparency = currentTransparency
+          surface()
+          persist()
+          notify("Could not change window transparency. The previous setting is still in use.")
+          redraw()
+        }
+      }
+    } finally { windowBusy = false }
+  }
+
   function surface() {
     if (!root?.style) return
+    if (root.dataset) root.dataset.translucent = String(state.transparency > 0)
+    root.style.setProperty("--window-blend", String(state.transparency / maxTransparency))
     root.style.setProperty("--wall-strength", String(state.strength / 100))
     root.style.setProperty("--wall-blur", state.blur + "px")
     root.style.setProperty("--wall-tint", state.tint)
@@ -99,7 +131,7 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
     state.resolved = resolved
     state.resolvedIcon = state.icon === "match" ? themes[resolved][1] : state.icon
     surface()
-    return syncIcon()
+    return Promise.all([syncIcon(), syncTransparency()])
   }
 
   async function photo(action) {
@@ -144,7 +176,10 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   }
 
   function adjust(key, value) {
-    if (key === "strength" || key === "blur") {
+    if (key === "transparency" && mac) {
+      state.transparency = bound(Number(value), maxTransparency, state.transparency)
+      void syncTransparency()
+    } else if (key === "strength" || key === "blur") {
       const number = Number(value)
       if (!Number.isFinite(number)) return
       state[key] = bound(number, key === "strength" ? 100 : 32, state[key])
@@ -157,13 +192,18 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   }
 
   function change(key, value) {
+    if (key === "preview" && ["new", "thread"].includes(value)) {
+      state.preview = value
+      redraw()
+      return
+    }
     if (key === "background" && value === "photo" && !hasImage) return photo(state.savedPhoto ? "load" : "pick")
     if (key === "photo" && ["pick", "clear"].includes(value)) return photo(value)
     if (key === "reset" || key === "background") {
       imageJob++
       state.loading = false
     }
-    if (key === "reset") Object.assign(state, appearanceValues({savedPhoto:state.savedPhoto}))
+    if (key === "reset") Object.assign(state, appearanceValues({savedPhoto:state.savedPhoto}), {preview:"new"})
     else if (key === "homeOnly") state.homeOnly = !state.homeOnly
     else if (key === "system") state.theme = state.theme === "system" ? state.resolved : "system"
     else if (key === "match") state.icon = state.icon === "match" ? state.resolvedIcon : "match"

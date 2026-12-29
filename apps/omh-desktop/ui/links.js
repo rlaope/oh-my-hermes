@@ -1,4 +1,5 @@
 import { btn, esc, icon } from "./art.js"
+import { linkService } from "./serviceLinks.js"
 
 export const destinations = {
   internal: "In Desktop",
@@ -33,8 +34,12 @@ export function webAddress(value) {
 export function chatLink(raw, label) {
   const url = webAddress(raw)
   if (!url) return esc(label || raw)
+  const service = linkService(raw, url)
+  const text = esc(label || raw)
+  const badge = service ? ' data-service="' + service.mark + '" aria-label="' + service.label + ' · ' + text + '"' : ""
   return '<button type="button" class="link" data-action="url" data-url="' + esc(raw) +
-    '" title="' + esc(url.href) + ' · Right-click for options">' + esc(label || raw) + icon("globe") + "</button>"
+    '"' + badge + ' title="' + esc(url.href) + ' · Right-click for options">' +
+    (service ? icon(service.mark) + text : text + icon("globe")) + "</button>"
 }
 
 export function linkMenu(url, mac) {

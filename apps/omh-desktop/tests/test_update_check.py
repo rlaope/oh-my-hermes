@@ -268,6 +268,37 @@ class ReleaseTests(unittest.TestCase):
             release.collect(self.root, "windows", self.root / "artifacts", "a" * 40)
         run.assert_not_called()
 
+    def test_collector_retains_the_exact_checked_windows_install_for_launch(self):
+        folder = self.root / "nsis"
+        folder.mkdir()
+        source = folder / f"desktop_{release.app_version()}_x64-setup.exe"
+        source.write_bytes(b"test installer")
+        install = self.root / "smoke" / "app"
+        artifacts = self.root / "artifacts"
+
+        def install_package(args, *, check, timeout):
+            self.assertEqual(args, [str(source.resolve()), "/S", "/D=" + str(install)])
+            self.assertTrue(check)
+            self.assertTrue(install.is_dir())
+            header = b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\x00\x00\x64\x86"
+            (install / "omh-desktop.exe").write_bytes(header)
+            (install / "adapter").mkdir()
+            for module in (release.APP / "adapter").glob("*.py"):
+                (install / "adapter" / module.name).write_bytes(module.read_bytes())
+
+        with patch.object(release.subprocess, "run", side_effect=install_package) as run:
+            release.collect(self.root, "windows", artifacts, "a" * 40, install)
+            run.assert_called_once()
+        release.check_windows(install)
+        self.assertEqual((artifacts / release.ASSETS["windows-x86_64"]).read_bytes(), source.read_bytes())
+        with patch.object(release.subprocess, "run") as run:
+            with self.assertRaises(FileExistsError):
+                release.collect(self.root, "windows", self.root / "other", "a" * 40, install)
+            for platform, path in (("linux", install), ("windows", Path("relative"))):
+                with self.assertRaisesRegex(ValueError, "absolute directory"):
+                    release.collect(self.root, platform, artifacts, "a" * 40, path)
+            run.assert_not_called()
+
     def test_corrupt_checksum_or_mismatched_build_refuses_manifest(self):
         file = self.root / "Oh-My-Hermes-macos-arm64.zip"
         file.write_bytes(b"changed")

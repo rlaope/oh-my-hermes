@@ -27,6 +27,28 @@ export function sourceAddress(t) {
   return parsed?.protocol === "https:" && parsed.host === hosts[t.platform] ? parsed.href : ""
 }
 
+export function threadCopyValue(t, action) {
+  if (action === "copySourceLink") return sourceAddress(t)
+  const id = action === "copyThreadId" ? t?.thread_id : action === "copyChatId" ? t?.chat_id : ""
+  return typeof id === "string" && /^(?!.*:\/\/)[A-Za-z0-9!@#$%&*+._:~=/\-]{1,256}$/.test(id) ? id : ""
+}
+
+function copyActions(t) {
+  function action(key, name) {
+    const value = threadCopyValue(t, key)
+    const label = value ? "Copy " + name : name + " unavailable"
+    return '<button type="button" data-gw="' + key + '" data-key="' + esc(t.id) + '" aria-label="' + label +
+      '" title="' + esc(value ? label + " · " + value : label) + '"' + (value ? "" : " disabled") + ">" +
+      icon("copy") + (key === "copySourceLink" ? "Copy link" : name) + "</button>"
+  }
+  const channel = ["slack", "discord"].includes(t.platform) && t.kind !== "dm"
+  const thread = t.thread || t.thread_id
+  return '<div class="gw-thread-actions">' +
+    (thread ? action("copyThreadId", "Thread ID") : "") +
+    (thread && t.thread_id && t.thread_id === t.chat_id ? "" : action("copyChatId", channel ? "Channel ID" : "Chat ID")) +
+    action("copySourceLink", "source link") + '<span role="status" class="gw-copy-status"></span></div>'
+}
+
 function sourceButton(t, wide = false) {
   const enabled = sourceAddress(t)
   const name = cap(t.platform)
@@ -41,7 +63,7 @@ export function gatewayFrame() {
     <button data-gw="close" aria-label="Back to Desktop" title="Back to Desktop (Esc)">${icon("left")}<strong>Gateway</strong></button>
     <nav aria-label="Gateway views">${Object.entries(tabs).map(([key, symbol]) =>
       `<button data-gw="tab" data-key="${key}">${icon(symbol)}${cap(key)}</button>`).join("")}</nav>
-    <div class="gw-tools"><span class="gw-live"></span><button data-gw="refresh" title="Refresh local data" aria-label="Refresh local data">${icon("refresh")}</button></div>
+    <div class="gw-tools"><div class="gw-host"></div><span class="gw-live"></span><button data-gw="refresh" title="Refresh machine" aria-label="Refresh machine">${icon("refresh")}</button></div>
     </header><div class="gw-notices" role="status"></div><div class="gw-panel"></div>`
 }
 
@@ -82,7 +104,8 @@ export function matching(g) {
   })
   const names = new Map(g.bots.map(b => [b.name, label(b)]))
   return g.threads.filter(t => (!g.platform || t.platform === g.platform) && (!g.profile || t.profile === g.profile) &&
-    hit(t.title, t.channel, t.preview, t.platform, t.profile, names.get(t.profile), t.model, term && modelLabel(t.model)))
+    hit(t.title, t.channel, t.thread_id, t.chat_id, t.preview, t.platform, t.profile,
+      names.get(t.profile), t.model, term && modelLabel(t.model)))
 }
 
 const title = t => t.title || t.channel || cap(t.platform) + " conversation"
@@ -124,13 +147,13 @@ export function threadHeader(t) {
   return `<div class="gw-pair"><div class="gw-main"><h2 title="${esc(title(t))}">${esc(title(t))}</h2>
     <div class="gw-line"><button data-gw="bot" data-key="${esc(t.profile)}">${icon("agents")}${esc(t.profile)}</button>
     <small title="${esc(t.model || "")}">${esc([t.channel, t.thread ? "Thread" : "", t.count > 1 ? t.count + " sessions" : "", modelLabel(t.model)].filter(Boolean).join("  ·  "))}</small></div>
-    </div>${sourceButton(t, true)}</div>`
+    </div>${sourceButton(t, true)}</div>${copyActions(t)}`
 }
 
 export function transcript(g) {
   const h = g.history
   if (!h) return waiting("Loading conversation")
-  if (!h.messages.length && !h.before) return blank("No visible messages in the local history.")
+  if (!h.messages.length && !h.before) return blank("No visible messages in this history.")
   return `<div class="gw-messages">${h.before ? '<button class="gw-more" data-gw="older">Load earlier messages</button>' : ""}
     ${h.messages.map(m => `<div class="gw-message" data-id="${esc(m.id)}">
       <div class="gw-line"><b class="${m.role === "assistant" ? "gw-assistant" : ""}">${esc(m.author ||
@@ -161,11 +184,12 @@ export function botHeader(g, b) {
   return `<div class="gw-pair gw-identity">${botMark(b.name)}<div class="gw-main">
     <div class="gw-bot-title"><h2 title="${esc(label(b))}">${esc(label(b))}</h2>${pill(cap(b.state), b.state)}</div>
     ${meta.length ? `<small>${esc(meta.join(" · "))}</small>` : ""}</div>
-    <button class="gw-action" data-gw="restart" data-key="${esc(b.name)}" ${host?.pid && !g.busy ? "" : "disabled"}>${icon("refresh")} Restart gateway…</button></div>
+    ${g.alias ? '<small class="gwm-access">SSH · Read only</small>' :
+      `<button class="gw-action" data-gw="restart" data-key="${esc(b.name)}" ${host?.pid && !g.busy ? "" : "disabled"}>${icon("refresh")} Restart gateway…</button>`}</div>
     <div class="gw-facts"><div><small>Default model</small><div class="gw-line">${mark(b.model,b.provider)}<b title="${esc(b.model || "")}">${esc(modelLabel(b.model) || "Not set")}</b></div></div>
     <div><small>${b.state === "shared" ? "Shared gateway" : "Gateway"}</small><div class="gw-line" title="${esc(report)}">${icon("gateway")}<b>${esc(report)}</b></div></div></div>
     <div class="gw-platforms">${b.platforms.map(p =>
-      `<button data-gw="filter" data-key="${esc(p.name)}" data-profile="${esc(b.name)}" title="Browse local conversations">${platformIcon(p.name)}${esc(cap(p.name))} ${pill(p.state, p.state)}</button>`).join("")}
+      `<button data-gw="filter" data-key="${esc(p.name)}" data-profile="${esc(b.name)}" title="Browse conversations">${platformIcon(p.name)}${esc(cap(p.name))} ${pill(p.state, p.state)}</button>`).join("")}
       <button data-gw="filter" data-profile="${esc(b.name)}" ${count ? "" : "disabled"}>${icon("chat")}${count} chat${count === 1 ? "" : "s"}</button>
       <button data-gw="usage" aria-label="View usage for this bot" data-key="${esc(b.name)}">${icon("usage")}Usage${icon("right")}</button></div>
     ${documentTabs(g, b)}`

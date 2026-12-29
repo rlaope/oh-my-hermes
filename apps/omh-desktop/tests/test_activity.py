@@ -40,3 +40,26 @@ class ActivityHistory(unittest.TestCase):
                                    "args": args, "context": "file.md"})
         self.assertEqual(rows[3], {"role": "function", "name": "terminal", "content": "",
                                    "args": '{"command":"pwd"}', "context": "pwd"})
+
+    def test_synthetic_history_uses_only_display_flags_and_retains_command_identity(self):
+        prompt = "[System note: Your previous turn was interrupted mid-run]"
+        args = {"command": "printf '%s' " + "x" * 200}
+        rows = protocol.history({"messages": [
+            {"role": "user", "content": prompt},
+            {"role": "user", "display_kind": "hidden", "text": "private"},
+            {"role": "user", "_compressed_summary": True, "text": "private"},
+            {"role": "user", "display_metadata": {"model_only": True}, "text": "private"},
+            {"role": "user", "display_metadata": {"compaction_inflight_task_restatement": True}, "text": "private"},
+            {"role": "user", "display_kind": "auto_continue", "text": "Continuing"},
+            {"role": "assistant", "display_kind": "failed_turn", "text": "Stopped"},
+            {"role": "user", "display_kind": "skill_invocation", "text": "/dag task"},
+            {"role": "tool", "name": "terminal", "context": "short preview", "tool_call_id": "abc", "args": args},
+        ], "stored_messages": [{"role": "tool", "tool_call_id": "abc", "content": "private"}]})
+        self.assertEqual(rows, [
+            {"role": "user", "content": prompt},
+            {"role": "user", "display_kind": "auto_continue", "content": "Continuing"},
+            {"role": "assistant", "display_kind": "failed_turn", "content": "Stopped"},
+            {"role": "user", "display_kind": "skill_invocation", "content": "/dag task"},
+            {"role": "tool", "name": "terminal", "context": "short preview", "tool_call_id": "abc",
+             "args": args, "content": ""},
+        ])

@@ -274,6 +274,7 @@ fn main() {
         .on_window_event(links::on_window_event)
         .invoke_handler(links::main_only(tauri::generate_handler![
             appearance::desktop_icon,
+            appearance::desktop_transparency,
             wallpaper::desktop_wallpaper,
             links::desktop_open_link,
             send,

@@ -1,9 +1,11 @@
 import { esc } from "./art.js"
+import { rememberCopiedId } from "./serviceLinks.js"
 import { restartBlock } from "./updates.js"
 import { gatewayGraph, gatewayUsage } from "./gateway-insights.js"
+import { machineButton, machineDialog, savedMachines, saveMachines, validMachine } from "./gateway-machines.js"
 import { restartTarget, restartReview, restartReason, restartAndVerify } from "./gateway-restart.js"
 import { tabs, gatewayFrame, columns, filters, matching, rail, threadHeader, transcript, botHeader,
-  sourceAddress, documentText, blank, waiting } from "./gateway-view.js"
+  sourceAddress, threadCopyValue, documentText, blank, waiting } from "./gateway-view.js"
 
 let active = null
 export const gatewayOpen = () => !!active
@@ -38,12 +40,16 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   const prev = document.activeElement
   const root = document.createElement("dialog")
   root.className = "gw"
-  root.setAttribute("aria-label", "Local Hermes gateway")
+  root.setAttribute("aria-label", "Hermes gateway")
   root.innerHTML = gatewayFrame()
   const $ = sel => root.querySelector(sel)
   const panel = $(".gw-panel")
-  const g = { bots:[], threads:[], tab:"bots", botState:"", query:"", platform:"", profile:"", scope:"", model:"",
-    cluster:"", bot:"", thread:"", file:"", limit:60, busy:false, revision:"", usage:null }
+  const initial = () => ({bots:[], threads:[], botState:"", query:"", platform:"", profile:"", scope:"", model:"",
+    cluster:"", bot:"", thread:"", file:"", limit:60, busy:false, revision:"", usage:null, doc:null,
+    history:null, raw:false, modelQuery:"", issues:0, truncated:false})
+  const g = {...initial(), tab:"bots", alias:"", machines:savedMachines(s.profile)}
+  let machine = "", generation = 0, connecting = false, disconnected = false
+  const read = (method, params = {}) => rpc(method, g.alias ? {...params, machine} : params)
   let timer, fetching = false, again = false, failures = 0, detailId = 0, viewKey = "", detailKey = ""
   let lastList = 0
   let manual = false, usageAt = 0, documentAt = 0, historyAt = 0, issue = "", note = "", review, pending = false
@@ -68,6 +74,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     else if (g.query || (g.tab === "bots" && g.botState)) { e.preventDefault(); clearSearch() }
   }
   root.onclose = () => {
+    generation++
     active = null
     clearTimeout(timer)
     detailId++
@@ -80,12 +87,13 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     if (prev?.isConnected) prev.focus({preventScroll:true})
   }
   function status() {
-    const warnings = [issue, note]
-    if (g.issues) warnings.push(`${g.issues} local archive(s) unavailable`)
-    if (g.truncated) warnings.push("Showing the most recent local history")
+    const warnings = [disconnected ? "" : issue, note]
+    if (g.issues) warnings.push(`${g.issues} archive(s) unavailable`)
+    if (g.truncated) warnings.push("Showing the most recent history")
     replace($(".gw-notices"), warnings.filter(Boolean).map(value => `<span>${esc(value)}</span>`).join(""))
     const live = root.open && !document.hidden && document.hasFocus()
-    const state = failures ? "Retrying" : !live ? "Paused" : g.revision ? "Live" : "Reading"
+    const state = disconnected ? "Offline" : connecting ? "Connecting" : failures ? "Retrying" : !live ? "Paused" : g.revision ? "Live" : "Reading"
+    replace($(".gw-host"), machineButton(g))
     replace($(".gw-live"), `<i class="${state === "Live" ? "is-live" : ""}"></i>${state}`)
   }
   function pause() { clearTimeout(timer); status() }
@@ -99,6 +107,13 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     status()
     for (const button of root.querySelectorAll("nav button"))
       button.setAttribute("aria-pressed", String(button.dataset.key === g.tab))
+    if (disconnected) {
+      replace(panel, `<section class="gwm-failed"><h2>${esc(g.alias)}</h2>
+        <p>${esc(issue || "Connection lost. Check SSH and the remote OMH installation.")}</p>
+        <button data-gw="refresh">Reconnect</button><button data-gw="switchMachine">This computer</button></section>`)
+      return
+    }
+    if (connecting) return replace(panel, waiting("Connecting to " + g.alias))
     if (!g.revision) {
       replace(panel, failures ? blank("Cannot read this machine. Refresh to try again.") : waiting("Reading local profiles"))
       return
@@ -178,7 +193,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     const version = ++detailId
     pending = true
     try {
-      const page = await rpc("gateway.history", {id: row.id, before: older ? g.history.before : null})
+      const page = await read("gateway.history", {id: row.id, before: older ? g.history.before : null})
       if (version !== detailId) return
       const el = $(".gw-reading")
       const y = el.scrollTop, height = el.scrollHeight
@@ -208,7 +223,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     }
     documentAt = Date.now()
     try {
-      const data = await rpc("gateway.document", {profile:g.bot, name})
+      const data = await read("gateway.document", {profile:g.bot, name})
       if (version !== detailId) return
       if (g.doc?.text === data.text && g.doc?.truncated === data.truncated) return
       g.doc = data
@@ -223,7 +238,9 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
 
   function accept(data) {
     if (!data.unchanged) {
-      Object.assign(g, data)
+      if (!data.revision || !Array.isArray(data.bots) || !Array.isArray(data.threads)) throw Error("Invalid gateway snapshot.")
+      const {revision, bots, threads, issues, truncated} = data
+      Object.assign(g, {revision, bots, threads, issues, truncated})
       if (g.scope && !g.bots.some(b => b.name === g.scope)) g.scope = ""
     }
     failures = 0
@@ -231,15 +248,69 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     draw()
   }
 
+  function remember(list) {
+    g.machines = list
+    if (!saveMachines(s.profile, list)) note = "Machine list could not be saved on this device."
+  }
+  function chooseMachine(add) {
+    if (review || g.busy) return
+    review = machineDialog(root, g, {
+      add, connect: switchMachine, closed: () => { review = null },
+      forget: alias => { remember(g.machines.filter(name => name !== alias)); draw() },
+    })
+  }
+  function remoteFailure(message) {
+    disconnected = true
+    connecting = false
+    machine = ""
+    detailId++
+    Object.assign(g, initial())
+    issue = message
+    void rpc("gateway.close").catch(() => {})
+    draw()
+  }
+  async function switchMachine(alias) {
+    if (g.busy || (alias !== "" && !validMachine(alias)) ||
+        (alias === g.alias && !disconnected && !connecting)) return
+    const version = ++generation
+    detailId++
+    clearTimeout(timer)
+    fetching = pending = again = manual = disconnected = false
+    failures = usageAt = historyAt = documentAt = 0
+    machine = issue = note = viewKey = detailKey = ""
+    panel.scrollTop = 0
+    connecting = !!alias
+    Object.assign(g, initial(), {alias})
+    draw()
+    if (!alias) {
+      void rpc("gateway.close").catch(() => {})
+      return poll(true)
+    }
+    try {
+      const result = await rpc("gateway.machine.open", {alias})
+      if (version !== generation || !root.open) return
+      if (!result.machine || !result.snapshot?.revision) throw Error("No gateway inventory returned.")
+      machine = result.machine
+      connecting = false
+      if (!g.machines.includes(alias)) remember([...g.machines, alias])
+      accept(result.snapshot)
+      if (g.tab === "usage") return poll(true)
+      timer = setTimeout(wake, 2500)
+    } catch (error) {
+      if (version === generation && root.open) remoteFailure(error.message)
+    }
+  }
+
   async function poll(force = false) {
     clearTimeout(timer)
-    if (!root.open || g.busy) return
+    if (!root.open || g.busy || connecting || disconnected) return
+    const version = generation
     if (!force && (document.hidden || !document.hasFocus())) return pause()
     if (fetching) { again = true; manual ||= force; return }
     fetching = true
     try {
-      const data = await rpc("gateway.snapshot", {revision:g.revision, refresh:force})
-      if (!root.open || g.busy) return
+      const data = await read("gateway.snapshot", {revision:g.revision, refresh:force})
+      if (!root.open || g.busy || version !== generation) return
       const update = force || !data.unchanged
       if (g.tab === "conversations" && !update && $(".gw-list") && Date.now() - lastList > 60000) {
         replace($(".gw-list"), rail(g, matching(g)))
@@ -248,8 +319,8 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       if (update) accept(data)
       else { failures = 0; issue = ""; status() }
       if (g.tab === "usage" && (update || Date.now() - usageAt > 9000)) {
-        const result = await rpc("gateway.usage")
-        if (root.open && g.tab === "usage") {
+        const result = await read("gateway.usage")
+        if (version === generation && root.open && g.tab === "usage") {
           g.usage = result
           usageAt = Date.now()
           draw()
@@ -259,14 +330,15 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       } else if (g.tab === "conversations" && g.thread && (force || Date.now() - historyAt > 15000)) {
         await readThread()
       }
-    } catch {
-      if (!root.open) return
+    } catch (error) {
+      if (!root.open || version !== generation) return
+      if (g.alias) return remoteFailure(error.message)
       failures++
       issue = "Local refresh failed. Retrying…"
       draw()
     } finally {
-      fetching = false
-      if (root.open && !g.busy) {
+      if (version === generation) fetching = false
+      if (version === generation && root.open && !g.busy && !disconnected) {
         const delay = again ? 0 : Math.min(30000, 2500 * 2 ** failures)
         const retry = manual
         again = manual = false
@@ -310,6 +382,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   }
 
   function reviewRestart(profile) {
+    if (g.alias) return
     const target = restartTarget(g.bots, profile)
     if (!target || g.busy || review) return
     const block = restartReason(target, target) || restartBlock(s, "gateway")
@@ -329,7 +402,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     review.showModal()
   }
   async function restart(target) {
-    if (g.busy) return
+    if (g.busy || g.alias) return
     g.busy = true
     clearTimeout(timer)
     note = "Checking live work…"
@@ -400,7 +473,9 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     const {gw, key = "", profile = ""} = element.dataset
     switch (gw) {
       case "close": return root.close()
-      case "refresh": if (!g.busy) note = ""; return poll(true)
+      case "machines": return chooseMachine(key === "add")
+      case "switchMachine": if (!key || g.machines.includes(key)) return switchMachine(key); return
+      case "refresh": if (!g.busy) note = ""; return disconnected ? switchMachine(g.alias) : poll(true)
       case "tab": return switchTab(key)
       case "clear": return clearSearch()
       case "state":
@@ -445,6 +520,22 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
         return reading
       }
       case "restart": return reviewRestart(key)
+      case "copyThreadId": case "copyChatId": case "copySourceLink": {
+        if (g.tab !== "conversations" || key !== g.thread) return
+        const chat = s.c
+        const row = g.threads.find(t => t.id === key)
+        const value = threadCopyValue(row, gw)
+        if (!value) return
+        const feedback = $(".gw-copy-status")
+        try {
+          await navigator.clipboard.writeText(value)
+          if (gw !== "copySourceLink" && chat === s.c) rememberCopiedId(chat, row.platform, value)
+          feedback.textContent = "Copied"
+        } catch { feedback.textContent = "Could not copy" }
+        clearTimeout(feedback.reset)
+        feedback.reset = setTimeout(() => { feedback.textContent = "" }, 1800)
+        return
+      }
       case "source": {
         const url = sourceAddress(g.threads.find(t => t.id === key))
         if (!url) return
